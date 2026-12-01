@@ -1,0 +1,724 @@
+internal sealed class {{ Class }}(HttpClient transport)
+{
+    internal Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+        transport.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+
+    private static string EscapeSegment(string value)
+    {
+        if (value is "" or "." or "..") throw new ArgumentException("Invalid wire path segment.");
+        return Uri.EscapeDataString(value);
+    }
+{% for op in Operations %}
+{% assign dispatchOrder = op.ExtensionData["x-secretkit-dispatch-order"] %}
+{% assign hasBody = op.ExtensionData["x-secretkit-has-body"] %}
+{% assign repeated = op.ExtensionData["x-secretkit-repeated-query"] %}
+    internal static HttpRequestMessage {{ op.ExtensionData["x-secretkit-method-name"] }}({% for p in op.PathParameters %}string {{ p.VariableName }}{% if forloop.last == false or op.HasQueryParameters or hasBody %}, {% endif %}{% endfor %}{% for p in op.QueryParameters %}{% if repeated contains p.Name %}IEnumerable<string>{% else %}string{% endif %}{% unless p.IsRequired %}?{% endunless %} {{ p.VariableName }}{% if forloop.last == false or hasBody %}, {% endif %}{% endfor %}{% if hasBody %}HttpContent content{% endif %}{% if dispatchOrder %}, bool inventoryOrder = false{% endif %})
+    {
+        string requestPath = "/{{ op.Path }}";
+{% for p in op.PathParameters %}
+        requestPath = requestPath.Replace("{% raw %}{{% endraw %}{{ p.Name }}{% raw %}}{% endraw %}", EscapeSegment({{ p.VariableName }}), StringComparison.Ordinal);
+{% endfor %}
+{% if op.HasQueryParameters %}
+        var query = new List<string>();
+{% for p in op.QueryParameters %}
+{% if repeated contains p.Name %}
+        {% unless p.IsRequired %}if ({{ p.VariableName }} is not null) {% endunless %}foreach (string value in {{ p.VariableName }})
+            query.Add("{{ p.Name }}=" + Uri.EscapeDataString(value));
+{% else %}
+        {% unless p.IsRequired %}if ({{ p.VariableName }} is not null) {% endunless %}query.Add("{{ p.Name }}=" + Uri.EscapeDataString({{ p.VariableName }}));
+{% endif %}
+{% endfor %}
+{% if dispatchOrder %}
+        if (inventoryOrder)
+            query = query.OrderBy(static part => part[..part.IndexOf('=')] switch
+            {
+{% for key in dispatchOrder %}
+                "{{ key }}" => {{ forloop.index }},
+{% endfor %}
+                _ => throw new InvalidOperationException()
+            }).ToList();
+{% endif %}
+        if (query.Count > 0) requestPath += "?" + string.Join('&', query);
+{% endif %}
+        return new(HttpMethod.{{ op.HttpMethod | capitalize }}, requestPath){% if hasBody %} { Content = content ?? throw new ArgumentNullException(nameof(content)) }{% endif %};
+    }
+{% endfor %}
+}
+{% for op in Operations %}
+{% for model in op.ExtensionData["x-secretkit-models"] %}
+
+{% if model.SqlEvidence %}
+internal sealed partial class SqlRotationWire
+{
+{% for p in model.SqlFields %}
+    internal MembershipField<{{ p.Type }}> {{ p.Name }} { get; private set; }
+{% endfor %}
+{% for r in model.SqlReaders %}
+    internal static SqlRotationWire Read{{ r.Name }}(ref Utf8JsonReader reader, JsonSerializerOptions options, string? subset)
+    {
+        var row = new SqlRotationWire();
+        if (reader.TokenType != JsonTokenType.StartObject) { reader.Skip(); row._closed = false; return row; }
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+{% for p in r.Fields %}
+            if (reader.ValueTextEquals("{{ p.Wire }}"u8)) { reader.Read(); row.{{ p.Name }} = {% if p.Kind == "Object" %}MembershipField<SqlRotationWire>.From(Read{{ p.Reader }}(ref reader, options, null)){% elsif p.Kind == "Rows" %}ReadRows(ref reader, options, subset, {{ p.Max }}, Read{{ p.Reader }}){% else %}Read{{ p.Kind }}(ref reader{% if p.Kind == "Material" %}, options{% endif %}){% endif %}; continue; }
+{% endfor %}
+            row._closed = false;
+            reader.Read();
+            reader.Skip();
+        }
+        return row;
+    }
+{% endfor %}
+}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}(SqlRotationWire body) : ISqlRotationEvidence
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+    public SqlRotationWire Body { get; } = body;
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+{% if model.SqlSubset %}
+        private readonly string? _subset;
+        public Reader() { }
+        internal Reader(string subset) => _subset = subset;
+{% endif %}
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            new(SqlRotationWire.Read{{ model.RootReader }}(ref reader, options, {% if model.SqlSubset %}_subset{% else %}null{% endif %}));
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) => throw new NotSupportedException();
+    }
+}
+{% elsif model.GatewayEvidence %}
+internal sealed partial class GatewayResponseFields
+{
+{% for p in model.GatewayFields %}
+    internal MembershipField<{{ p.Type }}> {{ p.Name }} { get; private set; }
+{% endfor %}
+{% for r in model.GatewayReaders %}
+    internal static MembershipField<GatewayResponseFields> Read{{ r.Name }}(ref Utf8JsonReader reader, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) { reader.Skip(); return MembershipField<GatewayResponseFields>.Invalid; }
+{% if r.Branches %}
+        var scan = reader;
+        while (scan.Read() && scan.TokenType == JsonTokenType.PropertyName)
+        {
+            bool discriminator = scan.ValueTextEquals("method"u8);
+            scan.Read();
+            if (discriminator && scan.TokenType == JsonTokenType.String)
+            {
+{% for b in r.Branches %}
+                if (scan.ValueTextEquals("{{ b.Method }}"u8)) return Read{{ b.Reader }}(ref reader, options);
+{% endfor %}
+            }
+            scan.Skip();
+        }
+        reader.Skip();
+        return MembershipField<GatewayResponseFields>.Invalid;
+{% else %}
+        var row = new GatewayResponseFields();
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+{% for p in r.Fields %}
+            if (reader.ValueTextEquals("{{ p.Wire }}"u8)) { reader.Read(); row.{{ p.Name }} = {% if p.Kind == "Rows" %}ReadRows(ref reader, options, Read{{ p.Reader }}){% else %}Read{{ p.Reader }}(ref reader{% if p.Kind == "Object" or p.Kind == "Material" %}, options{% endif %}){% endif %}; continue; }
+{% endfor %}
+            reader.Read();
+            reader.Skip();
+        }
+        return MembershipField<GatewayResponseFields>.From(row);
+{% endif %}
+    }
+{% endfor %}
+}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}(GatewayResponseFields body) : IWireResponse
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+    internal GatewayResponseFields Body { get; } = body;
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            new(GatewayResponseFields.Read{{ model.RootReader }}(ref reader, options).Required);
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) => throw new NotSupportedException();
+    }
+}
+{% elsif model.PrivilegeEvidence %}
+{% if model.PrivilegeFields %}
+internal sealed partial class PrivilegeWireRow
+{
+{% for p in model.PrivilegeFields %}
+    internal MembershipField<{{ p.Type }}> {{ p.Name }} { get; private set; }
+{% endfor %}
+    internal static PrivilegeWireRow Read(ref Utf8JsonReader reader, bool permissions)
+    {
+        var row = new PrivilegeWireRow();
+        if (reader.TokenType != JsonTokenType.StartObject) { reader.Skip(); return row; }
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+{% for p in model.PrivilegeFields %}
+            if ({% if p.Kind == "Permissions" %}permissions && {% endif %}reader.ValueTextEquals("{{ p.Wire }}"u8)) { reader.Read(); row.{{ p.Name }} = Read{{ p.Kind }}(ref reader{% if p.Kind == "Permissions" %}, out row.PermissionsArray{% endif %}); continue; }
+{% endfor %}
+            reader.Read();
+            reader.Skip();
+        }
+        return row;
+    }
+}
+{% endif %}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}(PrivilegeWireResponse body) : IPrivilegeWireResponse
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+    public PrivilegeWireResponse Body { get; } = body;
+{% if model.StrictShape %}
+    internal static readonly JsonElement Shape = JsonDocument.Parse({{ model.StrictShape }}).RootElement;
+{% endif %}
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            new(PrivilegeWireResponse.Read(ref reader, options, {{ model.ShapeOwner }}.Shape, "{{ model.Envelope }}", {% if model.List %}true{% else %}false{% endif %}));
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) => throw new NotSupportedException();
+    }
+}
+{% elsif model.AuditPage %}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed partial class {{ model.Name }} : IWireResponse
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+}
+{% elsif model.ShareEvidence %}
+{% if model.ShareFields %}
+internal sealed partial class ShareWireRow
+{
+{% for p in model.ShareFields %}
+    internal MembershipField<{{ p.Type }}> {{ p.Name }} { get; private set; }
+{% endfor %}
+    internal static ShareWireRow Read(ref Utf8JsonReader reader, JsonSerializerOptions options, string? material)
+    {
+        var row = new ShareWireRow();
+        if (reader.TokenType != JsonTokenType.StartObject) { reader.Skip(); return row; }
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+{% for p in model.ShareFields %}
+            if ({% if p.Kind == "Material" %}material == "{{ p.Wire }}" && {% endif %}reader.ValueTextEquals("{{ p.Wire }}"u8)) { reader.Read(); row.{{ p.Name }} = Read{{ p.Kind }}(ref reader{% if p.Kind == "Material" %}, options{% endif %}); continue; }
+{% endfor %}
+            reader.Read();
+            reader.Skip();
+        }
+        return row;
+    }
+}
+{% endif %}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}(ShareWireResponse body) : IWireResponse
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+    internal ShareWireResponse Body { get; } = body;
+{% if model.StrictShape %}
+    internal static readonly JsonElement Shape = JsonDocument.Parse({{ model.StrictShape }}).RootElement;
+{% endif %}
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            new(ShareWireResponse.Read(ref reader, options, {{ model.ShapeOwner }}.Shape, {% if model.List %}true{% else %}false{% endif %}, {% if model.MaterialField %}"{{ model.MaterialField }}"{% else %}null{% endif %}));
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) => throw new NotSupportedException();
+    }
+}
+{% elsif model.MembershipEvidence %}
+{% if model.MembershipFields %}
+internal sealed partial class MembershipWireRow
+{
+{% for p in model.MembershipFields %}
+    internal MembershipField<{{ p.Type }}> {{ p.Name }} { get; private set; }
+{% endfor %}
+    internal static MembershipWireRow Read(ref Utf8JsonReader reader)
+    {
+        var row = new MembershipWireRow();
+        if (reader.TokenType != JsonTokenType.StartObject) { reader.Skip(); return row; }
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+{% for p in model.MembershipFields %}
+            if (reader.ValueTextEquals("{{ p.Wire }}"u8)) { reader.Read(); row.{{ p.Name }} = Read{% if p.Name == "LastLoginTime" or p.Name == "LastInvitedAt" %}Date{% else %}{{ p.Kind }}{% endif %}(ref reader); continue; }
+{% endfor %}
+            reader.Read();
+            reader.Skip();
+        }
+        return row;
+    }
+}
+{% endif %}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}(MembershipWireResponse body) : IWireResponse
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+    internal MembershipWireResponse Body { get; } = body;
+{% if model.StrictShape %}
+    internal static readonly JsonElement Shape = JsonDocument.Parse({{ model.StrictShape }}).RootElement;
+{% endif %}
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+        private readonly int _offset;
+        private readonly int _limit = 1000;
+        public Reader() { }
+        internal Reader(int offset, int limit) => (_offset, _limit) = (offset, limit);
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            new(MembershipWireResponse.Read(ref reader, options, "{{ model.Envelope }}", {{ model.ShapeOwner }}.Shape,
+                {% if model.List %}true{% else %}false{% endif %}, {% if model.Counted %}true{% else %}false{% endif %}, _offset, _limit));
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+    }
+}
+{% elsif model.ProjectEvidence %}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}(ProjectWireRows<{{ model.RowType }}> rows) : IWireResponse
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+    internal ProjectWireRows<{{ model.RowType }}> Rows { get; } = rows;
+{% if model.SharedDomain and model.DomainShape %}
+    internal static readonly JsonElement Domain = JsonDocument.Parse({{ model.DomainShape }}).RootElement;
+{% endif %}
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+{% unless model.SharedDomain %}
+        private static readonly JsonElement Domain = JsonDocument.Parse({{ model.DomainShape }}).RootElement;
+{% endunless %}
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            new(ProjectWireRows<{{ model.RowType }}>.Read(ref reader, options, {% if model.SharedDomain %}{{ model.SharedDomain }}{% else %}Domain{% endif %}, {% if model.Envelope %}"{{ model.Envelope }}"{% else %}null{% endif %},
+                ProjectRowKind.{{ model.Kind }}, {% if model.List %}true{% else %}false{% endif %}, {% if model.Echo %}true{% else %}false{% endif %}, {% if model.Counted %}true{% else %}false{% endif %}));
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) => throw new NotSupportedException();
+    }
+}
+{% elsif model.ProjectRoleResponse %}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}(CreateProjectRoleV1Evidence body) : IWireResponse
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+    internal CreateProjectRoleV1Evidence Body { get; } = body;
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            new(CreateProjectRoleV1Evidence.Reader.ReadValue(ref reader, options));
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) => throw new NotSupportedException();
+    }
+}
+{% elsif model.OrgRoleResponse %}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}(GetOrganizationRoleByIdEvidence body) : IWireResponse
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+    internal GetOrganizationRoleByIdEvidence Body { get; } = body;
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            new(GetOrganizationRoleByIdEvidence.Reader.ReadValue(ref reader, options));
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) => throw new NotSupportedException();
+    }
+}
+{% elsif model.GroupEvidence %}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}(GroupWireRows<{{ model.RowType }}> rows) : IWireResponse
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+    internal GroupWireRows<{{ model.RowType }}> Rows { get; } = rows;
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+        private static readonly JsonElement Domain = JsonDocument.Parse({{ model.DomainShape }}).RootElement;
+        private readonly int _offset, _limit = 1000;
+        public Reader() { }
+        internal Reader(int offset, int limit) => (_offset, _limit) = (offset, limit);
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            new(GroupWireRows<{{ model.RowType }}>.Read(ref reader, options, Domain, {% if model.Envelope %}"{{ model.Envelope }}"{% else %}null{% endif %},
+                {% if model.List %}true{% else %}false{% endif %}, {% if model.Counted %}true{% else %}false{% endif %}, {% if model.Mixed %}true{% else %}false{% endif %}, _offset, _limit));
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) => throw new NotSupportedException();
+    }
+}
+{% elsif model.IdentityEvidence %}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}(IdentityWirePage<{{ model.RowType }}> body) : IWireResponse
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+    internal IdentityWirePage<{{ model.RowType }}> Body { get; } = body;
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+{% if model.Page %}
+        private readonly int _offset;
+        private readonly int? _limit;
+        public Reader() { }
+        internal Reader(int offset, int limit) => (_offset, _limit) = (offset, limit);
+{% endif %}
+        private static readonly JsonElement Domain = JsonDocument.Parse({{ model.DomainShape }}).RootElement;
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            new(IdentityWirePage<{{ model.RowType }}>.Read(ref reader, options, "{{ model.Envelope }}", {% if model.Page %}true{% else %}false{% endif %}, Domain{% if model.Page %}, _offset, _limit{% endif %}));
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+    }
+}
+{% elsif model.TemplateMode %}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}(TemplateResponseEvidence body) : IWireResponse
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+    internal TemplateResponseEvidence Body { get; } = body;
+    private static readonly JsonElement Shape = JsonDocument.Parse({{ model.StrictShape }}).RootElement;
+{% if model.DomainShape %}
+    internal static readonly JsonElement DomainShape = JsonDocument.Parse({{ model.DomainShape }}).RootElement;
+{% endif %}
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            new(TemplateResponseEvidence.Read(ref reader, options, TemplateResponseKind.{{ model.TemplateMode }}, Shape));
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+    }
+}
+{% elsif model.AuthEvidence %}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}({{ model.StatusOwner }}? result, string? identity{% if model.TokenPage %},
+    global::SecretKit.Infisical.Management.TokenAuthToken.RejectedRow[]? rejected = null{% endif %}) : IWireResponse
+{
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+
+    internal {{ model.StatusOwner }} Require(string selectedIdentity)
+    {
+{% if model.TokenPage %}
+        if (rejected is not null)
+            foreach (var row in rejected) row.Classify(selectedIdentity);
+{% endif %}
+        if (identity is not null && identity != selectedIdentity)
+            throw new global::SecretKit.Infisical.Management.ManagementContractException(SecretStatus.Invalid);
+        return result ?? throw new global::SecretKit.Infisical.Management.ManagementContractException(SecretStatus.Unknown);
+    }
+
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+        private static readonly string[] Members = [{{ model.DeclaredNames }}];
+{% if model.CredentialMetadata %}
+        private static readonly string[] RootNames = [{{ model.RootNames }}];
+{% endif %}
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            var candidate = reader;
+            try
+            {
+                var metadata = (JsonTypeInfo<{{ model.StatusOwner }}>)options.GetTypeInfo(typeof({{ model.StatusOwner }}));
+                var result = JsonSerializer.Deserialize(ref candidate, metadata);
+                reader = candidate;
+{% if model.ExcludedFlag %}
+                if (result?.{{ model.Member }}.{{ model.ExcludedFlag }}.HasValue == true)
+                    return new(null, null);
+{% endif %}
+{% if model.CredentialMetadata %}
+                return new(result, null); // The public projector checks strict rows in order.
+{% else %}
+                return new(result, result?.{{ model.Member }}.IdentityId);
+{% endif %}
+            }
+            catch (JsonException)
+            {
+                // A failed strict projection can classify a contradiction, never publish a result.
+{% if model.TokenPage %}
+                return new(null, null, global::SecretKit.Infisical.Management.TokenAuthToken.ReadRejectedPage(
+                    ref reader, "{{ model.Envelope }}", Members, options));
+{% elsif model.CredentialMetadata %}
+                return new(null, global::SecretKit.Infisical.Management.AuthenticationJson.ReadCredentialCoordinate(
+                    ref reader, "{{ model.Envelope }}", RootNames, "{{ model.Coordinate }}", Members));
+{% else %}
+                return new(null, global::SecretKit.Infisical.Management.CloudAuthJson.ReadCorrespondence(
+                    ref reader, "{{ model.Envelope }}", Members, requireDateStrings: {% if model.RequireDateStrings %}true{% else %}false{% endif %}));
+{% endif %}
+            }
+        }
+
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+    }
+}
+{% elsif model.RoleEvidence %}
+[JsonConverter(typeof({{ model.Name }}.Reader))]
+internal sealed class {{ model.Name }}{% if model.StatusOwner %} : IWireResponse{% endif %}
+{
+{% if model.StatusOwner %}
+    public static int SuccessStatus => {{ model.StatusOwner }}.SuccessStatus;
+{% endif %}
+    internal bool Invalid { get; private set; }
+{% if model.Name == "CreateProjectRoleV1EvidenceRole" %}
+    internal string? UnexpectedOrganization { get; private set; }
+    internal bool BadOrganization { get; private set; }
+{% endif %}
+{% for p in model.Properties %}
+    internal {{ p.Type }}? {{ p.Name }} { get; private set; }
+{% if p.Permissions %}
+    internal bool PermissionsArray { get; private set; }
+{% endif %}
+{% endfor %}
+
+    internal sealed class Reader : JsonConverter<{{ model.Name }}>
+    {
+{% for p in model.Properties %}
+{% unless p.Nested %}
+        private static readonly JsonElement {{ p.Name }}Shape = JsonDocument.Parse({{ p.SchemaLiteral }}).RootElement;
+{% endunless %}
+{% endfor %}
+        public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            ReadValue(ref reader, options);
+
+        internal static {{ model.Name }} ReadValue(ref Utf8JsonReader reader, JsonSerializerOptions options)
+        {
+            var value = new {{ model.Name }}();
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                reader.Skip();
+                value.Invalid = true;
+                return value;
+            }
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+{% for p in model.Properties %}
+                if (reader.ValueTextEquals("{{ p.Wire }}"u8))
+                {
+                    reader.Read();
+{% if p.Nested %}
+                    value.{{ p.Name }} = {{ p.Type }}.Reader.ReadValue(ref reader, options);
+{% elsif p.Permissions %}
+                    value.PermissionsArray = global::SecretKit.Infisical.Management.RoleLookupPermissions.BoundedArray(reader);
+                    value.{{ p.Name }} = global::SecretKit.Infisical.Management.RoleLookupPermissions.Read(ref reader, {{ p.Name }}Shape, options);
+                    if (value.{{ p.Name }} is null) value.Invalid = true;
+{% else %}
+                    if (!WireShape.Matches(reader, {{ p.Name }}Shape, options)) value.Invalid = true;
+                    if (reader.TokenType == JsonTokenType.String && reader.GetString() is { Length: <= 16384 } text)
+                        value.{{ p.Name }} = text;
+                    else{% if p.Nullable %} if (reader.TokenType != JsonTokenType.Null){% endif %}
+                        value.Invalid = true;
+                    reader.Skip();
+{% endif %}
+                    continue;
+                }
+{% endfor %}
+                // Closure is mandatory, but correspondence is classified after the complete document.
+{% if model.Name == "CreateProjectRoleV1EvidenceRole" %}
+                if (reader.ValueTextEquals("orgId"u8))
+                {
+                    reader.Read();
+                    if (reader.TokenType == JsonTokenType.String && reader.GetString() is { Length: <= 16384 } org)
+                        value.UnexpectedOrganization = org;
+                    else value.BadOrganization = reader.TokenType != JsonTokenType.Null;
+                    reader.Skip();
+                    value.Invalid = true;
+                    continue;
+                }
+{% endif %}
+                reader.Read();
+                reader.Skip();
+                value.Invalid = true;
+            }
+{% for p in model.Properties %}
+{% if p.Required %}
+            if (value.{{ p.Name }} is null) value.Invalid = true;
+{% endif %}
+{% endfor %}
+            return value;
+        }
+
+        public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+    }
+}
+{% elsif model.RootValue %}
+[JsonConverter(typeof({{ model.Name }}Converter))]
+internal sealed class {{ model.Name }}{% if model.ResponseStatus %} : IWireResponse{% endif %}
+{
+{% if model.ResponseStatus %}
+    public static int SuccessStatus => {{ model.ResponseStatus }};
+{% endif %}
+    internal required {{ model.PayloadType }} Value { get; init; }
+}
+
+internal sealed class {{ model.Name }}Converter : JsonConverter<{{ model.Name }}>
+{
+    private static readonly JsonElement Shape = JsonDocument.Parse({{ model.SchemaLiteral }}).RootElement;
+    public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        if (!WireShape.Matches(reader, Shape, options)) throw new JsonException("Invalid response root.");
+        return new() { Value = WireShape.Read<{{ model.PayloadType }}>(ref reader, options) };
+    }
+    public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options) =>
+        WireShape.Write(writer, value.Value, options);
+}
+{% elsif model.Variants %}
+{% template "WireUnion" %}
+{% else %}
+{% if model.DeclareWorkloadView %}
+// Members shared by the full and delete result; the compiler checks both projections.
+internal interface {{ model.WorkloadView }}
+{
+{% for p in model.Properties %}
+    {{ p.Type }} {{ p.Name }} { get; }
+{% endfor %}
+}
+
+{% endif %}
+{% if model.SkipAdditional %}
+{% if model.Name == "ListSecretsV4Result" %}
+// Inventory accepts bounded, nonduplicate root metadata.
+{% elsif model.Name == "ListDynamicSecretsResult" %}
+// Definition lists accept bounded, nonduplicate root metadata.
+{% elsif model.DynamicEvidence %}
+// Dynamic evidence accepts bounded, nonduplicate root metadata.
+{% elsif model.StaticAcknowledgement %}
+// Static acknowledgements accept bounded, nonduplicate root metadata.
+{% elsif model.BulkAcknowledgement %}
+// Bulk acknowledgements accept bounded, nonduplicate root metadata.
+{% else %}
+// SecretKit authentication policy accepts bounded, nonduplicate root metadata.
+{% endif %}
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+{% else %}
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+{% endif %}
+internal sealed class {{ model.Name }}{% if model.StaticAcknowledgement %} : StaticMutationAcknowledgement, IWireResponse{% elsif model.BulkAcknowledgement %} : BulkAcknowledgement, IWireResponse{% elsif model.RotationResponse %} : IWireRotationResponse, IJsonOnDeserialized{% elsif model.ResponseStatus %} : IWireResponse{% elsif model.RotationMetadata %} : IWireRotationMetadata{% elsif model.WorkloadView %} : {{ model.WorkloadView }}{% endif %}
+{
+{% if model.ResponseStatus %}
+    public static int SuccessStatus => {{ model.ResponseStatus }};
+{% endif %}
+{% if model.RotationResponse %}
+    IWireRotationMetadata IWireRotationResponse.Metadata => SecretRotation.Metadata;
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        if (SecretRotation is null || SecretRotation.Variant != {{ model.RotationVariant }})
+            throw new JsonException("Unexpected rotation profile.");
+    }
+{% endif %}
+{% if model.RotationMetadata %}
+    string IWireRotationMetadata.EnvironmentSlug => Environment.Slug;
+    string IWireRotationMetadata.FolderPath => Folder.Path;
+{% if model.OptionalResponseValues %}
+    DateTimeOffset? IWireRotationMetadata.NextRotationAt => NextRotationAt.HasValue ? NextRotationAt.Value : null;
+    string? IWireRotationMetadata.LastRotationJobId => LastRotationJobId.HasValue ? LastRotationJobId.Value : null;
+    bool? IWireRotationMetadata.AutomaticEnabled => IsAutoRotationEnabled.HasValue ? IsAutoRotationEnabled.Value : null;
+    bool? IWireRotationMetadata.LastManual => IsLastRotationManual.HasValue ? IsLastRotationManual.Value : null;
+{% else %}
+    bool? IWireRotationMetadata.AutomaticEnabled => HasIsAutoRotationEnabled ? IsAutoRotationEnabled : null;
+    bool? IWireRotationMetadata.LastManual => HasIsLastRotationManual ? IsLastRotationManual : null;
+{% endif %}
+{% endif %}
+{% for p in model.Properties %}
+{% if p.HasMaximumLength %}
+    internal const int {{ p.Name }}MinimumLength = {{ p.MinimumLength }};
+    internal const int {{ p.Name }}MaximumLength = {{ p.MaximumLength }};
+{% endif %}
+{% unless p.Required or p.OptionalValue %}
+    [JsonIgnore] internal bool {{ p.PresenceName }} { get; private set; }
+{% endunless %}
+    [JsonPropertyName("{{ p.Wire }}")]
+{% if p.Converter %}
+    [JsonConverter(typeof({{ p.Converter }}))]
+{% endif %}
+{% if p.OptionalValue %}
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+{% endif %}
+{% if p.OmitNull %}
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+{% endif %}
+    public {% if p.Required %}required {% endif %}{{ p.Type }} {{ p.Name }} { get; {% if p.Required or p.OptionalValue %}init;{% else %}set { field = value{% if p.RejectNull %} ?? throw new JsonException("Null is not permitted for this wire field."){% endif %}; {{ p.PresenceName }} = true; }{% endif %} }{% if p.Initialize %} = null!;{% endif %}
+{% endfor %}
+}
+{% endif %}
+
+{% endfor %}
+{% endfor %}
+
+// A custom converter obscures its branch types from automatic STJ discovery.
+{% for op in Operations %}
+{% for model in op.ExtensionData["x-secretkit-models"] %}
+{% if model.RegisterType %}
+[JsonSerializable(typeof({{ model.Name }}))]
+{% endif %}
+{% if model.RegisterPayloadType %}
+[JsonSerializable(typeof({{ model.PayloadType }}))]
+{% endif %}
+{% for variant in model.Variants %}
+{% if variant.RegisterType %}
+[JsonSerializable(typeof({{ variant.Type }}))]
+{% endif %}
+{% endfor %}
+{% for p in model.Properties %}
+{% if p.RegisterOptionalType %}
+[JsonSerializable(typeof({{ p.PayloadType }}))]
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% endfor %}
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
+internal partial class WireUnionContext : JsonSerializerContext;
+{% if Class == "ManagementWire" %}
+// Preserve the exact JSON lexeme, not the decoded text of a JSON string.
+// Material is registered before strict deserialization resumes on the next field.
+[JsonConverter(typeof(ProtectedJsonToken.Reader))]
+internal readonly struct ProtectedJsonToken(SecretMaterial? material)
+{
+    internal SecretMaterial? Material { get; } = material;
+
+    internal sealed class Reader : JsonConverter<ProtectedJsonToken>
+    {
+        public override bool HandleNull => true;
+        public override ProtectedJsonToken Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.Null) return default;
+            var custody = options.Converters.OfType<WireMaterialScope>().SingleOrDefault() ??
+                throw new JsonException("Protected JSON requires response custody.");
+            using var token = JsonDocument.ParseValue(ref reader);
+            var raw = JsonMarshal.GetRawUtf8Value(token.RootElement);
+            var validator = new global::SecretKit.Internal.StreamingJsonValidator(options.MaxDepth);
+            try { validator.Consume(raw, final: true); }
+            finally { validator.ClearNames(); }
+            return new(custody.OwnJson(raw));
+        }
+        public override void Write(Utf8JsonWriter writer, ProtectedJsonToken value, JsonSerializerOptions options)
+        {
+            if (value.Material is null) writer.WriteNullValue();
+            else value.Material.UseUtf8(writer, static (bytes, target) => target.WriteRawValue(bytes));
+        }
+    }
+}
+
+internal sealed partial class WireMaterialScope
+{
+    internal SecretMaterial OwnJson(ReadOnlySpan<byte> utf8)
+    {
+        _owned.EnsureCapacity(checked(_owned.Count + 1));
+        var material = SecretMaterial.FromUtf8(utf8);
+        _owned.Add(material);
+        return material;
+    }
+}
+
+{% for op in Operations %}
+{% if op.ExtensionData["x-secretkit-has-body"] %}
+[JsonSerializable(typeof({{ op.ExtensionData["x-secretkit-method-name"] }}Input))]
+{% endif %}
+[JsonSerializable(typeof({{ op.ExtensionData["x-secretkit-method-name"] }}Result))]
+{% for model in op.ExtensionData["x-secretkit-models"] %}
+{% if model.StatusOwner %}
+[JsonSerializable(typeof({{ model.Name }}))]
+{% endif %}
+{% if model.GroupEvidence or model.ProjectEvidence %}
+[JsonSerializable(typeof({{ model.RowType }}))]
+{% endif %}
+{% endfor %}
+{% endfor %}
+[JsonSerializable(typeof(GetIdentityAuthTemplateUsageResultValueItem))]
+[JsonSerializable(typeof(DeleteIdentityAuthTemplateUsageResultValueItem))]
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata,
+    AllowDuplicateProperties = false, RespectNullableAnnotations = true,
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, MaxDepth = 64)]
+internal partial class InfisicalManagementJsonContext : JsonSerializerContext
+{
+    internal static InfisicalManagementJsonContext WithCustody(WireMaterialScope custody)
+    {
+        var options = new JsonSerializerOptions(custody.Options);
+        options.Converters.Add(new ManagementNumberWireConverter());
+        return new(options);
+    }
+}
+{% endif %}
+
+{% template "WireShape" %}

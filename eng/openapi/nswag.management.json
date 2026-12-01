@@ -1,0 +1,26 @@
+{
+  "runtime": "Net100",
+  "documentGenerator": {
+    "fromDocument": { "url": "infisical-wire-management.openapi.json" }
+  },
+  "codeGenerators": {
+    "openApiToCSharpClient": {
+      "namespace": "SecretKit.Infisical.Wire",
+      "className": "ManagementWire",
+      "operationGenerationMode": "SingleClientFromOperationId",
+      "injectHttpClient": true,
+      "disposeHttpClient": false,
+      "generateClientInterfaces": false,
+      "clientClassAccessModifier": "internal",
+      "typeAccessModifier": "internal",
+      "generateExceptionClasses": false,
+      "generateDtoTypes": false,
+      "generateDefaultValues": false,
+      "generateNullableReferenceTypes": true,
+      "generateDataAnnotations": true,
+      "jsonLibrary": "SystemTextJson",
+      "templateDirectory": "templates",
+      "output": "../../src/SecretKit.Infisical.Management/Generated/ManagementWire.g.cs"
+    }
+  }
+}

@@ -1,0 +1,48 @@
+[JsonConverter(typeof({{ model.Name }}Converter))]
+internal sealed class {{ model.Name }}{% if model.ResponseStatus %} : IWireResponse{% endif %}
+{
+{% if model.ResponseStatus %}
+    public static int SuccessStatus => {{ model.ResponseStatus }};
+{% endif %}
+    private readonly object _value;
+    internal int Variant { get; }
+{% if model.RotationUnion %}
+    internal IWireRotationMetadata Metadata => (IWireRotationMetadata)_value;
+{% endif %}
+
+    private {{ model.Name }}(int variant, object value) => (Variant, _value) = (variant, value);
+{% for variant in model.Variants %}
+    internal static {{ model.Name }} FromVariant{{ variant.Number }}({{ variant.Type }} value) =>
+        new({{ variant.Number }}, value{% if variant.Reference %} ?? throw new ArgumentNullException(nameof(value)){% endif %});
+
+    internal {{ variant.Type }}? Variant{{ variant.Number }} =>
+        Variant == {{ variant.Number }} ? ({{ variant.Type }})_value : null;
+{% endfor %}
+}
+
+internal sealed class {{ model.Name }}Converter : JsonConverter<{{ model.Name }}>
+{
+{% for variant in model.Variants %}
+    private static readonly JsonElement Shape{{ variant.Number }} = JsonDocument.Parse({{ variant.SchemaLiteral }}).RootElement;
+{% endfor %}
+
+    public override {{ model.Name }} Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+{% for variant in model.Variants %}
+        if (WireShape.Matches(reader, Shape{{ variant.Number }}, options))
+            return {{ model.Name }}.FromVariant{{ variant.Number }}(WireShape.Read<{{ variant.Type }}>(ref reader, options));
+{% endfor %}
+        throw new JsonException("No wire union variant matches.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, {{ model.Name }} value, JsonSerializerOptions options)
+    {
+        switch (value.Variant)
+        {
+{% for variant in model.Variants %}
+            case {{ variant.Number }}: WireShape.Write(writer, value.Variant{{ variant.Number }}{% if variant.Reference %}!{% else %}.GetValueOrDefault(){% endif %}, options); break;
+{% endfor %}
+            default: throw new JsonException("Invalid wire union variant.");
+        }
+    }
+}

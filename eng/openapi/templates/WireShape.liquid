@@ -1,0 +1,307 @@
+internal interface IWireResponse
+{
+    static abstract int SuccessStatus { get; }
+}
+
+internal interface IWireRotationMetadata
+{
+    string Id { get; }
+    string ProjectId { get; }
+    string Type { get; }
+    string RotationStatus { get; }
+    string EnvironmentSlug { get; }
+    string FolderPath { get; }
+    DateTimeOffset LastRotationAttemptedAt { get; }
+    DateTimeOffset LastRotatedAt { get; }
+    DateTimeOffset? NextRotationAt { get; }
+    string? LastRotationJobId { get; }
+    bool? AutomaticEnabled { get; }
+    bool? LastManual { get; }
+}
+
+internal interface IWireRotationResponse : IWireResponse
+{
+    IWireRotationMetadata Metadata { get; }
+}
+
+internal readonly record struct WireOptional<T>
+{
+    private readonly byte _state;
+    private readonly T? _value;
+    private WireOptional(byte state, T? value) => (_state, _value) = (state, value);
+    internal bool IsNull => _state == 1;
+    internal bool HasValue => _state == 2;
+    internal T Value => HasValue ? _value! : throw new InvalidOperationException("No supplied wire value.");
+    internal static WireOptional<T> Null => new(1, default);
+    internal static WireOptional<T> From(T value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return new(2, value);
+    }
+}
+
+internal class WireOptionalConverter<T> : JsonConverter<WireOptional<T>>
+{
+    public override bool HandleNull => true;
+    public override WireOptional<T> Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        reader.TokenType == JsonTokenType.Null ? WireOptional<T>.Null :
+            WireOptional<T>.From(WireShape.Read<T>(ref reader, options));
+    public override void Write(Utf8JsonWriter writer, WireOptional<T> value, JsonSerializerOptions options)
+    {
+        if (value.IsNull) writer.WriteNullValue();
+        else if (value.HasValue) WireShape.Write(writer, value.Value, options);
+        else throw new JsonException("An absent wire value must be omitted.");
+    }
+}
+
+internal class WireOptionalUuidConverter : WireOptionalConverter<string>
+{
+    public override WireOptional<string> Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.Null && !WireUuidFormat.IsValid(ref reader))
+            throw new JsonException("Invalid UUID.");
+        return base.Read(ref reader, type, options);
+    }
+    public override void Write(Utf8JsonWriter writer, WireOptional<string> value, JsonSerializerOptions options)
+    {
+        if (value.HasValue && (value.Value.Length != 36 || !Guid.TryParseExact(value.Value, "D", out _)))
+            throw new JsonException("Invalid UUID.");
+        base.Write(writer, value, options);
+    }
+}
+
+internal sealed class WireOptionalNonNullConverter<T> : WireOptionalConverter<T>
+{
+    public override WireOptional<T> Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        reader.TokenType == JsonTokenType.Null ? throw new JsonException("Null is not permitted.") :
+            base.Read(ref reader, type, options);
+    public override void Write(Utf8JsonWriter writer, WireOptional<T> value, JsonSerializerOptions options)
+    {
+        if (value.IsNull) throw new JsonException("Null is not permitted.");
+        base.Write(writer, value, options);
+    }
+}
+
+internal sealed class WireOptionalNonNullUuidConverter : WireOptionalUuidConverter
+{
+    public override WireOptional<string> Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        reader.TokenType == JsonTokenType.Null ? throw new JsonException("Null is not permitted.") :
+            base.Read(ref reader, type, options);
+    public override void Write(Utf8JsonWriter writer, WireOptional<string> value, JsonSerializerOptions options)
+    {
+        if (value.IsNull) throw new JsonException("Null is not permitted.");
+        base.Write(writer, value, options);
+    }
+}
+
+// Open positions have no authoritative field schema. Keep the bounded value
+// structured and require the operation owner to interpret or publish it.
+[JsonConverter(typeof(WireOpenValueConverter))]
+internal readonly struct WireOpenValue(JsonElement value)
+{
+    internal JsonElement Value { get; } = value;
+}
+
+internal sealed class WireOpenValueConverter : JsonConverter<WireOpenValue>
+{
+    public override WireOpenValue Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        JsonElement value = JsonElement.ParseValue(ref reader);
+        WireShape.CheckOpen(value);
+        return new(value);
+    }
+
+    public override void Write(Utf8JsonWriter writer, WireOpenValue value, JsonSerializerOptions options)
+    {
+        WireShape.CheckOpen(value.Value);
+        value.Value.WriteTo(writer);
+    }
+}
+
+internal static class WireShape
+{
+    private static readonly ConditionalWeakTable<JsonSerializerOptions, WireUnionContext> Contexts = new();
+    private static readonly ConcurrentDictionary<string, Regex> Patterns = new(StringComparer.Ordinal);
+
+    private static JsonTypeInfo<T> Metadata<T>(JsonSerializerOptions options) =>
+        (JsonTypeInfo<T>)(Contexts.GetValue(options, static current => new(new JsonSerializerOptions(current)))
+            .GetTypeInfo(typeof(T)) ?? throw new JsonException("Wire variant metadata is missing."));
+
+    internal static T Read<T>(ref Utf8JsonReader reader, JsonSerializerOptions options) =>
+        JsonSerializer.Deserialize(ref reader, Metadata<T>(options))
+        ?? throw new JsonException("A wire variant cannot be null.");
+
+    internal static void Write<T>(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
+        JsonSerializer.Serialize(writer, value, Metadata<T>(options));
+
+    // Scan a copy of the bounded reader. Do not deserialize rejected variants:
+    // only the selected branch may allocate material through the caller's scope.
+    internal static bool Matches(Utf8JsonReader reader, JsonElement shape, JsonSerializerOptions options) =>
+        Match(ref reader, shape, options);
+
+    private static bool Match(ref Utf8JsonReader reader, JsonElement shape, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null &&
+            shape.TryGetProperty("nullable", out var nullable) && nullable.GetBoolean()) return true;
+
+        if (shape.TryGetProperty("anyOf", out var variants))
+        {
+            foreach (var variant in variants.EnumerateArray())
+            {
+                var candidate = reader;
+                if (!Match(ref candidate, variant, options)) continue;
+                reader = candidate;
+                return true;
+            }
+            return false;
+        }
+
+        if (!shape.TryGetProperty("type", out var kind))
+        {
+            reader.Skip();
+            return true;
+        }
+        return kind.GetString() switch
+        {
+            "object" => MatchObject(ref reader, shape, options),
+            "array" => MatchArray(ref reader, shape, options),
+            "string" => MatchString(ref reader, shape, options),
+            "number" => MatchNumber(ref reader, shape, integer: false),
+            "integer" => MatchNumber(ref reader, shape, integer: true),
+            "boolean" => reader.TokenType is JsonTokenType.True or JsonTokenType.False,
+            _ => throw new JsonException("Unsupported wire variant schema.")
+        };
+    }
+
+    private static bool MatchObject(ref Utf8JsonReader reader, JsonElement shape, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject) return false;
+        shape.TryGetProperty("properties", out var properties);
+        shape.TryGetProperty("additionalProperties", out var extra);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName) return false;
+            JsonElement field = default;
+            string? name = null;
+            if (properties.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var property in properties.EnumerateObject())
+                {
+                    if (!reader.ValueTextEquals(property.Name)) continue;
+                    name = property.Name; // from trusted schema, not payload
+                    field = property.Value;
+                    break;
+                }
+            }
+            if (name is null)
+            {
+                if (extra.ValueKind is not (JsonValueKind.Object or JsonValueKind.True)) return false;
+                name = reader.GetString()!; // dictionary key, not the value
+                field = extra;
+            }
+            if (!seen.Add(name) || !reader.Read()) return false;
+            if (field.ValueKind == JsonValueKind.True) reader.Skip();
+            else if (!Match(ref reader, field, options)) return false;
+        }
+        return reader.TokenType == JsonTokenType.EndObject &&
+            (!shape.TryGetProperty("required", out var required) ||
+             required.EnumerateArray().All(property => seen.Contains(property.GetString()!)));
+    }
+
+    private static bool MatchArray(ref Utf8JsonReader reader, JsonElement shape, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray) return false;
+        JsonElement items = shape.GetProperty("items");
+        int count = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (!Match(ref reader, items, options)) return false;
+            count++;
+        }
+        return reader.TokenType == JsonTokenType.EndArray &&
+            (!shape.TryGetProperty("minItems", out var min) || count >= min.GetInt32()) &&
+            (!shape.TryGetProperty("maxItems", out var max) || count <= max.GetInt32());
+    }
+
+    private static bool MatchString(ref Utf8JsonReader reader, JsonElement shape, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.String) return false;
+        // Only date-time is projected to a non-string scalar. Match with the
+        // same timestamp rules as the selected DTO before committing to a branch.
+        if (shape.TryGetProperty("format", out var format) && format.ValueEquals("date-time"))
+        {
+            var candidate = reader;
+            try { _ = WireDateTimes.Read(ref candidate, typeof(DateTimeOffset), options); }
+            catch (JsonException) { return false; }
+        }
+        if (format.ValueKind == JsonValueKind.String && format.ValueEquals("uuid") &&
+            !WireUuidFormat.IsValid(ref reader)) return false;
+        if (shape.TryGetProperty("enum", out var values))
+        {
+            bool matched = false;
+            foreach (var value in values.EnumerateArray())
+                if (reader.ValueTextEquals(value.GetString()!)) { matched = true; break; }
+            if (!matched) return false;
+        }
+        bool hasMin = shape.TryGetProperty("minLength", out var min);
+        bool hasMax = shape.TryGetProperty("maxLength", out var max);
+        bool hasPattern = shape.TryGetProperty("pattern", out var pattern);
+        bool hasTextCap = shape.TryGetProperty("x-secretkit-utf16-max", out var textCap);
+        if (!hasMin && !hasMax && !hasPattern && !hasTextCap) return true;
+        int size = checked((int)(reader.HasValueSequence ? reader.ValueSequence.Length : reader.ValueSpan.Length));
+        char[]? rented = null;
+        Span<char> chars = size <= 256 ? stackalloc char[256] : (rented = ArrayPool<char>.Shared.Rent(size));
+        try
+        {
+            ReadOnlySpan<char> value = chars[..reader.CopyString(chars)];
+            if (hasTextCap && value.Length > textCap.GetInt32()) return false;
+            int count = 0;
+            foreach (Rune _ in value.EnumerateRunes()) count++;
+            return (!hasMin || count >= min.GetInt32()) &&
+                (!hasMax || count <= max.GetInt32()) &&
+                (!hasPattern || Patterns.GetOrAdd(pattern.GetString()!, static source =>
+                    new Regex(source.EndsWith('$') ? source[..^1] + @"\z" : source,
+                        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)).IsMatch(value));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(chars));
+            if (rented is not null) ArrayPool<char>.Shared.Return(rented);
+        }
+    }
+
+    private static readonly WireDateTimeOffsetConverter WireDateTimes = new();
+
+    private static bool MatchNumber(ref Utf8JsonReader reader, JsonElement shape, bool integer)
+    {
+{% if Class == "ManagementWire" %}
+        return ManagementNumberWireConverter.Matches(ref reader, shape, integer);
+{% else %}
+        if (reader.TokenType != JsonTokenType.Number || !reader.TryGetDouble(out double value) ||
+            !double.IsFinite(value) || (integer && !reader.TryGetInt64(out _))) return false;
+        if (shape.TryGetProperty("enum", out var values) &&
+            !values.EnumerateArray().Any(candidate => value == candidate.GetDouble())) return false;
+        bool exclusive = shape.TryGetProperty("exclusiveMinimum", out var bound) && bound.GetBoolean();
+        return (!shape.TryGetProperty("minimum", out var min) ||
+                 (exclusive ? value > min.GetDouble() : value >= min.GetDouble())) &&
+            (!shape.TryGetProperty("maximum", out var max) || value <= max.GetDouble());
+{% endif %}
+    }
+
+    internal static void CheckOpen(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Undefined) throw new JsonException("Missing structured wire value.");
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in value.EnumerateObject())
+            {
+                if (!names.Add(property.Name)) throw new JsonException("Duplicate structured wire property.");
+                CheckOpen(property.Value);
+            }
+        }
+        if (value.ValueKind == JsonValueKind.Array)
+            foreach (var item in value.EnumerateArray()) CheckOpen(item);
+    }
+}
