@@ -1,5 +1,5 @@
 using SecretKit.Core;
-using SecretKit.Extensions.Hosting;
+using SecretKit.Extensions.Hosting.Infisical;
 using SecretKit.Infisical;
 
 string? origin = Environment.GetEnvironmentVariable("SECRETKIT_ORIGIN");

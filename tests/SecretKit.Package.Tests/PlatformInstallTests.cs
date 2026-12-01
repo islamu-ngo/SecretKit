@@ -109,7 +109,7 @@ public sealed class PlatformInstallTests
 
             await Assert.That(results.Count(success => success)).IsEqualTo(1);
             using JsonDocument record = JsonDocument.Parse(await File.ReadAllBytesAsync(destination));
-            await Assert.That(record.RootElement.GetProperty("packages").GetArrayLength()).IsEqualTo(7);
+            await Assert.That(record.RootElement.GetProperty("packages").GetArrayLength()).IsEqualTo(9);
         }
         finally
         {

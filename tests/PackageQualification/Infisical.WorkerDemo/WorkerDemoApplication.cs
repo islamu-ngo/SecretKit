@@ -78,7 +78,7 @@ internal static class WorkerDemoApplication
             return DemoOutput.Write(Category(opened.Status), 4);
         await using InfisicalRuntimeSession runtime = opened.Value;
         InfisicalPeriodicTokenSession session = runtime.TokenSession;
-        InfisicalClient client = runtime.Client;
+        InfisicalConnection client = runtime.Connection;
         var reference = new SecretReference(client.Authority,
             new InfisicalSecretAddress(connection.Project, connection.Environment, connection.Folder, connection.Key));
 
@@ -96,9 +96,9 @@ internal static class WorkerDemoApplication
     }
 
     private static async Task<SecretStatus> ReadRequiredSecretAsync(
-        InfisicalClient client, SecretReference reference, CancellationToken cancellationToken)
+        InfisicalConnection client, SecretReference reference, CancellationToken cancellationToken)
     {
-        var admission = await client.ReadAsync(reference, cancellationToken);
+        var admission = await new InfisicalSecretClient(client).ReadAsync(reference, cancellationToken);
         if (admission.IsSuccess)
             admission.Value.Dispose();
         return admission.Status;

@@ -67,6 +67,28 @@ public sealed class PackageInstallTests
         await PlatformInstallTests.ObserveAsync(candidate, sourceCommit!, startedAt, 0, 0, sdkVersion);
     }
 
+    [Test]
+    public async Task AzureHostingAloneRestoresAnIsolatedClosureAndBorrowsSelectedDependencies()
+    {
+        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        var candidate = PackageCandidate.FromEnvironment(root);
+        const string fixture = "SecretKit.AzureHostingConsumer";
+        string project = Path.Combine(root, "tests", "fixtures", fixture, fixture + ".csproj");
+        string outputs = Path.Combine(root, "artifacts", "package-consumers", Guid.NewGuid().ToString("N"));
+        ConsumerInstallation installation = candidate.PrepareConsumer(outputs);
+        await Run(root, ["restore", project, "--configfile", installation.Configuration, .. installation.Properties]);
+        string assetsPath = Path.Combine(installation.Intermediate, "project.assets.json");
+        candidate.VerifyRestored(assetsPath, installation.Packages,
+            ["SecretKit.Extensions.Hosting.AzureKeyVault", "SecretKit.AzureKeyVault", "SecretKit.Core"]);
+        using JsonDocument assets = JsonDocument.Parse(await File.ReadAllTextAsync(assetsPath));
+        await Assert.That(assets.RootElement.GetProperty("libraries").EnumerateObject()
+            .Any(library => library.Name.StartsWith("Infisical/", StringComparison.OrdinalIgnoreCase) ||
+                library.Name.StartsWith("Infisical.", StringComparison.OrdinalIgnoreCase))).IsFalse();
+        await Run(root, ["build", project, "--no-restore", "--configuration", "Release", .. installation.Properties]);
+        string result = await Run(root, [Path.Combine(installation.Binary, "Release", "net10.0", fixture + ".dll")]);
+        await Assert.That(result.Trim()).IsEqualTo("AZURE_HOSTING_CONSUMER_OK");
+    }
+
     internal static async Task VerifyXmlDocumentationAsync(ZipArchive archive, string package)
     {
         string[] members = package switch
@@ -84,7 +106,12 @@ public sealed class PackageInstallTests
             "SecretKit.Extensions.Configuration" =>
                 ["T:SecretKit.Extensions.Configuration.SecretConfigurationExport", "M:SecretKit.Extensions.Configuration.SecretConfigurationExport.Dispose"],
             "SecretKit.Extensions.Hosting" =>
-                ["T:SecretKit.Extensions.Hosting.InfisicalAuthenticationMaintenance", "P:SecretKit.Extensions.Hosting.InfisicalAuthenticationMaintenance.State"],
+                ["T:SecretKit.Extensions.Hosting.SecretKitHttpPipeline", "M:SecretKit.Extensions.Hosting.SecretKitHttpPipeline.Dispose"],
+            "SecretKit.Extensions.Hosting.Infisical" =>
+                ["T:SecretKit.Extensions.Hosting.Infisical.InfisicalAuthenticationMaintenance", "P:SecretKit.Extensions.Hosting.Infisical.InfisicalAuthenticationMaintenance.State"],
+            "SecretKit.Extensions.Hosting.AzureKeyVault" =>
+                ["T:SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions",
+                    "M:SecretKit.Extensions.Hosting.AzureKeyVault.ISecretKitAzureKeyVaultBuilder.WithHealthChecks"],
             _ => throw new InvalidOperationException("Unknown shipped package.")
         };
         ZipArchiveEntry? entry = archive.GetEntry($"lib/net10.0/{package}.xml");

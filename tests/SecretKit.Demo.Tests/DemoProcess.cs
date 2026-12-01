@@ -206,9 +206,7 @@ internal sealed class DemoProcess(string? diagnosticCapture = null,
         var expected = new HashSet<string>(StringComparer.Ordinal)
         {
             $"SecretKit.Core/{candidate.Version}", $"SecretKit.Infisical/{candidate.Version}",
-            $"SecretKit.Extensions.Configuration/{candidate.Version}",
-            "Refit/16.3.0", "ReactiveUI.Disposables/8.2.0", "ReactiveUI.Primitives/8.2.0",
-            "ReactiveUI.Primitives.Core/8.2.0"
+            $"SecretKit.Extensions.Configuration/{candidate.Version}"
         };
         var libraries = document.GetProperty("libraries").EnumerateObject().ToArray();
         if (!libraries.Select(p => p.Name).ToHashSet(StringComparer.Ordinal).SetEquals(expected) ||
@@ -244,23 +242,56 @@ internal sealed class DemoProcess(string? diagnosticCapture = null,
 
     private static void VerifyWorkerGraph(string assetsPath)
     {
-        // The app's Generic Host closure is separate from the unchanged SDK profile witnesses.
+        // Verify the Generic Host and Infisical Hosting closure independently of the selected lock.
         using var assets = System.Text.Json.JsonDocument.Parse(File.ReadAllText(assetsPath));
-        string[] microsoft =
-        [
-            "Configuration", "Configuration.Abstractions", "Configuration.Binder", "Configuration.CommandLine",
-            "Configuration.EnvironmentVariables", "Configuration.FileExtensions", "Configuration.Json",
-            "Configuration.UserSecrets", "DependencyInjection", "DependencyInjection.Abstractions",
-            "Diagnostics", "Diagnostics.Abstractions", "Diagnostics.HealthChecks", "Diagnostics.HealthChecks.Abstractions",
-            "FileProviders.Abstractions", "FileProviders.Physical", "FileSystemGlobbing",
-            "Hosting", "Hosting.Abstractions", "Logging", "Logging.Abstractions", "Logging.Configuration",
-            "Logging.Console", "Logging.Debug", "Logging.EventLog", "Logging.EventSource",
-            "Options", "Options.ConfigurationExtensions", "Primitives"
-        ];
-        var expected = microsoft.Select(id => $"Microsoft.Extensions.{id}/10.0.12")
-            .Concat(["System.Diagnostics.EventLog/10.0.12", "Refit/16.3.0",
-                "ReactiveUI.Disposables/8.2.0", "ReactiveUI.Primitives/8.2.0", "ReactiveUI.Primitives.Core/8.2.0"])
-            .ToHashSet(StringComparer.Ordinal);
+        HashSet<string> expected = new(StringComparer.Ordinal)
+        {
+            "Microsoft.Extensions.Configuration.CommandLine/10.0.12",
+            "Microsoft.Extensions.Configuration.EnvironmentVariables/10.0.12",
+            "Microsoft.Extensions.Configuration.FileExtensions/10.0.12",
+            "Microsoft.Extensions.Configuration.Json/10.0.12",
+            "Microsoft.Extensions.Configuration.UserSecrets/10.0.12",
+            "Microsoft.Extensions.Diagnostics.HealthChecks/10.0.12",
+            "Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions/10.0.12",
+            "Microsoft.Extensions.FileProviders.Physical/10.0.12",
+            "Microsoft.Extensions.FileSystemGlobbing/10.0.12",
+            "Microsoft.Extensions.Hosting/10.0.12",
+            "Microsoft.Extensions.Logging.Console/10.0.12",
+            "Microsoft.Extensions.Logging.Debug/10.0.12",
+            "Microsoft.Extensions.Logging.EventLog/10.0.12",
+            "Microsoft.Extensions.Logging.EventSource/10.0.12",
+            "System.Diagnostics.EventLog/10.0.12",
+            "Microsoft.Extensions.Configuration/10.0.13",
+            "Microsoft.Extensions.Configuration.Abstractions/10.0.13",
+            "Microsoft.Extensions.Configuration.Binder/10.0.13",
+            "Microsoft.Extensions.DependencyInjection/10.0.13",
+            "Microsoft.Extensions.DependencyInjection.Abstractions/10.0.13",
+            "Microsoft.Extensions.Diagnostics/10.0.13",
+            "Microsoft.Extensions.Diagnostics.Abstractions/10.0.13",
+            "Microsoft.Extensions.FileProviders.Abstractions/10.0.13",
+            "Microsoft.Extensions.Hosting.Abstractions/10.0.13",
+            "Microsoft.Extensions.Http/10.0.13",
+            "Microsoft.Extensions.Logging/10.0.13",
+            "Microsoft.Extensions.Logging.Abstractions/10.0.13",
+            "Microsoft.Extensions.Logging.Configuration/10.0.13",
+            "Microsoft.Extensions.ObjectPool/10.0.13",
+            "Microsoft.Extensions.Options/10.0.13",
+            "Microsoft.Extensions.Options.ConfigurationExtensions/10.0.13",
+            "Microsoft.Extensions.Primitives/10.0.13",
+            "Microsoft.Extensions.AmbientMetadata.Application/10.11.1",
+            "Microsoft.Extensions.Compliance.Abstractions/10.11.1",
+            "Microsoft.Extensions.DependencyInjection.AutoActivation/10.11.1",
+            "Microsoft.Extensions.Diagnostics.ExceptionSummarization/10.11.1",
+            "Microsoft.Extensions.Http.Diagnostics/10.11.1",
+            "Microsoft.Extensions.Http.Resilience/10.11.1",
+            "Microsoft.Extensions.Resilience/10.11.1",
+            "Microsoft.Extensions.Telemetry/10.11.1",
+            "Microsoft.Extensions.Telemetry.Abstractions/10.11.1",
+            "System.Threading.RateLimiting/8.0.0",
+            "Polly.Core/8.4.2",
+            "Polly.Extensions/8.4.2",
+            "Polly.RateLimiting/8.4.2"
+        };
         var actual = assets.RootElement.GetProperty("libraries").EnumerateObject()
             .Where(library => !library.Name.StartsWith("SecretKit.", StringComparison.Ordinal))
             .Select(library => library.Name).ToHashSet(StringComparer.Ordinal);

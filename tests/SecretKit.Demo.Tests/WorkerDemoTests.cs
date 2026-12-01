@@ -258,6 +258,12 @@ public sealed class WorkerDemoTests
     {
         secret = new
         {
+            id = "fixture-resource",
+            _id = "fixture-resource",
+            type = "shared",
+            secretComment = "",
+            createdAt = "2026-01-01T00:00:00Z",
+            updatedAt = "2026-01-01T00:00:00Z",
             secretKey = "key",
             secretValue = Canary,
             secretValueHidden = false,

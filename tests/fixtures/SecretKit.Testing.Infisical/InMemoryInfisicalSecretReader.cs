@@ -5,7 +5,7 @@ namespace SecretKit.Testing.Infisical;
 
 /// <summary>Matches complete native selectors; does not simulate imports or provider resolution.</summary>
 public sealed class InMemoryInfisicalSecretReader(TimeProvider? clock = null)
-    : InMemorySecretReader(clock), IInfisicalSecretReader
+    : InMemorySecretReader(clock), ISecretInventory
 {
     public ValueTask<SecretOutcome<SecretInventory>> InspectAsync(SecretInventoryScope scope,
         CancellationToken cancellationToken = default)

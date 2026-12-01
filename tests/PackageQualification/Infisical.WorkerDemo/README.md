@@ -15,12 +15,12 @@ establish native, Windows or AOT qualification.
 
 ## Install and run
 
-Use the [local package guide](../../docs/public/local-packages.md) to select the
-four original archives and a source-mapped NuGet configuration. From this
+Use the [local package guide](../../../docs/public/local-packages.md) to select the
+five original archives and a source-mapped NuGet configuration. From this
 directory, set `SECRETKIT_FEED_CONFIG` to that configuration:
 
 ```sh
-version=0.1.0-local.20261024.1
+version=0.2.0-integration.3
 export NUGET_PACKAGES="$(mktemp -d)"
 dotnet restore Infisical.WorkerDemo.csproj --locked-mode \
   --configfile "$SECRETKIT_FEED_CONFIG" -p:SecretKitCandidateVersion="$version"
@@ -30,14 +30,14 @@ dotnet bin/Release/net10.0/Infisical.WorkerDemo.dll --help
 dotnet bin/Release/net10.0/Infisical.WorkerDemo.dll run --maintain
 ```
 
-The generated lock selects `0.1.0-local.20261024.1`; another candidate requires
+The generated lock selects `0.2.0-integration.3`; another candidate requires
 deliberate lock regeneration/review. The app-only Generic Host is exactly
 `10.0.12`. Default invocation and `--help` do no input, host or provider I/O.
 
 Send the selected compact JSON frame over a protected stdin pipe, then
 LF-terminated ASCII controls (at most 16 bytes each). The producer protects the
 pipe; never put credentials in arguments or committed settings. See
-[demos and recovery](../../docs/public/demos-and-recovery.md) for the input schema,
+[demos and recovery](../../../docs/public/demos-and-recovery.md) for the input schema,
 security rules, recovery runbook and separate verification gates.
 
 The frame contains `origin`, `project`, `environment`, `folder`, `key`, `token`,

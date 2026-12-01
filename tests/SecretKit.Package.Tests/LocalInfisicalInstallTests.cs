@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -40,9 +42,10 @@ public sealed class LocalInfisicalInstallTests
         string assets = Path.Combine(installation.Intermediate, "project.assets.json");
         candidate.VerifyRestored(assets, installation.Packages, mode);
         await Run(root, ["build", project, "--configuration", "Release", "--no-restore", .. installation.Properties]);
-        string text = await Run(root,
-            [Path.Combine(installation.Binary, "Release/net10.0/SecretKit.InfisicalConsumer.dll"),
-                "runtime-hardening", "offline"]);
+        string consumer = Path.Combine(installation.Binary, "Release/net10.0/SecretKit.InfisicalConsumer.dll");
+        if (mode == "minimal")
+            await VerifyInstalledNativeVersionAsync(root, consumer, output, version, hashes);
+        string text = await Run(root, [consumer, "runtime-hardening", "offline"]);
         string[] lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         using JsonDocument report = JsonDocument.Parse(lines[^1]);
         await Assert.That(report.RootElement.GetProperty("record").GetString()).IsEqualTo("REPORT");
@@ -174,7 +177,7 @@ public sealed class LocalInfisicalInstallTests
             installation = report.RootElement.Clone(),
             boundaryScenarios = new[]
             {
-                new { id = "S01", subset = "four-original-archives-and-hashes", status = "passed" },
+                new { id = "S01", subset = "five-original-archives-and-hashes", status = "passed" },
                 new { id = "S02", subset = "isolated-source-mapped-restore-and-runtime", status = "passed" },
                 new { id = "S14", subset = "independent-mode-library-and-framework-closure", status = "passed" }
             }
@@ -294,11 +297,11 @@ public sealed class LocalInfisicalInstallTests
         ConsumerInstallation installation = relocated.PrepareBundledConsumer(Path.Combine(fixture.Root, "consumer"), "minimal");
         await Assert.That(installation.Configuration).IsEqualTo(Path.Combine(moved, "NuGet.Config"));
         await Assert.That(Directory.EnumerateFileSystemEntries(installation.Packages).Any()).IsFalse();
-        await Assert.That(Directory.GetFiles(relocated.Directory).Length).IsEqualTo(4);
+        await Assert.That(Directory.GetFiles(relocated.Directory).Length).IsEqualTo(5);
         string[] hashes = File.ReadAllLines(Path.Combine(moved, "packages.sha256"));
-        await Assert.That(hashes.Length).IsEqualTo(4);
+        await Assert.That(hashes.Length).IsEqualTo(5);
         foreach (string id in new[] { "SecretKit.Core", "SecretKit.Infisical",
-            "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting" })
+            "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical" })
             await Assert.That(hashes.Contains(
                 $"{Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(relocated.ArchivePath(id))))}  feed/{id}.{Version}.nupkg"))
                 .IsTrue();
@@ -389,7 +392,7 @@ public sealed class LocalInfisicalInstallTests
     }
 
     [Test]
-    public async Task FourPackSelectionPreservesSevenPackOriginalHashes()
+    public async Task LocalSelectionPreservesReleaseFamilyOriginalHashes()
     {
         using var fixture = new Fixture();
         fixture.Family();
@@ -398,8 +401,8 @@ public sealed class LocalInfisicalInstallTests
         Dictionary<string, string> before = PackageCandidate.PackageIds.ToDictionary(id => id,
             id => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(fixture.ArchivePath(id)))));
         LocalPackageCandidate selected = LocalPackageCandidate.CopyFromFamily(fixture.Root, Version,
-            fixture.Originals, Path.Combine(fixture.Root, "four"));
-        await Assert.That(Directory.GetFiles(selected.Directory, "*.nupkg").Length).IsEqualTo(4);
+            fixture.Originals, Path.Combine(fixture.Root, "local"));
+        await Assert.That(Directory.GetFiles(selected.Directory, "*.nupkg").Length).IsEqualTo(5);
         foreach (string id in PackageCandidate.PackageIds)
         {
             await Assert.That(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(fixture.ArchivePath(id)))))
@@ -410,7 +413,69 @@ public sealed class LocalInfisicalInstallTests
         }
     }
 
-    internal static async Task<string> Run(string root, string[] arguments, int expectedExit = 0)
+    private static async Task VerifyInstalledNativeVersionAsync(string root, string consumer, string output,
+        string version, Dictionary<string, string> hashes)
+    {
+        // Reserve a loopback port without listening: the admitted control can
+        // write its report but cannot reach a provider.
+        using var closedOrigin = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        closedOrigin.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        int port = ((IPEndPoint)closedOrigin.LocalEndPoint!).Port;
+        string hash = new('a', 64);
+        static object Actor(int id) => new { id = $"10000000-0000-0000-0000-{id:D12}", token = $"synthetic-{id}" };
+        string Envelope(string selected) => JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            kind = "local-native-run",
+            profileId = "infisical-runtime",
+            authority = "owned-local-native-execution",
+            binding = new
+            {
+                version = selected,
+                profileSha256 = hash,
+                sourceSha256 = hash,
+                recordSha256 = hash,
+                packages = hashes.Select(entry => new { id = entry.Key, sha256 = entry.Value })
+            },
+            settings = new
+            {
+                origin = $"http://127.0.0.1:{port}/",
+                allowLoopbackDevelopmentHttp = true,
+                owner = "secretkit-sdk-12345678",
+                organizationId = "20000000-0000-0000-0000-000000000001",
+                projectId = "30000000-0000-0000-0000-000000000001",
+                environment = "controlled",
+                folder = "/secretkit-sdk-12345678",
+                readKey = "SDK_12345678_READ",
+                writeKey = "SDK_12345678_WRITE",
+                approvalKey = (string?)null,
+                selectedVersion = 1,
+                serverVersion = "0.167.14",
+                edition = "oss",
+                recreate = false,
+                setup = Actor(1),
+                runtime = Actor(2),
+                denied = Actor(3),
+                writer = Actor(4),
+                observer = Actor(5),
+                authentication = (object?)null
+            }
+        });
+        string currentReport = Path.Combine(output, "native-version-control.json");
+        await Run(root, [consumer, "native", currentReport], expectedExit: 1, input: Envelope(version));
+        using var current = JsonDocument.Parse(await File.ReadAllBytesAsync(currentReport));
+        await Assert.That(current.RootElement.GetProperty("binding").GetProperty("version").GetString())
+            .IsEqualTo(version);
+        await Assert.That(current.RootElement.GetProperty("kind").GetString())
+            .IsEqualTo("local-native-observation-not-public-approval");
+
+        string staleReport = Path.Combine(output, "native-version-mismatch.json");
+        string differentVersion = version == Version ? "0.2.0-integration.3" : Version;
+        await Run(root, [consumer, "native", staleReport], expectedExit: 1, input: Envelope(differentVersion));
+        await Assert.That(File.Exists(staleReport)).IsFalse();
+    }
+
+    internal static async Task<string> Run(string root, string[] arguments, int expectedExit = 0, string? input = null)
     {
         using var process = new Process
         {
@@ -419,6 +484,7 @@ public sealed class LocalInfisicalInstallTests
                 WorkingDirectory = root,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                RedirectStandardInput = input is not null,
                 UseShellExecute = false
             },
             EnableRaisingEvents = true
@@ -427,11 +493,25 @@ public sealed class LocalInfisicalInstallTests
         // Package paths are explicitly bound by properties; inherited defaults cannot supply a fallback.
         process.StartInfo.Environment.Remove("NUGET_PACKAGES");
         process.StartInfo.Environment.Remove("NUGET_FALLBACK_PACKAGES");
+        if (input is not null)
+        {
+            // Framed native controls use a closed loopback endpoint only.
+            foreach (string key in process.StartInfo.Environment.Keys.ToArray())
+                if (key.Equals("HTTP_PROXY", StringComparison.OrdinalIgnoreCase) ||
+                    key.Equals("HTTPS_PROXY", StringComparison.OrdinalIgnoreCase) ||
+                    key.Equals("ALL_PROXY", StringComparison.OrdinalIgnoreCase))
+                    process.StartInfo.Environment.Remove(key);
+        }
         var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         process.Exited += (_, _) => exited.TrySetResult();
         process.Start();
         Task<string> stdout = process.StandardOutput.ReadToEndAsync();
         Task<string> stderr = process.StandardError.ReadToEndAsync();
+        if (input is not null)
+        {
+            await process.StandardInput.WriteLineAsync(input);
+            process.StandardInput.Close();
+        }
         try { await exited.Task.WaitAsync(TimeSpan.FromMinutes(3)); }
         catch (TimeoutException)
         {
@@ -462,17 +542,19 @@ public sealed class LocalInfisicalInstallTests
             using ZipArchive archive = ZipFile.Open(path, ZipArchiveMode.Create);
             using (var writer = new StreamWriter(archive.CreateEntry(id + ".nuspec").Open()))
             {
-                string? required = dependency ?? (id switch
+                string[] required = dependency switch
                 {
-                    "SecretKit.Core" => null,
-                    "SecretKit.Extensions.Hosting" => "SecretKit.Infisical",
-                    _ => "SecretKit.Core"
-                });
+                    "" => [],
+                    not null => [dependency],
+                    _ when id == "SecretKit.Core" => [],
+                    _ when id == "SecretKit.Extensions.Hosting.Infisical" => ["SecretKit.Core", "SecretKit.Extensions.Hosting", "SecretKit.Infisical"],
+                    _ when id == "SecretKit.Extensions.Hosting.AzureKeyVault" => ["SecretKit.Core", "SecretKit.AzureKeyVault"],
+                    _ => ["SecretKit.Core"]
+                };
                 new XDocument(new XElement("package", new XElement("metadata",
                     new XElement("id", id), new XElement("version", version),
-                    new XElement("dependencies", string.IsNullOrEmpty(required) ? null :
-                        new XElement("dependency", new XAttribute("id", required),
-                            new XAttribute("version", version)))))).Save(writer);
+                    new XElement("dependencies", required.Select(name =>
+                        new XElement("dependency", new XAttribute("id", name), new XAttribute("version", version))))))).Save(writer);
             }
             using var content = new StreamWriter(archive.CreateEntry("marker").Open());
             content.Write(marker);
@@ -539,7 +621,7 @@ public sealed class LocalInfisicalBundleTests
                 File.Copy(input.ArchivePath(id), Path.Combine(originals, Path.GetFileName(input.ArchivePath(id))));
             LocalPackageCandidate candidate = LocalPackageCandidate.Select(originals, version);
             string[] ids = ["SecretKit.Core", "SecretKit.Infisical",
-                "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting"];
+                "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical"];
             Dictionary<string, string> expectedHashes = ids.ToDictionary(id => id,
                 id => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(candidate.ArchivePath(id)))));
             string retained = Environment.GetEnvironmentVariable("SECRETKIT_LOCAL_HANDOFF_DIRECTORY") ??
@@ -575,7 +657,7 @@ public sealed class LocalInfisicalBundleTests
                     {
                         "minimal" => ["SecretKit.Core", "SecretKit.Infisical"],
                         "configuration" => ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Extensions.Configuration"],
-                        "hosting" => ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Extensions.Hosting"],
+                        "hosting" => ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical"],
                         _ => ids
                     };
                     await Assert.That(graph.RootElement.GetProperty("libraries").EnumerateObject()

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -57,8 +58,9 @@ public sealed record NativeRunRequest(string Purpose, string Provider, string Ki
 }
 
 public sealed record NativeInstallationResult(string OperatingSystem, string Architecture, string Framework);
-public sealed record NativeRunResult(string Provider, string Kind, string Platform, string Version,
-    string SourceCommit, string ScopeSha256, DateTimeOffset StartedAt, DateTimeOffset CompletedAt,
+public sealed record NativeRunResult(string Purpose, string Provider, string Kind, string Platform, string Version,
+    string SourceCommit, string ScopeSha256, long RunId, int RunAttempt, long JobId,
+    DateTimeOffset StartedAt, DateTimeOffset CompletedAt,
     NativeCaseResult[] Cases, NativePrerequisiteResult[] Prerequisites, NativeInstallationResult Installation);
 
 public sealed record NativeRunEnvelope(NativeRunRequest Request, JsonElement FixtureSettings)
@@ -82,15 +84,39 @@ public static class NativeRunProtocol
 
     internal static async Task<byte[]> ReadBoundedAsync(Stream stream, CancellationToken token)
     {
-        using var buffer = new MemoryStream();
         byte[] chunk = new byte[8192];
-        int count;
-        while ((count = await stream.ReadAsync(chunk, token).ConfigureAwait(false)) != 0)
+        byte[] buffer = [];
+        int length = 0;
+        try
         {
-            if (buffer.Length + count > MaximumBytes) throw new InvalidOperationException("native-input-size");
-            buffer.Write(chunk, 0, count);
+            int count;
+            while ((count = await stream.ReadAsync(chunk, token).ConfigureAwait(false)) != 0)
+            {
+                if (count > MaximumBytes - length) throw new InvalidOperationException("native-input-size");
+                int required = length + count;
+                if (required > buffer.Length)
+                {
+                    byte[] next = new byte[Math.Min(MaximumBytes, Math.Max(required, buffer.Length * 2))];
+                    buffer.AsSpan(0, length).CopyTo(next);
+                    CryptographicOperations.ZeroMemory(buffer);
+                    buffer = next;
+                }
+                chunk.AsSpan(0, count).CopyTo(buffer.AsSpan(length));
+                length = required;
+            }
+            return buffer.AsSpan(0, length).ToArray();
         }
-        return buffer.ToArray();
+        finally
+        {
+            CryptographicOperations.ZeroMemory(chunk);
+            CryptographicOperations.ZeroMemory(buffer);
+        }
+    }
+
+    internal static NativeRunEnvelope DecodePrivateInput(byte[] ownedFrame)
+    {
+        try { return Parse<NativeRunEnvelope>(ownedFrame); }
+        finally { CryptographicOperations.ZeroMemory(ownedFrame); }
     }
 
     public static T Parse<T>(byte[] bytes)

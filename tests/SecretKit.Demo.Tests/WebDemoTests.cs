@@ -314,6 +314,11 @@ public sealed class WebDemoTests
         secret = new
         {
             id = "11111111-1111-1111-1111-111111111111",
+            _id = "11111111-1111-1111-1111-111111111111",
+            type = "shared",
+            secretComment = "",
+            createdAt = "2026-01-01T00:00:00Z",
+            updatedAt = "2026-01-01T00:00:00Z",
             secretKey = "key",
             secretValue = value,
             secretValueHidden = false,

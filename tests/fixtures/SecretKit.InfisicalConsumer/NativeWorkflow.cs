@@ -1,11 +1,22 @@
+using System.Globalization;
+#if INSTALLED_LOCAL_CONSUMER
+using System.Reflection;
+#endif
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using SecretKit.Core;
 using SecretKit.Infisical;
 
 // Shared with the nonpackable conformance host. No management or database dependency.
 internal static class NativeWorkflow
 {
+    internal const int MaximumEnvelopeBytes = 131072;
+    private static readonly Regex PackageVersion = new(
+        @"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[a-z][a-z0-9-]*(\.(0|[1-9][0-9]*|[a-z][a-z0-9-]*))*)?\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     internal static readonly string[] CaseIds =
     [
         "read", "read-native", "inspect", "repeat-revision", "selected-revision",
@@ -27,7 +38,7 @@ internal static class NativeWorkflow
     {
         try
         {
-            Require(bytes.Length is > 0 and <= 131072);
+            Require(bytes.Length is > 0 and <= MaximumEnvelopeBytes);
             using JsonDocument document = JsonDocument.Parse(bytes, new() { MaxDepth = 16 });
             Unique(document.RootElement);
             LocalNativeWire wire = JsonSerializer.Deserialize<LocalNativeWire>(bytes, JsonOptions)!;
@@ -61,10 +72,18 @@ internal static class NativeWorkflow
     internal static void ValidateBinding(LocalNativeBinding binding)
     {
         string[] packages = ["SecretKit.Core", "SecretKit.Infisical",
-            "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting"];
-        Require(binding.Version == "0.1.0-local.20261024.1" && Hash(binding.ProfileSha256) &&
+            "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical"];
+        // The source-built host compares against its frozen profile. The installed
+        // child independently checks the exact version used to restore its packages.
+#if INSTALLED_LOCAL_CONSUMER
+        string? installedVersion = typeof(NativeWorkflow).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == "SecretKitCandidateVersion").Value;
+        Require(binding.Version == installedVersion);
+#endif
+        Require(binding.Version is { Length: > 0 and <= 128 } && PackageVersion.IsMatch(binding.Version) &&
+            Hash(binding.ProfileSha256) &&
             Hash(binding.SourceSha256) && Hash(binding.RecordSha256) &&
-            binding.Packages.Length == 4 && binding.Packages.All(p => Hash(p.Sha256)) &&
+            binding.Packages.Length == packages.Length && binding.Packages.All(p => Hash(p.Sha256)) &&
             binding.Packages.Select(p => p.Id).Order(StringComparer.Ordinal)
                 .SequenceEqual(packages.Order(StringComparer.Ordinal)));
     }
@@ -116,6 +135,7 @@ internal static class NativeWorkflow
         if (args.Length != 1 || !Path.IsPathFullyQualified(args[0]) || File.Exists(args[0]))
             return 2;
         LocalNativeReport? report = null;
+        bool published = false;
         try
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
@@ -126,6 +146,7 @@ internal static class NativeWorkflow
             report = EmptyReport(input);
             // Persist the complete denominator before credentials can leave the process.
             await WriteReportAsync(args[0], report, create: true);
+            published = true;
             await ExecuteAsync(input, report, deadline.Token,
                 () => WriteReportAsync(args[0], report, create: false));
             await WriteReportAsync(args[0], report, create: false);
@@ -135,16 +156,23 @@ internal static class NativeWorkflow
         }
         catch
         {
-            if (report is not null)
+            if (published && report is not null)
             {
-                for (int i = 0; i < report.Cases.Length; i++)
-                    if (report.Cases[i].Reason == "not-observed")
-                        report.Cases[i] = report.Cases[i] with { Status = "unavailable", Reason = "execution-incomplete" };
-                await WriteReportAsync(args[0], report, create: false);
+                MarkExecutionIncomplete(report);
+                try { await WriteReportAsync(args[0], report, create: false); }
+                catch { /* Leave the last published checkpoint for the host. */ }
             }
             // Never render exception text, response bodies, credentials or coordinates.
             return 1;
         }
+    }
+
+    internal static void MarkExecutionIncomplete(LocalNativeReport report)
+    {
+        report.ExecutionCompleted = false;
+        for (int i = 0; i < report.Cases.Length; i++)
+            if (report.Cases[i].Reason == "not-observed")
+                report.Cases[i] = report.Cases[i] with { Status = "unavailable", Reason = "execution-incomplete" };
     }
 
     internal static async Task ExecuteAsync(LocalNativeInput input, LocalNativeReport report, CancellationToken token,
@@ -154,6 +182,7 @@ internal static class NativeWorkflow
         TimeProvider? timeProvider = null, Func<DateTimeOffset, CancellationToken, Task>? probeArmed = null)
     {
         LocalNativeSettings s = input.Settings;
+        Stream? controlOutput = null;
         using var runtime = new LocalNativeTokens(s.Runtime.Token);
         using var denied = new LocalNativeTokens(s.Denied.Token);
         using var writer = new LocalNativeTokens(s.Writer.Token);
@@ -170,11 +199,14 @@ internal static class NativeWorkflow
             Transport = InfisicalTransportOptions.HostControlled(handler)
         };
         Uri origin = new(s.Origin);
-        await using var reader = new InfisicalClient(origin, runtime, network);
-        await using var deniedReader = new InfisicalClient(origin, denied, network);
-        await using var writeClient = new InfisicalClient(origin, writer, network);
-        await using var witness = new InfisicalClient(origin, observer, network);
-        SecretReference Select(InfisicalClient client, string key, int? version = null) =>
+        await using var reader = new InfisicalConnection(origin, runtime, network);
+        var readerSecrets = new InfisicalSecretClient(reader);
+        await using var deniedReader = new InfisicalConnection(origin, denied, network);
+        await using var writeClient = new InfisicalConnection(origin, writer, network);
+        var writeClientSecrets = new InfisicalSecretClient(writeClient);
+        await using var witness = new InfisicalConnection(origin, observer, network);
+        var witnessSecrets = new InfisicalSecretClient(witness);
+        SecretReference Select(InfisicalConnection client, string key, int? version = null) =>
             new(client.Authority, new InfisicalSecretAddress(s.ProjectId, s.Environment, s.Folder, key, version));
         async Task Observe(string id, Func<Task<bool>> action, bool independentlyObserved = true)
         {
@@ -185,6 +217,12 @@ internal static class NativeWorkflow
                         independentlyObserved ? "observed" : "observation-unavailable");
                 else Set(id, "failed", "observed");
             }
+            catch (ReceiptPersistenceFailure failure)
+            {
+                Set(id, "unavailable", failure.InnerExceptions[0] is OperationCanceledException
+                    ? "deadline-or-cancellation" : "observation-unavailable");
+                throw;
+            }
             catch (OperationCanceledException) { Set(id, "unavailable", "deadline-or-cancellation"); }
             catch { Set(id, "unavailable", "observation-unavailable"); }
         }
@@ -194,7 +232,7 @@ internal static class NativeWorkflow
         InfisicalSecretRevision? initial = null;
         await Observe("read-native", async () =>
         {
-            var result = await reader.ReadNativeAsync(Select(reader, s.ReadKey), token);
+            var result = await readerSecrets.ReadNativeAsync(Select(reader, s.ReadKey), token);
             if (!result.IsSuccess) return false;
             using var read = result.Value;
             initial = read.Revision;
@@ -203,20 +241,20 @@ internal static class NativeWorkflow
         });
         await Observe("read", async () =>
         {
-            var result = await reader.ReadAsync(Select(reader, s.ReadKey), token);
+            var result = await readerSecrets.ReadAsync(Select(reader, s.ReadKey), token);
             if (!result.IsSuccess) return false;
             using var read = result.Value;
             return true;
         });
         await Observe("inspect", async () =>
         {
-            var result = await reader.InspectAsync(new InfisicalInventoryScope(reader.Authority,
+            var result = await new InfisicalInventoryClient(reader).InspectAsync(new InfisicalInventoryScope(reader.Authority,
                 s.ProjectId, s.Environment, s.Folder), token);
             return result.IsSuccess && result.Value.IsComplete;
         });
         await Observe("repeat-revision", async () =>
         {
-            var result = await witness.ReadNativeAsync(Select(witness, s.ReadKey), token);
+            var result = await witnessSecrets.ReadNativeAsync(Select(witness, s.ReadKey), token);
             if (!result.IsSuccess) return false;
             using var read = result.Value;
             return initial is not null && initial == read.Revision;
@@ -224,14 +262,14 @@ internal static class NativeWorkflow
         if (s.SelectedVersion is int version)
             await Observe("selected-revision", async () =>
             {
-                var result = await reader.ReadNativeAsync(Select(reader, s.ReadKey, version), token);
+                var result = await readerSecrets.ReadNativeAsync(Select(reader, s.ReadKey, version), token);
                 if (!result.IsSuccess) return false;
                 using var read = result.Value;
                 return read.Revision.Version == version;
             });
         await Observe("denied-read", async () =>
         {
-            var result = await deniedReader.ReadNativeAsync(Select(deniedReader, s.ReadKey), token);
+            var result = await new InfisicalSecretClient(deniedReader).ReadNativeAsync(Select(deniedReader, s.ReadKey), token);
             if (result.IsSuccess) result.Value.Dispose();
             return result.Status == SecretStatus.Denied;
         });
@@ -243,7 +281,7 @@ internal static class NativeWorkflow
         {
             SecretReference reference = Select(reader, s.ReadKey);
             var receipt = reader.CreateReceipt(reference);
-            var result = await reader.UpdateValueAsync(reference, material, receipt, token);
+            var result = await readerSecrets.UpdateValueAsync(reference, material, receipt, token);
             return result.Status == SecretStatus.Denied && receipt.Evidence == DispatchEvidence.Rejected;
         });
         InfisicalSecretRevision? writtenRevision = null;
@@ -258,10 +296,9 @@ internal static class NativeWorkflow
         if (s.Recreate && initial is { Version: 1 })
             await Observe("recreation", async () =>
             {
-                Console.WriteLine("LOCAL_RECREATE");
-                await Console.Out.FlushAsync(token);
-                Require(await Console.In.ReadLineAsync(token) == "continue");
-                var result = await reader.ReadNativeAsync(Select(reader, s.ReadKey), token);
+                await WriteControlAsync("LOCAL_RECREATE\n"u8.ToArray(), token);
+                await RequireAcknowledgementAsync(Console.In, "continue", token);
+                var result = await readerSecrets.ReadNativeAsync(Select(reader, s.ReadKey), token);
                 if (!result.IsSuccess) return false;
                 using var read = result.Value;
                 return read.Revision.Version == initial.Version && read.Revision != initial;
@@ -274,14 +311,14 @@ internal static class NativeWorkflow
             bool foreignDenied = false;
             try
             {
-                SecretReference Foreign(InfisicalClient client) => new(client.Authority,
+                SecretReference Foreign(InfisicalConnection client) => new(client.Authority,
                     new InfisicalSecretAddress(issuance.ForeignProjectId, issuance.ForeignEnvironment,
                         issuance.ForeignFolder, issuance.ForeignKey));
-                var populated = await witness.ReadNativeAsync(Foreign(witness), token);
+                var populated = await witnessSecrets.ReadNativeAsync(Foreign(witness), token);
                 if (populated.IsSuccess)
                 {
                     using var value = populated.Value;
-                    var challenged = await reader.ReadNativeAsync(Foreign(reader), token);
+                    var challenged = await readerSecrets.ReadNativeAsync(Foreign(reader), token);
                     if (challenged.IsSuccess) challenged.Value.Dispose();
                     foreignDenied = value.Material.Reveal() == issuance.ForeignValue &&
                         challenged.Status == SecretStatus.Denied;
@@ -292,7 +329,6 @@ internal static class NativeWorkflow
             bool policy = allowed && foreignDenied &&
                 report.Cases.Single(c => c.Id == "runtime-write-denied").Status == "passed" &&
                 report.Cases.Single(c => c.Id == "denied-read").Status == "passed";
-            Set("deployment-binding", "passed", "owned-causal-observation");
             Set("actor-binding", allowed && foreignDenied ? "passed" : "failed", "owned-causal-observation");
             Set("policy-binding", policy ? "passed" : "failed", "owned-causal-observation");
             Set("universal-login", allowed ? "passed" : "failed", "owned-causal-observation");
@@ -331,18 +367,19 @@ internal static class NativeWorkflow
             SecretReference reference = Select(writeClient, key);
             var receipt = writeClient.CreateReceipt(reference);
             var result = create ? await CaptureCreateAsync(report, receipt,
-                () => writeClient.CreateAsync(reference, selectedMaterial, receipt, token).AsTask(), persist) :
+                () => writeClientSecrets.CreateAsync(reference, selectedMaterial, receipt, token).AsTask(), persist) :
                 await CaptureChangeAsync(report, receipt, pending,
-                    () => writeClient.UpdateValueAsync(reference, selectedMaterial, receipt, token).AsTask(), persist);
+                    () => writeClientSecrets.UpdateValueAsync(reference, selectedMaterial, receipt, token).AsTask(), persist);
             if (!result.IsSuccess) return false;
             if (pending) return result.Value.Disposition == InfisicalChangeDisposition.SubmittedForApproval &&
                 receipt.Evidence == DispatchEvidence.Pending;
             if (result.Value.Disposition != InfisicalChangeDisposition.Applied || receipt.Evidence != DispatchEvidence.Applied)
                 return false;
-            var observed = await witness.ReadNativeAsync(Select(witness, key), token);
+            var observed = await witnessSecrets.ReadNativeAsync(Select(witness, key), token);
             if (!observed.IsSuccess) return false;
             using var value = observed.Value;
-            bool matched = value.Material.Reveal() == selectedMaterial.Reveal();
+            bool matched = result.Value.Version == value.Revision.Version.ToString(CultureInfo.InvariantCulture) &&
+                value.Material.Reveal() == selectedMaterial.Reveal();
             if (create) writtenRevision = value.Revision;
             else matched &= writtenRevision is not null && value.Revision != writtenRevision;
             return matched;
@@ -351,8 +388,7 @@ internal static class NativeWorkflow
         async Task<LocalTrialExchange> Exchange(string id, string operation, CancellationToken ct)
         {
             if (exchange is not null) return await exchange(id, operation, ct);
-            await Console.Out.WriteLineAsync($"LOCAL_TRIAL {id} {operation}".AsMemory(), ct);
-            await Console.Out.FlushAsync(ct);
+            await WriteControlAsync(Encoding.UTF8.GetBytes($"LOCAL_TRIAL {id} {operation}\n"), ct);
             byte[] response = await ReadEnvelopeAsync(Console.In, ct);
             try
             {
@@ -366,10 +402,15 @@ internal static class NativeWorkflow
         {
             if (acknowledgeRenewal is not null) { await acknowledgeRenewal(id, value, effect, ct); return; }
             // This is protected parent/child IPC, not a report or diagnostic sink.
-            await Console.Out.WriteLineAsync(("LOCAL_RENEWED " + id + " " + effect + " " +
-                JsonSerializer.Serialize(value, JsonOptions)).AsMemory(), ct);
-            await Console.Out.FlushAsync(ct);
-            Require(await Console.In.ReadLineAsync(ct) == "acknowledged");
+            await WriteRenewalFrameAsync(controlOutput ??= Console.OpenStandardOutput(), id, effect, value, ct);
+            await RequireAcknowledgementAsync(Console.In, "acknowledged", ct);
+        }
+
+        async Task WriteControlAsync(byte[] frame, CancellationToken ct)
+        {
+            Stream output = controlOutput ??= Console.OpenStandardOutput();
+            await output.WriteAsync(frame, ct);
+            await output.FlushAsync(ct);
         }
 
         async Task Authentication(LocalNativeAuthentication auth)
@@ -397,12 +438,12 @@ internal static class NativeWorkflow
                         Period = auth.PeriodSeconds is int period ? TimeSpan.FromSeconds(period) : null,
                         ReportedMaximumTtl = login.AccessTokenMaxTtl
                     });
-                    await using var session = new InfisicalPeriodicTokenSession(login, evidence,
+                    await using var session = InfisicalPeriodicTokenSession.FromLogin(login, evidence,
                         TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(10), network);
-                    await using var authenticated = new InfisicalClient(origin, session, network);
+                    await using var authenticated = new InfisicalConnection(origin, session, network);
                     await Observe("get-token", async () =>
                     {
-                        var result = await authenticated.ReadNativeAsync(Select(authenticated, s.ReadKey), token);
+                        var result = await new InfisicalSecretClient(authenticated).ReadNativeAsync(Select(authenticated, s.ReadKey), token);
                         if (!result.IsSuccess) return false;
                         using var read = result.Value;
                         return true;
@@ -420,8 +461,8 @@ internal static class NativeWorkflow
                             DateTimeOffset upperExpiry = DateTimeOffset.UtcNow.Add(login.ExpiresIn);
                             await Task.Delay(upperExpiry - DateTimeOffset.UtcNow, token);
                             using var expired = new LocalNativeTokens(login.Token.Material.Reveal());
-                            await using var expiredReader = new InfisicalClient(origin, expired, network);
-                            var rejected = await expiredReader.ReadNativeAsync(Select(expiredReader, s.ReadKey), token);
+                            await using var expiredReader = new InfisicalConnection(origin, expired, network);
+                            var rejected = await new InfisicalSecretClient(expiredReader).ReadNativeAsync(Select(expiredReader, s.ReadKey), token);
                             if (rejected.IsSuccess) rejected.Value.Dispose();
                             var local = await session.GetTokenAsync(token);
                             if (local.IsSuccess) local.Value.Dispose();
@@ -438,8 +479,8 @@ internal static class NativeWorkflow
                         if (!result.IsSuccess) return false;
                         using var recovered = result.Value;
                         using var selected = new LocalNativeTokens(recovered.Token.Material.Reveal());
-                        await using var recoveredReader = new InfisicalClient(origin, selected, network);
-                        var read = await recoveredReader.ReadNativeAsync(Select(recoveredReader, s.ReadKey), token);
+                        await using var recoveredReader = new InfisicalConnection(origin, selected, network);
+                        var read = await new InfisicalSecretClient(recoveredReader).ReadNativeAsync(Select(recoveredReader, s.ReadKey), token);
                         if (!read.IsSuccess) return false;
                         read.Value.Dispose();
                         if (recovered.AccessTokenMaxTtl > TimeSpan.Zero || auth.Lifetime == "periodic")
@@ -452,7 +493,7 @@ internal static class NativeWorkflow
                                 Period = auth.PeriodSeconds is int period ? TimeSpan.FromSeconds(period) : null,
                                 ReportedMaximumTtl = recovered.AccessTokenMaxTtl
                             });
-                            await using var recoveredSession = new InfisicalPeriodicTokenSession(recovered, evidence,
+                            await using var recoveredSession = InfisicalPeriodicTokenSession.FromLogin(recovered, evidence,
                                 TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(10), network);
                             await Observe("renew-token", async () =>
                                 (await recoveredSession.RenewAsync(token)).Status == SecretStatus.Success &&
@@ -482,53 +523,129 @@ internal static class NativeWorkflow
         finally { Array.Clear(block); }
     }
 
-    private static async Task<byte[]> ReadEnvelopeAsync(TextReader reader, CancellationToken token)
+    internal static Task WriteRenewalFrameAsync(Stream stream, string id, DispatchEvidence effect, string? value,
+        CancellationToken token) =>
+        WritePrivateFrameAsync(stream, value, token, Encoding.UTF8.GetBytes($"LOCAL_RENEWED {id} {effect} "));
+
+    internal static async Task WritePrivateFrameAsync<T>(Stream stream, T value, CancellationToken token,
+        ReadOnlyMemory<byte> header = default)
     {
-        var text = new System.Text.StringBuilder();
-        char[] character = new char[1];
+        byte[] frame = JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions);
         try
         {
-            while (await reader.ReadAsync(character.AsMemory(), token) != 0)
+            Require(frame.Length <= MaximumEnvelopeBytes - header.Length);
+            if (!header.IsEmpty) await stream.WriteAsync(header, token);
+            await stream.WriteAsync(frame, token);
+            await stream.WriteAsync("\n"u8.ToArray(), token);
+            await stream.FlushAsync(token);
+        }
+        finally { Array.Clear(frame); }
+    }
+
+    internal static async Task RequireAcknowledgementAsync(TextReader reader, string expected, CancellationToken token)
+    {
+        byte[] frame = await ReadEnvelopeAsync(reader, token);
+        try
+        {
+            ReadOnlySpan<byte> line = frame;
+            if (line.EndsWith("\r"u8)) line = line[..^1];
+            Require(line.SequenceEqual(Encoding.UTF8.GetBytes(expected)));
+        }
+        finally { Array.Clear(frame); }
+    }
+
+    internal static async Task<byte[]> ReadEnvelopeAsync(TextReader reader, CancellationToken token) =>
+        await ReadControlFrameAsync(reader, token) ??
+        throw new InvalidOperationException("local-native-envelope-incomplete");
+
+    internal static async Task<byte[]?> ReadControlFrameAsync(TextReader reader, CancellationToken token)
+    {
+        char[] characters = new char[256];
+        char[] next = new char[1];
+        int length = 0;
+        try
+        {
+            while (await reader.ReadAsync(next.AsMemory(), token) != 0)
             {
-                if (character[0] == '\n') return System.Text.Encoding.UTF8.GetBytes(text.ToString());
-                Require(text.Length < 131072);
-                text.Append(character[0]);
+                if (next[0] == '\n')
+                {
+                    ReadOnlySpan<char> frame = characters.AsSpan(0, length);
+                    int byteCount = Encoding.UTF8.GetByteCount(frame);
+                    Require(byteCount <= MaximumEnvelopeBytes);
+                    byte[] bytes = new byte[byteCount];
+                    Encoding.UTF8.GetBytes(frame, bytes);
+                    return bytes;
+                }
+                Require(length < MaximumEnvelopeBytes);
+                if (length == characters.Length)
+                {
+                    char[] larger = new char[Math.Min(characters.Length * 2, MaximumEnvelopeBytes)];
+                    characters.AsSpan(0, length).CopyTo(larger);
+                    Array.Clear(characters);
+                    characters = larger;
+                }
+                characters[length++] = next[0];
             }
+            if (length == 0) return null;
             throw new InvalidOperationException("local-native-envelope-incomplete");
         }
-        finally { Array.Clear(character); text.Clear(); }
+        finally { Array.Clear(next); Array.Clear(characters); }
     }
 
     internal static async Task<T> CaptureCreateAsync<T>(LocalNativeReport report, MutationReceipt receipt,
-        Func<Task<T>> dispatch, Func<Task> persist)
-    {
-        try { return await dispatch(); }
-        finally
-        {
-            // A failed witness must not erase an acknowledged resource or authorize
-            // speculative cleanup of a possibly dispatched operation.
-            report.CreateEffect = receipt.Evidence;
-            await persist();
-        }
-    }
+        Func<Task<T>> dispatch, Func<Task> persist) =>
+        await CaptureReceiptAsync(dispatch, () => report.CreateEffect = receipt.Evidence, persist);
 
     private static async Task<T> CaptureChangeAsync<T>(LocalNativeReport report, MutationReceipt receipt, bool approval,
-        Func<Task<T>> dispatch, Func<Task> persist)
-    {
-        try { return await dispatch(); }
-        finally
+        Func<Task<T>> dispatch, Func<Task> persist) =>
+        await CaptureReceiptAsync(dispatch, () =>
         {
             if (approval) report.ApprovalEffect = receipt.Evidence;
             else report.UpdateEffect = receipt.Evidence;
-            await persist();
+        }, persist);
+
+    private static async Task<T> CaptureReceiptAsync<T>(Func<Task<T>> dispatch, Action record, Func<Task> persist)
+    {
+        Exception? dispatchFailure = null;
+        try { return await dispatch(); }
+        catch (Exception failure)
+        {
+            dispatchFailure = failure;
+            throw;
+        }
+        finally
+        {
+            record();
+            try { await persist(); }
+            catch (Exception failure)
+            {
+                throw new ReceiptPersistenceFailure(dispatchFailure is null ? [failure] : [dispatchFailure, failure]);
+            }
         }
     }
 
-    private static async Task WriteReportAsync(string path, LocalNativeReport report, bool create)
+    private sealed class ReceiptPersistenceFailure(Exception[] failures)
+        : AggregateException("local-native-receipt-persistence-failed", failures);
+
+    internal static async Task WriteReportAsync<TReport>(string path, TReport report, bool create)
     {
-        await using var stream = new FileStream(path, create ? FileMode.CreateNew : FileMode.Truncate,
-            FileAccess.Write, FileShare.Read);
-        await JsonSerializer.SerializeAsync(stream, report, JsonOptions);
+        string staged = Path.Combine(Path.GetDirectoryName(path)!, $".native-report-{Guid.NewGuid():N}.tmp");
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var stream = new FileStream(staged, options);
+        try
+        {
+            await using (stream)
+                await JsonSerializer.SerializeAsync(stream, report, JsonOptions);
+            if (create) File.Move(staged, path);
+            else File.Replace(staged, path, destinationBackupFileName: null);
+        }
+        catch
+        {
+            try { File.Delete(staged); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
     }
     internal static void Require([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool condition)
     {
@@ -598,7 +715,7 @@ internal sealed record LocalNativeReport(int SchemaVersion, string Kind, LocalNa
     public LocalNativeCase[] SupplementalCases { get; init; } = NativeLifetimeTrials.Ids
         .Select(id => new LocalNativeCase(id, "unavailable", "not-observed")).ToArray();
     [JsonRequired] public LocalProducerCleanup ProducerCleanup { get; set; } = new("unavailable", 0, 0);
-    [JsonConverter(typeof(JsonStringEnumConverter<DispatchEvidence>))]
+    [JsonRequired, JsonConverter(typeof(JsonStringEnumConverter<DispatchEvidence>))]
     public DispatchEvidence CreateEffect { get; set; } = DispatchEvidence.NotDispatched;
     [JsonRequired, JsonConverter(typeof(JsonStringEnumConverter<DispatchEvidence>))]
     public DispatchEvidence UpdateEffect { get; set; } = DispatchEvidence.NotDispatched;

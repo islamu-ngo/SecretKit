@@ -13,7 +13,7 @@ internal static class NativeProgram
         try
         {
             if (!Path.IsPathFullyQualified(destination)) throw new InvalidOperationException("native-output-path");
-            NativeRunEnvelope envelope = NativeRunProtocol.Parse<NativeRunEnvelope>(
+            NativeRunEnvelope envelope = NativeRunProtocol.DecodePrivateInput(
                 await NativeRunProtocol.ReadBoundedAsync(Console.OpenStandardInput(), deadline.Token));
             NativeRunRequest request = envelope.Request;
             request.Validate();
@@ -53,8 +53,9 @@ internal static class NativeProgram
             var installation = new NativeInstallationResult(os,
                 RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
                 $"net{Environment.Version.Major}.0");
-            var result = new NativeRunResult(provider, request.Kind, request.Platform, request.Version,
-                request.SourceCommit, request.ScopeSha256, started, DateTimeOffset.UtcNow, cases, prerequisites, installation);
+            var result = new NativeRunResult(request.Purpose, provider, request.Kind, request.Platform, request.Version,
+                request.SourceCommit, request.ScopeSha256, request.RunId, request.RunAttempt, request.JobId,
+                started, DateTimeOffset.UtcNow, cases, prerequisites, installation);
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(result, NativeRunProtocol.JsonOptions);
             if (bytes.Length > NativeRunProtocol.ResultBytes) throw new InvalidOperationException("native-output-size");
             await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);

@@ -8,7 +8,7 @@ namespace SecretKit.Package.Tests;
 public sealed class EnterpriseHardeningInstallTests
 {
     [Test]
-    public async Task SevenOriginalPackagesExerciseSupplementalManagementAndAzureContracts()
+    public async Task ReleaseFamilyOriginalsExerciseSupplementalManagementAndAzureContracts()
     {
         string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
         string cohort = Environment.GetEnvironmentVariable("SECRETKIT_VERIFICATION_COHORT_DIRECTORY") ??

@@ -15,6 +15,9 @@ internal static class FixtureSecrets
         const string source = "/sdk-source";
         const string destination = "/sdk-destination";
         await using var client = session.CreateSecretsClient();
+        var clientSecrets = new InfisicalSecretClient(client);
+        var clientInventory = new InfisicalInventoryClient(client);
+        var clientImports = new InfisicalImportClient(client);
         foreach (var (project, expected) in new[] { (a, expectedA), (b, expectedB) })
         {
             var inventory = await Inventory(project, "dev", "/");
@@ -36,7 +39,7 @@ internal static class FixtureSecrets
 
         var importTarget = new SecretReference(client.Authority,
             new InfisicalImportAddress(imports, "prod", destination, destinationFolder.Id));
-        var links = ProvisioningSession.Require(await client.ListImportsAsync(importTarget, cancellationToken: ct), "list fixture imports");
+        var links = ProvisioningSession.Require(await clientImports.ListImportsAsync(importTarget, cancellationToken: ct), "list fixture imports");
         if (!links.IsComplete)
             throw new ProvisioningException("Incomplete import inventory.");
         var matching = links.Items.Where(link => link.SourceEnvironment == "dev" && link.SourcePath == source &&
@@ -46,7 +49,7 @@ internal static class FixtureSecrets
         if (matching.Length == 0)
         {
             var receipt = client.CreateReceipt(importTarget);
-            var outcome = await client.CreateImportAsync(importTarget, new("dev", source), false,
+            var outcome = await clientImports.CreateImportAsync(importTarget, new("dev", source), false,
                 session.NativeAuthority(client, imports, "prod", destination), receipt, ct);
             ProvisioningSession.Require(outcome, "create fixture import", receipt.Evidence);
         }
@@ -54,7 +57,7 @@ internal static class FixtureSecrets
         async Task<InfisicalFolder> EnsureFolder(string environment, string environmentId, string name)
         {
             var listTarget = new SecretReference(client.Authority, new InfisicalFolderAddress(imports, environment, environmentId, "/"));
-            var folders = ProvisioningSession.Require(await client.ListFoldersAsync(listTarget, cancellationToken: ct), "list fixture folders");
+            var folders = ProvisioningSession.Require(await clientInventory.ListFoldersAsync(listTarget, cancellationToken: ct), "list fixture folders");
             if (!folders.IsComplete)
                 throw new ProvisioningException("Incomplete fixture folder inventory.");
             var found = folders.Items.Where(folder => folder.Name == name).Take(2).ToArray();
@@ -64,13 +67,13 @@ internal static class FixtureSecrets
                 return found[0];
             var target = new SecretReference(client.Authority, new InfisicalFolderAddress(imports, environment, environmentId, "/", name: name));
             var receipt = client.CreateReceipt(target);
-            return ProvisioningSession.Require(await client.CreateFolderAsync(target,
+            return ProvisioningSession.Require(await new InfisicalPolicyClient(client).CreateFolderAsync(target,
                 session.NativeAuthority(client, imports, environment, "/"), receipt, cancellationToken: ct), "create fixture folder", receipt.Evidence);
         }
 
         async Task<InfisicalInventory> Inventory(string project, string environment, string path)
         {
-            var result = ProvisioningSession.Require(await client.InspectNativeAsync(
+            var result = ProvisioningSession.Require(await clientInventory.InspectNativeAsync(
                 new(client.Authority, project, environment, path), ct), "inventory fixture keys");
             if (!result.IsComplete)
                 throw new ProvisioningException("Incomplete fixture key inventory.");
@@ -81,7 +84,7 @@ internal static class FixtureSecrets
         {
             var target = new SecretReference(client.Authority, new InfisicalSecretAddress(project, environment, path, key));
             var receipt = client.CreateReceipt(target);
-            var result = exists ? await client.UpdateValueAsync(target, value, receipt, ct) : await client.CreateAsync(target, value, receipt, ct);
+            var result = exists ? await clientSecrets.UpdateValueAsync(target, value, receipt, ct) : await clientSecrets.CreateAsync(target, value, receipt, ct);
             ProvisioningSession.Require(result, "seed fixture value", receipt.Evidence);
             if (receipt.Evidence != DispatchEvidence.Applied)
                 throw new ProvisioningException($"Seed fixture value was not applied: {receipt.Evidence}.");
@@ -92,7 +95,7 @@ internal static class FixtureSecrets
             var target = new SecretReference(client.Authority, new InfisicalBulkAddress(project, environment, path));
             InfisicalBulkSecret[] input = [new(key)];
             var receipt = new InfisicalBulkReceipt(client, target, input, InfisicalBulkOperation.Delete);
-            var outcome = await client.DeleteSecretsAsync(target, input, session.NativeAuthority(client, project, environment, path), receipt, ct);
+            var outcome = await clientSecrets.DeleteSecretsAsync(target, input, session.NativeAuthority(client, project, environment, path), receipt, ct);
             var result = ProvisioningSession.Require(outcome, "delete stale fixture value", receipt.Evidence);
             if (!result.AllApplied)
                 throw new ProvisioningException($"Delete stale fixture value was not applied: {receipt.Evidence}.");

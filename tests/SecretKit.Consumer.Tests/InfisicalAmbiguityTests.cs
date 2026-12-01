@@ -11,16 +11,17 @@ public sealed class InfisicalAmbiguityTests
     public async Task PreparedConfigurationPreservesProtectedProviderFailureContext()
     {
         using var wire = new Wire { Reject = true };
-        await using var client = new InfisicalClient(new("https://api.test"), new Tokens(),
+        await using var client = new InfisicalConnection(new("https://api.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
+        var clientSecrets = new InfisicalSecretClient(client);
         var reference = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key"));
         using var loader = new SecretSnapshotLoader(
-            [new SecretSelection("selected", client, reference, SecretPresencePolicy.Optional)]);
+            [new SecretSelection("selected", clientSecrets, reference, SecretPresencePolicy.Optional)]);
         var collected = await loader.RefreshAsync();
         await Assert.That(collected.CorrelationId?.Reveal()).IsEqualTo("prepared-correlation");
 
         var result = await PreparedSecretConfiguration.PrepareAsync(
-            [new SecretSelection("selected", client, reference, SecretPresencePolicy.Optional)]);
+            [new SecretSelection("selected", clientSecrets, reference, SecretPresencePolicy.Optional)]);
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
         await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.PermissionDenied);
@@ -31,10 +32,10 @@ public sealed class InfisicalAmbiguityTests
     public async Task Concealed404CannotPublishOptionalAbsenceOrReplaceValidGeneration()
     {
         using var wire = new Wire();
-        await using var client = new InfisicalClient(new("https://api.test"), new Tokens(),
+        await using var client = new InfisicalConnection(new("https://api.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
         var reference = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key"));
-        using var loader = new SecretSnapshotLoader([new SecretSelection("selected", client, reference, SecretPresencePolicy.Optional)]);
+        using var loader = new SecretSnapshotLoader([new SecretSelection("selected", new InfisicalSecretClient(client), reference, SecretPresencePolicy.Optional)]);
         await loader.RefreshAsync();
         using var previous = loader.Acquire();
         wire.Conceal = true;
@@ -65,7 +66,7 @@ public sealed class InfisicalAmbiguityTests
                     ? """{"error":"ForbiddenError","reqId":"prepared-correlation"}"""
                     : Conceal
                     ? """{"statusCode":404,"error":"NotFound"}"""
-                    : """{"secret":{"secretKey":"key","secretValueHidden":false,"secretValue":"valid-generation"}}""")
+                    : """{"secret":{"id":"resource","_id":"resource","workspace":"project","environment":"test","secretPath":"/","type":"shared","version":1,"secretKey":"key","secretValueHidden":false,"secretValue":"valid-generation","secretComment":"","createdAt":"2026-11-01T00:00:00Z","updatedAt":"2026-11-01T00:00:00Z"}}""")
             });
     }
 }

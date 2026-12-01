@@ -132,7 +132,7 @@ internal static class EnterpriseHardeningWorkflow
             var purgeReceipt = administration.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
             var started = await administration.PurgeDeletedVaultAsync(scope, purgeReceipt, deadline.Token);
             Require(started.IsSuccess);
-            var original = started.Value;
+            using var original = started.Value;
             Require(await original.CheckStatusAsync(deadline.Token) == SecretStatus.Pending);
             phase = 1;
             Require(await original.CheckStatusAsync(deadline.Token) == SecretStatus.Denied &&

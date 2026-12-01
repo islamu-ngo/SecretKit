@@ -5,6 +5,6 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <ProjectReference Include="../../src/SecretKit.Extensions.Hosting/SecretKit.Extensions.Hosting.csproj" />
+    <ProjectReference Include="../../src/SecretKit.Extensions.Hosting.Infisical/SecretKit.Extensions.Hosting.Infisical.csproj" />
   </ItemGroup>
 </Project>

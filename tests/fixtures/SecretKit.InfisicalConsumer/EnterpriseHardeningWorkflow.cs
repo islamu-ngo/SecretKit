@@ -10,7 +10,7 @@ using SecretKit.Extensions.Configuration;
 #if HOSTING
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using SecretKit.Extensions.Hosting;
+using SecretKit.Extensions.Hosting.Infisical;
 #endif
 
 // Compiled only against selected archives; these are supplemental controlled observations.
@@ -39,11 +39,12 @@ internal static class EnterpriseHardeningWorkflow
                     Lifetime = InfisicalTokenLifetime.Finite,
                     ReportedMaximumTtl = TimeSpan.FromMinutes(2)
                 }).Value;
-            var client = runtime.Client;
+            var client = runtime.Connection;
+            var clientSecrets = new InfisicalSecretClient(client);
             var reference = Reference(client);
             using var large = SecretMaterial.FromText(new string('x', 2048));
             var receipt = client.CreateReceipt(reference);
-            var rejected = await client.UpdateValueAsync(reference, large, receipt, bound.Token);
+            var rejected = await clientSecrets.UpdateValueAsync(reference, large, receipt, bound.Token);
             Require(rejected.Reason == SecretFailureReason.RequestTooLarge &&
                 receipt.Evidence == DispatchEvidence.NotDispatched && wire.Requests == 0);
             Observe("S03", "selected-request-limit-before-dispatch");
@@ -53,7 +54,7 @@ internal static class EnterpriseHardeningWorkflow
                 wire.Status = 429;
                 wire.Advice = advice;
                 int before = wire.Requests;
-                var result = await client.ReadAsync(reference, bound.Token);
+                var result = await clientSecrets.ReadAsync(reference, bound.Token);
                 Require(result.Status == SecretStatus.Throttled &&
                     result.RetryAfter == (advice == "invalid" ? null : TimeSpan.FromHours(24)) &&
                     wire.Requests == before + 1);
@@ -77,7 +78,7 @@ internal static class EnterpriseHardeningWorkflow
                 }
             };
             ActivitySource.AddActivityListener(listener);
-            using (var read = (await client.ReadAsync(reference, bound.Token)).Value)
+            using (var read = (await clientSecrets.ReadAsync(reference, bound.Token)).Value)
                 Require(read.Material.Reveal() == Value);
             Require(observed is not null && observed.Duration == TimeSpan.FromSeconds(2) &&
                 observed.ParentSpanId == parent.SpanId && ReferenceEquals(Activity.Current, parent));
@@ -92,12 +93,12 @@ internal static class EnterpriseHardeningWorkflow
             wire.Clock = null;
             wire.Value = new string('x', 600);
             using (var bounded = new SecretSnapshotLoader(
-                [new SecretSelection("first", client, reference), new SecretSelection("second", client, reference)],
+                [new SecretSelection("first", new InfisicalSecretClient(client), reference), new SecretSelection("second", new InfisicalSecretClient(client), reference)],
                 clock, new SecretCollectionOptions(maximumConcurrency: 2, maximumSelections: 2,
                     maximumMaterialBytes: 1024, collectionTimeout: TimeSpan.FromSeconds(5))))
                 Require(!(await bounded.RefreshAsync(bound.Token)).IsSuccess);
             wire.Value = Value;
-            await using var coordinator = new SecretGenerationCoordinator<Consumer>(client,
+            await using var coordinator = new SecretGenerationCoordinator<Consumer>(new InfisicalSecretClient(client),
                 new Dictionary<string, SecretReference> { ["required"] = reference },
                 (snapshot, _) =>
                 {
@@ -142,7 +143,7 @@ internal static class EnterpriseHardeningWorkflow
                 });
                 await using var provider = services.BuildServiceProvider();
                 bool valid = true;
-                try { _ = provider.GetRequiredService<IOptionsMonitor<InfisicalHostingOptions>>().CurrentValue; }
+                try { _ = provider.GetRequiredService<IOptionsMonitor<InfisicalHostingOptions>>().Get("secretkit-infisical"); }
                 catch (OptionsValidationException) { valid = false; }
                 Require(valid == (origin is "https://selected.invalid" or "http://127.0.0.1") && !acquired);
             }
@@ -155,7 +156,7 @@ internal static class EnterpriseHardeningWorkflow
             });
             await using var host = owners.BuildServiceProvider();
             var original = host.GetRequiredService<InfisicalRuntimeSession>();
-            var mutable = host.GetRequiredService<IOptionsMonitor<InfisicalHostingOptions>>().CurrentValue;
+            var mutable = host.GetRequiredService<IOptionsMonitor<InfisicalHostingOptions>>().Get("secretkit-infisical");
             Require(ReferenceEquals(original, host.GetRequiredService<InfisicalRuntimeSession>()) &&
                 !original.IsAuthenticated);
             mutable.Runtime = new()

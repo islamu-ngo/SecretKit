@@ -18,7 +18,7 @@ internal sealed class WebDemoRuntime
     private readonly CancellationToken _lifetime;
     private readonly List<Task> _collections = [];
 
-    internal WebDemoRuntime(InfisicalClient provider, DemoInput input, WebDemoOptions options,
+    internal WebDemoRuntime(InfisicalConnection provider, DemoInput input, WebDemoOptions options,
         CancellationToken lifetime)
     {
         _downstream = options.Downstream;
@@ -30,8 +30,8 @@ internal sealed class WebDemoRuntime
     internal SecretGenerationCoordinator<JobClient> Required { get; }
     internal SecretGenerationCoordinator<JobClient>? Optional { get; }
 
-    private SecretGenerationCoordinator<JobClient> CreateCoordinator(InfisicalClient provider, DemoInput input,
-        string selectedKey) => new(provider,
+    private SecretGenerationCoordinator<JobClient> CreateCoordinator(InfisicalConnection provider, DemoInput input,
+        string selectedKey) => new(new InfisicalSecretClient(provider),
         new Dictionary<string, SecretReference>
         {
             ["credential"] = new(provider.Authority,

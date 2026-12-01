@@ -28,14 +28,15 @@ internal static class LiveInfisical
         string project = projectResult.Value.Id;
 
         // This first slice measures the explicitly injected provisioning identity, not a runtime-only actor.
-        await using var client = new InfisicalClient(origin, tokens,
+        await using var client = new InfisicalConnection(origin, tokens,
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+        var clientSecrets = new InfisicalSecretClient(client);
         var target = new SecretReference(client.Authority, new InfisicalSecretAddress(project, "dev", "/", "SDK_LIVE_VALUE"));
         using var material = SecretMaterial.FromText(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         var writeReceipt = client.CreateReceipt(target);
-        var written = await client.CreateAsync(target, material, writeReceipt, deadline.Token);
+        var written = await clientSecrets.CreateAsync(target, material, writeReceipt, deadline.Token);
         Require(written.Status, "secret-create", writeReceipt.Evidence);
-        var observed = await client.ReadAsync(target, deadline.Token);
+        var observed = await clientSecrets.ReadAsync(target, deadline.Token);
         Require(observed.Status, "fresh-read", DispatchEvidence.NotDispatched);
         using SecretRead read = observed.Value;
         if (read.Material.Reveal() != material.Reveal())

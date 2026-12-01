@@ -14,7 +14,7 @@ using SecretKit.Extensions.Configuration;
 #endif
 #if HOSTING
 using Microsoft.Extensions.DependencyInjection;
-using SecretKit.Extensions.Hosting;
+using SecretKit.Extensions.Hosting.Infisical;
 #endif
 
 // Supplemental installed API witnesses; historical local/native records stay separate.
@@ -55,7 +55,8 @@ internal static class IntegrationQualityWorkflow
             using var pipeline = new Pipeline();
             var network = Network(pipeline);
             await using InfisicalRuntimeSession runtime = CreateRuntime(network, clock);
-            InfisicalClient client = runtime.Client;
+            InfisicalConnection client = runtime.Connection;
+            var clientSecrets = new InfisicalSecretClient(client);
             SecretReference reference = Reference(client);
             foreach (int status in new[] { 429, 503 })
             {
@@ -66,7 +67,7 @@ internal static class IntegrationQualityWorkflow
                     return Task.FromResult(response);
                 };
                 int before = pipeline.Requests;
-                var failed = await client.ReadAsync(reference, bound.Token);
+                var failed = await clientSecrets.ReadAsync(reference, bound.Token);
                 Require(failed.Status == (status == 429 ? SecretStatus.Throttled : SecretStatus.Unavailable) &&
                     failed.RetryAfter == TimeSpan.FromSeconds(3) && pipeline.Requests == before + 1);
             }
@@ -74,7 +75,7 @@ internal static class IntegrationQualityWorkflow
             pipeline.Reply = (_, _) => throw new HttpRequestException("hostile-error-canary");
             using var mutation = SecretMaterial.FromText("mutation-canary");
             var uncertain = client.CreateReceipt(reference);
-            var changed = await client.UpdateValueAsync(reference, mutation, uncertain, bound.Token);
+            var changed = await clientSecrets.UpdateValueAsync(reference, mutation, uncertain, bound.Token);
             Require(!changed.IsSuccess && uncertain.Evidence == DispatchEvidence.PossiblyDispatched &&
                 !JsonSerializer.Serialize(changed).Contains("hostile-error-canary", StringComparison.Ordinal));
             Observe(4, "uncertain-mutation-retains-receipt-without-error-payload");
@@ -82,16 +83,16 @@ internal static class IntegrationQualityWorkflow
             using var oversized = SecretMaterial.FromText(new string('x', 2048));
             var oversizedReceipt = client.CreateReceipt(reference);
             int sends = pipeline.Requests;
-            Require(!(await client.UpdateValueAsync(reference, oversized, oversizedReceipt, bound.Token)).IsSuccess &&
+            Require(!(await clientSecrets.UpdateValueAsync(reference, oversized, oversizedReceipt, bound.Token)).IsSuccess &&
                 oversizedReceipt.Evidence == DispatchEvidence.NotDispatched && pipeline.Requests == sends);
             pipeline.Reply = (_, _) => Task.FromResult(Response(200, new string('x', 2048)));
-            Require(!(await client.ReadAsync(reference, bound.Token)).IsSuccess);
+            Require(!(await clientSecrets.ReadAsync(reference, bound.Token)).IsSuccess);
             Observe(5, "independent-request-and-declared-response-byte-rejection");
             using (var canceled = new CancellationTokenSource())
             {
                 canceled.Cancel();
                 bool propagated = false;
-                try { using var read = (await client.ReadAsync(reference, canceled.Token)).Value; }
+                try { using var read = (await clientSecrets.ReadAsync(reference, canceled.Token)).Value; }
                 catch (OperationCanceledException) { propagated = true; }
                 Require(propagated);
             }
@@ -100,7 +101,7 @@ internal static class IntegrationQualityWorkflow
                 clock.Advance(TimeSpan.FromSeconds(31));
                 return Task.FromResult(Response(200, SecretBody()));
             };
-            var late = await client.ReadAsync(reference, bound.Token);
+            var late = await clientSecrets.ReadAsync(reference, bound.Token);
             Require(late.Status == SecretStatus.Unavailable && late.Reason == SecretFailureReason.DeadlineExceeded);
             Observe(6, "pre-canceled-caller-and-late-read-deadline-publication");
 
@@ -137,7 +138,7 @@ internal static class IntegrationQualityWorkflow
                     .Task.WaitAsync(token);
                 throw new InvalidOperationException("Canceled dispatch resumed.");
             };
-            Task<SecretOutcome<SecretRead>> active = client.ReadAsync(reference, bound.Token).AsTask();
+            Task<SecretOutcome<SecretRead>> active = clientSecrets.ReadAsync(reference, bound.Token).AsTask();
             await entered.Task.WaitAsync(bound.Token);
             Task stop = runtime.StopAsync();
             Require(ReferenceEquals(stop, runtime.StopAsync()));
@@ -149,7 +150,7 @@ internal static class IntegrationQualityWorkflow
             catch (OperationCanceledException) { }
             await stop.WaitAsync(bound.Token);
             bool rejected = false;
-            try { rejected = !(await client.ReadAsync(reference, bound.Token)).IsSuccess; }
+            try { rejected = !(await clientSecrets.ReadAsync(reference, bound.Token)).IsSuccess; }
             catch (ObjectDisposedException) { rejected = true; }
             Require(rejected && !pipeline.Disposed);
             Observe(10, "admitted-read-canceled-and-shared-retirement-rejects-new-work");
@@ -164,7 +165,7 @@ internal static class IntegrationQualityWorkflow
             services.AddInfisicalRuntime(hosted);
             services.AddInfisicalAuthenticationMaintenance(hosted, TimeSpan.FromSeconds(2));
             Require(services.Any(descriptor => ReferenceEquals(descriptor.ImplementationInstance, hosted)) &&
-                services.Any(descriptor => ReferenceEquals(descriptor.ImplementationInstance, hosted.Client)) &&
+                services.Any(descriptor => ReferenceEquals(descriptor.ImplementationInstance, hosted.Connection)) &&
                 services.Any(descriptor => descriptor.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)) &&
                 pipeline.Requests == registeredAt);
             await using var maintenance = new InfisicalAuthenticationMaintenance(
@@ -446,7 +447,7 @@ internal static class RuntimeHardeningWorkflow
         using var credential = SecretMaterial.FromText("runtime-hardening-bootstrap-canary");
         await using InfisicalRuntimeSession runtime = await Open(Token);
         InfisicalPeriodicTokenSession session = runtime.TokenSession;
-        InfisicalClient client = runtime.Client;
+        InfisicalConnection client = runtime.Connection;
         SecretReference reference = Reference(client);
         using InfisicalSecretRead initial = (await Read(200, SecretBody())).Value;
         Require(initial.Material.Reveal() == Value);
@@ -456,7 +457,7 @@ internal static class RuntimeHardeningWorkflow
         Observe("RH04");
 
 #if CONFIGURATION
-        using var loader = new SecretSnapshotLoader([new SecretSelection("required", client, reference)], clock);
+        using var loader = new SecretSnapshotLoader([new SecretSelection("required", new InfisicalSecretClient(client), reference)], clock);
         Require((await wire.Exchange(() => loader.RefreshAsync(deadline.Token).AsTask(),
             "GET", "/api/v4/secrets/" + Key, 200, SecretBody(), Token)).IsSuccess);
         using SecretSnapshotHandle old = loader.Acquire();
@@ -496,9 +497,9 @@ internal static class RuntimeHardeningWorkflow
         // Recovery is a new explicit login, never replay of the uncertain renewal.
         await using InfisicalRuntimeSession recoveredRuntime = await Open("recovered-canary");
         InfisicalPeriodicTokenSession recovered = recoveredRuntime.TokenSession;
-        InfisicalClient recoveredClient = recoveredRuntime.Client;
+        InfisicalConnection recoveredClient = recoveredRuntime.Connection;
         using InfisicalSecretRead recoveredRead = (await wire.Exchange(
-            () => recoveredClient.ReadNativeAsync(Reference(recoveredClient), deadline.Token).AsTask(),
+            () => new InfisicalSecretClient(recoveredClient).ReadNativeAsync(Reference(recoveredClient), deadline.Token).AsTask(),
             "GET", "/api/v4/secrets/" + Key, 200, SecretBody(), "recovered-canary")).Value;
         Require(recoveredRead.Material.Reveal() == Value && initial.Material.Reveal() == Value);
         Observe("RH06");
@@ -532,7 +533,7 @@ internal static class RuntimeHardeningWorkflow
             transport, id, status = "passed", reason = "controlled-observed", nativeQualified = false
         }));
         Task<SecretOutcome<InfisicalSecretRead>> Read(int status, string body) =>
-            wire.Exchange(() => client.ReadNativeAsync(reference, deadline.Token).AsTask(),
+            wire.Exchange(() => new InfisicalSecretClient(client).ReadNativeAsync(reference, deadline.Token).AsTask(),
                 "GET", "/api/v4/secrets/" + Key, status, body, Token);
         async Task<InfisicalRuntimeSession> Open(string issued)
         {
@@ -554,8 +555,8 @@ internal static class RuntimeHardeningWorkflow
     internal static async Task VerifyBoundedShutdown(Uri origin, InfisicalNetworkOptions network, CancellationToken token)
     {
         using var source = new HeldTokens();
-        var client = new InfisicalClient(origin, source, network);
-        Task<SecretOutcome<InfisicalSecretRead>> read = client.ReadNativeAsync(Reference(client)).AsTask();
+        var client = new InfisicalConnection(origin, source, network);
+        Task<SecretOutcome<InfisicalSecretRead>> read = new InfisicalSecretClient(client).ReadNativeAsync(Reference(client)).AsTask();
         await source.Entered.Task.WaitAsync(token);
         Task stop = client.DisposeAsync().AsTask();
         try
@@ -697,7 +698,7 @@ internal sealed class NativeRuntimeHardening
             InfisicalPeriodicTokenSession session = runtime.TokenSession;
             using (InfisicalAccessToken handed = (await session.GetTokenAsync(token)).Value)
                 Require(Equal(handed.Material, login.Token.Material));
-            InfisicalClient client = runtime.Client;
+            InfisicalConnection client = runtime.Connection;
             var references = _input.Reads.Select(r => Select(client, r)).ToArray();
             using InfisicalSecretRead initial = await Read(client, references[0], token);
             _report = _report with { CausalTokenHandoffRun = _input.RunId };
@@ -803,7 +804,7 @@ internal sealed class NativeRuntimeHardening
             InfisicalPeriodicTokenSession recovered = recoveredRuntime.TokenSession;
             using (var handoff = (await recovered.GetTokenAsync(token)).Value)
                 Require(Equal(handoff.Material, recovery.Token.Material));
-            InfisicalClient recoveredClient = recoveredRuntime.Client;
+            InfisicalConnection recoveredClient = recoveredRuntime.Connection;
             using (var usable = await Read(recoveredClient, Select(recoveredClient, _input.Reads[0]), token)) { }
             _report = _report with { RecoveryReadObserved = true };
             await Passed("RH06");
@@ -942,23 +943,23 @@ internal sealed class NativeRuntimeHardening
         InfisicalRenewalEvidence.Rejected => "rejected",
         _ => "possibly-dispatched"
     };
-    private async Task<InfisicalSecretRead> Read(InfisicalClient client, SecretReference reference, CancellationToken token)
+    private async Task<InfisicalSecretRead> Read(InfisicalConnection client, SecretReference reference, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(_input.RequestTimeout);
-        var outcome = await client.ReadNativeAsync(reference, deadline.Token);
+        var outcome = await new InfisicalSecretClient(client).ReadNativeAsync(reference, deadline.Token);
         Require(outcome.IsSuccess);
         return outcome.Value;
     }
-    private async Task Refused(InfisicalClient client, JsonElement coordinate, CancellationToken token)
+    private async Task Refused(InfisicalConnection client, JsonElement coordinate, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(_input.RequestTimeout);
-        var outcome = await client.ReadNativeAsync(Select(client, coordinate), deadline.Token);
+        var outcome = await new InfisicalSecretClient(client).ReadNativeAsync(Select(client, coordinate), deadline.Token);
         if (outcome.IsSuccess) outcome.Value.Dispose();
         Require(outcome.Status == SecretStatus.Denied);
     }
-    private static SecretReference Select(InfisicalClient client, JsonElement coordinate) =>
+    private static SecretReference Select(InfisicalConnection client, JsonElement coordinate) =>
         new(client.Authority, new InfisicalSecretAddress(coordinate.GetProperty("projectId").GetString()!,
             coordinate.GetProperty("environment").GetString()!, coordinate.GetProperty("folder").GetString()!,
             coordinate.GetProperty("key").GetString()!));
@@ -980,21 +981,13 @@ internal sealed class NativeRuntimeHardening
     }
     private async Task Persist(bool create = false)
     {
-        string destination = create ? _path : _path + ".tmp";
-        var options = new FileStreamOptions
-        {
-            Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.Read
-        };
-        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        await using (var stream = new FileStream(destination, options))
-            await JsonSerializer.SerializeAsync(stream, _report, NativeWorkflow.JsonOptions);
-        if (!create) File.Move(destination, _path, overwrite: true);
-        else _created = true;
+        await NativeWorkflow.WriteReportAsync(_path, _report, create);
+        if (create) _created = true;
     }
     public override string ToString() => "[NativeRuntimeHardening]";
 }
 
-internal sealed class NativeRuntimeReader(InfisicalClient client, TimeSpan requestTimeout) : ISecretReader
+internal sealed class NativeRuntimeReader(InfisicalConnection client, TimeSpan requestTimeout) : ISecretReader
 {
     internal bool RefuseLocally { get; set; }
     public SecretAuthority Authority => client.Authority;
@@ -1004,7 +997,7 @@ internal sealed class NativeRuntimeReader(InfisicalClient client, TimeSpan reque
         if (RefuseLocally) return SecretOutcome<SecretRead>.Failure(SecretStatus.Unavailable);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(requestTimeout);
-        return await client.ReadAsync(reference, deadline.Token);
+        return await new InfisicalSecretClient(client).ReadAsync(reference, deadline.Token);
     }
     public override string ToString() => "[NativeRuntimeReader]";
 }
@@ -1027,7 +1020,7 @@ internal sealed record NativeRuntimeReport(int SchemaVersion, string Record, str
     public override string ToString() => "[NativeRuntimeReport]";
 }
 
-// This file is compiled in the isolated four-package consumer, not linked to the
+// This file is compiled in the isolated local-profile consumer, not linked to the
 // conformance host. Re-admit the protected process boundary without a fifth package.
 internal sealed class NativeRuntimeInput
 {

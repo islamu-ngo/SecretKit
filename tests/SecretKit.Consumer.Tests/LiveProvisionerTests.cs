@@ -479,17 +479,32 @@ public sealed class LiveProvisionerTests
             }
             if (path == "/api/v2/folders")
             {
-                object Folder(string name, string env, string id) => new { id, name, envId = EnvId(env), createdAt = Stamp, updatedAt = Stamp };
                 string environment = method == HttpMethod.Get ? query["environment"]! : Field("environment");
                 if (method == HttpMethod.Get)
+                {
+                    string name = environment == "dev" ? "sdk-source" : "sdk-destination";
                     return Reply(new
                     {
                         folders = _folders.TryGetValue(environment, out var id)
-                        ? new[] { Folder(environment == "dev" ? "sdk-source" : "sdk-destination", environment, id) } : []
+                            ? new[] { new { id, name, envId = EnvId(environment), relativePath = "/" + name, createdAt = Stamp, updatedAt = Stamp } }
+                            : []
                     });
+                }
                 string folderId = NextId();
+                string folderName = Field("name");
                 _folders.Add(environment, folderId);
-                return Reply(new { folder = Folder(Field("name"), environment, folderId) });
+                return Reply(new
+                {
+                    folder = new
+                    {
+                        id = folderId,
+                        name = folderName,
+                        envId = EnvId(environment),
+                        path = Field("path").TrimEnd('/') + "/" + folderName,
+                        createdAt = Stamp,
+                        updatedAt = Stamp
+                    }
+                });
             }
             if (path == "/api/v2/secret-imports")
             {
@@ -506,9 +521,9 @@ public sealed class LiveProvisionerTests
                     updatedAt = Stamp
                 };
                 if (method == HttpMethod.Get)
-                    return Reply(new { secretImports = ImportSource is null ? [] : new[] { Link(ImportSource) } });
+                    return Reply(new { message = "", secretImports = ImportSource is null ? [] : new[] { Link(ImportSource) } });
                 ImportSource = body.GetProperty("import").GetProperty("path").GetString();
-                return Reply(new { secretImport = Link(ImportSource!) });
+                return Reply(new { message = "", secretImport = Link(ImportSource!) });
             }
             const string secretPath = "/api/v4/secrets";
             if (path.StartsWith(secretPath, StringComparison.Ordinal))

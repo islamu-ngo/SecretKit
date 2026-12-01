@@ -63,11 +63,11 @@ public sealed class ReviewedChangeTests
             await Assert.That(results[index].Progress).IsEqualTo(ReviewedChangeProgress.Completed);
         }
 
-        using SecretRead created = (await fixture.Infisical.ReadAsync(fixture.InfisicalTarget("create-canary"))).Value;
-        using SecretRead updated = (await fixture.Infisical.ReadAsync(fixture.InfisicalTarget("update-canary"))).Value;
+        using SecretRead created = (await new InfisicalSecretClient(fixture.Infisical).ReadAsync(fixture.InfisicalTarget("create-canary"))).Value;
+        using SecretRead updated = (await new InfisicalSecretClient(fixture.Infisical).ReadAsync(fixture.InfisicalTarget("update-canary"))).Value;
         using SecretRead azure = (await fixture.Azure.ReadAsync(fixture.AzureTarget("azure-canary"))).Value;
-        using SecretRead conflict = (await fixture.Infisical.ReadAsync(fixture.InfisicalTarget("conflict-canary"))).Value;
-        using SecretRead uncertain = (await fixture.Infisical.ReadAsync(fixture.InfisicalTarget("unknown-canary"))).Value;
+        using SecretRead conflict = (await new InfisicalSecretClient(fixture.Infisical).ReadAsync(fixture.InfisicalTarget("conflict-canary"))).Value;
+        using SecretRead uncertain = (await new InfisicalSecretClient(fixture.Infisical).ReadAsync(fixture.InfisicalTarget("unknown-canary"))).Value;
         await Assert.That(created.Material.Reveal()).IsEqualTo(material.Reveal());
         await Assert.That(updated.Material.Reveal()).IsEqualTo(material.Reveal());
         await Assert.That(updated.Observation.Version).IsEqualTo("2");
@@ -75,7 +75,7 @@ public sealed class ReviewedChangeTests
         await Assert.That(conflict.Material.Reveal()).IsEqualTo("preserved");
         await Assert.That(uncertain.Material.Reveal()).IsEqualTo(material.Reveal());
         await Assert.That(uncertain.Observation.Version).IsEqualTo("1");
-        await Assert.That((await fixture.Infisical.ReadAsync(fixture.InfisicalTarget("pending-canary"))).Status)
+        await Assert.That((await new InfisicalSecretClient(fixture.Infisical).ReadAsync(fixture.InfisicalTarget("pending-canary"))).Status)
             .IsEqualTo(SecretStatus.Unknown);
         foreach (object model in selected.Cast<object>().Concat(results).Append(scenario))
         {
@@ -180,7 +180,7 @@ public sealed class ReviewedChangeTests
         await Assert.That(receipts[2].Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(scenario.Results[2].Progress).IsEqualTo(ReviewedChangeProgress.Canceled);
         await Assert.That(scenario.Results[2].Status).IsNull();
-        ISecretReader reader = azure ? fixture.Azure : fixture.Infisical;
+        ISecretReader reader = azure ? fixture.Azure : new InfisicalSecretClient(fixture.Infisical);
         SecretReference held = azure ? fixture.AzureTarget("held") : fixture.InfisicalTarget("held");
         using SecretRead read = (await reader.ReadAsync(held)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
@@ -321,7 +321,7 @@ public sealed class ReviewedChangeTests
         private readonly Task _accept;
         public ConcurrentDictionary<string, StoredSecret> InfisicalState { get; } = new();
         public ConcurrentDictionary<string, StoredSecret> AzureState { get; } = new();
-        public InfisicalClient Infisical { get; }
+        public InfisicalConnection Infisical { get; }
         public AzureKeyVaultClient Azure { get; }
         private Uri Vault { get; } = new($"https://r{Guid.NewGuid().ToString("N")[..16]}.vault.azure.net/");
 
@@ -335,7 +335,7 @@ public sealed class ReviewedChangeTests
             var origin = new Uri($"http://127.0.0.1:{port}/");
             _listener.Prefixes.Add(origin.AbsoluteUri);
             _listener.Start();
-            Infisical = new InfisicalClient(origin, new Tokens(),
+            Infisical = new InfisicalConnection(origin, new Tokens(),
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
             _azureHttp = new HttpClient(new AzureHandler(this));
             Azure = new AzureKeyVaultClient(Vault, new Credential(), new HttpClientTransport(_azureHttp));
@@ -469,11 +469,18 @@ public sealed class ReviewedChangeTests
                 {
                     secret = new
                     {
+                        id = $"resource-{key}",
+                        _id = $"resource-{key}",
                         secretKey = key,
                         secretValue = stored.Value,
                         secretValueHidden = false,
                         workspace = "project-canary",
                         environment = "env-canary",
+                        secretPath = "/folder-canary",
+                        type = "shared",
+                        secretComment = "",
+                        createdAt = "2026-11-01T00:00:00Z",
+                        updatedAt = "2026-11-01T00:00:00Z",
                         version = stored.Version
                     }
                 });

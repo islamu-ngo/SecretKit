@@ -10,7 +10,7 @@ using Microsoft.Extensions.Configuration;
 using SecretKit.Extensions.Configuration;
 #endif
 #if HOSTING
-using SecretKit.Extensions.Hosting;
+using SecretKit.Extensions.Hosting.Infisical;
 #endif
 
 if (args.Length > 0 && args[0] == "native")
@@ -109,7 +109,9 @@ internal static class InstalledWorkflow
         using (InfisicalAccessToken selected = (await session.GetTokenAsync(deadline.Token)).Value)
             Require(selected.Material.Reveal() == Token);
         Require(session.LastRenewal is null && session.State == InfisicalTokenSessionState.Ready);
-        InfisicalClient client = runtime.Client;
+        InfisicalConnection client = runtime.Connection;
+        var clientSecrets = new InfisicalSecretClient(client);
+        var clientInventory = new InfisicalInventoryClient(client);
         SecretReference reference = Reference(client);
         long started = Stopwatch.GetTimestamp();
 
@@ -132,12 +134,13 @@ internal static class InstalledWorkflow
         scenarios.Add(new { id = "S09", subset = "two-required-denied-or-unestablished-no-construction", status = "passed" });
         scenarios.Add(new { id = "S10", subset = "separate-optional-ambiguity-preserves-required-consumer", status = "passed" });
 
-        await using var replacement = new InfisicalClient(wire.Origin, session, network, clock);
+        await using var replacement = new InfisicalConnection(wire.Origin, session, network, clock);
+        var replacementSecrets = new InfisicalSecretClient(replacement);
         using InfisicalSecretRead same = (await wire.Exchange(
-            () => replacement.ReadNativeAsync(Reference(replacement), deadline.Token).AsTask(),
+            () => replacementSecrets.ReadNativeAsync(Reference(replacement), deadline.Token).AsTask(),
             "GET", "/api/v4/secrets/" + Key, 200, SecretBody(), Token)).Value;
         Require(first.Revision == same.Revision);
-        Require((await replacement.ReadNativeAsync(reference, deadline.Token)).Status == SecretStatus.Invalid);
+        Require((await replacementSecrets.ReadNativeAsync(reference, deadline.Token)).Status == SecretStatus.Invalid);
         using InfisicalSecretRead drift = (await Read(200, SecretBody(version: 2))).Value;
         using InfisicalSecretRead recreated = (await Read(200, SecretBody(resource: "recreated-canary"))).Value;
         Require(first.Revision != drift.Revision && first.Revision != recreated.Revision);
@@ -162,7 +165,7 @@ internal static class InstalledWorkflow
             }
         });
         SecretInventory inventory = (await wire.Exchange(
-            () => client.InspectAsync(scope, deadline.Token).AsTask(),
+            () => clientInventory.InspectAsync(scope, deadline.Token).AsTask(),
             "GET", "/api/v4/secrets", 200, inventoryBody, Token)).Value;
         Require(inventory.Items.Count == 1 && !inventory.IsComplete &&
             inventory.Items[0].Version == "1" &&
@@ -170,7 +173,7 @@ internal static class InstalledWorkflow
             inventory.Items[0].Reference.BelongsTo(client.Authority));
         Require(!JsonSerializer.Serialize(inventory).Contains("inventory-material", StringComparison.Ordinal));
         string foreignInventory = inventoryBody.Replace(Project, "foreign-canary", StringComparison.Ordinal);
-        Require((await wire.Exchange(() => client.InspectAsync(scope, deadline.Token).AsTask(),
+        Require((await wire.Exchange(() => clientInventory.InspectAsync(scope, deadline.Token).AsTask(),
             "GET", "/api/v4/secrets", 200, foreignInventory, Token)).Status == SecretStatus.Invalid);
         scenarios.Add(new { id = "S06", subset = "metadata-query-scope-truncation-and-no-material", status = "passed" });
 
@@ -190,13 +193,13 @@ internal static class InstalledWorkflow
         var unknownReceipt = client.CreateReceipt(reference);
         Require((await Change(unknownReceipt, 200, "{}")).Status == SecretStatus.Unknown &&
             unknownReceipt.Evidence == DispatchEvidence.PossiblyDispatched);
-        Require((await client.UpdateValueAsync(reference, update, unknownReceipt, deadline.Token)).Status ==
+        Require((await clientSecrets.UpdateValueAsync(reference, update, unknownReceipt, deadline.Token)).Status ==
             SecretStatus.Invalid);
         Require(update.Reveal() == "installed-updated-canary");
         scenarios.Add(new { id = "S12", subset = "applied-pending-rejected-unknown-no-replay", status = "passed" });
 
 #if CONFIGURATION
-        using var requiredLoader = new SecretSnapshotLoader([new SecretSelection("required", client, reference)], clock);
+        using var requiredLoader = new SecretSnapshotLoader([new SecretSelection("required", new InfisicalSecretClient(client), reference)], clock);
         Require((await wire.Exchange(() => requiredLoader.RefreshAsync(deadline.Token).AsTask(),
             "GET", "/api/v4/secrets/" + Key, 200, SecretBody(), Token)).IsSuccess);
         using SecretSnapshotHandle old = requiredLoader.Acquire();
@@ -208,7 +211,7 @@ internal static class InstalledWorkflow
         Require(configuration["Application:Value"] == Value);
         var optionalPrepared = await wire.Exchange(
             () => PreparedSecretConfiguration.PrepareAsync(
-                [new("optional", client, reference, SecretPresencePolicy.Optional)], clock,
+                [new("optional", new InfisicalSecretClient(client), reference, SecretPresencePolicy.Optional)], clock,
                 new SecretCollectionOptions(maximumSelections: 1, maximumMaterialBytes: 1024),
                 deadline.Token).AsTask(),
             "GET", "/api/v4/secrets/" + Key, 404, "{}", Token);
@@ -289,7 +292,7 @@ internal static class InstalledWorkflow
             SecretReference secondReference = new(client.Authority,
                 new InfisicalSecretAddress(Project, "test", "/", "secondary"));
             SecretOutcome<InfisicalSecretRead> second = await wire.Exchange(
-                () => client.ReadNativeAsync(secondReference, deadline.Token).AsTask(),
+                () => clientSecrets.ReadNativeAsync(secondReference, deadline.Token).AsTask(),
                 "GET", "/api/v4/secrets/secondary", secondStatus,
                 secondStatus == 200 ? SecretBody(key: "secondary", value: "secondary-material-canary") : "{}", Token);
             if (!second.IsSuccess)
@@ -306,10 +309,10 @@ internal static class InstalledWorkflow
         }
 
         Task<SecretOutcome<InfisicalSecretRead>> Read(int status, string body) =>
-            wire.Exchange(() => client.ReadNativeAsync(reference, deadline.Token).AsTask(),
+            wire.Exchange(() => clientSecrets.ReadNativeAsync(reference, deadline.Token).AsTask(),
                 "GET", "/api/v4/secrets/" + Key, status, body, Token);
         Task<SecretOutcome<InfisicalStaticChange>> Change(MutationReceipt receipt, int status, string body) =>
-            wire.Exchange(() => client.UpdateValueAsync(reference, update, receipt, deadline.Token).AsTask(),
+            wire.Exchange(() => clientSecrets.UpdateValueAsync(reference, update, receipt, deadline.Token).AsTask(),
                 "PATCH", "/api/v4/secrets/" + Key, status, body, Token,
                 payload => payload.GetProperty("secretValue").GetString() == "installed-updated-canary" &&
                     payload.GetProperty("projectId").GetString() == Project);
@@ -326,7 +329,7 @@ internal static class InstalledWorkflow
         "minimal";
 #endif
 
-    internal static SecretReference Reference(InfisicalClient client) =>
+    internal static SecretReference Reference(InfisicalConnection client) =>
         new(client.Authority, new InfisicalSecretAddress(Project, "test", "/", Key));
     internal static string SecretBody(int version = 1, string resource = Resource, bool hidden = false,
         string project = Project, string value = Value, string key = Key) => JsonSerializer.Serialize(new
@@ -334,6 +337,10 @@ internal static class InstalledWorkflow
             secret = new
             {
                 id = resource,
+                _id = resource,
+                secretComment = "",
+                createdAt = "2026-01-01T00:00:00Z",
+                updatedAt = "2026-01-01T00:00:00Z",
                 workspace = project,
                 environment = "test",
                 secretPath = "/",

@@ -20,7 +20,7 @@ public sealed class OperatorCompositionTests
         using var wire = new FolderWire(fault);
         using var material = SecretMaterial.FromText("operator-admin");
         using var tokens = new InfisicalSuppliedTokenSource(material);
-        await using var client = new InfisicalClient(OperatorWorkflow.Origin, tokens, OperatorWorkflow.Network(wire));
+        await using var client = new InfisicalConnection(OperatorWorkflow.Origin, tokens, OperatorWorkflow.Network(wire));
         var authority = new InfisicalNativeAuthority(client.Authority, tokens, "project", "dev");
         var receipts = new List<MutationReceipt>();
 
@@ -40,7 +40,7 @@ public sealed class OperatorCompositionTests
     }
 
     // This executable host recipe creates two explicitly reviewed segments, not an SDK auto-create policy.
-    private static async Task<SecretStatus> CreateReviewedPathAsync(InfisicalClient client,
+    private static async Task<SecretStatus> CreateReviewedPathAsync(InfisicalConnection client,
         InfisicalNativeAuthority authority, List<MutationReceipt> receipts)
     {
         string parent = "/";
@@ -50,7 +50,7 @@ public sealed class OperatorCompositionTests
             string expectedPath = parent == "/" ? "/" + name : parent + "/" + name;
             var scope = new SecretReference(client.Authority,
                 new InfisicalFolderAddress("project", "dev", OperatorWorkflow.EnvironmentId, parent));
-            var listed = await client.ListFoldersAsync(scope, maximumItems: 10, cancellationToken: budget.Token);
+            var listed = await new InfisicalInventoryClient(client).ListFoldersAsync(scope, maximumItems: 10, cancellationToken: budget.Token);
             if (!listed.IsSuccess) return listed.Status;
             if (!listed.Value.IsComplete) return SecretStatus.Unknown;
             var existing = listed.Value.Items.Where(item => item.Name == name && item.Path == expectedPath).ToArray();
@@ -61,13 +61,13 @@ public sealed class OperatorCompositionTests
                     new InfisicalFolderAddress("project", "dev", OperatorWorkflow.EnvironmentId, parent, name: name));
                 var receipt = client.CreateReceipt(target);
                 receipts.Add(receipt); // Retain before dispatch; cancellation cannot erase evidence.
-                var created = await client.CreateFolderAsync(target, authority, receipt, cancellationToken: budget.Token);
+                var created = await new InfisicalPolicyClient(client).CreateFolderAsync(target, authority, receipt, cancellationToken: budget.Token);
                 if (!created.IsSuccess)
                 {
                     if (created.Status != SecretStatus.Conflict || receipt.Evidence != DispatchEvidence.Conflict)
                         return created.Status;
                     // One explicit bounded inspection may resolve confirmed conflict; never replay creation.
-                    var inspected = await client.ListFoldersAsync(scope, maximumItems: 10, cancellationToken: budget.Token);
+                    var inspected = await new InfisicalInventoryClient(client).ListFoldersAsync(scope, maximumItems: 10, cancellationToken: budget.Token);
                     if (!inspected.IsSuccess || !inspected.Value.IsComplete ||
                         inspected.Value.Items.Count(item => item.Name == name && item.Path == expectedPath) != 1)
                         return SecretStatus.Unknown;
@@ -88,13 +88,13 @@ public sealed class OperatorCompositionTests
         using var wire = new DeleteWire(loseResponse);
         using var material = SecretMaterial.FromText("operator-admin");
         using var tokens = new InfisicalSuppliedTokenSource(material);
-        await using var client = new InfisicalClient(OperatorWorkflow.Origin, tokens, OperatorWorkflow.Network(wire));
+        await using var client = new InfisicalConnection(OperatorWorkflow.Origin, tokens, OperatorWorkflow.Network(wire));
         var authority = new InfisicalNativeAuthority(client.Authority, tokens, "project", "dev", "/");
         var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
         InfisicalBulkSecret[] items = [new("RETIRED")];
         var receipt = new InfisicalBulkReceipt(client, target, items, InfisicalBulkOperation.Delete);
 
-        var result = await client.DeleteSecretsAsync(target, items, authority, receipt);
+        var result = await new InfisicalSecretClient(client).DeleteSecretsAsync(target, items, authority, receipt);
 
         await Assert.That(result.Status).IsEqualTo(expected);
         await Assert.That(receipt.Items.Single().Evidence).IsEqualTo(evidence);
@@ -104,7 +104,7 @@ public sealed class OperatorCompositionTests
 
     private sealed class FolderWire(string fault) : HttpMessageHandler
     {
-        public Dictionary<string, object> Folders { get; } = [];
+        public Dictionary<string, FolderRow> Folders { get; } = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             if (request.Method == HttpMethod.Get)
@@ -114,25 +114,39 @@ public sealed class OperatorCompositionTests
                 return Json(new
                 {
                     folders = Folders.Where(pair =>
-                        pair.Key[..pair.Key.LastIndexOf('/')] == (parent == "/" ? "" : parent)).Select(pair => pair.Value)
+                        pair.Key[..pair.Key.LastIndexOf('/')] == (parent == "/" ? "" : parent))
+                        .Select(pair => pair.Value).Select(row => new
+                        {
+                            id = row.Id,
+                            envId = OperatorWorkflow.EnvironmentId,
+                            name = row.Name,
+                            relativePath = row.Path,
+                            createdAt = Stamp,
+                            updatedAt = Stamp
+                        })
                 });
             }
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             string name = body.RootElement.GetProperty("name").GetString()!;
             string path = name == "parent" ? "/parent" : "/parent/child";
-            object folder = new
+            var row = new FolderRow(name == "parent" ? OperatorWorkflow.FolderId : "66666666-6666-4666-8666-666666666666",
+                name, fault == "wrong-child" ? "/foreign" : path);
+            var folder = new
             {
-                id = name == "parent" ? OperatorWorkflow.FolderId : "66666666-6666-4666-8666-666666666666",
+                id = row.Id,
                 envId = OperatorWorkflow.EnvironmentId,
                 name,
-                path = fault == "wrong-child" ? "/foreign" : path,
-                createdAt = "2026-11-01T00:00:00Z",
-                updatedAt = "2026-11-01T00:00:00Z"
+                path = row.Path,
+                createdAt = Stamp,
+                updatedAt = Stamp
             };
-            Folders[path] = folder;
+            Folders[path] = row;
             if (fault == "lost") throw new HttpRequestException("private-folder-detail");
             return fault is "conflict" or "wrong-child" ? Json(new { }, HttpStatusCode.Conflict) : Json(new { folder });
         }
+
+        private const string Stamp = "2026-11-01T00:00:00Z";
+        public sealed record FolderRow(string Id, string Name, string Path);
     }
 
     private sealed class DeleteWire(bool loseResponse) : HttpMessageHandler

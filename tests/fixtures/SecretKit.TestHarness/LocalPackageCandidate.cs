@@ -12,7 +12,7 @@ public sealed class LocalPackageCandidate
     public static readonly string[] PackageIds =
     [
         "SecretKit.Core", "SecretKit.Infisical",
-        "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting"
+        "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical"
     ];
     private readonly Dictionary<string, byte[]> _hashes;
     private readonly Dictionary<string, string[]> _dependencies;
@@ -30,16 +30,16 @@ public sealed class LocalPackageCandidate
     public string Version { get; }
     public string ArchivePath(string id) => Path.Combine(Directory, $"{id}.{Version}.nupkg");
 
-    // Select four bytes-identical originals from the separately validated seven-pack family.
-    // Never install directly from the seven-pack feed or modify its witnesses.
+    // Select the local byte-identical originals from the separately validated release family.
+    // Never install directly from the release feed or modify its witnesses.
     public static LocalPackageCandidate CopyFromFamily(string root, string version, string family, string output)
     {
-        PackageCandidate seven = PackageCandidate.Select(root, version, family);
+        PackageCandidate candidate = PackageCandidate.Select(root, version, family);
         Require(!System.IO.Directory.Exists(output) && !File.Exists(output));
         System.IO.Directory.CreateDirectory(output);
         foreach (string id in PackageIds)
         {
-            string original = seven.ArchivePath(id);
+            string original = candidate.ArchivePath(id);
             byte[] expected = Hash(original);
             string destination = Path.Combine(output, Path.GetFileName(original));
             File.Copy(original, destination);
@@ -58,7 +58,7 @@ public sealed class LocalPackageCandidate
         NoLinks(full);
         Require(System.IO.Directory.Exists(full));
         string[] archives = System.IO.Directory.GetFiles(full, "*.nupkg");
-        Require(archives.Length == 4);
+        Require(archives.Length == PackageIds.Length);
         var hashes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         var dependencies = new Dictionary<string, string[]>(StringComparer.Ordinal);
         foreach (string path in archives)
@@ -98,10 +98,18 @@ public sealed class LocalPackageCandidate
             dependencies.Add(id, native.Select(d => (string)d.Attribute("id")!).Distinct(StringComparer.Ordinal).ToArray());
             hashes.Add(id, Hash(path));
         }
-        Require(PackageIds.All(hashes.ContainsKey) && dependencies["SecretKit.Core"].Length == 0 &&
-            dependencies["SecretKit.Infisical"].Contains("SecretKit.Core", StringComparer.Ordinal) &&
-            dependencies["SecretKit.Extensions.Configuration"].Contains("SecretKit.Core", StringComparer.Ordinal) &&
-            dependencies["SecretKit.Extensions.Hosting"].Contains("SecretKit.Infisical", StringComparer.Ordinal));
+        Require(PackageIds.All(hashes.ContainsKey) && dependencies["SecretKit.Core"].Length == 0);
+        foreach (string id in PackageIds)
+        {
+            string[] expected = id switch
+            {
+                "SecretKit.Core" => [],
+                "SecretKit.Extensions.Hosting.Infisical" => ["SecretKit.Core", "SecretKit.Extensions.Hosting", "SecretKit.Infisical"],
+                _ => ["SecretKit.Core"]
+            };
+            Require(dependencies[id].Where(name => name.StartsWith("SecretKit.", StringComparison.OrdinalIgnoreCase))
+                .Order(StringComparer.Ordinal).SequenceEqual(expected, StringComparer.Ordinal));
+        }
         return new(full, version, hashes, dependencies);
     }
 
@@ -247,7 +255,7 @@ public sealed class LocalPackageCandidate
     {
         "minimal" => ["SecretKit.Core", "SecretKit.Infisical"],
         "configuration" => ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Extensions.Configuration"],
-        "hosting" => ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Extensions.Hosting"],
+        "hosting" => ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical"],
         "full" => PackageIds,
         _ => throw Failure()
     };

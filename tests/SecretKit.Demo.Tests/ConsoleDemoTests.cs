@@ -31,16 +31,17 @@ public sealed class ConsoleDemoTests
     }
 
     [Test]
-    [Arguments("read", 200, "success", 0)]
-    [Arguments("read", 403, "denied", 4)]
-    [Arguments("read", 404, "unknown", 4)]
-    [Arguments("create", 200, "applied", 0)]
-    [Arguments("update", 200, "applied", 0)]
-    [Arguments("create", 403, "denied", 4)]
-    [Arguments("update", 409, "conflict", 4)]
-    [Arguments("update", 202, "pending", 3)]
+    [Arguments("read", 200, "success", 0, false)]
+    [Arguments("read", 403, "denied", 4, false)]
+    [Arguments("read", 404, "unknown", 4, false)]
+    [Arguments("create", 200, "applied", 0, false)]
+    [Arguments("update", 200, "applied", 0, false)]
+    [Arguments("create", 403, "denied", 4, false)]
+    [Arguments("update", 409, "conflict", 4, false)]
+    [Arguments("update", 200, "pending", 3, true)]
+    [Arguments("update", 202, "unknown", 4, true)]
     public async Task SelectedOperationsPreserveNativeOutcomeWithoutDisclosure(
-        string operation, int status, string outcome, int exit)
+        string operation, int status, string outcome, int exit, bool approval)
     {
         string? observedValue = null;
         await using var server = new ControlledInfisicalServer(request =>
@@ -50,13 +51,19 @@ public sealed class ConsoleDemoTests
                 using var body = JsonDocument.Parse(request.Body);
                 observedValue = body.RootElement.GetProperty("secretValue").GetString();
             }
-            string response = status == 202
+            string response = approval
                 ? JsonSerializer.Serialize(new { approval = new { id = Guid.NewGuid(), hasMerged = false } })
                 : status != 200 ? JsonSerializer.Serialize(new { message = Canary })
                 : JsonSerializer.Serialize(new
                 {
                     secret = new
                     {
+                        id = "fixture-resource",
+                        _id = "fixture-resource",
+                        type = "shared",
+                        secretComment = "",
+                        createdAt = "2026-01-01T00:00:00Z",
+                        updatedAt = "2026-01-01T00:00:00Z",
                         secretKey = "key",
                         secretValue = Canary,
                         secretValueHidden = false,
@@ -81,6 +88,8 @@ public sealed class ConsoleDemoTests
             await Assert.That(observedValue).IsEqualTo(Canary);
         if (outcome == "pending")
             await Assert.That(report.RootElement.GetProperty("evidence").GetString()).IsEqualTo("Pending");
+        if (approval && status != 200)
+            await Assert.That(report.RootElement.GetProperty("evidence").GetString()).IsEqualTo("PossiblyDispatched");
     }
 
     [Test]

@@ -50,14 +50,14 @@ public sealed class MutationTranslationTests
 
         foreach (string key in new[] { "applied", "unknown" })
         {
-            using SecretRead read = (await fixture.Client.ReadAsync(fixture.Target(key))).Value;
+            using SecretRead read = (await new InfisicalSecretClient(fixture.Client).ReadAsync(fixture.Target(key))).Value;
             await Assert.That(read.Material.Reveal()).IsEqualTo(material.Reveal());
             await Assert.That(read.Observation.Version).IsEqualTo(update ? "2" : "1");
         }
 
         foreach (string key in new[] { "pending", "rejected" })
         {
-            SecretOutcome<SecretRead> read = await fixture.Client.ReadAsync(fixture.Target(key));
+            SecretOutcome<SecretRead> read = await new InfisicalSecretClient(fixture.Client).ReadAsync(fixture.Target(key));
             if (update)
             {
                 using SecretRead unchanged = read.Value;
@@ -120,7 +120,7 @@ public sealed class MutationTranslationTests
         await Assert.That(held[2].Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(scenario.Results[2].Status).IsNull();
         await Assert.That(scenario.Results[2].Progress).IsEqualTo(ReviewedChangeProgress.Canceled);
-        using SecretRead committed = (await fixture.Client.ReadAsync(fixture.Target("held"))).Value;
+        using SecretRead committed = (await new InfisicalSecretClient(fixture.Client).ReadAsync(fixture.Target("held"))).Value;
         await Assert.That(committed.Material.Reveal()).IsEqualTo(material.Reveal());
         await Assert.That(committed.Observation.Version).IsEqualTo("1");
         await Assert.That(fixture.State.ContainsKey("queued")).IsFalse();
@@ -170,9 +170,9 @@ public sealed class MutationTranslationTests
         await Assert.That(held.InfisicalChange!.Disposition).IsEqualTo(InfisicalChangeDisposition.Applied);
         await Assert.That(held.InfisicalChange!.Version).IsEqualTo("1");
         await Assert.That(async () => await scenario.ExecuteAsync()).Throws<InvalidOperationException>();
-        SecretOutcome<InfisicalStaticChange> replay = await fixture.Client.CreateAsync(target, material, held.Receipt ?? throw new InvalidOperationException("Expected an issued receipt."));
+        SecretOutcome<InfisicalStaticChange> replay = await new InfisicalSecretClient(fixture.Client).CreateAsync(target, material, held.Receipt ?? throw new InvalidOperationException("Expected an issued receipt."));
         await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
-        using SecretRead read = (await fixture.Client.ReadAsync(fixture.Target("applied"))).Value;
+        using SecretRead read = (await new InfisicalSecretClient(fixture.Client).ReadAsync(fixture.Target("applied"))).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo(material.Reveal());
         await Assert.That(read.Observation.Version).IsEqualTo("1");
     }
@@ -198,7 +198,7 @@ public sealed class MutationTranslationTests
         private readonly string _mutationMethod;
         public ConcurrentDictionary<string, Stored> State { get; } = new();
         public TaskCompletionSource Committed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public InfisicalClient Client { get; }
+        public InfisicalConnection Client { get; }
 
         public Fixture(bool update = false)
         {
@@ -206,7 +206,7 @@ public sealed class MutationTranslationTests
             _listener.Start();
             int port = ((IPEndPoint)_listener.LocalEndpoint).Port;
             var origin = new Uri($"http://127.0.0.1:{port}/");
-            Client = new InfisicalClient(origin, new Tokens(),
+            Client = new InfisicalConnection(origin, new Tokens(),
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
             _accept = AcceptAsync();
         }
@@ -331,10 +331,15 @@ public sealed class MutationTranslationTests
             secret = new
             {
                 id = $"resource-{key}",
+                _id = $"resource-{key}",
                 secretKey = key,
                 workspace = "project",
                 environment = "env",
                 secretPath = "/",
+                type = "shared",
+                secretComment = "",
+                createdAt = "2026-11-01T00:00:00Z",
+                updatedAt = "2026-11-01T00:00:00Z",
                 secretValue = State[key].Value,
                 secretValueHidden = false,
                 version = State[key].Version

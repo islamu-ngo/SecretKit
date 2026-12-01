@@ -85,9 +85,9 @@ internal sealed class ConsoleDemoApplication
 
     private static async Task<int> ReadAsync(DemoInput input, CancellationToken cancellationToken)
     {
-        await using InfisicalClient client = CreateClient(input);
+        await using InfisicalConnection client = CreateClient(input);
         SecretReference reference = CreateReference(client, input);
-        SecretOutcome<SecretRead> result = await client.ReadAsync(reference, cancellationToken);
+        SecretOutcome<SecretRead> result = await new InfisicalSecretClient(client).ReadAsync(reference, cancellationToken);
         if (!result.IsSuccess)
         {
             return ConsoleDemoOutcomes.WriteFailure(result.Status);
@@ -99,34 +99,34 @@ internal sealed class ConsoleDemoApplication
 
     private async Task<int> CreateAsync(MutationInput input, CancellationToken cancellationToken)
     {
-        await using InfisicalClient client = CreateClient(input.Connection);
+        await using InfisicalConnection client = CreateClient(input.Connection);
         SecretReference reference = CreateReference(client, input.Connection);
         _receipt = client.CreateReceipt(reference);
 
         SecretOutcome<InfisicalStaticChange> result =
-            await client.CreateAsync(reference, input.Value, _receipt, cancellationToken);
+            await new InfisicalSecretClient(client).CreateAsync(reference, input.Value, _receipt, cancellationToken);
         return ConsoleDemoOutcomes.WriteChange(result, _receipt);
     }
 
     private async Task<int> UpdateAsync(MutationInput input, CancellationToken cancellationToken)
     {
-        await using InfisicalClient client = CreateClient(input.Connection);
+        await using InfisicalConnection client = CreateClient(input.Connection);
         SecretReference reference = CreateReference(client, input.Connection);
         _receipt = client.CreateReceipt(reference);
 
         SecretOutcome<InfisicalStaticChange> result =
-            await client.UpdateValueAsync(reference, input.Value, _receipt, cancellationToken);
+            await new InfisicalSecretClient(client).UpdateValueAsync(reference, input.Value, _receipt, cancellationToken);
         return ConsoleDemoOutcomes.WriteChange(result, _receipt);
     }
 
-    private static InfisicalClient CreateClient(DemoInput input) =>
+    private static InfisicalConnection CreateClient(DemoInput input) =>
         new(input.Origin, new DemoTokenSource(input.Token),
             new InfisicalNetworkOptions
             {
                 AllowLoopbackDevelopmentHttp = input.DevelopmentHttp
             });
 
-    private static SecretReference CreateReference(InfisicalClient client, DemoInput input) =>
+    private static SecretReference CreateReference(InfisicalConnection client, DemoInput input) =>
         new(client.Authority,
             new InfisicalSecretAddress(input.Project, input.Environment, input.Folder, input.Key));
 }

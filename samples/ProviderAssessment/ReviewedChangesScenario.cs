@@ -26,12 +26,12 @@ public enum ReviewedChangeOperation
 /// </summary>
 public sealed class ReviewedChange
 {
-    private readonly InfisicalClient? _infisical;
+    private readonly InfisicalConnection? _infisical;
     private readonly AzureKeyVaultClient? _azure;
     private readonly SecretMaterial _material;
 
     private ReviewedChange(ReviewedChangeOperation operation, ReviewApproval approval,
-        SecretReference target, SecretMaterial material, InfisicalClient? infisical, AzureKeyVaultClient? azure)
+        SecretReference target, SecretMaterial material, InfisicalConnection? infisical, AzureKeyVaultClient? azure)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(material);
@@ -53,14 +53,14 @@ public sealed class ReviewedChange
     [JsonIgnore]
     internal SecretReference Target { get; }
 
-    public static ReviewedChange InfisicalCreate(ReviewApproval approval, InfisicalClient client,
+    public static ReviewedChange InfisicalCreate(ReviewApproval approval, InfisicalConnection client,
         SecretReference target, SecretMaterial material)
     {
         ArgumentNullException.ThrowIfNull(client);
         return new(ReviewedChangeOperation.InfisicalCreate, approval, target, material, client, null);
     }
 
-    public static ReviewedChange InfisicalUpdateValue(ReviewApproval approval, InfisicalClient client,
+    public static ReviewedChange InfisicalUpdateValue(ReviewApproval approval, InfisicalConnection client,
         SecretReference target, SecretMaterial material)
     {
         ArgumentNullException.ThrowIfNull(client);
@@ -93,8 +93,8 @@ public sealed class ReviewedChange
             case ReviewedChangeOperation.InfisicalCreate:
             case ReviewedChangeOperation.InfisicalUpdateValue:
                 SecretOutcome<InfisicalStaticChange> outcome = Operation == ReviewedChangeOperation.InfisicalCreate
-                    ? await _infisical!.CreateAsync(Target, material, receipt, cancellationToken)
-                    : await _infisical!.UpdateValueAsync(Target, material, receipt, cancellationToken);
+                    ? await new InfisicalSecretClient(_infisical!).CreateAsync(Target, material, receipt, cancellationToken)
+                    : await new InfisicalSecretClient(_infisical!).UpdateValueAsync(Target, material, receipt, cancellationToken);
                 return (outcome.Status, outcome.IsSuccess ? outcome.Value : null);
             case ReviewedChangeOperation.AzureSet:
                 return ((await _azure!.SetSecretAsync(new AzureSetSecretRequest(Target, material),

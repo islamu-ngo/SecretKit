@@ -6,13 +6,14 @@ using SecretKit.TestFixtures;
 
 namespace SecretKit.Package.Tests;
 
-public sealed class PackageSelectionTests
+public sealed partial class PackageSelectionTests
 {
     [Test]
     public async Task SelectedPackagesContainTheirOwnReadmeLicenseNoticesAndDocumentation()
     {
         string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
         var candidate = PackageCandidate.FromEnvironment(root);
+        byte[] rootNotices = await File.ReadAllBytesAsync(Path.Combine(root, "THIRD-PARTY-NOTICES.md"));
         foreach (string package in PackageCandidate.PackageIds)
         {
             using ZipArchive archive = ZipFile.OpenRead(candidate.ArchivePath(package));
@@ -21,7 +22,12 @@ public sealed class PackageSelectionTests
             await Assert.That(archive.Entries.Count(item => item.FullName == "README.md")).IsEqualTo(1);
             using var reader = new StreamReader(entry!.Open());
             await Assert.That(await reader.ReadLineAsync()).IsEqualTo($"# {package}");
-            await Assert.That(archive.GetEntry("THIRD-PARTY-NOTICES.md") is { Length: > 0 }).IsTrue();
+            ZipArchiveEntry? noticesEntry = archive.GetEntry("THIRD-PARTY-NOTICES.md");
+            await Assert.That(noticesEntry is { Length: > 0 }).IsTrue();
+            using Stream notices = noticesEntry!.Open();
+            using var packedNotices = new MemoryStream();
+            await notices.CopyToAsync(packedNotices);
+            await Assert.That(rootNotices.AsSpan().SequenceEqual(packedNotices.ToArray())).IsTrue().Because(package);
             using Stream manifest = archive.GetEntry($"{package}.nuspec")!.Open();
             XDocument metadata = XDocument.Load(manifest);
             XNamespace ns = metadata.Root!.Name.Namespace;
@@ -29,10 +35,14 @@ public sealed class PackageSelectionTests
             await Assert.That(license.Attribute("type")!.Value).IsEqualTo("expression");
             await Assert.That(license.Value).IsEqualTo("MIT");
             await Assert.That(metadata.Descendants(ns + "dependency")
-                .Any(dependency => (string?)dependency.Attribute("id") is "Microsoft.NET.ILLink.Tasks" or "Microsoft.Sbom.Targets")).IsFalse();
+                .Any(dependency => BuildOnlyDependencies.Contains((string?)dependency.Attribute("id"),
+                    StringComparer.OrdinalIgnoreCase))).IsFalse().Because(package);
             await PackageInstallTests.VerifyXmlDocumentationAsync(archive, package);
         }
     }
+
+    private static readonly string[] BuildOnlyDependencies =
+        [PublicApiAnalyzerPackage, "Microsoft.NET.ILLink.Tasks", "Microsoft.Sbom.Targets"];
 
     [Test]
     public async Task SelectedPackagesEmbedValidSpdxSbomWithoutLeakingBuildTooling()

@@ -8,7 +8,7 @@ using Microsoft.Extensions.Configuration;
 using SecretKit.AzureKeyVault;
 using SecretKit.Core;
 using SecretKit.Extensions.Configuration;
-using SecretKit.Extensions.Hosting;
+using SecretKit.Extensions.Hosting.Infisical;
 using SecretKit.Infisical;
 using SecretKit.Samples.ProviderAssessment;
 using SecretKit.Samples.RuntimeConfiguration;
@@ -65,9 +65,9 @@ listener.Start();
 int port = ((IPEndPoint)listener.LocalEndpoint).Port;
 Task<System.Net.Sockets.TcpClient> accepted = listener.AcceptTcpClientAsync();
 var tokens = new FixtureTokens();
-await using var infisical = new InfisicalClient(new Uri($"http://127.0.0.1:{port}"), tokens,
+await using var infisical = new InfisicalConnection(new Uri($"http://127.0.0.1:{port}"), tokens,
     new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
-Task<SecretOutcome<SecretRead>> pending = infisical.ReadAsync(new SecretReference(infisical.Authority,
+Task<SecretOutcome<SecretRead>> pending = new InfisicalSecretClient(infisical).ReadAsync(new SecretReference(infisical.Authority,
     new InfisicalSecretAddress("fixture-project", "fixture", "/", "fixture", 1))).AsTask();
 using System.Net.Sockets.TcpClient request = await accepted.WaitAsync(TimeSpan.FromSeconds(10));
 await using System.Net.Sockets.NetworkStream stream = request.GetStream();
@@ -84,7 +84,22 @@ while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 } header)
 Require(bearerPresent);
 byte[] response = JsonSerializer.SerializeToUtf8Bytes(new
 {
-    secret = new { secretKey = "fixture", secretValue = value, secretValueHidden = false, version = 1 }
+    secret = new
+    {
+        id = "fixture-resource",
+        _id = "fixture-resource",
+        workspace = "fixture-project",
+        environment = "fixture",
+        secretPath = "/",
+        type = "shared",
+        secretKey = "fixture",
+        secretValue = value,
+        secretValueHidden = false,
+        secretComment = "",
+        createdAt = "2026-01-01T00:00:00Z",
+        updatedAt = "2026-01-01T00:00:00Z",
+        version = 1
+    }
 });
 byte[] responseHeaders = Encoding.ASCII.GetBytes(
     $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n");

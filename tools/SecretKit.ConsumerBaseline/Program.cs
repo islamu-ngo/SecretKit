@@ -27,11 +27,11 @@ var azurePath = new KitPath("secretkit-azure", azure, azureAdmin,
     new AzureInventoryScope(azureAdmin.Authority, maximumPages: 1, maximumItems: 2));
 var directPath = new DirectAzurePath(credential, transport);
 await using var wire = new InfisicalFixtureWire(fixture, deadline.Token);
-await using var infisical = new InfisicalClient(wire.Origin, new GeneratedTokens(),
+await using var infisical = new InfisicalConnection(wire.Origin, new GeneratedTokens(),
     new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
-await using var infisicalAdmin = new InfisicalClient(wire.Origin, new GeneratedTokens(),
+await using var infisicalAdmin = new InfisicalConnection(wire.Origin, new GeneratedTokens(),
     new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
-var infisicalPath = new KitPath("secretkit-infisical", infisical, infisicalAdmin,
+var infisicalPath = new KitPath("secretkit-infisical", new InfisicalSecretClient(infisical), new InfisicalInventoryClient(infisicalAdmin),
     key => new SecretReference(infisical.Authority,
         new InfisicalSecretAddress("fixture-project", "fixture", "/", key)),
     new InfisicalInventoryScope(infisicalAdmin.Authority, "fixture-project", "fixture", "/", maximumItems: 2));

@@ -68,15 +68,16 @@ public static class NativeConsumerLauncher
         {
             byte[] settingsBytes = producer ? Encoding.UTF8.GetBytes(RequiredValue("SECRETKIT_NATIVE_SETTINGS"))
                 : await ReadAsync(RequiredPath("SECRETKIT_NATIVE_SETTINGS"), deadline.Token);
-            NativeObservationReport.Require(settingsBytes.Length <= NativeRunProtocol.MaximumBytes, "native-input-size");
-            using JsonDocument settings = JsonDocument.Parse(settingsBytes);
-            JsonElement selectedSettings = producer ? settings.RootElement.GetProperty(provider) : settings.RootElement;
-            byte[] stdin = JsonSerializer.SerializeToUtf8Bytes(new NativeRunEnvelope(request, selectedSettings),
-                NativeRunProtocol.JsonOptions);
-            NativeObservationReport.Require(stdin.Length <= NativeRunProtocol.MaximumBytes, "native-input-size");
-            exit = await ProcessAsync(root,
-                [Path.Combine(installation.Binary, "Release/net10.0/SecretKit.PackageConsumer.dll"),
-                    "native", provider, childReport], stdin, deadline.Token);
+            byte[] stdin;
+            try { stdin = EncodePrivateInput(request, settingsBytes, producer); }
+            finally { CryptographicOperations.ZeroMemory(settingsBytes); }
+            try
+            {
+                exit = await ProcessAsync(root,
+                    [Path.Combine(installation.Binary, "Release/net10.0/SecretKit.PackageConsumer.dll"),
+                        "native", provider, childReport], stdin, deadline.Token);
+            }
+            finally { CryptographicOperations.ZeroMemory(stdin); }
             if (File.Exists(childReport))
                 measured = NativeRunProtocol.Parse<NativeRunResult>(await ReadAsync(childReport, deadline.Token));
         }
@@ -92,6 +93,23 @@ public static class NativeConsumerLauncher
             started, completed, exit, failure);
         await NativeObservationReport.WriteAsync(reportPath, report, CancellationToken.None);
         return report;
+    }
+
+    public static byte[] EncodePrivateInput(NativeRunRequest request, ReadOnlyMemory<byte> settingsBytes, bool producer)
+    {
+        NativeObservationReport.Require(settingsBytes.Length <= NativeRunProtocol.MaximumBytes, "native-input-size");
+        using JsonDocument settings = JsonDocument.Parse(settingsBytes,
+            new JsonDocumentOptions { MaxDepth = NativeRunProtocol.JsonOptions.MaxDepth });
+        NativeRunProtocol.RejectDuplicates(settings.RootElement);
+        JsonElement selected = producer ? settings.RootElement.GetProperty(request.Provider) : settings.RootElement;
+        byte[] stdin = JsonSerializer.SerializeToUtf8Bytes(new NativeRunEnvelope(request, selected),
+            NativeRunProtocol.JsonOptions);
+        if (stdin.Length > NativeRunProtocol.MaximumBytes)
+        {
+            CryptographicOperations.ZeroMemory(stdin);
+            throw new InvalidOperationException("native-input-size");
+        }
+        return stdin;
     }
 
     public static NativeHostInputs ProducerInputs(CandidateInputs inputs, ReleaseScope scope,

@@ -19,6 +19,7 @@
     <PackageReference Include="SecretKit.Core" Version="[$(SecretKitCandidateVersion)]" />
     <PackageReference Include="SecretKit.Infisical" Version="[$(SecretKitCandidateVersion)]" />
     <PackageReference Include="SecretKit.Extensions.Hosting" Version="[$(SecretKitCandidateVersion)]" />
+    <PackageReference Include="SecretKit.Extensions.Hosting.Infisical" Version="[$(SecretKitCandidateVersion)]" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="[10.0.12]" />
   </ItemGroup>
   <Target Name="RequireCandidate" BeforeTargets="CollectPackageReferences;PrepareForBuild">

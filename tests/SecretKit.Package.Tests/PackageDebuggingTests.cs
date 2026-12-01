@@ -9,7 +9,7 @@ namespace SecretKit.Package.Tests;
 public sealed class PackageDebuggingTests
 {
     [Test]
-    public async Task SupplementalSevenPackageEvidenceUsesOriginalSymbolsAndIndependentRebuild()
+    public async Task SupplementalReleaseFamilyEvidenceUsesOriginalSymbolsAndIndependentRebuild()
     {
         string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
         string cohort = Required("SECRETKIT_VERIFICATION_COHORT_DIRECTORY");

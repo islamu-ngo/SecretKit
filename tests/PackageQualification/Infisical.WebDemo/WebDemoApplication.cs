@@ -54,7 +54,7 @@ internal static class WebDemoApplication
             Stream source = Console.OpenStandardInput();
             using DemoInput input = await ReadInputAsync(source, startup.Token);
             WebDemoOptions options = await WebDemoOptions.ReadAsync(source, startup.Token);
-            await using var provider = new InfisicalClient(input.Origin, new DemoTokenSource(input.Token),
+            await using var provider = new InfisicalConnection(input.Origin, new DemoTokenSource(input.Token),
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = input.DevelopmentHttp });
             var runtime = new WebDemoRuntime(provider, input, options, lifetime.Token);
             WebApplication? app = null;

@@ -12,8 +12,8 @@ public sealed class PackageCandidate
     public static readonly string[] PackageIds =
     [
         "SecretKit.Core", "SecretKit.Infisical", "SecretKit.AzureKeyVault",
-        "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting",
-        "SecretKit.Infisical.Management", "SecretKit.AzureKeyVault.Management"
+        "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical",
+        "SecretKit.Infisical.Management", "SecretKit.AzureKeyVault.Management", "SecretKit.Extensions.Hosting.AzureKeyVault"
     ];
 
     private readonly IReadOnlyDictionary<string, byte[]> _hashes;
@@ -42,7 +42,7 @@ public sealed class PackageCandidate
             string source = Path.GetFullPath(directory, root);
             if (!System.IO.Directory.Exists(source)) throw Failure();
             // Ordinary pack also emits symbols; only the original installation archives form this family.
-            string[] paths = System.IO.Directory.EnumerateFiles(source, "*.nupkg").Take(8).ToArray();
+            string[] paths = System.IO.Directory.EnumerateFiles(source, "*.nupkg").Take(PackageIds.Length + 1).ToArray();
             if (paths.Length != PackageIds.Length) throw Failure();
             var hashes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
             foreach (string path in paths)
@@ -114,7 +114,10 @@ public sealed class PackageCandidate
         ]);
     }
 
-    public void VerifyRestored(string assetsPath, string packagesPath)
+    public void VerifyRestored(string assetsPath, string packagesPath) =>
+        VerifyRestored(assetsPath, packagesPath, PackageIds);
+
+    public void VerifyRestored(string assetsPath, string packagesPath, IReadOnlyCollection<string> expectedPackageIds)
     {
         try
         {
@@ -138,7 +141,7 @@ public sealed class PackageCandidate
                 using FileStream original = File.OpenRead(restored);
                 if (!SHA256.HashData(original).AsSpan().SequenceEqual(hash)) throw Failure();
             }
-            if (resolved.Count != PackageIds.Length) throw Failure();
+            if (!resolved.SetEquals(expectedPackageIds)) throw Failure();
             SecretKit.Release.DependencyAudit.RecordInstalledGraph(assetsPath, assets.RootElement);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or

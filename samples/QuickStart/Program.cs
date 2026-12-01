@@ -7,7 +7,7 @@ using var reader = new InMemoryInfisicalSecretReader();
 using var input = SecretMaterial.FromText("offline-demo-value");
 reader.Set(new InfisicalSecretAddress("demo-project", "development", "/", "DemoKey"), input);
 
-var scope = reader.CreateScope("demo-project", "development");
+var scope = new InfisicalSecretScope(reader, reader, "demo-project", "development");
 using SecretRead secret = await scope.GetSecretAsync("DemoKey");
 bool accepted = secret.Material.Use(static value => value.SequenceEqual("offline-demo-value"));
 if (!accepted) throw new InvalidOperationException("Offline demonstration failed.");

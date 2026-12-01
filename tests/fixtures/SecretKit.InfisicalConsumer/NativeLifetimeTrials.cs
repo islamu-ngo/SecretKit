@@ -201,8 +201,8 @@ internal static class NativeLifetimeTrials
             async Task<SecretStatus> Read(SecretMaterial material)
             {
                 using var selected = new LocalNativeTokens(material.Reveal());
-                await using var reader = new InfisicalClient(origin, selected, network, time);
-                var result = await reader.ReadNativeAsync(new(reader.Authority,
+                await using var reader = new InfisicalConnection(origin, selected, network, time);
+                var result = await new InfisicalSecretClient(reader).ReadNativeAsync(new(reader.Authority,
                     new InfisicalSecretAddress(settings.ProjectId, settings.Environment, settings.Folder,
                         settings.ReadKey)), token);
                 if (result.IsSuccess)

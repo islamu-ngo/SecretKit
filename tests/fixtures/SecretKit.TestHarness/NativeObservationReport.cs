@@ -24,7 +24,12 @@ public static class NativeObservationReport
         Require(context.Scope.Version == request.Version && context.Scope.SourceCommit == request.SourceCommit &&
             Manifest.Hash(JsonSerializer.SerializeToUtf8Bytes(context.Scope, Manifest.JsonOptions)) == request.ScopeSha256,
             "native-report-binding");
-        Require(context.Packages.Length == 7 && context.Packages.Select(p => p.Id).Distinct().Count() == 7 &&
+        ProviderScope[] selectedScopes = context.Scope.ProviderScopes.Where(s => s.Provider == request.Provider).ToArray();
+        Require(selectedScopes.Length == request.Scopes.Length &&
+            selectedScopes.ToHashSet().SetEquals(request.Scopes.Select(s => new ProviderScope(s.Label, s.Provider,
+                s.Deployment, s.ApiVersion, s.RuntimeIdentity, s.ObserverIdentity, s.SetupIdentity, s.DeniedIdentity,
+                s.AdministrativeIdentity))), "native-report-scope-binding");
+        Require(context.Packages.Length == Manifest.PackageIds.Count && context.Packages.Select(p => p.Id).Distinct().Count() == Manifest.PackageIds.Count &&
             context.Packages.Select(p => p.Id).Order().SequenceEqual(Manifest.PackageIds.Order()) &&
             context.Packages.All(p => p.File == $"{p.Id}.{request.Version}.nupkg" && Manifest.IsHash(p.Sha256)),
             "native-report-packages");
@@ -35,6 +40,8 @@ public static class NativeObservationReport
         bool substituted = result is not null && (result.Provider != request.Provider || result.Kind != request.Kind ||
             result.Platform != request.Platform || result.Version != request.Version ||
             result.SourceCommit != request.SourceCommit || result.ScopeSha256 != request.ScopeSha256 ||
+            result.Purpose != request.Purpose || result.RunId != request.RunId ||
+            result.RunAttempt != request.RunAttempt || result.JobId != request.JobId ||
             result.StartedAt < started || result.CompletedAt < result.StartedAt || result.CompletedAt > completed ||
             result.Cases.Select(Key).Distinct().Count() != result.Cases.Length ||
             result.Cases.Any(c => !expectedKeys.Contains(Key(c))) ||

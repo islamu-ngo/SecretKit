@@ -8,19 +8,19 @@ namespace SecretKit.ProviderContract.Tests;
 
 internal sealed class InfisicalFixture : IProviderFixture
 {
-    private readonly InfisicalClient _client;
+    private readonly InfisicalConnection _client;
     private readonly string _token = Guid.NewGuid().ToString("N");
     public InfisicalFixture()
     {
         Wire = new FixtureHandler { ExpectedToken = _token };
-        _client = new InfisicalClient(new Uri("https://provider.test"), new Tokens(this),
+        _client = new InfisicalConnection(new Uri("https://provider.test"), new Tokens(this),
             new InfisicalNetworkOptions { MaximumResponseBytes = 1024 }, null, Wire);
     }
 
     public FixtureHandler Wire { get; }
     public bool RejectUse { get; set; }
-    public ISecretReader Reader => _client;
-    public ISecretInventory Inventory => _client;
+    public ISecretReader Reader => new InfisicalSecretClient(_client);
+    public ISecretInventory Inventory => new InfisicalInventoryClient(_client);
     public SecretReference Reference => new(_client.Authority,
         new InfisicalSecretAddress("project", "test", "/", "name-canary", 1));
     public SecretInventoryScope Scope(int maximumItems = 1000) =>
@@ -30,6 +30,15 @@ internal sealed class InfisicalFixture : IProviderFixture
         {
             secret = new
             {
+                id = "resource",
+                _id = "resource",
+                workspace = "project",
+                environment = "test",
+                secretPath = "/",
+                type = "shared",
+                secretComment = "",
+                createdAt = "2026-11-01T00:00:00Z",
+                updatedAt = "2026-11-01T00:00:00Z",
                 secretKey = wrongCoordinates ? "foreign-name" : "name-canary",
                 secretValue = material,
                 secretValueHidden = false,

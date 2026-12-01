@@ -78,7 +78,7 @@ public sealed class DemoQualityTests
                 string executable = Path.Combine(run, "published/Infisical.ConsoleDemo");
                 help = await CaptureAsync(app, ["--help"], executable);
                 await using var server = new ControlledInfisicalServer(_ => new(200,
-                    """{"secret":{"secretKey":"key","secretValue":"synthetic-quality-value","secretValueHidden":false,"workspace":"project","environment":"env","secretPath":"/","version":1}}"""));
+                    """{"secret":{"id":"fixture-resource","_id":"fixture-resource","type":"shared","secretComment":"","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","secretKey":"key","secretValue":"synthetic-quality-value","secretValueHidden":false,"workspace":"project","environment":"env","secretPath":"/","version":1}}"""));
                 string input = JsonSerializer.Serialize(new
                 {
                     origin = server.Origin.AbsoluteUri,

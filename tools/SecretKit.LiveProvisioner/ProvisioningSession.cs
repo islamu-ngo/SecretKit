@@ -46,9 +46,9 @@ internal sealed class ProvisioningSession : IDisposable
         catch { token.Dispose(); throw; }
     }
 
-    internal InfisicalClient CreateSecretsClient() => new(_origin, _tokens, _network);
+    internal InfisicalConnection CreateSecretsClient() => new(_origin, _tokens, _network);
 
-    internal InfisicalNativeAuthority NativeAuthority(InfisicalClient client, string project, string environment, string folder) =>
+    internal InfisicalNativeAuthority NativeAuthority(InfisicalConnection client, string project, string environment, string folder) =>
         new(client.Authority, _tokens, project, environment, folder);
 
     internal async Task<T> Apply<T>(ManagementRequest<T> request, string step, CancellationToken ct) where T : notnull

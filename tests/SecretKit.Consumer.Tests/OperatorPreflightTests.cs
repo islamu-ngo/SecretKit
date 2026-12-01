@@ -41,9 +41,9 @@ public sealed class OperatorPreflightTests
         using var provider = new OfflineProvider { Fault = fault };
         using var material = SecretMaterial.FromText("operator-runtime");
         using var source = new InfisicalSuppliedTokenSource(material);
-        await using var client = new InfisicalClient(OperatorWorkflow.Origin, source, OperatorWorkflow.Network(provider));
+        await using var client = new InfisicalConnection(OperatorWorkflow.Origin, source, OperatorWorkflow.Network(provider));
 
-        var result = await client.InspectNativeAsync(new(client.Authority, "project", "dev", "/"));
+        var result = await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "dev", "/"));
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(result.Value.Entries[0].IsRotatedSecret).IsEqualTo(expected);
@@ -57,10 +57,10 @@ public sealed class OperatorPreflightTests
         using var provider = new OfflineProvider { Fault = "imported" };
         using var describeMaterial = SecretMaterial.FromText("describe-only");
         using var describe = new InfisicalSuppliedTokenSource(describeMaterial);
-        await using var client = new InfisicalClient(OperatorWorkflow.Origin, describe, OperatorWorkflow.Network(provider));
+        await using var client = new InfisicalConnection(OperatorWorkflow.Origin, describe, OperatorWorkflow.Network(provider));
 
-        var inventory = await client.InspectNativeAsync(new(client.Authority, "project", "dev", "/", includeImports: true));
-        var read = await client.ReadAsync(inventory.Value.Entries[0].Reference!);
+        var inventory = await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "dev", "/", includeImports: true));
+        var read = await new InfisicalSecretClient(client).ReadAsync(inventory.Value.Entries[0].Reference!);
 
         await Assert.That(inventory.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(inventory.Value.IsComplete).IsTrue();

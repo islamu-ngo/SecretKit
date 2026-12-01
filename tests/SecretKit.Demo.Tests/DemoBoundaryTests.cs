@@ -4,6 +4,7 @@ public sealed class DemoBoundaryTests
 {
     [Test]
     [Arguments("missing-member")]
+    [Arguments("missing-provider-hosting")]
     [Arguments("extra-member")]
     [Arguments("wrong-version")]
     public async Task ExplicitInvalidCandidateCannotFallBackToOtherSources(string fault)
@@ -21,6 +22,8 @@ public sealed class DemoBoundaryTests
                 File.Copy(archive, Path.Combine(selected, Path.GetFileName(archive)));
             if (fault == "missing-member")
                 File.Delete(Path.Combine(selected, $"SecretKit.Extensions.Hosting.{version}.nupkg"));
+            if (fault == "missing-provider-hosting")
+                File.Delete(Path.Combine(selected, $"SecretKit.Extensions.Hosting.Infisical.{version}.nupkg"));
             if (fault == "extra-member")
                 File.Copy(Path.Combine(selected, $"SecretKit.Core.{version}.nupkg"),
                     Path.Combine(selected, $"SecretKit.Unselected.{version}.nupkg"));

@@ -1,8 +1,12 @@
+using System.Collections.Immutable;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using SecretKit.Release;
 using SecretKit.TestFixtures;
 
@@ -11,11 +15,62 @@ namespace SecretKit.Package.Tests;
 public sealed class ArchitectureBoundaryTests
 {
     [Test]
+    [Arguments("serialize-typed", false)]
+    [Arguments("serialize-options", true)]
+    [Arguments("bytes-context", false)]
+    [Arguments("bytes-options", true)]
+    [Arguments("deserialize-typed", false)]
+    [Arguments("deserialize-options", true)]
+    [Arguments("deserialize-context", false)]
+    [Arguments("deserialize-async-typed", false)]
+    [Arguments("deserialize-async-options", true)]
+    [Arguments("refit", true)]
+    public async Task CompiledSerializerReferencesRequireExplicitMetadata(string fixture, bool forbidden)
+    {
+        // Import just this SDK member into a PE. An unrelated forbidden reference
+        // in the test host must not mask the decision for this overload.
+        var assembly = new PersistedAssemblyBuilder(new AssemblyName("SerializerProbe"), typeof(object).Assembly);
+        ModuleBuilder module = assembly.DefineDynamicModule("Probe");
+        if (fixture == "refit")
+        {
+            // Only the external constructor reference matters, not Refit's implementation.
+            AssemblyBuilder refit = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("Refit"), AssemblyBuilderAccess.RunAndCollect);
+            Type serializer = refit.DefineDynamicModule("Refit").DefineType("Refit.SystemTextJsonContentSerializer",
+                TypeAttributes.Public).CreateType()!;
+            module.GetMethodMetadataToken(serializer.GetConstructor(Type.EmptyTypes)!);
+        }
+        else
+        {
+            Delegate overload = fixture switch
+            {
+                "serialize-typed" => (Func<int, JsonTypeInfo<int>, string>)JsonSerializer.Serialize,
+                "serialize-options" => (Func<int, JsonSerializerOptions?, string>)JsonSerializer.Serialize,
+                "bytes-context" => (Func<object?, Type, JsonSerializerContext, byte[]>)JsonSerializer.SerializeToUtf8Bytes,
+                "bytes-options" => (Func<object?, Type, JsonSerializerOptions?, byte[]>)JsonSerializer.SerializeToUtf8Bytes,
+                "deserialize-typed" => (Func<string, JsonTypeInfo<int>, int>)JsonSerializer.Deserialize,
+                "deserialize-options" => (Func<string, JsonSerializerOptions?, int>)JsonSerializer.Deserialize<int>,
+                "deserialize-context" => (Func<string, Type, JsonSerializerContext, object?>)JsonSerializer.Deserialize,
+                "deserialize-async-typed" => (Func<Stream, JsonTypeInfo<int>, CancellationToken, ValueTask<int>>)JsonSerializer.DeserializeAsync,
+                "deserialize-async-options" => (Func<Stream, JsonSerializerOptions?, CancellationToken, ValueTask<int>>)JsonSerializer.DeserializeAsync<int>,
+                _ => throw new ArgumentOutOfRangeException(nameof(fixture))
+            };
+            module.GetMethodMetadataToken(overload.Method);
+        }
+        using var stream = new MemoryStream();
+        assembly.Save(stream);
+        stream.Position = 0;
+        using var image = new PEReader(stream);
+        await Assert.That(HasRefitContentSerializerReference(image.GetMetadataReader())).IsEqualTo(forbidden);
+    }
+
+    [Test]
     [Arguments("SecretKit.Core", false)]
     [Arguments("SecretKit.Infisical", true)]
     [Arguments("SecretKit.AzureKeyVault", true)]
     [Arguments("SecretKit.Extensions.Configuration", true)]
     [Arguments("SecretKit.Extensions.Hosting", true)]
+    [Arguments("SecretKit.Extensions.Hosting.Infisical", true)]
+    [Arguments("SecretKit.Extensions.Hosting.AzureKeyVault", false)]
     [Arguments("SecretKit.Infisical.Management", true)]
     [Arguments("SecretKit.AzureKeyVault.Management", true)]
     public async Task CompiledSharedPlumbingStaysPrivateAndOutsideCore(string package, bool consumesSharedSource)
@@ -58,6 +113,7 @@ public sealed class ArchitectureBoundaryTests
     [Arguments("DemoDiagnosticsHook")]
     [Arguments("SecretKit.PackageConsumer")]
     [Arguments("SecretKit.InfisicalConsumer")]
+    [Arguments("SecretKit.AzureHostingConsumer")]
     public async Task EvaluatedFixturesAreNonpackableAndRespectDependencyBoundaries(string fixture)
     {
         string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
@@ -70,7 +126,7 @@ public sealed class ArchitectureBoundaryTests
         JsonElement properties = evaluation.RootElement.GetProperty("Properties");
         await Assert.That(properties.GetProperty("IsPackable").GetString()).IsEqualTo("false");
         await Assert.That(properties.GetProperty("IsTestProject").GetString() == "true").IsFalse();
-        bool consumer = fixture is "SecretKit.PackageConsumer" or "SecretKit.InfisicalConsumer";
+        bool consumer = fixture is "SecretKit.PackageConsumer" or "SecretKit.InfisicalConsumer" or "SecretKit.AzureHostingConsumer";
         await Assert.That(properties.GetProperty("OutputType").GetString()).IsEqualTo(consumer ? "Exe" : "Library");
         JsonElement items = evaluation.RootElement.GetProperty("Items");
         string[] references = items.GetProperty("ProjectReference").EnumerateArray()
@@ -89,6 +145,7 @@ public sealed class ArchitectureBoundaryTests
         {
             "SecretKit.PackageConsumer" => [.. PackageCandidate.PackageIds, "Microsoft.IdentityModel.JsonWebTokens"],
             "SecretKit.InfisicalConsumer" => ["SecretKit.Core", "SecretKit.Infisical"],
+            "SecretKit.AzureHostingConsumer" => ["SecretKit.Extensions.Hosting.AzureKeyVault", "Microsoft.Extensions.Logging"],
             _ => []
         };
         await Assert.That(packages.SequenceEqual(expectedPackages.Order(StringComparer.Ordinal), StringComparer.Ordinal)).IsTrue();
@@ -100,6 +157,8 @@ public sealed class ArchitectureBoundaryTests
     [Arguments("SecretKit.AzureKeyVault")]
     [Arguments("SecretKit.Extensions.Configuration")]
     [Arguments("SecretKit.Extensions.Hosting")]
+    [Arguments("SecretKit.Extensions.Hosting.Infisical")]
+    [Arguments("SecretKit.Extensions.Hosting.AzureKeyVault")]
     [Arguments("SecretKit.Infisical.Management")]
     [Arguments("SecretKit.AzureKeyVault.Management")]
     public async Task ShippedAssemblyDependenciesAndFriendshipsRespectReviewedBoundaries(string package)
@@ -117,7 +176,10 @@ public sealed class ArchitectureBoundaryTests
             "SecretKit.Core" => [],
             "SecretKit.Infisical" or "SecretKit.AzureKeyVault" or
                 "SecretKit.Extensions.Configuration" or "SecretKit.AzureKeyVault.Management" => ["SecretKit.Core"],
-            "SecretKit.Extensions.Hosting" or "SecretKit.Infisical.Management" => ["SecretKit.Core", "SecretKit.Infisical"],
+            "SecretKit.Extensions.Hosting" => ["SecretKit.Core"],
+            "SecretKit.Extensions.Hosting.Infisical" => ["SecretKit.Core", "SecretKit.Extensions.Hosting", "SecretKit.Infisical"],
+            "SecretKit.Extensions.Hosting.AzureKeyVault" => ["SecretKit.AzureKeyVault", "SecretKit.Core"],
+            "SecretKit.Infisical.Management" => ["SecretKit.Core", "SecretKit.Infisical"],
             _ => throw new InvalidOperationException("Unknown shipped package.")
         };
         await Assert.That(dependencies.Where(name => name.StartsWith("SecretKit.", StringComparison.Ordinal))
@@ -172,17 +234,18 @@ public sealed class ArchitectureBoundaryTests
             await Assert.That(hasUnestablishedFlags).IsFalse();
         }
         await Assert.That(HasPublicSecretMaterialPropertyWithoutJsonIgnore(metadata)).IsFalse();
-        if (package is "SecretKit.Core" or "SecretKit.Extensions.Configuration" or "SecretKit.Extensions.Hosting" or
-            "SecretKit.Infisical" or "SecretKit.Infisical.Management")
+        bool aotCompatible = metadata.GetAssemblyDefinition().GetCustomAttributes()
+            .Select(handle => metadata.GetCustomAttribute(handle))
+            .Any(attribute => IsAssemblyMetadata(metadata, attribute, "IsAotCompatible", "True"));
+        bool expectsAot = package is "SecretKit.Core" or "SecretKit.Extensions.Configuration" or "SecretKit.Extensions.Hosting" or
+            "SecretKit.Extensions.Hosting.Infisical" or "SecretKit.Infisical" or "SecretKit.Infisical.Management";
+        await Assert.That(aotCompatible).IsEqualTo(expectsAot);
+        if (expectsAot)
         {
             bool trimmable = metadata.GetAssemblyDefinition().GetCustomAttributes()
                 .Select(handle => metadata.GetCustomAttribute(handle))
                 .Any(attribute => IsAssemblyMetadata(metadata, attribute, "IsTrimmable", "True"));
-            bool aotCompatible = metadata.GetAssemblyDefinition().GetCustomAttributes()
-                .Select(handle => metadata.GetCustomAttribute(handle))
-                .Any(attribute => IsAssemblyMetadata(metadata, attribute, "IsAotCompatible", "True"));
             await Assert.That(trimmable).IsTrue();
-            await Assert.That(aotCompatible).IsTrue();
             await Assert.That(HasTrimmingIncompatibleAttribute(metadata)).IsFalse();
             await Assert.That(HasRefitContentSerializerReference(metadata)).IsFalse();
         }
@@ -315,12 +378,55 @@ public sealed class ArchitectureBoundaryTests
                 return true;
             }
             if (typeNs == "System.Text.Json" && typeName == "JsonSerializer" &&
-                methodName is "Serialize" or "SerializeToUtf8Bytes" or "Deserialize")
+                (methodName.StartsWith("Serialize", StringComparison.Ordinal) ||
+                 methodName.StartsWith("Deserialize", StringComparison.Ordinal)))
             {
-                return true;
+                var parameters = member.DecodeMethodSignature(SerializerParameterProvider.Instance, genericContext: null).ParameterTypes;
+                if (!parameters.Contains(SerializerParameter.Metadata) || parameters.Contains(SerializerParameter.Options))
+                    return true;
             }
         }
         return false;
+    }
+
+    private enum SerializerParameter { Other, OpenTypeInfo, Metadata, Options }
+
+    // Only a direct metadata parameter selects a contract. A return type,
+    // generic payload argument or container of metadata does not.
+    private sealed class SerializerParameterProvider : ISignatureTypeProvider<SerializerParameter, object?>
+    {
+        public static readonly SerializerParameterProvider Instance = new();
+
+        public SerializerParameter GetTypeFromReference(MetadataReader reader, TypeReferenceHandle handle, byte rawTypeKind)
+        {
+            TypeReference type = reader.GetTypeReference(handle);
+            if (type.ResolutionScope.Kind != HandleKind.AssemblyReference ||
+                !reader.StringComparer.Equals(reader.GetAssemblyReference((AssemblyReferenceHandle)type.ResolutionScope).Name, "System.Text.Json"))
+                return SerializerParameter.Other;
+            return (reader.GetString(type.Namespace), reader.GetString(type.Name)) switch
+            {
+                ("System.Text.Json.Serialization.Metadata", "JsonTypeInfo`1") => SerializerParameter.OpenTypeInfo,
+                ("System.Text.Json.Serialization", "JsonSerializerContext") => SerializerParameter.Metadata,
+                ("System.Text.Json", "JsonSerializerOptions") => SerializerParameter.Options,
+                _ => SerializerParameter.Other
+            };
+        }
+
+        public SerializerParameter GetGenericInstantiation(SerializerParameter genericType, ImmutableArray<SerializerParameter> typeArguments) =>
+            genericType == SerializerParameter.OpenTypeInfo && typeArguments.Length == 1 ? SerializerParameter.Metadata : SerializerParameter.Other;
+        public SerializerParameter GetModifiedType(SerializerParameter modifier, SerializerParameter unmodifiedType, bool isRequired) => unmodifiedType;
+        public SerializerParameter GetArrayType(SerializerParameter elementType, ArrayShape shape) => SerializerParameter.Other;
+        public SerializerParameter GetByReferenceType(SerializerParameter elementType) => SerializerParameter.Other;
+        public SerializerParameter GetFunctionPointerType(MethodSignature<SerializerParameter> signature) => SerializerParameter.Other;
+        public SerializerParameter GetGenericMethodParameter(object? genericContext, int index) => SerializerParameter.Other;
+        public SerializerParameter GetGenericTypeParameter(object? genericContext, int index) => SerializerParameter.Other;
+        public SerializerParameter GetPinnedType(SerializerParameter elementType) => SerializerParameter.Other;
+        public SerializerParameter GetPointerType(SerializerParameter elementType) => SerializerParameter.Other;
+        public SerializerParameter GetPrimitiveType(PrimitiveTypeCode typeCode) => SerializerParameter.Other;
+        public SerializerParameter GetSZArrayType(SerializerParameter elementType) => SerializerParameter.Other;
+        public SerializerParameter GetTypeFromDefinition(MetadataReader reader, TypeDefinitionHandle handle, byte rawTypeKind) => SerializerParameter.Other;
+        public SerializerParameter GetTypeFromSpecification(MetadataReader reader, object? genericContext, TypeSpecificationHandle handle, byte rawTypeKind) =>
+            reader.GetTypeSpecification(handle).DecodeSignature(this, genericContext);
     }
 
     private static bool IsAssemblyMetadata(MetadataReader metadata, CustomAttribute attribute, string expectedKey, string expectedValue)

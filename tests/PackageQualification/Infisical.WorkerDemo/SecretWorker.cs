@@ -5,7 +5,7 @@ using SecretKit.Infisical;
 
 namespace SecretKit.Samples.Infisical.WorkerDemo;
 
-internal sealed class SecretWorker(InfisicalClient client, SecretReference reference,
+internal sealed class SecretWorker(InfisicalConnection client, SecretReference reference,
     InfisicalPeriodicTokenSession session, Stream controls, bool maintain,
     CancellationToken operation) : BackgroundService
 {
@@ -118,7 +118,7 @@ internal sealed class SecretWorker(InfisicalClient client, SecretReference refer
 
     private async Task<int> WorkAsync(CancellationToken cancellationToken)
     {
-        var outcome = await client.ReadAsync(reference, cancellationToken);
+        var outcome = await new InfisicalSecretClient(client).ReadAsync(reference, cancellationToken);
         if (!outcome.IsSuccess)
         {
             string category = outcome.Status == SecretStatus.RecoveryRequired

@@ -42,7 +42,9 @@ namespace SecretKit.Samples.OperatorWorkflow
             // Management/apply authority is selected separately, never a fallback from a failed runtime read.
             using var adminMaterial = SecretMaterial.FromText("operator-admin");
             using var adminTokens = new InfisicalSuppliedTokenSource(adminMaterial);
-            await using var client = new InfisicalClient(Origin, runtimeTokens, network);
+            await using var client = new InfisicalConnection(Origin, runtimeTokens, network);
+            var clientSecrets = new InfisicalSecretClient(client);
+            var clientInventory = new InfisicalInventoryClient(client);
             using var managementTransport = new ManagementTransport(Origin, network);
             var management = new ManagementClient(managementTransport);
             var admin = new ManagementAuthority(management.Authority, adminTokens, Organization, "project");
@@ -87,7 +89,7 @@ namespace SecretKit.Samples.OperatorWorkflow
 
                 var selection = new InfisicalInventorySelection(client.Authority, "project", "dev", "/",
                     includeImports: true, maximumItems: 10, maximumRequests: 4, timeout: TimeSpan.FromSeconds(5));
-                var observed = await client.InspectNativeAsync(selection, token);
+                var observed = await clientInventory.InspectNativeAsync(selection, token);
                 if (!observed.IsSuccess) return await StopAsync($"INVENTORY_{observed.Status}");
                 if (!observed.Value.IsComplete) return await StopAsync("INVENTORY_INCOMPLETE");
                 var entries = observed.Value.Entries;
@@ -101,13 +103,13 @@ namespace SecretKit.Samples.OperatorWorkflow
                     return await StopAsync("PREFLIGHT_BLOCKED");
                 foreach (var entry in entries)
                 {
-                    var readiness = await client.ReadAsync(entry.Reference!, token);
+                    var readiness = await clientSecrets.ReadAsync(entry.Reference!, token);
                     if (!readiness.IsSuccess) return await StopAsync($"READINESS_{readiness.Status}");
                     readiness.Value.Dispose();
                 }
                 await output.WriteLineAsync("REVIEWED_TWO_UPDATES");
                 // Immediate metadata recheck detects observed changes only: it is not CAS or a rotation lock.
-                var fresh = await client.InspectNativeAsync(selection, token);
+                var fresh = await clientInventory.InspectNativeAsync(selection, token);
                 if (!fresh.IsSuccess || !fresh.Value.IsComplete || fresh.Value.Entries.Count != entries.Count ||
                     fresh.Value.Entries.Any(entry => entry.Origin != InfisicalInventoryOrigin.Direct ||
                         entry.IsRotatedSecret != false || !entries.Any(old => old.Key == entry.Key && old.Revision == entry.Revision)))
@@ -120,7 +122,7 @@ namespace SecretKit.Samples.OperatorWorkflow
                 SecretOutcome<InfisicalBulkObservation> applied;
                 try
                 {
-                    applied = await client.UpdateSecretsAsync(target, updates, authority, receipt, cancellationToken: token);
+                    applied = await clientSecrets.UpdateSecretsAsync(target, updates, authority, receipt, cancellationToken: token);
                 }
                 finally { await output.WriteLineAsync($"APPLY_{receipt.Evidence}"); }
                 // Receipt survives failure; never turn Pending, partial application or response loss into success or replay.
@@ -128,7 +130,7 @@ namespace SecretKit.Samples.OperatorWorkflow
                     return 1;
                 foreach (var entry in entries)
                 {
-                    var delivered = await client.ReadAsync(entry.Reference!, token);
+                    var delivered = await clientSecrets.ReadAsync(entry.Reference!, token);
                     if (!delivered.IsSuccess) return await StopAsync($"READINESS_{delivered.Status}");
                     delivered.Value.Dispose();
                 }
@@ -242,6 +244,7 @@ namespace SecretKit.Samples.OperatorWorkflow
         private Dictionary<string, object?> Row(string key, string path = "/", string environment = "dev") => new()
         {
             ["id"] = key,
+            ["_id"] = key,
             ["workspace"] = "project",
             ["environment"] = environment,
             ["secretPath"] = path,
@@ -251,6 +254,7 @@ namespace SecretKit.Samples.OperatorWorkflow
             ["secretValue"] = Values.GetValueOrDefault(key, "private-value"),
             ["secretValueHidden"] = false,
             ["secretComment"] = "private-comment",
+            ["createdAt"] = "2026-11-01T00:00:00Z",
             ["isRotatedSecret"] = Fault == "unknown-rotation" ? null : Fault == "managed",
             ["updatedAt"] = "2026-11-01T00:00:00Z"
         };

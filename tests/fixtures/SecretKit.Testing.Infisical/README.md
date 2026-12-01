@@ -13,4 +13,4 @@ remains an exception.
 `TestTokenSource` copies values on rotation and issuance and evaluates expiry
 using the supplied `TimeProvider`. Issued copies survive later rotation.
 Neither fixture simulates provider permissions, transport behavior, imports,
-entitlement, renewal or live conformance. Neither is part of the seven-package release.
+entitlement, renewal or live conformance. Neither is part of the release family.

@@ -13,6 +13,8 @@ internal static class SqlLifecycleScenario
     private static readonly Uri Origin = new("https://sql-lifecycle.invalid");
     private static readonly Guid Folder = Guid.Parse("9818e9e1-4ae7-4f3c-b884-d4d33e1ac920");
     private static readonly Guid Rotation = Guid.Parse("82e9b60a-cbb8-40f2-bb70-320afab59353");
+    private static readonly Guid Connection = Guid.Parse("798c9a34-2172-4e83-8d40-41cbfe246dd3");
+    private static readonly Guid EnvironmentId = Guid.Parse("0aa0995e-88bb-4a2b-a326-6a591279fda4");
     private const string Project = "synthetic-project";
     private const string Username = "synthetic-sql-user";
     private const string Password = "synthetic-sql-password";
@@ -23,9 +25,8 @@ internal static class SqlLifecycleScenario
     {
         using var wire = new SqlWire();
         var tokens = new Tokens();
-        await using var client = new InfisicalDynamicClient(Origin, tokens,
-            new(Project, "synthetic-env", "/", Folder),
-            new() { Transport = InfisicalTransportOptions.HostControlled(wire) }, new Clock());
+        await using var clientConnection = new InfisicalConnection(Origin, tokens, new() { Transport = InfisicalTransportOptions.HostControlled(wire) }, new Clock());
+        await using var client = new InfisicalDynamicClient(clientConnection, new(Project, "synthetic-env", "/", Folder));
         InfisicalDynamicDefinition definition =
             (await client.InspectDefinitionAsync(client.Definition("database"))).Value;
         var acquire = new InfisicalDynamicMutationReceipt(definition.Target, InfisicalDynamicOperation.Acquire);
@@ -39,7 +40,7 @@ internal static class SqlLifecycleScenario
         var revoke = new InfisicalDynamicMutationReceipt(alias, InfisicalDynamicOperation.Revoke);
         InfisicalDynamicDeletion revoked = (await client.RevokeLeaseAsync(alias, revoke)).Value;
         Check(wire.Leases.Count == 0 && revoke.Evidence == DispatchEvidence.Applied &&
-            !revoked.ExternalRevocationVerified && lease.State == InfisicalLeaseLocalState.Revoked,
+            !revoked.ForcedRecordRemoval && lease.State == InfisicalLeaseLocalState.Revoked,
             "listed alias revocation");
         Denied(first);
         Denied(second);
@@ -53,7 +54,7 @@ internal static class SqlLifecycleScenario
         var delete = new InfisicalDynamicMutationReceipt(definition.Target, InfisicalDynamicOperation.DeleteDefinition);
         InfisicalDynamicDeletion deleted = (await client.DeleteDefinitionAsync(definition, delete)).Value;
         Check(wire.Definitions.Count == 0 && wire.Leases.Count == 0 &&
-            delete.Evidence == DispatchEvidence.Applied && !deleted.ExternalRevocationVerified &&
+            delete.Evidence == DispatchEvidence.Applied && !deleted.ForcedRecordRemoval &&
             child.State == InfisicalLeaseLocalState.Revoked, "parent deletion");
         Denied(childCopy);
         Check(!child.CopyCredentials().IsSuccess, "deleted parent copy");
@@ -94,10 +95,10 @@ internal static class SqlLifecycleScenario
     {
         using var wire = new RotationWire();
         var tokens = new Tokens();
-        var authority = new SecretAuthority();
-        await using var client = new InfisicalRotationClient(Origin, authority,
-            new(authority, tokens, Project),
-            new() { Transport = InfisicalTransportOptions.HostControlled(wire), ShutdownTimeout = TimeSpan.FromSeconds(30) });
+
+        await using var clientConnection = new InfisicalConnection(Origin, tokens, new() { Transport = InfisicalTransportOptions.HostControlled(wire), ShutdownTimeout = TimeSpan.FromSeconds(30) });
+        var authority = clientConnection.Authority;
+        await using var client = new InfisicalRotationClient(clientConnection, new(authority, tokens, Project));
         var target = new SecretReference(authority,
             new InfisicalRotationAddress(Project, "synthetic-env", "/", InfisicalRotationProfile.PostgresCredentials,
                 Rotation.ToString("D")));
@@ -124,7 +125,6 @@ internal static class SqlLifecycleScenario
             Check(result.IsSuccess && result.Value.NativeStatus == "pending" && wire.Pending &&
                 receipt.Dispatch == InfisicalRotationDispatch.ResponseObserved &&
                 receipt.Effect == InfisicalRotationEffect.AcceptedPending &&
-                !result.Value.ConsumerDeliveryVerified && !result.Value.FleetConvergenceVerified &&
                 wire.Requests == 1, "reserved rotation settles accepted pending");
             Protected(receipt, result.Value);
         }
@@ -267,10 +267,33 @@ internal static class SqlLifecycleScenario
             Pending = true;
             Reserved.TrySetResult();
             await Release.Task.WaitAsync(cancellationToken);
-            return Json(new { secretRotation = new { id = Rotation, projectId = Project,
-                type = "postgres-credentials", environment = new { slug = "synthetic-env" }, folder = new { path = "/" },
-                rotationStatus = "pending", isAutoRotationEnabled = true, isLastRotationManual = true,
-                lastRotationAttemptedAt = Now, lastRotatedAt = Now.AddDays(-1), lastRotationJobId = "synthetic-job" } });
+            return Json(new
+            {
+                secretRotation = new
+                {
+                    id = Rotation,
+                    name = "synthetic-rotation",
+                    projectId = Project,
+                    type = "postgres-credentials",
+                    environment = new { slug = "synthetic-env", name = "Synthetic", id = EnvironmentId },
+                    folder = new { id = Folder, path = "/" },
+                    folderId = Folder,
+                    connectionId = Connection,
+                    connection = new { app = "postgres", name = "synthetic-connection", id = Connection },
+                    parameters = new { username1 = Username, username2 = "synthetic-sql-user-alternate" },
+                    secretsMapping = new { username = "SQL_USERNAME", password = "SQL_PASSWORD" },
+                    createdAt = Now.AddDays(-1),
+                    updatedAt = Now,
+                    rotationInterval = 1,
+                    rotateAtUtc = new { hours = 0, minutes = 0 },
+                    rotationStatus = "pending",
+                    isAutoRotationEnabled = true,
+                    isLastRotationManual = true,
+                    lastRotationAttemptedAt = Now,
+                    lastRotatedAt = Now.AddDays(-1),
+                    lastRotationJobId = "synthetic-job"
+                }
+            });
         }
     }
 
