@@ -174,6 +174,27 @@ public sealed class InfisicalPermissionFamilyTests
     }
 
     [Test]
+    [Arguments("selected-contract")]
+    [Arguments("independent-effect")]
+    public async Task OrganizationRoleAccessDoesNotEstablishRuntimePrincipal(string caseName)
+    {
+        await using var backend = new Backend();
+        using NativeEnvironment environment = Environment(backend.Origin);
+
+        NativeCaseResult result = await RunAsync(environment,
+            Definition("RoleChangeOperations.CreateOrganizationRole", "permissions.action.scalar", caseName));
+
+        await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(backend.OwnedCount).IsEqualTo(0);
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "selected-runtime-identity")]).Single().Confirmed).IsFalse();
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "intended-principal-permission-observer"),
+            new("Infisical", "local", "permission-policy-entitlement")]).All(p => p.Confirmed)).IsTrue();
+    }
+
+    [Test]
     public async Task NegativePolicyAndReadbacksNeverConfirmUnknownPrimaryShapes()
     {
         await using var backend = new Backend();
@@ -415,7 +436,7 @@ public sealed class InfisicalPermissionFamilyTests
         try
         {
             await context.EnsureProjectAsync(token);
-            MembershipSummary member = await context.NeedAsync(() => MembershipOperations.AddProjectIdentity(
+            MembershipSummary member = await context.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(
                 Org, context.ProjectId, Runtime, new MembershipRoleSelection(roles: [new("no-access")])),
                 NativeIdentityRole.Setup, token);
             await control.EnsureProjectAsync(token, runtimeMember: true);

@@ -1,9 +1,10 @@
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Telemetry.Internal;
 
 namespace SecretKit.Infisical;
 
-/// <summary>Explicit owner of one native client and token session, without bootstrap retention or automatic maintenance.</summary>
+/// <summary>Explicit owner of one native connection and token session, without bootstrap retention or automatic maintenance.</summary>
 public sealed class InfisicalRuntimeSession : IAsyncDisposable
 {
     private readonly Lock _gate = new();
@@ -15,26 +16,30 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
     private InfisicalPeriodicTokenSession? _tokenSession;
     private Task<SecretOutcome<InfisicalRuntimeSession>>? _authentication;
     private Task? _stopTask;
+    private readonly IDisposable? _transportOwner;
 
-    private InfisicalRuntimeSession(InfisicalClient client, InfisicalPeriodicTokenSession session,
-        InfisicalRuntimeOptions options)
+    private InfisicalRuntimeSession(InfisicalPeriodicTokenSession session, InfisicalRuntimeOptions options)
     {
-        Client = client;
         _tokenSession = session;
         _options = options;
         _shutdownTimeout = options.Network.ShutdownTimeout;
         _time = options.TimeProvider;
+        Connection = CreateConnection(session);
     }
 
     private InfisicalRuntimeSession(InfisicalRuntimeOptions options,
-        Func<CancellationToken, ValueTask<SecretMaterial>> bootstrap)
+        Func<CancellationToken, ValueTask<SecretMaterial>> bootstrap, IDisposable? transportOwner)
     {
         _options = options;
         _bootstrap = bootstrap;
         _shutdownTimeout = options.Network.ShutdownTimeout;
         _time = options.TimeProvider;
-        Client = new(options.Origin, new DeferredTokenSource(this), options.Network, options.TimeProvider);
+        _transportOwner = transportOwner;
+        Connection = CreateConnection(new DeferredTokenSource(this));
     }
+
+    private InfisicalConnection CreateConnection(IInfisicalTokenSource tokens) =>
+        new(_options.Origin, tokens, _options.Network, _time) { RuntimeOwner = this };
 
     /// <summary>Creates an owned runtime without acquiring credentials or performing network I/O.</summary>
     /// <remarks>The factory transfers one fresh material instance on first explicit authentication or read.
@@ -42,12 +47,19 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
     /// The cooperative operation deadline covers credential acquisition through token publication.
     /// Supplied pipelines remain host-owned. Dispose the runtime even if authentication never starts.</remarks>
     public static InfisicalRuntimeSession CreateDeferred(InfisicalRuntimeOptions options,
-        Func<CancellationToken, ValueTask<SecretMaterial>> clientSecret)
+        Func<CancellationToken, ValueTask<SecretMaterial>> clientSecret) => CreateDeferred(options, clientSecret, null);
+
+    /// <summary>Creates a deferred runtime with an explicitly transferred transport lifetime.</summary>
+    /// <remarks>Ownership transfers only on successful return. A null owner leaves supplied transport borrowed.
+    /// The owner is disposed after actual opening, connection and renewal cleanup, even after a public timeout.
+    /// Disposing the connection alias stops the same aggregate regardless of transport ownership.</remarks>
+    public static InfisicalRuntimeSession CreateDeferred(InfisicalRuntimeOptions options,
+        Func<CancellationToken, ValueTask<SecretMaterial>> clientSecret, IDisposable? transportOwner)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(clientSecret);
         options.ValidateForBootstrap();
-        return new(options, clientSecret);
+        return new(options, clientSecret, transportOwner);
     }
 
     /// <summary>Retains the single bootstrap attempt and its dispatch evidence for explicit recovery decisions.</summary>
@@ -163,14 +175,14 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         finally
         {
             if (candidate is not null)
-                try { await candidate.DisposeAsync().ConfigureAwait(false); }
-                catch (Exception error) when (SessionRetirement.Fatal(error) is null) { }
+                if (await RetireUnpublishedAsync(null, candidate).ConfigureAwait(false) is { } failure)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         }
     }
 
-    /// <summary>Borrowed native access; the aggregate owns disposal and the child owns operation admission.</summary>
+    /// <summary>Borrowed native access; disposing this connection joins aggregate retirement.</summary>
     [JsonIgnore]
-    public InfisicalClient Client { get; }
+    public InfisicalConnection Connection { get; }
 
     /// <summary>Borrowed explicit maintenance access; do not independently dispose this aggregate-owned session.</summary>
     [JsonIgnore]
@@ -272,7 +284,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         SecretMaterial token, InfisicalTokenLifetimeEvidence evidence)
     {
         InfisicalPeriodicTokenSession? session = null;
-        InfisicalClient? client = null;
+        InfisicalConnection? connection = null;
         try
         {
             session = new(options.Origin, token, evidence, options.RenewBefore, options.RequestTimeout,
@@ -282,12 +294,13 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
                 _ = RetireUnpublishedAsync(null, session);
                 return SecretOutcome<InfisicalRuntimeSession>.Failure(SecretStatus.RecoveryRequired);
             }
-            client = new(options.Origin, session, options.Network, options.TimeProvider);
-            return SecretOutcome<InfisicalRuntimeSession>.Success(new(client, session, options));
+            var runtime = new InfisicalRuntimeSession(session, options);
+            connection = runtime.Connection;
+            return SecretOutcome<InfisicalRuntimeSession>.Success(runtime);
         }
         catch (Exception error)
         {
-            _ = RetireUnpublishedAsync(client, session);
+            _ = RetireUnpublishedAsync(connection, session);
             if (SessionRetirement.Fatal(error) is not null) throw;
             throw new InvalidOperationException("Runtime construction failed.");
         }
@@ -360,12 +373,20 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
     private async Task<Exception?> RetireAsync()
     {
         // Close both children's admission before waiting on host-controlled bootstrap work.
-        Task<Exception?> children = RetireUnpublishedAsync(Client, _tokenSession);
+        Task<Exception?> children = RetireUnpublishedAsync(Connection, _tokenSession);
         Exception? failure = await SessionRetirement.JoinAsync(_openingCancellation.CancelAsync()).ConfigureAwait(false);
         failure = await SessionRetirement.JoinAsync(_authentication, failure, allowCancellation: true).ConfigureAwait(false);
         if (await children.ConfigureAwait(false) is { } childFailure)
-            failure = SessionRetirement.Fatal(childFailure) ?? failure ?? childFailure;
-        _openingCancellation.Dispose();
+            failure = SessionRetirement.Combine(failure, childFailure);
+        try { _openingCancellation.Dispose(); }
+        catch (Exception error) { failure = SessionRetirement.Combine(failure, error); }
+        if (_transportOwner is not null)
+        {
+            // A transferred owner's synchronous Dispose must not block the caller of StopAsync.
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            try { _transportOwner.Dispose(); }
+            catch (Exception error) { failure = SessionRetirement.Combine(failure, error); }
+        }
         return failure;
     }
 
@@ -381,16 +402,21 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
     }
 
     private static async Task<Exception?> RetireUnpublishedAsync(
-        InfisicalClient? client, InfisicalPeriodicTokenSession? session, Exception? failure = null)
+        InfisicalConnection? connection, InfisicalPeriodicTokenSession? session, Exception? failure = null)
     {
-        Task? clientStop = null;
+        Task? connectionStop = null;
         Task? sessionStop = null;
-        try { clientStop = client?.DisposeAsync().AsTask(); }
+        try { connectionStop = connection?.StopConnectionAsync().AsTask(); }
         catch (Exception error) { failure = SessionRetirement.Fatal(error) ?? failure ?? SessionRetirement.Failure(error); }
         try { sessionStop = session?.StopAsync(); }
         catch (Exception error) { failure = SessionRetirement.Fatal(error) ?? failure ?? SessionRetirement.Failure(error); }
-        failure = await SessionRetirement.JoinAsync(clientStop, failure).ConfigureAwait(false);
-        return await SessionRetirement.JoinAsync(sessionStop, failure).ConfigureAwait(false);
+        failure = await SessionRetirement.JoinAsync(connectionStop, failure).ConfigureAwait(false);
+        failure = await SessionRetirement.JoinAsync(sessionStop, failure).ConfigureAwait(false);
+        if (connection is not null && await connection.Retirement.ConfigureAwait(false) is { } connectionFailure)
+            failure = SessionRetirement.Combine(failure, connectionFailure);
+        if (session is not null && await session.Retirement.ConfigureAwait(false) is { } sessionFailure)
+            failure = SessionRetirement.Combine(failure, sessionFailure);
+        return failure;
     }
 
     /// <summary>Joins the original retirement result; timeout does not claim eventual cleanup has completed.</summary>
@@ -403,21 +429,17 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
 // Stop admission is latched by the session; this owner keeps draining after a public timeout.
 internal static class SessionRetirement
 {
-    internal static Exception? Fatal(Exception error)
-    {
-        if (error is OutOfMemoryException or AccessViolationException or StackOverflowException) return error;
-        if (error is AggregateException aggregate)
-            foreach (var cause in aggregate.InnerExceptions)
-                if (Fatal(cause) is { } fatal) return fatal;
-        return null;
-    }
+    internal static Exception? Fatal(Exception error) => FatalException.Find(error);
 
     internal static Exception Failure(Exception error) => Fatal(error) ?? new InvalidOperationException("Session retirement failed.");
 
+    internal static Exception Combine(Exception? previous, Exception next) =>
+        (previous is null ? null : Fatal(previous)) ?? Fatal(next) ?? previous ?? Failure(next);
+
     internal static async Task CompleteAsync(TaskCompletionSource completion, Func<Task<Exception?>> drain,
-        TimeSpan timeout, TimeProvider time)
+        TimeSpan timeout, TimeProvider time, TaskCompletionSource<Exception?>? actual = null)
     {
-        var retired = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retired = actual ?? new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task RetireAsync()
         {
             try { retired.TrySetResult(await drain().ConfigureAwait(false)); }
@@ -447,7 +469,7 @@ internal static class SessionRetirement
         if (pending is not null)
             try { await pending.ConfigureAwait(false); }
             catch (OperationCanceledException) when (allowCancellation) { }
-            catch (Exception error) { return Fatal(error) ?? previous ?? Failure(error); }
+            catch (Exception error) { return Combine(previous, error); }
         return previous;
     }
 }

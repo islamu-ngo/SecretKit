@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical;
 
@@ -193,12 +194,19 @@ public sealed class InfisicalImportedSecrets : IDisposable
     public override string ToString() => "[InfisicalImportedSecrets]";
 }
 
-public sealed partial class InfisicalClient
+public sealed partial class InfisicalImportClient
 {
     /// <summary>Inspects one import through this client's identity; unvalidated response correspondence yields Unknown.</summary>
     public ValueTask<SecretOutcome<InfisicalImport>> GetImportAsync(SecretReference target,
-        CancellationToken cancellationToken = default) =>
-        ImportOperationAsync(target, HttpMethod.Get, null, null, null, null, null, null, cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        Connection.ThrowIfDisposed(cancellationToken);
+        if (target.Address is not InfisicalImportAddress { ImportId: not null } address)
+            return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(SecretStatus.Invalid));
+        return ReadImportAsync(target, new(HttpMethod.Get), null, null, null,
+            ImportWireContext.Default.GetSecretImportResult, result => ProjectImport(result.SecretImport, address),
+            cancellationToken);
+    }
 
     /// <summary>Creates import configuration under explicit native authority and caller-held dispatch evidence.</summary>
     /// <remarks>Applied receipt evidence concerns configuration only, not replication, approval or intended delivery.
@@ -207,7 +215,7 @@ public sealed partial class InfisicalClient
         InfisicalImportSource source, bool replication, InfisicalNativeAuthority authority, MutationReceipt receipt,
         CancellationToken cancellationToken = default)
     {
-        ThrowIfDisposed(cancellationToken);
+        Connection.ThrowIfDisposed(cancellationToken);
         ArgumentNullException.ThrowIfNull(source);
         if (target.Address is not InfisicalImportAddress { ImportId: null } address)
         {
@@ -227,8 +235,14 @@ public sealed partial class InfisicalClient
             writer.WriteBoolean("isReplication", replication);
             writer.WriteEndObject();
         }, maximum);
-        return ImportOperationAsync(target, HttpMethod.Post, payload, authority, receipt,
-            source.Environment, source.Path, replication, cancellationToken);
+        return ReadImportAsync(target, new(HttpMethod.Post), payload, authority, receipt,
+            ImportWireContext.Default.CreateSecretImportResult, result =>
+            {
+                var item = result.SecretImport;
+                return MatchImport(address, new(item.Id, item.FolderId, item.ImportEnv.Slug, item.ImportPath, null,
+                    item.Position, item.IsReplication, item.IsReplicationSuccess, item.ReplicationStatus, item.LastReplicated),
+                    source.Environment, source.Path, replication);
+            }, cancellationToken);
     }
 
     /// <summary>Updates explicitly supplied source/order fields; omitted fields remain unspecified.</summary>
@@ -237,11 +251,11 @@ public sealed partial class InfisicalClient
         InfisicalNativeAuthority authority, MutationReceipt receipt, string? sourceEnvironment = null,
         string? sourcePath = null, double? position = null, CancellationToken cancellationToken = default)
     {
-        ThrowIfDisposed(cancellationToken);
+        Connection.ThrowIfDisposed(cancellationToken);
         if (sourceEnvironment is not null) { InfisicalNativeAddress.NativeText(sourceEnvironment); }
         if (sourcePath is not null) { InfisicalNativeAddress.NativeFolder(sourcePath); }
         if (position is { } number && !double.IsFinite(number)) { throw new ArgumentException("Invalid import position."); }
-        if (target.Address is not InfisicalImportAddress address)
+        if (target.Address is not InfisicalImportAddress { ImportId: not null } address)
         {
             return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(SecretStatus.Invalid));
         }
@@ -258,190 +272,82 @@ public sealed partial class InfisicalClient
             writer.WriteEndObject();
             writer.WriteEndObject();
         }, maximum);
-        return ImportOperationAsync(target, HttpMethod.Patch, payload, authority, receipt,
-            sourceEnvironment, sourcePath, null, cancellationToken);
+        return ReadImportAsync(target, new(HttpMethod.Patch), payload, authority, receipt,
+            ImportWireContext.Default.UpdateSecretImportResult, result =>
+            {
+                var item = result.SecretImport;
+                return MatchImport(address, new(item.Id, item.FolderId, item.ImportEnv.Slug, item.ImportPath, null,
+                    item.Position, item.IsReplication, item.IsReplicationSuccess, item.ReplicationStatus, item.LastReplicated),
+                    sourceEnvironment, sourcePath);
+            }, cancellationToken);
     }
 
     /// <summary>Deletes selected import configuration with explicit authority and retained receipt; no remote rollback is implied.</summary>
     public ValueTask<SecretOutcome<InfisicalImport>> DeleteImportAsync(SecretReference target,
         InfisicalNativeAuthority authority, MutationReceipt receipt, CancellationToken cancellationToken = default)
     {
-        ThrowIfDisposed(cancellationToken);
-        if (target.Address is not InfisicalImportAddress address)
+        Connection.ThrowIfDisposed(cancellationToken);
+        if (target.Address is not InfisicalImportAddress { ImportId: not null } address)
         {
             return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(SecretStatus.Invalid));
         }
-        return ImportOperationAsync(target, HttpMethod.Delete, maximum => InfisicalOperationBudget.Serialize(writer =>
+        return ReadImportAsync(target, new(HttpMethod.Delete), maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
             writer.WriteString("projectId", address.ProjectId);
             writer.WriteString("environment", address.Environment);
             writer.WriteString("path", address.Folder);
             writer.WriteEndObject();
-        }, maximum), authority, receipt, null, null, null, cancellationToken);
-    }
-
-    private async ValueTask<SecretOutcome<InfisicalImport>> ImportOperationAsync(SecretReference target,
-        HttpMethod method, Func<int, byte[]>? payload, InfisicalNativeAuthority? authority, MutationReceipt? receipt,
-        string? sourceEnvironment, string? sourcePath, bool? replication, CancellationToken cancellationToken)
-    {
-        ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _shutdown.Token).ConfigureAwait(false);
-
-        async ValueTask<SecretOutcome<InfisicalImport>> ExecuteAsync(CancellationToken operationToken)
-        {
-            if (target.Address is not InfisicalImportAddress address ||
-                (method != HttpMethod.Post && address.ImportId is null))
+        }, maximum), authority, receipt, ImportWireContext.Default.DeleteSecretImportResult, result =>
             {
-                return SecretOutcome<InfisicalImport>.Failure(SecretStatus.Invalid);
-            }
-            SecretOutcome<JsonDocument> outcome = await NativeDocumentAsync(target, new(method), payload, authority, receipt, operationToken).ConfigureAwait(false);
-            if (!outcome.IsSuccess) { return outcome.ConvertFailure<InfisicalImport>(); }
-            using JsonDocument document = outcome.Value;
-            if (!NativeObject(document.RootElement, "secretImport", out JsonElement item) ||
-                ParseImport(item, address.FolderId) is not { } import ||
-                (address.ImportId is not null && import.Id != address.ImportId) ||
-                (sourceEnvironment is not null && import.SourceEnvironment != sourceEnvironment) ||
-                (sourcePath is not null && import.SourcePath != sourcePath) ||
-                (replication is not null && import.IsReplication != replication) ||
-                (method == HttpMethod.Get && (NativeString(item, "projectId") != address.ProjectId ||
-                    NativeString(item, "secretPath") != address.Folder ||
-                    !NativeObject(item, "environment", out JsonElement environment) ||
-                    NativeString(environment, "slug") != address.Environment)))
-            {
-                return SecretOutcome<InfisicalImport>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-            }
-            // This receipt proves the configuration mutation only, never destination application.
-            if (receipt is not null) _receipts.Record(receipt, DispatchEvidence.Applied);
-            return SecretOutcome<InfisicalImport>.Success(import);
-        }
+                var item = result.SecretImport;
+                return MatchImport(address, new(item.Id, item.FolderId, item.ImportEnv.Slug, item.ImportPath, null,
+                    item.Position, item.IsReplication, item.IsReplicationSuccess, item.ReplicationStatus, item.LastReplicated));
+            }, cancellationToken);
     }
 
     /// <summary>Lists bounded import configuration for a destination without inferring replication or delivery.</summary>
-    public async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalImport>>> ListImportsAsync(SecretReference target,
+    public ValueTask<SecretOutcome<InfisicalNativeList<InfisicalImport>>> ListImportsAsync(SecretReference target,
         int maximumItems = 1000, CancellationToken cancellationToken = default)
     {
-        ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, shutdown: _shutdown.Token).ConfigureAwait(false);
-
-        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalImport>>> ExecuteAsync(CancellationToken operationToken)
-        {
-            NativeCount(maximumItems);
-            if (target.Address is not InfisicalImportAddress { ImportId: null } address)
-            {
-                return SecretOutcome<InfisicalNativeList<InfisicalImport>>.Failure(SecretStatus.Invalid);
-            }
-            SecretOutcome<JsonDocument> outcome = await NativeDocumentAsync(target,
-                new(HttpMethod.Get), null, null, null, operationToken).ConfigureAwait(false);
-            if (!outcome.IsSuccess) { return outcome.ConvertFailure<InfisicalNativeList<InfisicalImport>>(); }
-            using JsonDocument document = outcome.Value;
-            if (!NativeArray(document.RootElement, "secretImports", out JsonElement items))
-            {
-                return SecretOutcome<InfisicalNativeList<InfisicalImport>>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-            }
-            var imports = new List<InfisicalImport>();
-            foreach (JsonElement item in items.EnumerateArray().Take(maximumItems))
-            {
-                operationToken.ThrowIfCancellationRequested();
-                if (ParseImport(item, address.FolderId) is not { } import)
-                {
-                    return SecretOutcome<InfisicalNativeList<InfisicalImport>>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                }
-                imports.Add(import);
-            }
-            return SecretOutcome<InfisicalNativeList<InfisicalImport>>.Success(new(imports, items.GetArrayLength() <= maximumItems));
-        }
+        Connection.ThrowIfDisposed(cancellationToken);
+        InfisicalDispatch.ValidateItemLimit(maximumItems);
+        if (target.Address is not InfisicalImportAddress { ImportId: null } address)
+            return ValueTask.FromResult(SecretOutcome<InfisicalNativeList<InfisicalImport>>.Failure(SecretStatus.Invalid));
+        return ReadImportAsync(target, new(HttpMethod.Get), null, null, null,
+            ImportWireContext.Default.ListSecretImportsResult,
+            result => ProjectListedImports(result, address, maximumItems),
+            cancellationToken);
     }
 
     /// <summary>Returns caller-owned imported material in provider groups/order, without recursive acquisition or precedence resolution.</summary>
     /// <remarks>Dispose a successful result. Unknown indicates missing or unvalidated native evidence;
     /// incomplete local coverage is reported separately. Cancellation propagates and untransferred material is disposed.</remarks>
-    public async ValueTask<SecretOutcome<InfisicalImportedSecrets>> ReadImportedSecretsAsync(SecretReference target,
+    public ValueTask<SecretOutcome<InfisicalImportedSecrets>> ReadImportedSecretsAsync(SecretReference target,
         int maximumItems = 1000, CancellationToken cancellationToken = default)
     {
-        ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, shutdown: _shutdown.Token).ConfigureAwait(false);
-
-        async ValueTask<SecretOutcome<InfisicalImportedSecrets>> ExecuteAsync(CancellationToken operationToken)
-        {
-            NativeCount(maximumItems);
-            if (target.Address is not InfisicalImportAddress { ImportId: null } address)
+        Connection.ThrowIfDisposed(cancellationToken);
+        InfisicalDispatch.ValidateItemLimit(maximumItems);
+        if (target.Address is not InfisicalImportAddress { ImportId: null })
+            return ValueTask.FromResult(SecretOutcome<InfisicalImportedSecrets>.Failure(SecretStatus.Invalid));
+        return InfisicalOperationBudget.RunWithBudgetAsync(Connection.OperationTimeout, Connection.Time, InfisicalOperation.Native,
+            operationBudget => Connection.Dispatch.NativeResponseAsync(target, new(HttpMethod.Get, InfisicalNativeOperationKind.ReadImportedSecrets),
+            null, null, null, (request, budget) => Connection.Dispatch.ReadResponseAsync<InfisicalImportedSecrets>(request, budget,
+            async (response, limit, token) =>
             {
-                return SecretOutcome<InfisicalImportedSecrets>.Failure(SecretStatus.Invalid);
-            }
-            SecretOutcome<JsonDocument> outcome = await NativeDocumentAsync(target,
-                new(HttpMethod.Get, InfisicalNativeOperationKind.ReadImportedSecrets), null, null, null, operationToken).ConfigureAwait(false);
-            if (!outcome.IsSuccess) { return outcome.ConvertFailure<InfisicalImportedSecrets>(); }
-            using JsonDocument document = outcome.Value;
-            if (!NativeArray(document.RootElement, "secrets", out JsonElement groups) || groups.GetArrayLength() > 1000)
-            {
-                return SecretOutcome<InfisicalImportedSecrets>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-            }
-            var secrets = new List<InfisicalImportedSecret>();
-            var importedGroups = new List<InfisicalImportedSecretGroup>();
-            bool transferred = false;
-            bool complete = true;
-            try
-            {
-                foreach (JsonElement group in groups.EnumerateArray())
-                {
-                    operationToken.ThrowIfCancellationRequested();
-                    if (NativeString(group, "environment") is not { } environment ||
-                        NativeString(group, "secretPath") is not { } path ||
-                        !NativeGuid(group, "folderId", out string folderId) || !NativeArray(group, "secrets", out JsonElement items))
-                    {
-                        return SecretOutcome<InfisicalImportedSecrets>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                    }
-                    int start = secrets.Count;
-                    foreach (JsonElement item in items.EnumerateArray())
-                    {
-                        operationToken.ThrowIfCancellationRequested();
-                        if (secrets.Count == maximumItems) { complete = false; break; }
-                        if (NativeString(item, "secretKey") is not { } key || NativeString(item, "secretValue") is not { } value ||
-                            NativeString(item, "workspace") is not { } project || NativeString(item, "environment") != environment ||
-                            NativeString(item, "type") != "shared" || Version(item) is not { } version)
-                        {
-                            return SecretOutcome<InfisicalImportedSecrets>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                        }
-                        secrets.Add(new(key, project, environment, path, version, SecretMaterial.FromText(value)));
-                    }
-                    importedGroups.Add(new(environment, path, folderId, secrets.Skip(start)));
-                }
-                operationToken.ThrowIfCancellationRequested();
-                var result = new InfisicalImportedSecrets(secrets, importedGroups, complete);
-                transferred = true;
-                return SecretOutcome<InfisicalImportedSecrets>.Success(result);
-            }
-            finally
-            {
-                if (!transferred) { foreach (InfisicalImportedSecret secret in secrets) { secret.Dispose(); } }
-            }
-        }
-    }
-
-    private static InfisicalImport? ParseImport(JsonElement item, string folderId)
-    {
-        if (!NativeGuid(item, "id", out string id) || NativeString(item, "folderId") != folderId ||
-            !NativeObject(item, "importEnv", out JsonElement environment) ||
-            NativeString(environment, "slug") is not { } sourceEnvironment ||
-            NativeString(environment, "id") is null || NativeString(environment, "name") is null ||
-            NativeString(item, "importPath") is not { } path || !NativeNumber(item, "position", out double position) ||
-            !NativeDates(item))
-        {
-            return null;
-        }
-        try
-        {
-            InfisicalNativeAddress.NativeFolder(path);
-            InfisicalNativeAddress.NativeText(sourceEnvironment);
-            return new(id, folderId, sourceEnvironment, path, NativeString(environment, "projectId"), position,
-                NativeNullableBoolean(item, "isReplication"), NativeNullableBoolean(item, "isReplicationSuccess"),
-                NativeOptionalString(item, "replicationStatus"), NativeDate(item, "lastReplicated"));
-        }
-        catch (ArgumentException) { return null; }
-        catch (InvalidOperationException) { return null; }
+                using var scope = new WireMaterialScope(32);
+                var options = new JsonSerializerOptions(ImportWireContext.Default.Options);
+                options.Converters.Add(scope);
+                var context = new ImportWireContext(options);
+                var wire = await WireMaterialScope.ReadAsync(response, limit, context.GetRawSecretsFromImportsResult, token)
+                    .ConfigureAwait(false);
+                if (wire is null) return null;
+                var result = ProjectImportedSecrets(wire, maximumItems, token);
+                budget.Check();
+                foreach (InfisicalImportedSecret item in result.Items)
+                    scope.Transfer(item.Material);
+                return result;
+            }, typedResponse: true), operationBudget),
+            shutdown: Connection.Shutdown, caller: cancellationToken);
     }
 }

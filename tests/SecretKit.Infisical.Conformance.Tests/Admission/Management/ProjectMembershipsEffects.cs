@@ -113,7 +113,7 @@ internal static class ProjectMembershipsEffects
         }
         else
         {
-            MembershipSummary membership = await c.NeedAsync(() => MembershipOperations.AddProjectIdentity(
+            MembershipSummary membership = await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(
                 c.OrganizationId, c.ProjectId, id, new MembershipRoleSelection(roles: [new("viewer")])),
                 NativeIdentityRole.Setup, token);
             Func<ManagementRequest<ManagementPage<ProjectIdentityMembershipSummary>>> request = () =>

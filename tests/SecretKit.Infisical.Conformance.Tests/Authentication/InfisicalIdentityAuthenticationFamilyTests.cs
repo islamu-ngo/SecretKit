@@ -1,7 +1,3 @@
-using System.Collections.Concurrent;
-using System.Net;
-using System.Net.Sockets;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
@@ -48,6 +44,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         var result = await RunAsync(environment, Definition("CloudIdentityAuthenticationOperations.GetAwsAuth", "selector.exact", "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo(mode == "allowed-revocation" ?
             "effect-mismatch" : "missing-prerequisite").Because(result.ReasonCode);
+        await Assert.That(backend.ExistingTokenStateWasChanged).IsTrue();
         await Assert.That(backend.IdentityCount + backend.ProjectCount).IsEqualTo(0);
     }
 
@@ -77,7 +74,11 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         using var read = IdentityOperations.GetOrganizationIdentity(Org, result.Value.Id);
         SecretOutcome<IdentitySummary> remaining = await observer.ExecuteAsync(read, observerAuthority,
             observerAuthority.IssueGrant(read.OperationId, read.Target));
-        await Assert.That(remaining.Status).IsEqualTo(SecretStatus.Absent);
+        using var list = IdentityOperations.ListOrganizationIdentities(Org);
+        SecretOutcome<ManagementPage<IdentitySummary>> inventory = await observer.ExecuteAsync(list, observerAuthority,
+            observerAuthority.IssueGrant(list.OperationId, list.Target));
+        var target = new AbsenceTarget<IdentitySummary>(result.Value.Id, result.Value.Name, i => i.Id, i => i.Name);
+        await Assert.That(AbsenceWitness.Holds(remaining, inventory, target)).IsTrue();
     }
 
     [Test]
@@ -176,6 +177,10 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         await Assert.That(backend.IdentityCount).IsEqualTo(0);
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
         await Assert.That(backend.SetupNames.Distinct().Count()).IsEqualTo(backend.SetupNames.Count);
+        var administratorEvidence = environment.PrerequisiteResults([
+            new("Infisical", "local", "selected-administrative-identity"),
+            new("Infisical", "local", "scoped-administrative-rights")]);
+        await Assert.That(administratorEvidence.Where(p => p.Confirmed).Select(p => p.Prerequisite).ToArray()).IsEmpty();
     }
 
     [Test]
@@ -397,10 +402,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
     // fixture or evidence about a live provider. Values never leave loopback.
     internal sealed class Backend : IAsyncDisposable
     {
-        private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-        private readonly CancellationTokenSource shutdown = new();
-        private readonly ConcurrentBag<Task> connections = [];
-        private readonly Task accepting;
+        private readonly PermissionFixtureHttpServer server;
         private readonly string mode;
         private readonly Dictionary<string, JsonObject> identities = [];
         private readonly Dictionary<string, JsonObject> projects = [];
@@ -412,15 +414,16 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         private readonly Dictionary<string, JsonObject> tokens = [];
         private readonly Dictionary<string, string> materials = [];
         private readonly Dictionary<(string Project, string Principal), string> members = [];
-        private readonly Dictionary<(string Project, string Key), string> secrets = [];
+        private readonly Dictionary<(string Project, string Key), JsonObject> secrets = [];
         private readonly HashSet<(string Identity, string Strategy)> lockouts = [];
         private int requests, administrativeConfigurations;
-        internal Uri Origin { get; }
+        internal Uri Origin => server.Origin;
         internal int RequestCount => requests;
         internal int AdministrativeConfigurations => administrativeConfigurations;
         internal int IdentityCount => identities.Count;
         internal int ProjectCount => projects.Count;
         internal int TlsTokenCount => tokens.Values.Count(t => Text(t, "authMethod") == "tls-cert-auth");
+        internal bool ExistingTokenStateWasChanged { get; private set; }
         internal List<string> SetupNames { get; } = [];
         internal List<string> Events { get; } = [];
         internal InfisicalManagementTlsControl? TlsControl { get; set; }
@@ -453,62 +456,20 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         internal Backend(string mode)
         {
             this.mode = mode;
-            listener.Start();
-            Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
-            accepting = AcceptAsync();
+            server = new(Dispatch, static _ => { });
         }
 
-        private async Task AcceptAsync()
+        private (int Status, object Body) Dispatch(string method, Uri uri, string bearer, JsonElement json, byte[] _)
         {
-            try
+            // The server lends the document only for this call; configuration state may outlive it.
+            JsonObject body = JsonObject.Create(json.Clone())!;
+            lock (identities)
             {
-                while (!shutdown.IsCancellationRequested)
-                {
-                    TcpClient client = await listener.AcceptTcpClientAsync(shutdown.Token);
-                    connections.Add(HandleAsync(client));
-                }
-            }
-            catch (OperationCanceledException) { }
-        }
-
-        private async Task HandleAsync(TcpClient client)
-        {
-            using (client)
-            {
-                try
-                {
-                    using NetworkStream stream = client.GetStream();
-                    using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
-                    string? first = await reader.ReadLineAsync(shutdown.Token);
-                    if (first is null) return;
-                    var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    string? line;
-                    while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync(shutdown.Token)))
-                    {
-                        int split = line.IndexOf(':');
-                        headers[line[..split]] = line[(split + 1)..].Trim();
-                    }
-                    int length = headers.TryGetValue("Content-Length", out string? value) ? int.Parse(value) : 0;
-                    char[] buffer = new char[length];
-                    if (length > 0) await reader.ReadBlockAsync(buffer, shutdown.Token);
-                    var body = length == 0 ? new JsonObject() : JsonNode.Parse(new string(buffer))!.AsObject();
-                    Array.Clear(buffer);
-                    string[] request = first.Split(' ');
-                    string bearer = headers.GetValueOrDefault("Authorization", "").Replace("Bearer ", "", StringComparison.Ordinal);
-                    (int status, JsonNode response) result;
-                    lock (identities)
-                    {
-                        requests++;
-                        result = Respond(request[0], new(Origin, request[1]), body, bearer);
-                        string[] path = new Uri(Origin, request[1]).AbsolutePath.Trim('/').Split('/');
-                        Events.Add(request[0] + ":" + path[2] + ":" + path.Length + ":" + result.status);
-                    }
-                    byte[] bytes = Encoding.UTF8.GetBytes(result.response.ToJsonString());
-                    byte[] head = Encoding.ASCII.GetBytes($"HTTP/1.1 {result.status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n");
-                    await stream.WriteAsync(head, shutdown.Token);
-                    await stream.WriteAsync(bytes, shutdown.Token);
-                }
-                catch (Exception error) when (error is OperationCanceledException or IOException or SocketException) { }
+                requests++;
+                (int status, JsonNode response) = Respond(method, uri, body, bearer);
+                string[] path = uri.AbsolutePath.Trim('/').Split('/');
+                Events.Add(method + ":" + path[2] + ":" + path.Length + ":" + status);
+                return (status, response);
             }
         }
 
@@ -602,6 +563,13 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
             }
             if (path[2] == "projects")
             {
+                if (method == "GET" && path.Length == 3)
+                {
+                    string type = query("type");
+                    JsonNode[] rows = projects.Values.Where(p => type.Length == 0 || Text(p, "type") == type)
+                        .Select(p => p.DeepClone()).ToArray();
+                    return (200, new JsonObject { ["projects"] = new JsonArray(rows), ["totalCount"] = rows.Length });
+                }
                 if (method == "POST" && path.Length == 3)
                 {
                     string id = Guid.NewGuid().ToString();
@@ -619,6 +587,16 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                 string projectId = Text(found, "id");
                 if (path.Length > 4 && path[4] == "roles")
                 {
+                    if (method == "GET" && path.Length == 5)
+                    {
+                        JsonObject[] rows = roles.Where(r => r.Key.Project == projectId).Select(r =>
+                        {
+                            JsonObject row = r.Value.DeepClone().AsObject();
+                            row.Remove("permissions");
+                            return row;
+                        }).ToArray();
+                        return (200, new JsonObject { ["roles"] = new JsonArray(rows) });
+                    }
                     if (method == "POST")
                     {
                         JsonObject role = Base(Guid.NewGuid().ToString());
@@ -691,24 +669,24 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                     issued && tokens[materials[bearer]]["isAccessTokenRevoked"]!.GetValue<bool>() == false &&
                     (AllowedByRole() || mode == "overgrant");
                 if (!allowed) return (403, new JsonObject());
-                if (method == "POST") secrets[(project, secretKey)] = Text(body, "secretValue");
-                if (!secrets.TryGetValue((project, secretKey), out string? secret)) return (404, new JsonObject());
-                return (200, new JsonObject
+                if (method == "POST")
                 {
-                    ["secret"] = new JsonObject
-                    {
-                        ["id"] = Guid.NewGuid().ToString(),
-                        ["secretKey"] = secretKey,
-                        ["secretValue"] = secret,
-                        ["secretValueHidden"] = false,
-                        ["version"] = 1,
-                        ["type"] = "shared",
-                        ["projectId"] = project,
-                        ["workspace"] = project,
-                        ["environment"] = "witness",
-                        ["secretPath"] = "/"
-                    }
-                });
+                    string id = Guid.NewGuid().ToString();
+                    JsonObject created = Base(id);
+                    created["_id"] = id;
+                    created["secretKey"] = secretKey;
+                    created["secretValue"] = Text(body, "secretValue");
+                    created["secretComment"] = body["secretComment"]?.DeepClone() ?? JsonValue.Create("");
+                    created["secretValueHidden"] = false;
+                    created["version"] = 1;
+                    created["type"] = "shared";
+                    created["workspace"] = project;
+                    created["environment"] = Text(body, "environment");
+                    created["secretPath"] = Text(body, "secretPath");
+                    secrets[(project, secretKey)] = created;
+                }
+                return secrets.TryGetValue((project, secretKey), out JsonObject? secret)
+                    ? (200, Wrap("secret", secret)) : (404, new JsonObject());
             }
             return (404, new JsonObject());
         }
@@ -719,7 +697,10 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
             if (strategy == "tls-cert" && TlsControl is not null)
             {
                 if (bearer == "administrative" && method != "GET") administrativeConfigurations++;
-                return TlsControl.Configuration(method, path[^1], body, bearer);
+                string identity = path[^1];
+                var result = TlsControl.Configuration(method, identity, body, bearer);
+                return method == "GET" && result.Item1 == 404 && identities.ContainsKey(identity)
+                    ? (400, result.Item2) : result;
             }
             string Envelope() => "identity" + (strategy == "tls-cert" ? "TlsCert" : strategy == "alicloud" ? "AliCloud" :
                 char.ToUpperInvariant(strategy[0]) + strategy[1..]) + "Auth";
@@ -741,9 +722,7 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                     lockouts.Contains((identity, strategy))) return (403, new JsonObject());
                 if (!correct)
                 {
-                    if (mode == "denied-revocation")
-                        foreach (var existing in tokens.Values.Where(t => Text(t, "identityId") == identity))
-                            existing["isAccessTokenRevoked"] = true;
+                    if (mode == "denied-revocation") RevokeExistingTokens(identity);
                     if (mode == "denied-replacement")
                     {
                         var previous = tokens.FirstOrDefault(t => Text(t.Value, "identityId") == identity);
@@ -754,15 +733,14 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                             replacement["id"] = replacementId;
                             tokens.Remove(previous.Key);
                             tokens[replacementId] = replacement;
+                            ExistingTokenStateWasChanged = true;
                         }
                     }
                     if (config["lockoutEnabled"]?.GetValue<bool>() == true && config["lockoutThreshold"]?.GetValue<double>() == 1)
                         lockouts.Add((identity, strategy));
                     return (403, new JsonObject());
                 }
-                if (mode == "allowed-revocation")
-                    foreach (var existing in tokens.Values.Where(t => Text(t, "identityId") == identity))
-                        existing["isAccessTokenRevoked"] = true;
+                if (mode == "allowed-revocation") RevokeExistingTokens(identity);
                 (JsonObject row, string material) = Issue(identity, strategy, config);
                 bool selectedPolicy = config["accessTokenTTL"]!.GetValue<double>() == 600;
                 if (selectedPolicy && mode == "issue-ttl") row["accessTokenTTL"] = 1;
@@ -845,7 +823,8 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                 if (strategy == "ldap") config.Remove("bindPass");
                 configurations[(selected, strategy)] = config;
             }
-            if (!configurations.TryGetValue((selected, strategy), out JsonObject? configuration)) return (404, new JsonObject());
+            if (!configurations.TryGetValue((selected, strategy), out JsonObject? configuration))
+                return (method == "GET" && identities.ContainsKey(selected) ? 400 : 404, new JsonObject());
             if (method == "PATCH") foreach (var field in body) configuration[field.Key] = field.Value?.DeepClone();
             if (bearer == "administrative" && method != "GET") administrativeConfigurations++;
             JsonObject response = (JsonObject)configuration.DeepClone();
@@ -860,6 +839,16 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
                     foreach (string field in new[] { "caCert", "jwksCaCert", "publicKeys", "tokenReviewerJwt" }) response.Remove(field);
             }
             return (200, new JsonObject { [Envelope()] = response });
+        }
+
+        private void RevokeExistingTokens(string identity)
+        {
+            foreach (var token in tokens.Values.Where(t => Text(t, "identityId") == identity &&
+                t["isAccessTokenRevoked"]?.GetValue<bool>() == false))
+            {
+                token["isAccessTokenRevoked"] = true;
+                ExistingTokenStateWasChanged = true;
+            }
         }
 
         private (JsonObject, string) Issue(string identity, string strategy, JsonObject config)
@@ -904,13 +893,6 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         private static JsonObject Base(string id) => new() { ["id"] = id, ["createdAt"] = Date, ["updatedAt"] = Date };
         private static string Text(JsonObject value, string field) => value[field]!.GetValue<string>();
         private static JsonObject Wrap(string name, JsonObject value) => new() { [name] = value.DeepClone() };
-        public async ValueTask DisposeAsync()
-        {
-            shutdown.Cancel();
-            try { await accepting; }
-            finally { listener.Stop(); }
-            await Task.WhenAll(connections);
-            shutdown.Dispose();
-        }
+        public ValueTask DisposeAsync() => server.DisposeAsync();
     }
 }

@@ -21,7 +21,7 @@ internal static class RotationMaterialEffects
     internal static void Register(NativeCaseRegistry registry, NativeEnvironment env,
         IReadOnlyList<NativeCaseDefinition> expected, IInfisicalRotationMaterialSource? source = null,
         HttpMessageHandler? transport = null,
-        Func<NativeIdentityRole, InfisicalClient>? consumerFactory = null)
+        Func<NativeIdentityRole, InfisicalConnection>? consumerFactory = null)
     {
         foreach (var row in expected.Where(Supports))
             registry.Add(new(row, (probe, token) => InfisicalLifecycleFamilies.BoundedAsync(probe, token,
@@ -30,7 +30,7 @@ internal static class RotationMaterialEffects
 
     internal static async ValueTask ExecuteAsync(NativeEnvironment env, NativeCaseDefinition row,
         NativeCaseProbe probe, IInfisicalRotationMaterialSource? source,
-        HttpMessageHandler? offlineTransport, Func<NativeIdentityRole, InfisicalClient>? consumerFactory,
+        HttpMessageHandler? offlineTransport, Func<NativeIdentityRole, InfisicalConnection>? consumerFactory,
         CancellationToken token)
     {
         InfisicalLifecycleFamilies.Admission(row, probe);
@@ -58,10 +58,11 @@ internal static class RotationMaterialEffects
         bool cancel = row.Key.Case == "cancellation-boundary";
         using var transport = new LifecycleTransport(row.Key.Case, offlineTransport);
         using var http = new HttpClient(transport) { Timeout = Timeout.InfiniteTimeSpan };
-        var authority = new SecretAuthority();
-        var client = new InfisicalRotationClient(env.Origin, authority,
-            new(authority, env.Tokens(denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime), input.ProjectId),
-            new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+
+        var clientTokens = env.Tokens(denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime);
+        await using var clientConnection = new InfisicalConnection(env.Origin, clientTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+        var authority = clientConnection.Authority;
+        var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, input.ProjectId));
         var address = new InfisicalRotationAddress(input.ProjectId, input.Environment, input.Folder,
             input.Profile, input.RotationId);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -118,8 +119,7 @@ internal static class RotationMaterialEffects
         void Validate(InfisicalRotationProgress progress) => probe.Contract(
             progress.Address.Profile == input.Profile && progress.Address.RotationId == input.RotationId &&
             progress.Address.ProjectId == input.ProjectId && progress.Address.Environment == input.Environment &&
-            progress.Address.Folder == input.Folder && progress.AutoRotationEnabled == false &&
-            !progress.ConsumerDeliveryVerified && !progress.FleetConvergenceVerified,
+            progress.Address.Folder == input.Folder && progress.AutoRotationEnabled == false,
             NativeFailure.ContractMismatch);
     }
 }

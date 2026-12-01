@@ -1,4 +1,8 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using SecretKit.Core;
 using SecretKit.Infisical.Management;
 using SecretKit.TestFixtures;
@@ -89,15 +93,38 @@ public sealed class InfisicalSqlRotationPatchCalibrationTests
         try { rotation = id(created); }
         finally { if (created is IDisposable owned) owned.Dispose(); }
         var binding = lease.SqlRotationPatch!.Binding;
-        using (var before = await lease.Source.ReadAsync(binding, rotation, CancellationToken.None))
-        {
-            await Assert.That(before.Statement!.Reveal()).IsEqualTo("owned-original-statement");
-            await Assert.That(before.Configuration.PasswordRequirements!.AllowedSymbols).IsEqualTo("!@");
-            await Assert.That(before.Attempts).IsEqualTo(0);
-        }
+        using var before = await lease.Source.ReadAsync(binding, rotation, CancellationToken.None);
+        await Assert.That(before.Statement!.Reveal()).IsEqualTo("owned-original-statement");
+        await Assert.That(before.Configuration.PasswordRequirements!.AllowedSymbols).IsEqualTo("!@");
+        await Assert.That(before.Attempts).IsEqualTo(0);
         using var controls = await lease.Source.ControlsAsync(binding, rotation, CancellationToken.None);
         await Assert.That(controls.Rows.Length).IsEqualTo(12);
         await Assert.That(controls.Rows.All(r => r.Status == 400 && r.State.Attempts == 0)).IsTrue();
+        // The SDK always emits complete requirements; send the partial shape only to this loopback fixture.
+        using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "administrative");
+        var partial = new JsonObject
+        {
+            ["parameters"] = new JsonObject
+            {
+                ["username1"] = lease.Username1,
+                ["username2"] = lease.Username2,
+                ["passwordRequirements"] = new JsonObject
+                {
+                    ["length"] = 16,
+                    ["required"] = new JsonObject { ["digits"] = 1, ["lowercase"] = 1, ["uppercase"] = 1 }
+                }
+            }
+        };
+        string type = lease.Owner.Configurations[rotation]["type"]!.GetValue<string>();
+        using var content = new StringContent(partial.ToJsonString(), Encoding.UTF8, "application/json");
+        using var rejection = await http.PatchAsync(new Uri(lease.Owner.Origin, $"api/v2/secret-rotations/{type}/{rotation}"), content);
+        await Assert.That(rejection.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        using var afterRejection = await lease.Source.ReadAsync(binding, rotation, CancellationToken.None);
+        await Assert.That(afterRejection.Configuration).IsEqualTo(before.Configuration);
+        await Assert.That(InfisicalDatabaseFamilies.SameMaterial(afterRejection.Statement, before.Statement)).IsTrue();
+        await Assert.That(afterRejection.Attempts).IsEqualTo(0);
+        await Assert.That(afterRejection.Pending).IsEqualTo(0);
         T changed = await c.NeedAsync(() => patch(rotation), NativeIdentityRole.Administrative, CancellationToken.None);
         if (changed is IDisposable changedOwned) changedOwned.Dispose();
         using var committed = await lease.Source.CompleteAsync(binding, rotation, DispatchEvidence.Applied, CancellationToken.None);

@@ -1,9 +1,9 @@
-using SecretKit.Infisical.Dynamic;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
@@ -222,7 +222,8 @@ public sealed class InfisicalDynamicProfileInputTests
         await Assert.That(input.Milvus!.ToString().Contains("canary", StringComparison.Ordinal)).IsFalse();
         second.Dispose();
         using var handler = new CaptureTransport();
-        await using var client = Client(handler);
+        await using var connection = Connection(handler);
+        await using var client = new InfisicalDynamicClient(connection, new("project", "environment", "/folder", CaptureTransport.FolderId));
         var target = client.Definition("offline");
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
         await Assert.That(async () => await client.CreateDefinitionAsync(target, second, new(TimeSpan.FromSeconds(60)),
@@ -606,9 +607,9 @@ public sealed class InfisicalDynamicProfileInputTests
                     selected ? "rollbackLdif-canary" : null,
                     selected ? "ca-canary" : null), "url"),
             InfisicalDynamicProvider.Totp => (new(Totp: new(
-                "https://provisioningurl.test/path")),
+                "otpauth://totp/synthetic?secret=JBSWY3DPEHPK3PXP")),
                 new NativeTotpDefinitionProfile(
-                    "https://provisioningurl.test/path"), "provisioningUrl"),
+                    "otpauth://totp/synthetic?secret=JBSWY3DPEHPK3PXP"), "provisioningUrl"),
             InfisicalDynamicProvider.Ssh => (new(Ssh: new(
                 ["principals-one", "principals-two"],
                 selected ? NativeSshKeyAlgorithm.Ed25519 : null,
@@ -701,14 +702,14 @@ public sealed class InfisicalDynamicProfileInputTests
         };
     }
 
-    private static InfisicalDynamicClient Client(CaptureTransport handler) => new(new("https://dynamic.test"),
-        new Tokens(), new("project", "environment", "/folder", CaptureTransport.FolderId),
-        new() { Transport = InfisicalTransportOptions.HostControlled(handler) });
+    private static InfisicalConnection Connection(CaptureTransport handler) => new(new("https://dynamic.test"),
+        new Tokens(), new() { Transport = InfisicalTransportOptions.HostControlled(handler) });
 
     private static async Task<JsonElement> Capture(InfisicalDynamicProfile profile)
     {
         using var handler = new CaptureTransport();
-        await using var client = Client(handler);
+        await using var connection = Connection(handler);
+        await using var client = new InfisicalDynamicClient(connection, new("project", "environment", "/folder", CaptureTransport.FolderId));
         var target = client.Definition("offline");
         var result = await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromSeconds(60)),
             new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.CreateDefinition));

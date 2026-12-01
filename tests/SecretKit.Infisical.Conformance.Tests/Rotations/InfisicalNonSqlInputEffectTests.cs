@@ -1,7 +1,8 @@
-using SecretKit.Infisical.Dynamic;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -195,6 +196,7 @@ public sealed class InfisicalNonSqlInputEffectTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = deadline.Token;
         await using var native = environment.CreateClient(NativeIdentityRole.Setup);
+        var nativePolicy = new InfisicalPolicyClient(native);
         string name = "rejected-" + Guid.NewGuid().ToString("N");
         var folderTarget = new SecretReference(native.Authority, new InfisicalFolderAddress(
             InfisicalNonSqlInputEffectFixture.ProjectId, "env", InfisicalNonSqlInputEffectFixture.EnvironmentId, "/borrowed", name: name));
@@ -209,11 +211,13 @@ public sealed class InfisicalNonSqlInputEffectTests
             NonSqlValidationKind.AdministrativeConnection, InfisicalNonSqlInputEffectFixture.ProjectId,
             "env", "/borrowed/" + name, NonSqlInputSource.ControlledFixture);
         var binding = await source.OpenAsync(root, profiles, token);
-        var folder = await native.CreateFolderAsync(folderTarget, authority, native.CreateReceipt(folderTarget), cancellationToken: token);
+        var folder = await nativePolicy.CreateFolderAsync(folderTarget, authority, native.CreateReceipt(folderTarget), cancellationToken: token);
         await Assert.That(folder.IsSuccess).IsTrue();
-        await using var client = new InfisicalDynamicClient(fixture.Origin, environment.Tokens(NativeIdentityRole.Setup),
-            new("project-slug", "env", "/borrowed/" + name, Guid.Parse(folder.Value.Id)),
-            new() { AllowLoopbackDevelopmentHttp = true });
+        await using var clientConnection = new InfisicalConnection(fixture.Origin, environment.Tokens(NativeIdentityRole.Setup), new() { AllowLoopbackDevelopmentHttp = true });
+        var scope = new InfisicalDynamicScope("project-slug", "env", "/borrowed/" + name, Guid.Parse(folder.Value.Id));
+        await using var client = new InfisicalDynamicClient(clientConnection, scope);
+        await using var observerConnection = environment.CreateClient(NativeIdentityRole.Observer);
+        await using var observer = new InfisicalDynamicClient(observerConnection, scope);
         var target = client.Definition(name);
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
         var arm = await source.ArmAsync(new(binding, Guid.NewGuid().ToString(), name, null,
@@ -233,13 +237,14 @@ public sealed class InfisicalNonSqlInputEffectTests
             await Assert.That(fence.MatchedCommits).IsEqualTo(0);
             await Assert.That(!fence.Applied && fence.DefinitionAbsent && fence.OriginalAttemptSettled &&
                 fence.ExcludesLateCommit && fence.NoReplay).IsTrue();
-            await Assert.That((await client.InspectDefinitionAsync(target, token)).Status).IsEqualTo(SecretStatus.Absent);
+            var exact = await observer.InspectDefinitionAsync(observer.Definition(target.Name), token);
+            await Assert.That(await AbsenceWitness.DefinitionAbsentAsync(observer, exact, target.Name, null, token)).IsTrue();
             await Assert.That(async () => await source.ObserveAsync(binding, null, NonSqlInputConfiguration.Absent, token))
                 .Throws<NativeCaseFailureException>();
         }
         finally
         {
-            await Assert.That((await native.DeleteFolderAsync(folderTarget, authority, native.CreateReceipt(folderTarget),
+            await Assert.That((await nativePolicy.DeleteFolderAsync(folderTarget, authority, native.CreateReceipt(folderTarget),
                 cancellationToken: token)).IsSuccess).IsTrue();
             await source.CloseAsync(root, token);
         }
@@ -283,7 +288,7 @@ public sealed class InfisicalNonSqlInputEffectTests
     [Arguments("foreign-epoch", "observer-unavailable")]
     [Arguments("foreign-attempt", "observer-unavailable")]
     [Arguments("foreign-epoch-after-open", "observer-unavailable")]
-    [Arguments("late-commit", "cleanup-incomplete")]
+    [Arguments("late-commit", "observer-unavailable")]
     [Arguments("replay", "effect-mismatch")]
     [Arguments("borrowed-state-damage", "cleanup-incomplete")]
     public async Task FaultyIndependentSourceCannotBeCertified(string mode, string code)
@@ -297,6 +302,98 @@ public sealed class InfisicalNonSqlInputEffectTests
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(code);
         await Assert.That(fixture.Source.Opens).IsEqualTo(1);
+        if (mode is "replay" or "foreign-epoch-after-open" or "late-commit")
+        {
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(fixture.Requests.Any(request => request.Method == "DELETE")).IsFalse();
+            await Assert.That(fixture.FolderDeleteRequests).IsEqualTo(0);
+        }
+    }
+
+    [Test]
+    [Arguments("newName.value", true, "lost-response-no-replay")]
+    [Arguments("profile.Clickhouse", false, "lost-response-no-replay")]
+    [Arguments("profile.Clickhouse", false, "independent-effect")]
+    public async Task UpdateWithoutTerminalSettlementRetainsOwnedDefinition(string variant, bool renamed, string boundary)
+    {
+        await using var fixture = new InfisicalNonSqlInputEffectFixture(
+            InfisicalDynamicProvider.Clickhouse, variant, "unsettled-update");
+
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", variant, boundary);
+
+        var update = fixture.Requests.Single(request => request.Method == "PATCH");
+        await Assert.That(update.Applied).IsTrue();
+        await Assert.That(fixture.Requests.Any(request => request.Method == "DELETE")).IsFalse();
+        await Assert.That(fixture.FolderDeleteRequests).IsEqualTo(0);
+        var retained = fixture.Snapshot(update.DefinitionId);
+        await Assert.That(retained is not null && (retained.Name != update.Name) == renamed).IsTrue();
+        await Assert.That(fixture.DefinitionCount).IsEqualTo(1);
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+    }
+
+    [Test]
+    public async Task CleanupDoesNotDeleteAReplacementDefinitionAtAnOwnedName()
+    {
+        const string variant = "profile.Clickhouse";
+        await using var fixture = new InfisicalNonSqlInputEffectFixture(
+            InfisicalDynamicProvider.Clickhouse, variant, "cleanup-replacement");
+
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", variant, "independent-effect");
+
+        var update = fixture.Requests.Single(request => request.Method == "PATCH");
+        await Assert.That(update.Applied).IsTrue();
+        await Assert.That(fixture.CleanupReplacementId.HasValue &&
+            fixture.CleanupReplacementId != update.DefinitionId).IsTrue();
+        await Assert.That(fixture.Requests.Count(request => request.Method == "DELETE")).IsEqualTo(0);
+        await Assert.That(fixture.FolderDeleteRequests).IsEqualTo(0);
+        await Assert.That(fixture.Snapshot(fixture.CleanupReplacementId)).IsNotNull();
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+    }
+
+    [Test]
+    public async Task SeedWithoutTerminalSettlementRetainsOwnedDefinitionAndFolder()
+    {
+        const string variant = "profile.Clickhouse";
+        await using var fixture = new InfisicalNonSqlInputEffectFixture(
+            InfisicalDynamicProvider.Clickhouse, variant, "unsettled-seed");
+
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", variant, "independent-effect");
+
+        var seed = fixture.Requests.Single(request => request.Method == "POST");
+        await Assert.That(seed.Applied && fixture.Requests.All(request => request.Method != "PATCH")).IsTrue();
+        await Assert.That((fixture.Requests.Count(request => request.Method == "DELETE"),
+            fixture.FolderDeleteRequests)).IsEqualTo((0, 0));
+        await Assert.That(fixture.Snapshot(seed.DefinitionId)).IsNotNull();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.Passed).IsFalse();
+    }
+
+    [Test]
+    public async Task ReusedLoopbackConnectionAuthorizesEachRequest()
+    {
+        await using var fixture = new InfisicalNonSqlInputEffectFixture(
+            InfisicalDynamicProvider.Clickhouse, "profile.Clickhouse");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new TcpClient();
+        await socket.ConnectAsync(fixture.Origin.Host, fixture.Origin.Port, deadline.Token);
+        var stream = socket.GetStream();
+        using var response = new StreamReader(stream);
+
+        await stream.WriteAsync("GET /api/v1/dynamic-secrets HTTP/1.1\r\nAuthorization: Bearer runtime\r\n\r\n"u8.ToArray(),
+            deadline.Token);
+        await Assert.That(await response.ReadLineAsync(deadline.Token)).IsEqualTo("HTTP/1.1 200 Fixture");
+        while (await response.ReadLineAsync(deadline.Token) is { Length: > 0 }) { }
+        char[] payload = new char["{\"dynamicSecrets\":[]}".Length];
+        await Assert.That(await response.ReadBlockAsync(payload.AsMemory(), deadline.Token)).IsEqualTo(payload.Length);
+        await Assert.That(new string(payload)).IsEqualTo("{\"dynamicSecrets\":[]}");
+
+        await stream.WriteAsync("GET /api/v1/dynamic-secrets HTTP/1.1\r\nAuthorization: Bearer denied\r\nConnection: close\r\n\r\n"u8.ToArray(),
+            deadline.Token);
+        await Assert.That(await response.ReadLineAsync(deadline.Token)).IsEqualTo("HTTP/1.1 403 Fixture");
+        await response.ReadToEndAsync(deadline.Token);
     }
 
     [Test]
@@ -317,7 +414,6 @@ public sealed class InfisicalNonSqlInputEffectTests
     [Test]
     [Arguments(InfisicalDynamicProvider.Github, "orphan-material")]
     [Arguments(InfisicalDynamicProvider.Kubernetes, "orphan-resource")]
-    [Arguments(InfisicalDynamicProvider.Github, "pending-admin")]
     public async Task CleanupRejectsOriginalSaveArtifactsAfterDefinitionRemoval(
         InfisicalDynamicProvider provider, string mode)
     {
@@ -328,6 +424,25 @@ public sealed class InfisicalNonSqlInputEffectTests
         // Then source cleanup must report incomplete, without forced disposal.
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(fixture.DefinitionCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task PendingSeedSaveActionBlocksDefinitionAndFolderDeletion()
+    {
+        const string variant = "profile.Github";
+        await using var fixture = new InfisicalNonSqlInputEffectFixture(
+            InfisicalDynamicProvider.Github, variant, "pending-admin");
+
+        var result = await RunAsync(fixture, "CreateDefinitionAsync", variant, "independent-effect");
+
+        var seed = fixture.Requests.Single(request => request.Method == "POST");
+        await Assert.That(seed.Applied).IsTrue();
+        await Assert.That((fixture.Requests.Count(request => request.Method == "DELETE"),
+            fixture.FolderDeleteRequests)).IsEqualTo((0, 0));
+        await Assert.That(fixture.Snapshot(seed.DefinitionId)).IsNotNull();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
     }
 
     [Test]
@@ -413,6 +528,7 @@ public sealed class InfisicalNonSqlInputEffectTests
         var token = deadline.Token;
         using var environment = Environment(fixture, new());
         await using var native = environment.CreateClient(NativeIdentityRole.Setup);
+        var nativePolicy = new InfisicalPolicyClient(native);
         string name = "calibration-" + Guid.NewGuid().ToString("N");
         var folderTarget = new SecretReference(native.Authority, new InfisicalFolderAddress(
             InfisicalNonSqlInputEffectFixture.ProjectId, "env", InfisicalNonSqlInputEffectFixture.EnvironmentId, "/borrowed", name: name));
@@ -426,18 +542,20 @@ public sealed class InfisicalNonSqlInputEffectTests
         using var profiles = new NonSqlInputPrivateProfiles(fixture.Provider, privateInput.NonSqlInputWitness!,
             selection.Profile, selection.Alternative, fixture.AlternativeVariant, "UpdateDefinitionAsync", fixture.Variant, privateInput);
         var binding = await source.OpenAsync(root, profiles, token);
-        var folder = await native.CreateFolderAsync(folderTarget, new InfisicalNativeAuthority(native.Authority,
+        var folder = await nativePolicy.CreateFolderAsync(folderTarget, new InfisicalNativeAuthority(native.Authority,
             environment.Tokens(NativeIdentityRole.Setup), InfisicalNonSqlInputEffectFixture.ProjectId),
             native.CreateReceipt(folderTarget), cancellationToken: token);
         await Assert.That(folder.IsSuccess).IsTrue();
         var scope = new InfisicalDynamicScope("project-slug", "env", "/borrowed/" + name, Guid.Parse(folder.Value.Id));
         using var transport = new LifecycleTransport(cancelBoundary ? "cancellation-boundary" : "selected-contract");
-        await using var client = new InfisicalDynamicClient(fixture.Origin, environment.Tokens(NativeIdentityRole.Setup),
-            scope, new()
-            {
-                AllowLoopbackDevelopmentHttp = true,
-                Transport = InfisicalTransportOptions.HostControlled(transport)
-            });
+        await using var clientConnection = new InfisicalConnection(fixture.Origin, environment.Tokens(NativeIdentityRole.Setup), new()
+        {
+            AllowLoopbackDevelopmentHttp = true,
+            Transport = InfisicalTransportOptions.HostControlled(transport)
+        });
+        await using var client = new InfisicalDynamicClient(clientConnection, scope);
+        await using var observerConnection = environment.CreateClient(NativeIdentityRole.Observer);
+        await using var observer = new InfisicalDynamicClient(observerConnection, scope);
         try
         {
             var target = client.Definition(name);
@@ -497,8 +615,8 @@ public sealed class InfisicalNonSqlInputEffectTests
             await Assert.That(inspected.IsSuccess && listed.IsSuccess && listed.Value.IsComplete &&
                 listed.Value.Items.Count == 1 && listed.Value.Items[0].Id == updated.Value.Id).IsTrue();
             // A foreign client's public handle cannot be borrowed for mutation.
-            await using var foreign = new InfisicalDynamicClient(fixture.Origin, environment.Tokens(NativeIdentityRole.Setup),
-                scope, new() { AllowLoopbackDevelopmentHttp = true });
+            await using var foreignConnection = new InfisicalConnection(fixture.Origin, environment.Tokens(NativeIdentityRole.Setup), new() { AllowLoopbackDevelopmentHttp = true });
+            await using var foreign = new InfisicalDynamicClient(foreignConnection, scope);
             var foreignReceipt = new InfisicalDynamicMutationReceipt(foreign.Definition(name), InfisicalDynamicOperation.DeleteDefinition);
             var rejected = await foreign.DeleteDefinitionAsync(updated.Value, foreignReceipt, cancellationToken: token);
             await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Invalid);
@@ -513,10 +631,12 @@ public sealed class InfisicalNonSqlInputEffectTests
             {
                 var deletion = await client.DeleteDefinitionAsync(definition,
                     new(definition.Target, InfisicalDynamicOperation.DeleteDefinition), cancellationToken: token);
-                await Assert.That(deletion.IsSuccess && !deletion.Value.ExternalRevocationVerified).IsTrue();
-                await Assert.That((await client.InspectDefinitionAsync(definition.Target, token)).Status).IsEqualTo(SecretStatus.Absent);
+                await Assert.That(deletion.IsSuccess && !deletion.Value.ForcedRecordRemoval).IsTrue();
+                string deletedName = definition.Target.Name;
+                var exact = await observer.InspectDefinitionAsync(observer.Definition(deletedName), token);
+                await Assert.That(await AbsenceWitness.DefinitionAbsentAsync(observer, exact, deletedName, definition.Id, token)).IsTrue();
             }
-            await Assert.That((await native.DeleteFolderAsync(folderTarget,
+            await Assert.That((await nativePolicy.DeleteFolderAsync(folderTarget,
                 new InfisicalNativeAuthority(native.Authority, environment.Tokens(NativeIdentityRole.Setup),
                     InfisicalNonSqlInputEffectFixture.ProjectId),
                 native.CreateReceipt(folderTarget), cancellationToken: token)).IsSuccess).IsTrue();

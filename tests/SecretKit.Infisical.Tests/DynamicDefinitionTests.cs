@@ -10,7 +10,8 @@ public sealed class DynamicDefinitionTests
     public async Task SingleItemBudgetAdmitsNestedDefinitionThroughReadMutationAndAcquisition()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client(maximumItems: 1);
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope, maximumItems: 1);
         using var requirements = new NativePasswordRequirements(24, 4, 4, 4, 4, "!?");
         using var profile = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432,
             DynamicWireFixture.Material(), DynamicWireFixture.Material(), "db", "create", "revoke",
@@ -41,14 +42,16 @@ public sealed class DynamicDefinitionTests
     public async Task SingleItemBudgetRejectsTwoOtherwiseValidDefinitions()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient seed = wire.Client();
+        await using var seedConnection = wire.Connection();
+        await using InfisicalDynamicClient seed = new InfisicalDynamicClient(seedConnection, wire.Scope);
         await wire.CreateDatabaseAsync(seed);
         using var profile = new NativeSshDefinitionProfile(["first", "second"]);
         InfisicalDynamicTarget target = seed.Definition("second");
         await Assert.That((await seed.CreateDefinitionAsync(target, profile, new(TimeSpan.FromMinutes(1)), null,
             new(target, InfisicalDynamicOperation.CreateDefinition))).IsSuccess).IsTrue();
         await Assert.That((await seed.ListDefinitionsAsync()).Value.Items.Count).IsEqualTo(2);
-        await using InfisicalDynamicClient client = wire.Client(maximumItems: 1);
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope, maximumItems: 1);
         await Assert.That((await client.InspectDefinitionAsync(client.Definition("second"))).IsSuccess).IsTrue();
         await Assert.That((await client.ListDefinitionsAsync()).Status).IsEqualTo(SecretStatus.Invalid);
     }
@@ -64,7 +67,8 @@ public sealed class DynamicDefinitionTests
     public async Task IndependentSchemaBudgetsValidateReadsAndMutationResponses(string limit)
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client(maximumItems: 1024);
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope, maximumItems: 1024);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         string schema = limit switch
         {
@@ -116,10 +120,10 @@ public sealed class DynamicDefinitionTests
     public async Task ExplicitHostControlledTransportAdmitsFixedHttpOriginWithoutCredentials()
     {
         using var wire = new DynamicWireFixture();
-        await using var selected = wire.Client();
-        await using var client = new InfisicalDynamicClient(new Uri("http://dynamic.test"),
-            new FailingSource(), selected.Scope,
-            new() { Transport = InfisicalTransportOptions.HostControlled(wire) });
+        await using var selectedConnection = wire.Connection();
+        await using var selected = new InfisicalDynamicClient(selectedConnection, wire.Scope);
+        await using var dynamicConnection = new InfisicalConnection(new Uri("http://dynamic.test"), new FailingSource(), new() { Transport = InfisicalTransportOptions.HostControlled(wire) });
+        await using var client = new InfisicalDynamicClient(dynamicConnection, selected.Scope);
         await Assert.That(ReferenceEquals(client.Scope, selected.Scope)).IsTrue();
     }
 
@@ -130,7 +134,8 @@ public sealed class DynamicDefinitionTests
     public async Task SqlOptionalAuthorityTlsAndPasswordFieldsRetainNativeInputSemantics(string mode)
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         string material = DynamicWireFixture.Material();
         using var requirements = mode == "selected" ? new NativePasswordRequirements(24, 4, 4, 4, 4, material) : null;
         using var profile = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432,
@@ -196,7 +201,8 @@ public sealed class DynamicDefinitionTests
     public async Task EveryAdmittedProfileCreatesTypedProtectedNativeDefinitionWithoutIssuance()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         string material = DynamicWireFixture.Material();
         InfisicalDynamicProfile[] profiles =
         [
@@ -272,7 +278,8 @@ public sealed class DynamicDefinitionTests
     public async Task PolicyUpdateAndDefinitionDeletionAreDistinctScopedMutations()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         var update = new InfisicalDynamicMutationReceipt(definition.Target, InfisicalDynamicOperation.UpdateDefinition);
         InfisicalDynamicDefinition updated = (await client.UpdateDefinitionPolicyAsync(definition,
@@ -284,7 +291,7 @@ public sealed class DynamicDefinitionTests
             new(updated.Target, InfisicalDynamicOperation.Acquire))).Value;
         var delete = new InfisicalDynamicMutationReceipt(updated.Target, InfisicalDynamicOperation.DeleteDefinition);
         InfisicalDynamicDeletion result = (await client.DeleteDefinitionAsync(updated, delete)).Value;
-        await Assert.That(result.ExternalRevocationVerified).IsFalse();
+        await Assert.That(result.ForcedRecordRemoval).IsFalse();
         await Assert.That((await client.InspectDefinitionAsync(updated.Target)).Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(wire.LeaseCount).IsEqualTo(0);
         await Assert.That(wire.DefinitionCount).IsEqualTo(0);
@@ -295,7 +302,8 @@ public sealed class DynamicDefinitionTests
     public async Task NativeProfileAuthenticationAlternativesPreserveDeclaredDiscriminators()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         string material = DynamicWireFixture.Material();
         (InfisicalDynamicProfile Profile, string Field, string Expected)[] alternatives =
         [
@@ -337,7 +345,8 @@ public sealed class DynamicDefinitionTests
     public async Task TypedInputPatchRenameAndExplicitPolicyClearingRetainExactDefinitionIdentity()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicDefinition original = await wire.CreateDatabaseAsync(client);
         string material = DynamicWireFixture.Material();
         using var replacement = new NativeSqlDefinitionProfile(NativeSqlEngine.Mysql, "changed.test", 3306,
@@ -360,7 +369,8 @@ public sealed class DynamicDefinitionTests
     public async Task InputResponseBytesDepthCountsAndDuplicateKeysFailClosedWithoutLeaking()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client(maximumBytes: 1024, maximumRequestBytes: 1024);
+        await using var clientConnection = wire.Connection(maximumBytes: 1024, maximumRequestBytes: 1024);
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicTarget target = client.Definition("bounded");
         using var profile = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432,
             DynamicWireFixture.Material(), DynamicWireFixture.Material(), "db", new string('x', 2048), "revoke");
@@ -394,15 +404,15 @@ public sealed class DynamicDefinitionTests
     public async Task ProfileConstraintsAndDisposedInputsCannotDispatchDefinition()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         await Assert.That(() => new NativeSqlDefinitionProfile((NativeSqlEngine)100, "db.test", 5432,
             DynamicWireFixture.Material(), DynamicWireFixture.Material(), "db", "create", "revoke")).Throws<ArgumentException>();
         await Assert.That(() => new NativeSshDefinitionProfile([])).Throws<ArgumentException>();
         await Assert.That(() => new NativeOauthDefinitionProfile("client", new string('x', 4097),
             NativeOauthClientAuthentication.Basic, "https://oauth.test", "https://oauth.test")).Throws<ArgumentException>();
         await Assert.That(() => new InfisicalLeaseDuration(TimeSpan.Zero)).Throws<ArgumentException>();
-        await Assert.That(() => new InfisicalDynamicClient(new Uri("https://dynamic.test/escape"),
-            new FailingSource(), client.Scope)).Throws<ArgumentException>();
+        await Assert.That(() => new InfisicalConnection(new Uri("https://dynamic.test/escape"), new FailingSource())).Throws<ArgumentException>();
         using var profile = new NativeGithubDefinitionProfile(1, 2, DynamicWireFixture.Material());
         profile.Dispose();
         InfisicalDynamicTarget target = client.Definition("disposed");
@@ -414,14 +424,64 @@ public sealed class DynamicDefinitionTests
     }
 
     [Test]
-    public async Task RefitRequestBuilderRetainsBoundedStreamingWithoutResponseBuffering()
+    public async Task DefinitionListRetainsBoundedStreamingWithoutResponseBuffering()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client(maximumBytes: 1024);
+        await using var clientConnection = wire.Connection(maximumBytes: 1024);
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         wire.NextStreamingResponse = new StreamingContent("{\"dynamicSecrets\":[]}");
         await Assert.That((await client.ListDefinitionsAsync()).Value.Items.Count).IsEqualTo(0);
         wire.NextStreamingResponse = new StreamingContent(new string('x', 2048));
         await Assert.That((await client.ListDefinitionsAsync()).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(wire.LeaseCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("exact")]
+    [Arguments("duplicate-id")]
+    [Arguments("duplicate-name")]
+    [Arguments("foreign-folder")]
+    [Arguments("missing-name")]
+    [Arguments("string-version")]
+    [Arguments("null-row")]
+    public async Task DefinitionListRequiresExactScopeAndUniqueTypedEvidence(string fault)
+    {
+        using var wire = new DynamicWireFixture();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
+        const decimal version = 1.0000000000000000000000000001m;
+        var first = new Dictionary<string, object?>
+        {
+            ["name"] = "first",
+            ["id"] = "00000000-0000-0000-0000-000000000001",
+            ["folderId"] = wire.FolderId,
+            ["type"] = "sql-database",
+            ["defaultTTL"] = "60s",
+            ["maxTTL"] = null,
+            ["status"] = null,
+            ["version"] = version,
+            ["createdAt"] = "2026-11-01T00:00:00Z",
+            ["updatedAt"] = "2026-11-01T00:00:00Z"
+        };
+        var second = new Dictionary<string, object?>(first)
+        {
+            ["name"] = fault == "duplicate-name" ? "first" : "second",
+            ["id"] = fault == "duplicate-id" ? first["id"] : "00000000-0000-0000-0000-000000000002"
+        };
+        if (fault == "foreign-folder") second["folderId"] = "00000000-0000-0000-0000-000000000003";
+        if (fault == "missing-name") second.Remove("name");
+        if (fault == "string-version") second["version"] = "1";
+        object?[] rows = [first, fault == "null-row" ? null : second];
+        wire.RawNextResponse = JsonSerializer.Serialize(new { dynamicSecrets = rows });
+
+        var result = await client.ListDefinitionsAsync();
+
+        await Assert.That(result.Status).IsEqualTo(fault == "exact" ? SecretStatus.Success : SecretStatus.Invalid);
+        if (fault == "exact")
+        {
+            await Assert.That(result.Value.Items.Count).IsEqualTo(2);
+            await Assert.That(result.Value.Items[0].Version).IsEqualTo(version);
+        }
         await Assert.That(wire.LeaseCount).IsEqualTo(0);
     }
 

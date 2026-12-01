@@ -1,9 +1,9 @@
-using SecretKit.Infisical.Dynamic;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
@@ -174,7 +174,8 @@ public sealed class InfisicalDynamicAlternativeProfileInputTests
         await Assert.That(tailscale.TailscaleFederatedOAuth!.Options!.ToString().Contains("canary")).IsFalse();
         tailSecond.Dispose();
         using var handler = new CaptureTransport();
-        await using var client = Client(handler);
+        await using var connection = Connection(handler);
+        await using var client = new InfisicalDynamicClient(connection, new("project", "environment", "/folder", CaptureTransport.FolderId));
         var target = client.Definition("offline");
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
         await Assert.That(async () => await client.CreateDefinitionAsync(target, tailSecond, new(TimeSpan.FromSeconds(60)),
@@ -246,14 +247,14 @@ public sealed class InfisicalDynamicAlternativeProfileInputTests
         };
     }
 
-    private static InfisicalDynamicClient Client(CaptureTransport handler) => new(new("https://dynamic.test"),
-        new Tokens(), new("project", "environment", "/folder", CaptureTransport.FolderId),
-        new() { Transport = InfisicalTransportOptions.HostControlled(handler) });
+    private static InfisicalConnection Connection(CaptureTransport handler) => new(new("https://dynamic.test"),
+        new Tokens(), new() { Transport = InfisicalTransportOptions.HostControlled(handler) });
 
     private static async Task<JsonElement> Capture(InfisicalDynamicProfile profile)
     {
         using var handler = new CaptureTransport();
-        await using var client = Client(handler);
+        await using var connection = Connection(handler);
+        await using var client = new InfisicalDynamicClient(connection, new("project", "environment", "/folder", CaptureTransport.FolderId));
         var target = client.Definition("offline");
         var result = await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromSeconds(60)),
             new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.CreateDefinition));

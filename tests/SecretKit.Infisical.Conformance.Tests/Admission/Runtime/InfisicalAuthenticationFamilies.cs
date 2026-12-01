@@ -11,10 +11,14 @@ internal static class InfisicalAuthenticationFamilies
 {
     public static void Register(NativeCaseRegistry registry, NativeEnvironment environment,
         IReadOnlyList<NativeCaseDefinition> expected, IAuthenticationExpiryObserver? expiryObserver = null,
-        IAuthenticationIssuanceSource? issuanceSource = null, Action<SocketsHttpHandler>? configureProofTransport = null)
+        IAuthenticationIssuanceSource? issuanceSource = null, Action<SocketsHttpHandler>? configureProofTransport = null,
+        IInfisicalSessionLifetimeObserver? sessionObserver = null, TimeProvider? sessionClock = null,
+        InfisicalRuntimeBootstrapEffects.InterruptionFixture? interruptionFixture = null)
     {
         InfisicalProofAuthenticationEffects.Register(registry, environment, expected, expiryObserver, issuanceSource, configureProofTransport);
         InfisicalUniversalAuthenticationEffects.Register(registry, environment, expected, expiryObserver, issuanceSource);
+        InfisicalRuntimeBootstrapEffects.Register(registry, environment, expected, sessionObserver, sessionClock,
+            interruptionFixture);
         InfisicalTokenRevocationEffects.Register(registry, environment, expected);
     }
 
@@ -104,7 +108,7 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
     private readonly NativeCaseProbe probe;
     private readonly string scope;
     private readonly ManagementClient management;
-    private readonly InfisicalClient[] clients;
+    private readonly InfisicalConnection[] clients;
     private bool owned;
     internal string IdentityId => input.IdentityId;
     internal InfisicalNetworkOptions Network => new()
@@ -183,7 +187,14 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
             probe.Effect(NativeObservation.Matched);
             return;
         }
-        await using var consumer = new InfisicalClient(environment.Origin, new AuthenticationTokenSource(issued.Material), Network);
+        await using var consumer = new InfisicalConnection(environment.Origin, new AuthenticationTokenSource(issued.Material), Network);
+        await ObserveConsumerAsync(consumer, method, token);
+        // Independently fetched lifetime metadata is NOT server expiry enforcement.
+        probe.Effect(NativeObservation.Unavailable);
+    }
+
+    internal async ValueTask ObserveConsumerAsync(InfisicalConnection consumer, string method, CancellationToken token)
+    {
         await ReadSecretAsync(consumer, input.AllowedKey, SecretStatus.Success, token);
         await ReadSecretAsync(consumer, input.DeniedKey, SecretStatus.Denied, token);
         ManagementPage<TokenAuthToken> rows = await TokensAsync(token);
@@ -192,21 +203,17 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
             rows.Items[0].AccessTokenMaxTTL?.GetDecimal() == Expected(input.ExpectedMaximumTtl) &&
             rows.Items[0].AccessTokenPeriod?.GetDecimal() == Expected(input.ExpectedPeriod) &&
             rows.Items[0].IsAccessTokenRevoked == false, NativeFailure.EffectMismatch);
-        // Independently fetched lifetime metadata is NOT server expiry enforcement.
-        // No exact expiry/event observer exists in the selected SDK contract. Never
-        // wait by polling, infer a finite ceiling from periodic max=0, or report a pass.
-        probe.Effect(NativeObservation.Unavailable);
     }
 
     private async ValueTask<bool> SampleExpiryAsync(SecretMaterial material, AuthenticationExpiryFence binding,
         AuthenticationExpiryPhase phase, CancellationToken token)
     {
-        await using var consumer = new InfisicalClient(environment.Origin, new AuthenticationTokenSource(material), Network);
+        await using var consumer = new InfisicalConnection(environment.Origin, new AuthenticationTokenSource(material), Network);
         bool allowed = await ReadSecretAsync(consumer, input.AllowedKey,
             phase == AuthenticationExpiryPhase.Active ? SecretStatus.Success : SecretStatus.Denied, token);
         bool denied = await ReadSecretAsync(consumer, input.DeniedKey, SecretStatus.Denied, token);
         // Fresh, explicitly selected authority reads the unchanged canary inside each callback.
-        await using InfisicalClient observer = environment.CreateClient(NativeIdentityRole.Observer);
+        await using InfisicalConnection observer = environment.CreateClient(NativeIdentityRole.Observer);
         bool unchanged = await ReadSecretAsync(observer, input.AllowedKey, SecretStatus.Success, token);
         ManagementPage<TokenAuthToken> rows = await TokensAsync(token);
         TokenAuthToken[] matches = rows.Items.Where(t => t.Id == binding.TokenMetadataId).ToArray();
@@ -242,7 +249,7 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
     internal async ValueTask ReadWithTokenAsync(SecretMaterial material, SecretStatus expected,
         CancellationToken token)
     {
-        await using var client = new InfisicalClient(environment.Origin, new AuthenticationTokenSource(material), Network);
+        await using var client = new InfisicalConnection(environment.Origin, new AuthenticationTokenSource(material), Network);
         await ReadSecretAsync(client, input.AllowedKey, expected, token);
     }
 
@@ -288,12 +295,12 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
         if (recordEffect) probe.Effect(NativeObservation.Matched);
     }
 
-    private async ValueTask<bool> ReadSecretAsync(InfisicalClient client, string key, SecretStatus expected,
+    private async ValueTask<bool> ReadSecretAsync(InfisicalConnection client, string key, SecretStatus expected,
         CancellationToken token)
     {
         var reference = new SecretReference(client.Authority,
             new InfisicalSecretAddress(input.ProjectId, input.Environment, input.Folder, key));
-        SecretOutcome<SecretRead> read = await client.ReadAsync(reference, token);
+        SecretOutcome<SecretRead> read = await new InfisicalSecretClient(client).ReadAsync(reference, token);
         bool match = read.Status == expected;
         if (read.IsSuccess)
         {
@@ -333,7 +340,7 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
         catch (Exception) { clean = false; }
         finally
         {
-            foreach (InfisicalClient client in clients)
+            foreach (InfisicalConnection client in clients)
                 try { await client.DisposeAsync(); } catch (Exception) { clean = false; }
         }
         if (owned)
@@ -361,13 +368,14 @@ internal static class AuthenticationDispatch
 {
     internal static async ValueTask<AuthenticationDispatchResult<T>> InvokeAsync<T>(NativeEnvironment environment,
         NativeCaseDefinition definition, NativeCaseProbe probe, string path,
-        Func<CancellationToken, ValueTask<SecretOutcome<T>>> call, CancellationToken token) where T : notnull
+        Func<CancellationToken, ValueTask<SecretOutcome<T>>> call, CancellationToken token,
+        Action? onInterruptedBoundary = null) where T : notnull
     {
         if (definition.Key.Case is not ("cancellation-boundary" or "lost-response-no-replay"))
             return new(await call(token), false);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var boundary = new AuthenticationSendBoundary(environment.Origin, path, cancellation,
-            definition.Key.Case == "lost-response-no-replay");
+            definition.Key.Case == "lost-response-no-replay", onInterruptedBoundary);
         SecretOutcome<T>? outcome = null;
         bool interrupted = false;
         try { outcome = await call(cancellation.Token); }
@@ -386,15 +394,18 @@ internal sealed class AuthenticationSendBoundary : EventListener
     private readonly string? path;
     private readonly CancellationTokenSource? cancellation;
     private readonly bool loseResponse;
+    private readonly Action? onInterruptedBoundary;
     private bool selected;
     internal TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    internal AuthenticationSendBoundary(Uri origin, string path, CancellationTokenSource cancellation, bool loseResponse)
+    internal AuthenticationSendBoundary(Uri origin, string path, CancellationTokenSource cancellation, bool loseResponse,
+        Action? onInterruptedBoundary = null)
     {
         this.origin = origin;
         this.path = path;
         this.cancellation = cancellation;
         this.loseResponse = loseResponse;
+        this.onInterruptedBoundary = onInterruptedBoundary;
         previous = Current.Value;
         Current.Value = this;
     }
@@ -410,7 +421,11 @@ internal sealed class AuthenticationSendBoundary : EventListener
             host == origin.Host && fields[2] is int port && port == origin.Port && fields[3] is string target)
             selected = target == path;
         if (selected && value.EventName == (loseResponse ? "ResponseHeadersStop" : "RequestHeadersStart") &&
-            Reached.TrySetResult()) cancellation.Cancel();
+            Reached.TrySetResult())
+        {
+            onInterruptedBoundary?.Invoke();
+            cancellation.Cancel();
+        }
     }
     public override void Dispose()
     {

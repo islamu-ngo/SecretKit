@@ -50,6 +50,19 @@ public sealed class InfisicalRolePermissionEffectTests
         from generic in new[] { false, true }
         select (operation, action, fault, generic);
     [Test]
+    public async Task DeniedOrganizationRoleCreatesCannotReuseAnIngressRequest()
+    {
+        await using var provider = new InfisicalRolePermissionFixture("reuse-create-ingress");
+        var result = await RunAsync(provider, "i.management.RoleChangeOperations.UpdateOrganizationRole",
+            RolePermissionContract.Variant(RolePermissionAction.Create), "independent-effect", false);
+
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(provider.Originals).IsEqualTo(0);
+        await Assert.That(provider.Closes).IsEqualTo(1);
+        await Clean(provider);
+    }
+
+    [Test]
     [MethodDataSource(nameof(Configurations))]
     public async Task FullPersistedRoleCannotBeReplacedByMetadataEcho(string operation, int action, string fault, bool generic)
     {

@@ -8,19 +8,72 @@ namespace SecretKit.Infisical.Tests;
 public sealed class InfisicalRevisionTests
 {
     [Test]
+    [Arguments(0, 1, false)]
+    [Arguments(1, 0, true)]
+    [Arguments(255, 1020, true)]
+    [Arguments(256, 0, false)]
+    [Arguments(1, 1021, false)]
+    public async Task MetadataLengthsFollowTheSelectedContract(int keyLength, int valueLength, bool accepted)
+    {
+        var wire = new Wire();
+        wire.Fields["secretMetadata"] = new[]
+        {
+            new { key = new string('k', keyLength), value = new string('v', valueLength) }
+        };
+        await using InfisicalConnection client = Client(wire);
+        var result = await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client));
+        using var material = result.IsSuccess ? result.Value : null;
+        await Assert.That(result.IsSuccess).IsEqualTo(accepted);
+        if (!accepted) await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+    }
+
+    [Test]
+    [Arguments("secretComment", null)]
+    [Arguments("unexpected", "\"protected-canary\"")]
+    [Arguments("tags", "null")]
+    [Arguments("createdAt", "\"2026-01-01T12:00:00\"")]
+    [Arguments("updatedAt", "\"2026-01-01T12:00:00\"")]
+    [Arguments("rotationId", "\"not-a-uuid\"")]
+    [Arguments("tags", "[{\"id\":\"not-a-uuid\",\"slug\":\"tag\",\"name\":\"tag\"}]")]
+    public async Task MalformedNamedResponseNeverPublishesMaterial(string field, string? encoded)
+    {
+        var wire = new Wire();
+        if (encoded is null) wire.Fields.Remove(field);
+        else wire.Fields[field] = JsonSerializer.Deserialize<JsonElement>(encoded);
+        await using InfisicalConnection client = Client(wire);
+        var result = await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client));
+        using var unexpected = result.IsSuccess ? result.Value : null;
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+    }
+
+    [Test]
+    [Arguments("Z")]
+    [Arguments("+02:00")]
+    public async Task ZonedTimestampsPreserveSuccessfulRead(string offset)
+    {
+        var wire = new Wire();
+        wire.Fields["createdAt"] = "2026-01-01T12:00:00" + offset;
+        wire.Fields["updatedAt"] = "2026-01-01T12:00:00" + offset;
+        await using InfisicalConnection client = Client(wire);
+        using InfisicalSecretRead result = (await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client))).Value;
+        await Assert.That(result.Material.Reveal()).IsEqualTo("owned-material");
+    }
+
+    [Test]
     public async Task RevisionsSurviveClientReplacementButNotResourceRecreation()
     {
         var firstWire = new Wire();
         var secondWire = new Wire();
-        await using InfisicalClient first = Client(firstWire);
-        await using InfisicalClient second = Client(secondWire);
-        using InfisicalSecretRead original = (await first.ReadNativeAsync(Reference(first))).Value;
-        using InfisicalSecretRead afterRestart = (await second.ReadNativeAsync(Reference(second))).Value;
+        await using InfisicalConnection first = Client(firstWire);
+        await using InfisicalConnection second = Client(secondWire);
+        using InfisicalSecretRead original = (await new InfisicalSecretClient(first).ReadNativeAsync(Reference(first))).Value;
+        using InfisicalSecretRead afterRestart = (await new InfisicalSecretClient(second).ReadNativeAsync(Reference(second))).Value;
         await Assert.That(original.Revision == afterRestart.Revision).IsTrue();
         await Assert.That(original.Revision.GetHashCode()).IsEqualTo(afterRestart.Revision.GetHashCode());
-        await Assert.That((await second.ReadNativeAsync(Reference(first))).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalSecretClient(second).ReadNativeAsync(Reference(first))).Status).IsEqualTo(SecretStatus.Invalid);
         secondWire.Fields["id"] = "recreated-resource";
-        using InfisicalSecretRead recreated = (await second.ReadNativeAsync(Reference(second))).Value;
+        using InfisicalSecretRead recreated = (await new InfisicalSecretClient(second).ReadNativeAsync(Reference(second))).Value;
         await Assert.That(original.Revision == recreated.Revision).IsFalse();
         original.Dispose();
         await Assert.That(afterRestart.Material.Reveal()).IsEqualTo("owned-material");
@@ -43,8 +96,8 @@ public sealed class InfisicalRevisionTests
         var wire = new Wire();
         wire.Fields.Remove(field);
         wire.Fields["_id"] = "legacy-identity-is-not-a-fallback";
-        await using InfisicalClient client = Client(wire);
-        SecretOutcome<InfisicalSecretRead> result = await client.ReadNativeAsync(Reference(client));
+        await using InfisicalConnection client = Client(wire);
+        SecretOutcome<InfisicalSecretRead> result = await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client));
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(() => result.Value).Throws<InvalidOperationException>();
     }
@@ -60,8 +113,8 @@ public sealed class InfisicalRevisionTests
     {
         var wire = new Wire();
         wire.Fields["version"] = JsonSerializer.Deserialize<JsonElement>(encoded);
-        await using InfisicalClient client = Client(wire);
-        var result = await client.ReadNativeAsync(Reference(client));
+        await using InfisicalConnection client = Client(wire);
+        var result = await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client));
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
     }
 
@@ -77,8 +130,8 @@ public sealed class InfisicalRevisionTests
     {
         var wire = new Wire();
         wire.Fields[field] = JsonSerializer.Deserialize<JsonElement>(encoded);
-        await using InfisicalClient client = Client(wire);
-        await Assert.That((await client.ReadNativeAsync(Reference(client))).Status).IsEqualTo(SecretStatus.Unknown);
+        await using InfisicalConnection client = Client(wire);
+        await Assert.That((await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client))).Status).IsEqualTo(SecretStatus.Unknown);
     }
 
     [Test]
@@ -91,8 +144,8 @@ public sealed class InfisicalRevisionTests
     {
         var wire = new Wire();
         wire.Fields[field] = foreign;
-        await using InfisicalClient client = Client(wire);
-        await Assert.That((await client.ReadNativeAsync(Reference(client))).Status).IsEqualTo(SecretStatus.Invalid);
+        await using InfisicalConnection client = Client(wire);
+        await Assert.That((await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client))).Status).IsEqualTo(SecretStatus.Invalid);
     }
 
     [Test]
@@ -102,11 +155,11 @@ public sealed class InfisicalRevisionTests
     public async Task ResolvedOrImportedMaterialHasNoResourceOnlyRevision(InfisicalResolution resolution, bool imports)
     {
         var wire = new Wire();
-        await using InfisicalClient client = Client(wire, forbidCredentials: true);
+        await using InfisicalConnection client = Client(wire, forbidCredentials: true);
         var reference = new SecretReference(client.Authority, new InfisicalSecretAddress(
             "project-canary", "environment-canary", "/folder-canary", "key-canary",
             resolution: resolution, includeImports: imports));
-        await Assert.That((await client.ReadNativeAsync(reference)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalSecretClient(client).ReadNativeAsync(reference)).Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(wire.Requests).IsEqualTo(0);
     }
 
@@ -120,10 +173,10 @@ public sealed class InfisicalRevisionTests
     {
         var wire = new Wire();
         wire.Fields[field] = returned;
-        await using InfisicalClient client = Client(wire);
+        await using InfisicalConnection client = Client(wire);
         var reference = new SecretReference(client.Authority, new InfisicalSecretAddress(
             "project-canary", "environment-canary", "/folder-canary", "key-canary", includeImports: true));
-        SecretOutcome<SecretRead> result = await client.ReadAsync(reference);
+        SecretOutcome<SecretRead> result = await new InfisicalSecretClient(client).ReadAsync(reference);
         if (result.IsSuccess) result.Value.Dispose();
         await Assert.That(result.Status).IsEqualTo(expected);
     }
@@ -132,9 +185,9 @@ public sealed class InfisicalRevisionTests
     public async Task CommonAndNativeReadsHaveOneAcquisitionAndSeparateMaterialOwners()
     {
         var wire = new Wire();
-        await using InfisicalClient client = Client(wire);
-        using SecretRead common = (await client.ReadAsync(Reference(client))).Value;
-        using InfisicalSecretRead native = (await client.ReadNativeAsync(Reference(client))).Value;
+        await using InfisicalConnection client = Client(wire);
+        using SecretRead common = (await new InfisicalSecretClient(client).ReadAsync(Reference(client))).Value;
+        using InfisicalSecretRead native = (await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client))).Value;
         common.Dispose();
         await Assert.That(native.Material.Reveal()).IsEqualTo("owned-material");
         await Assert.That(wire.Requests).IsEqualTo(2);
@@ -151,39 +204,39 @@ public sealed class InfisicalRevisionTests
     public async Task HiddenMaterialRemainsDeniedAndSelectedVersionCannotBeSubstituted()
     {
         var wire = new Wire();
-        await using InfisicalClient client = Client(wire);
+        await using InfisicalConnection client = Client(wire);
         wire.Fields["secretValueHidden"] = true;
-        await Assert.That((await client.ReadNativeAsync(Reference(client))).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client))).Status).IsEqualTo(SecretStatus.Denied);
         wire.Fields["secretValueHidden"] = false;
-        await Assert.That((await client.ReadNativeAsync(Reference(client, 2))).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client, 2))).Status).IsEqualTo(SecretStatus.Invalid);
     }
 
     [Test]
     public async Task RevisionEqualityIncludesOriginNamespaceAndVersion()
     {
         var wire = new Wire();
-        await using InfisicalClient first = Client(wire);
-        using InfisicalSecretRead original = (await first.ReadNativeAsync(Reference(first))).Value;
+        await using InfisicalConnection first = Client(wire);
+        using InfisicalSecretRead original = (await new InfisicalSecretClient(first).ReadNativeAsync(Reference(first))).Value;
         wire.Fields["version"] = 2;
-        using InfisicalSecretRead changed = (await first.ReadNativeAsync(Reference(first))).Value;
+        using InfisicalSecretRead changed = (await new InfisicalSecretClient(first).ReadNativeAsync(Reference(first))).Value;
         await Assert.That(original.Revision == changed.Revision).IsFalse();
-        await using var foreign = new InfisicalClient(new("https://other-origin.test"),
+        await using var foreign = new InfisicalConnection(new("https://other-origin.test"),
             new Tokens(false), new(), null, new Wire());
-        using InfisicalSecretRead foreignRead = (await foreign.ReadNativeAsync(Reference(foreign))).Value;
+        using InfisicalSecretRead foreignRead = (await new InfisicalSecretClient(foreign).ReadNativeAsync(Reference(foreign))).Value;
         await Assert.That(original.Revision == foreignRead.Revision).IsFalse();
         wire.Fields["version"] = 1;
         wire.Fields["environment"] = "other-environment";
         var otherNamespace = new SecretReference(first.Authority, new InfisicalSecretAddress(
             "project-canary", "other-environment", "/folder-canary", "key-canary"));
-        using InfisicalSecretRead namespaced = (await first.ReadNativeAsync(otherNamespace)).Value;
+        using InfisicalSecretRead namespaced = (await new InfisicalSecretClient(first).ReadNativeAsync(otherNamespace)).Value;
         await Assert.That(original.Revision == namespaced.Revision).IsFalse();
     }
 
-    private static SecretReference Reference(InfisicalClient client, int? version = null) =>
+    private static SecretReference Reference(InfisicalConnection client, int? version = null) =>
         new(client.Authority, new InfisicalSecretAddress(
             "project-canary", "environment-canary", "/folder-canary", "key-canary", version));
 
-    private static InfisicalClient Client(Wire wire, bool forbidCredentials = false) =>
+    private static InfisicalConnection Client(Wire wire, bool forbidCredentials = false) =>
         new(new Uri("https://infisical.test"), new Tokens(forbidCredentials), new(), null, wire);
 
     private sealed class Tokens(bool forbidden) : IInfisicalTokenSource
@@ -203,6 +256,10 @@ public sealed class InfisicalRevisionTests
         public Dictionary<string, object?> Fields { get; } = new()
         {
             ["id"] = "resource-canary",
+            ["_id"] = "resource",
+            ["secretComment"] = "",
+            ["createdAt"] = "2026-01-01T00:00:00Z",
+            ["updatedAt"] = "2026-01-01T00:00:00Z",
             ["workspace"] = "project-canary",
             ["environment"] = "environment-canary",
             ["secretPath"] = "/folder-canary",

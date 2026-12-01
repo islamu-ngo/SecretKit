@@ -1239,7 +1239,7 @@ internal sealed class PermissionWitness(ProjectFamilyContext context, ProjectCan
             return [new(ProjectRoleSubject.Secrets, ProjectRoleAction.Read),
                 new(ProjectRoleSubject.Secrets, ProjectRoleAction.Read, true, conditions)];
         return [variant is "permissions.action.array" or "permissions.array" ?
-            new(ProjectRoleSubject.Secrets, new[] { action }, inverted, conditions, tagClause) :
+            ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, new[] { action }, inverted, conditions, tagClause) :
             new(ProjectRoleSubject.Secrets, action, inverted, conditions, tagClause)];
     }
 

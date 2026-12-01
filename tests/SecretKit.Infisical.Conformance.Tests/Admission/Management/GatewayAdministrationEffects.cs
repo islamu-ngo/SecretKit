@@ -73,6 +73,7 @@ internal static class GatewayAdministrationEffects
         if (c.Operation != "Create")
             seeded = await c.NeedAsync(() => GatewayAdministrationOperations.Create(c.OrganizationId, creation),
                 NativeIdentityRole.Setup, token);
+        string? expectedId = seeded?.Id;
 
         bool Match(GatewaySummary gateway) => gateway.Name == name && AuthenticationMatches(c, gateway.Authentication);
         async ValueTask<bool> Observe(bool applied, CancellationToken ct)
@@ -81,9 +82,10 @@ internal static class GatewayAdministrationEffects
             SecretOutcome<GatewaySummary> found = await observer.FindOwnedAsync(c.OrganizationId, name,
                 c.Environment.Tokens(NativeIdentityRole.Observer), ct);
             if (!applied && c.Operation == "Create") return found.Status == SecretStatus.Absent;
-            if (!found.IsSuccess || !Match(found.Value)) return false;
+            if (expectedId is null) throw new NativeCaseFailureException("observer-unavailable");
+            if (!found.IsSuccess || found.Value.Id != expectedId || !Match(found.Value)) return false;
             GatewaySummary native = await c.NeedAsync(() => GatewayAdministrationOperations.Get(c.OrganizationId,
-                found.Value.Id), NativeIdentityRole.Observer, ct);
+                expectedId), NativeIdentityRole.Observer, ct);
             if (!SameMetadata(native, found.Value)) return false;
             GatewayAgentFacts facts = await observer.AuthenticateAsync(c.OrganizationId, native,
                 c.Environment.Tokens(NativeIdentityRole.Runtime), ct);
@@ -96,7 +98,13 @@ internal static class GatewayAdministrationEffects
         switch (c.Operation)
         {
             case "Create":
-                await c.CaseAsync(() => GatewayAdministrationOperations.Create(c.OrganizationId, creation), Match, Observe, token);
+                await c.CaseAsync(() => GatewayAdministrationOperations.Create(c.OrganizationId, creation),
+                    gateway =>
+                    {
+                        if (!Match(gateway)) return false;
+                        expectedId = gateway.Id;
+                        return true;
+                    }, Observe, token);
                 break;
             case "Get":
                 string selectedId = (seeded ?? throw new NativeCaseFailureException("missing-prerequisite")).Id;

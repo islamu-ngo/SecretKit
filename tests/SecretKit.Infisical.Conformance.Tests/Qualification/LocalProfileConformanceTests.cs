@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -11,16 +13,8 @@ namespace SecretKit.Infisical.Conformance.Tests;
 public sealed class LocalProfileConformanceTests
 {
     [Test]
-    public async Task InstalledOwnedLocalProfileHasEveryNativeObservation()
-    {
-        LocalNativeReport report = await LocalProfileConformance.RunCausalFromEnvironmentAsync();
-        await Assert.That(report.Cases.Length).IsEqualTo(21);
-        await Assert.That(report.Cases.All(c => c.Status == "passed")).IsTrue();
-        await Assert.That(report.SupplementalCases.Length).IsEqualTo(6);
-        await Assert.That(report.SupplementalCases.All(c => c.Status == "passed")).IsTrue();
-        await Assert.That(report.ProducerCleanup.Status).IsEqualTo("complete");
-        await Assert.That(report.CreateEffect).IsEqualTo(DispatchEvidence.Applied);
-    }
+    public async Task InstalledOwnedLocalProfileHasEveryNativeObservation() =>
+        await LocalProfileConformance.RunCausalFromEnvironmentAsync();
 }
 
 public sealed class LocalProfileAdmissionTests
@@ -28,6 +22,816 @@ public sealed class LocalProfileAdmissionTests
     internal static LocalNativeBinding Binding => new("0.1.0-local.20261024.1",
         new string('a', 64), new string('b', 64), new string('c', 64),
         LocalQualification.PackageIds.Select(id => new LocalNativePackage(id, new string('d', 64))).ToArray());
+
+    [Test]
+    [Arguments(65536, 0, true)]
+    [Arguments(65536, 1, false)]
+    [Arguments(65537, 0, false)]
+    public async Task PrivateEnvelopeEnforcesUtf8ByteLimitAndLeavesNextLine(
+        int twoByteCharacters, int singleByteCharacters, bool admitted)
+    {
+        string payload = new string('\u00e9', twoByteCharacters) + new string('x', singleByteCharacters);
+        using var reader = new StringReader(payload + "\ncontinue\n");
+        if (!admitted)
+        {
+            await Assert.That(async () =>
+            {
+                byte[] unexpected = await NativeWorkflow.ReadEnvelopeAsync(reader, CancellationToken.None);
+                Array.Clear(unexpected);
+            }).Throws<InvalidOperationException>();
+            return;
+        }
+
+        byte[] frame = await NativeWorkflow.ReadEnvelopeAsync(reader, CancellationToken.None);
+        try
+        {
+            await Assert.That(frame.Length).IsEqualTo(131072);
+            await Assert.That(payload.AsSpan().SequenceEqual(Encoding.UTF8.GetString(frame))).IsTrue();
+            await Assert.That(await reader.ReadLineAsync()).IsEqualTo("continue");
+        }
+        finally { Array.Clear(frame); }
+    }
+
+    [Test]
+    [Arguments("success")]
+    [Arguments("flush-failed")]
+    [Arguments("canceled")]
+    public async Task PrivateFrameWriterClearsBorrowedBytesOnEveryExit(string outcome)
+    {
+        using var cancel = new CancellationTokenSource();
+        using var stream = new PrivateFrameSink(outcome, cancel);
+        using var json = JsonDocument.Parse("{\r\n  \"canary\": \"offline\"\r\n}");
+        Func<Task> write = () => NativeWorkflow.WritePrivateFrameAsync(stream, json.RootElement, cancel.Token);
+
+        switch (outcome)
+        {
+            case "success":
+                await write();
+                await Assert.That(Encoding.UTF8.GetString(stream.ToArray())).IsEqualTo("{\"canary\":\"offline\"}\n");
+                break;
+            case "flush-failed":
+                await Assert.That(write).Throws<IOException>();
+                break;
+            case "canceled":
+                await Assert.That(write).Throws<OperationCanceledException>();
+                break;
+        }
+
+        await Assert.That(stream.BorrowedLength).IsEqualTo(20);
+        await Assert.That(stream.BorrowedFrameIsCleared).IsTrue();
+    }
+
+    private sealed class PrivateFrameSink(string outcome, CancellationTokenSource cancel) : MemoryStream
+    {
+        private ReadOnlyMemory<byte> frame;
+        public int BorrowedLength => frame.Length;
+        public bool BorrowedFrameIsCleared => frame.Span.IndexOfAnyExcept((byte)0) < 0;
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (frame.IsEmpty && !buffer.Span.StartsWith("LOCAL_RENEWED "u8))
+            {
+                frame = buffer;
+                if (outcome == "canceled")
+                {
+                    Write(buffer.Span[..1]);
+                    cancel.Cancel();
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+            return base.WriteAsync(buffer, cancellationToken);
+        }
+
+        public override Task FlushAsync(CancellationToken cancellationToken) =>
+            outcome == "flush-failed" ? Task.FromException(new IOException("fixture-flush-failed")) :
+            base.FlushAsync(cancellationToken);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RenewalFrameRoundTripsAndClearsBorrowedJson(bool failFlush)
+    {
+        const string canary = "offline-\"quoted\"";
+        using var cancel = new CancellationTokenSource();
+        using var stream = new PrivateFrameSink(failFlush ? "flush-failed" : "success", cancel);
+        Func<Task> write = () => NativeWorkflow.WriteRenewalFrameAsync(stream, "Q01", DispatchEvidence.Applied,
+            canary, cancel.Token);
+        if (failFlush)
+            await Assert.That(write).Throws<IOException>();
+        else
+            await write();
+
+        await Assert.That(stream.BorrowedLength > canary.Length).IsTrue();
+        await Assert.That(stream.BorrowedFrameIsCleared).IsTrue();
+        if (!failFlush)
+        {
+            stream.Position = 0;
+            using var reader = new StreamReader(stream, leaveOpen: true);
+            byte[] frame = await NativeWorkflow.ReadEnvelopeAsync(reader, cancel.Token);
+            try
+            {
+                var (id, effect, value) = LocalProfileConformance.ParseRenewalFrame(frame);
+                await Assert.That(id).IsEqualTo("Q01");
+                await Assert.That(effect).IsEqualTo(DispatchEvidence.Applied);
+                await Assert.That(value).IsEqualTo(canary);
+            }
+            finally { Array.Clear(frame); }
+        }
+    }
+
+    [Test]
+    [Arguments("none")]
+    [Arguments("lf")]
+    [Arguments("crlf")]
+    public async Task LocalChildRecreationRequiresTerminatedFrameAndPreservesCheckpoint(string terminator)
+    {
+        bool terminated = terminator != "none";
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var child = NativeWorkflow.EmptyReport(input);
+        var directory = Directory.CreateTempSubdirectory("secretkit-local-child-frame-");
+        string pending = Path.Combine(directory.FullName, "pending.json");
+        string report = Path.Combine(directory.FullName, "report.json");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            await File.WriteAllBytesAsync(pending, JsonSerializer.SerializeToUtf8Bytes(child, NativeWorkflow.JsonOptions));
+            var start = new ProcessStartInfo("/bin/sh") { WorkingDirectory = directory.FullName };
+            foreach (string argument in new[] { "-c",
+                "IFS= read -r frame && mv -- \"$1\" \"$2\" || exit 2; printf LOCAL_RECREATE; " +
+                "case \"$3\" in lf) printf '\\n';; crlf) printf '\\r\\n';; esac; " +
+                "exec 1>&-; IFS= read -r reply && [ \"$reply\" = continue ] || exit 2; exit 1",
+                "fixture", pending, report, terminator })
+                start.ArgumentList.Add(argument);
+
+            int recreations = 0;
+            bool observed = false;
+            string? refused = null;
+            try
+            {
+                await LocalProfileConformance.LaunchAsync(start, report, "{}"u8.ToArray(), () =>
+                {
+                    recreations++;
+                    return Task.CompletedTask;
+                }, _ => observed = true, proof: null, deadline.Token);
+            }
+            catch (InvalidOperationException failure) { refused = failure.Message; }
+
+            await Assert.That(observed).IsTrue();
+            await Assert.That(recreations).IsEqualTo(terminated ? 1 : 0);
+            await Assert.That(refused).IsEqualTo(terminated ? null : "local-native-envelope-incomplete");
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Test]
+    [Arguments("continue", "")]
+    [Arguments("acknowledged", "")]
+    [Arguments("continue", "\n")]
+    [Arguments("acknowledged", "\r\n")]
+    public async Task ChildRequiresTerminatedParentAcknowledgement(string expected, string terminator)
+    {
+        using var reader = new StringReader(expected + terminator);
+        Func<Task> read = () => NativeWorkflow.RequireAcknowledgementAsync(reader, expected, CancellationToken.None);
+        if (terminator.Length == 0)
+            await Assert.That(read).Throws<InvalidOperationException>();
+        else
+            await read();
+    }
+
+    [Test]
+    [Arguments(0, "missing", "local-native-child-checkpoint-missing")]
+    [Arguments(0, "partial", "local-native-child-checkpoint-incomplete")]
+    [Arguments(0, "complete", null)]
+    [Arguments(1, "partial", null)]
+    public async Task ZeroExitRequiresCompletedChildCheckpoint(int exit, string checkpoint, string? expectedError)
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var child = NativeWorkflow.EmptyReport(input);
+        child.ExecutionCompleted = checkpoint == "complete";
+        var directory = Directory.CreateTempSubdirectory("secretkit-local-child-");
+        string pending = Path.Combine(directory.FullName, "pending.json");
+        string report = Path.Combine(directory.FullName, "report.json");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            if (checkpoint != "missing")
+                await File.WriteAllBytesAsync(pending, JsonSerializer.SerializeToUtf8Bytes(child, NativeWorkflow.JsonOptions));
+            var start = new ProcessStartInfo("/bin/sh") { WorkingDirectory = directory.FullName };
+            foreach (string argument in new[] { "-c",
+                "IFS= read -r frame || exit 2; if [ -f \"$1\" ]; then mv -- \"$1\" \"$2\" || exit 2; fi; exit \"$3\"",
+                "fixture", pending, report, exit.ToString(CultureInfo.InvariantCulture) })
+                start.ArgumentList.Add(argument);
+
+            bool? observedCompletion = null;
+            string? reportedError = null;
+            try
+            {
+                await LocalProfileConformance.LaunchAsync(start, report, "{}"u8.ToArray(), recreate: null,
+                    observed => observedCompletion = observed.ExecutionCompleted, proof: null, deadline.Token);
+            }
+            catch (InvalidOperationException error) { reportedError = error.Message; }
+
+            await Assert.That(observedCompletion).IsEqualTo(checkpoint == "missing" ? (bool?)null : child.ExecutionCompleted);
+            await Assert.That(reportedError).IsEqualTo(expectedError);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task LocalChildCancellationSurvivesReportObservation(bool rejectReport)
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var child = NativeWorkflow.EmptyReport(input);
+        var directory = Directory.CreateTempSubdirectory("secretkit-local-child-");
+        string pending = Path.Combine(directory.FullName, "pending.json");
+        string report = Path.Combine(directory.FullName, "report.json");
+        string childPid = Path.Combine(directory.FullName, "child.pid");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var refusal = new InvalidOperationException("offline-report-rejected");
+        Process? childProcess = null;
+        bool observed = false;
+        bool exitedBeforeObservation = false;
+        try
+        {
+            await File.WriteAllBytesAsync(pending, JsonSerializer.SerializeToUtf8Bytes(child, NativeWorkflow.JsonOptions));
+            var start = new ProcessStartInfo("/bin/sh") { WorkingDirectory = directory.FullName };
+            foreach (string argument in new[] { "-c",
+                "IFS= read -r frame && mv -- \"$1\" \"$2\" && printf '%s\\n' \"$$\" > \"$3\" && " +
+                "printf 'synthetic child diagnostic\\n' >&2 && printf 'LOCAL_RECREATE\\n' && IFS= read -r reply",
+                "fixture", pending, report, childPid })
+                start.ArgumentList.Add(argument);
+
+            Exception? reported = null;
+            try
+            {
+                await LocalProfileConformance.LaunchAsync(start, report, "{}"u8.ToArray(), () =>
+                {
+                    childProcess = Process.GetProcessById(int.Parse(File.ReadAllText(childPid), CultureInfo.InvariantCulture));
+                    deadline.Cancel();
+                    return Task.FromCanceled(deadline.Token);
+                }, _ =>
+                {
+                    observed = true;
+                    exitedBeforeObservation = childProcess?.HasExited is true;
+                    if (rejectReport) throw refusal;
+                }, proof: null, deadline.Token);
+            }
+            catch (Exception error) when (error is AggregateException or OperationCanceledException) { reported = error; }
+
+            await Assert.That(observed).IsTrue();
+            await Assert.That(exitedBeforeObservation).IsTrue();
+            if (rejectReport)
+            {
+                var failures = (reported as AggregateException)?.InnerExceptions;
+                await Assert.That(failures?.Count).IsEqualTo(2);
+                await Assert.That((failures?[0] as OperationCanceledException)?.CancellationToken).IsEqualTo(deadline.Token);
+                await Assert.That(ReferenceEquals(failures?[1], refusal)).IsTrue();
+            }
+            else
+                await Assert.That((reported as OperationCanceledException)?.CancellationToken).IsEqualTo(deadline.Token);
+        }
+        finally
+        {
+            childProcess?.Dispose();
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task FullNativeGateRejectsSuccessfulLocalObservationsWithoutProviderAuthority(bool claimDeployment)
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var initial = NativeWorkflow.EmptyReport(input);
+        var localEffectsOnly = initial with
+        {
+            ProofRun = Guid.NewGuid().ToString("N"),
+            Cases = initial.Cases.Select(row => row.Id == "deployment-binding" && !claimDeployment ? row : row with
+            {
+                Status = "passed",
+                Reason = row.Id switch
+                {
+                    "deployment-binding" or "actor-binding" or "policy-binding" => "owned-causal-observation",
+                    "network" => "selected-origin-system-trust-and-proxy",
+                    "cleanup" => "owned-resource-cleanup",
+                    _ => "observed"
+                }
+            }).ToArray(),
+            SupplementalCases = initial.SupplementalCases.Select(row =>
+                row with { Status = "passed", Reason = "observed" }).ToArray(),
+            ProducerCleanup = new("complete", 0, 0),
+            CreateEffect = DispatchEvidence.Applied,
+            UpdateEffect = DispatchEvidence.Applied,
+            ExecutionCompleted = true
+        };
+
+        await Assert.That(() => LocalProfileConformance.RequireFullNativeReport(localEffectsOnly))
+            .Throws<InvalidOperationException>().WithMessage("local-native-provider-authority-unavailable");
+    }
+
+    [Test]
+    [Arguments("none")]
+    [Arguments("cases")]
+    [Arguments("supplementalCases")]
+    [Arguments("packages")]
+    public async Task ChildReportRejectsNullRowsBeforeAdoptingEvidence(string collection)
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var wire = JsonSerializer.SerializeToNode(NativeWorkflow.EmptyReport(input), NativeWorkflow.JsonOptions)!;
+        if (collection == "packages")
+            wire["binding"]!["packages"]![0] = null;
+        else if (collection != "none")
+            wire[collection]![0] = null;
+        var report = Manifest.Parse<LocalNativeReport>(Encoding.UTF8.GetBytes(wire.ToJsonString()));
+
+        if (collection == "none")
+            LocalProfileConformance.ValidateChildReport(report, Binding, input.Settings, approvalSelected: false);
+        else
+            await Assert.That(() => LocalProfileConformance.ValidateChildReport(report, Binding, input.Settings, approvalSelected: false))
+                .Throws<InvalidOperationException>().WithMessage("local-native-contract");
+    }
+
+    [Test]
+    public async Task SuppliedChildCannotClaimCleanupEvenWithoutAnAppliedCreate()
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var report = NativeWorkflow.EmptyReport(input);
+        int cleanup = Array.IndexOf(NativeWorkflow.CaseIds, "cleanup");
+        LocalProfileConformance.ValidateChildReport(report, Binding, input.Settings, approvalSelected: false);
+        report.Cases[cleanup] = new("cleanup", "passed", "owned-resource-cleanup");
+
+        await Assert.That(() => LocalProfileConformance.ValidateChildReport(report, Binding, input.Settings, approvalSelected: false))
+            .Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    [Arguments("missing")]
+    [Arguments("forged-cleanup")]
+    [Arguments("update-without-create")]
+    [Arguments("create-pass-without-applied-receipt")]
+    [Arguments("update-pass-without-applied-receipt")]
+    [Arguments("unselected-approval-receipt")]
+    [Arguments("unselected-approval-observation")]
+    [Arguments("server-version-substitution")]
+    [Arguments("edition-substitution")]
+    [Arguments("deployment-binding")]
+    [Arguments("actor-binding")]
+    [Arguments("policy-binding")]
+    public async Task SuppliedWriteRecoverySurvivesMissingOrRejectedChildReport(string fault)
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var initial = NativeWorkflow.EmptyReport(input);
+        string ledgerPath = Path.Combine(Path.GetTempPath(), $"secretkit-supplied-{Guid.NewGuid():N}.jsonl");
+        var child = NativeWorkflow.EmptyReport(input);
+        if (fault == "forged-cleanup")
+        {
+            child.CreateEffect = DispatchEvidence.Applied;
+            child.Cases[Array.IndexOf(NativeWorkflow.CaseIds, "cleanup")] = new("cleanup", "passed", "owned-resource-cleanup");
+        }
+        if (fault == "update-without-create")
+        {
+            child.ExecutionCompleted = true;
+            child.UpdateEffect = DispatchEvidence.Applied;
+        }
+        if (fault is "create-pass-without-applied-receipt" or "update-pass-without-applied-receipt")
+        {
+            child.ExecutionCompleted = true;
+            bool update = fault == "update-pass-without-applied-receipt";
+            if (update)
+            {
+                child.CreateEffect = DispatchEvidence.Applied;
+                child.Cases[Array.IndexOf(NativeWorkflow.CaseIds, "create")] = new("create", "passed", "observed");
+            }
+            string id = update ? "update-value" : "create";
+            child.Cases[Array.IndexOf(NativeWorkflow.CaseIds, id)] = new(id, "passed", "observed");
+        }
+        if (fault == "unselected-approval-receipt")
+            child.ApprovalEffect = DispatchEvidence.Pending;
+        if (fault == "unselected-approval-observation")
+            child.Cases[Array.IndexOf(NativeWorkflow.CaseIds, "pending-approval")] =
+                new("pending-approval", "passed", "observed");
+        if (fault == "server-version-substitution")
+            child = child with { DeclaredServerVersion = "1.0.0" };
+        if (fault == "edition-substitution")
+            child = child with { DeclaredEdition = "cloud" };
+        if (fault is "server-version-substitution" or "edition-substitution")
+            child.CreateEffect = DispatchEvidence.Applied;
+        if (fault is "deployment-binding" or "actor-binding" or "policy-binding")
+        {
+            child.CreateEffect = DispatchEvidence.Applied;
+            int index = Array.IndexOf(NativeWorkflow.CaseIds, fault);
+            child.Cases[index] = child.Cases[index] with { Reason = "observed" };
+        }
+        int removals = 0;
+        bool armedAtLaunch = false;
+        try
+        {
+            await Assert.That(async () => await LocalProfileConformance.ObserveSuppliedWriteAsync(
+                input, initial, ledgerPath,
+                async (_, observe) =>
+                {
+                    using var prelaunch = JsonDocument.Parse((await File.ReadAllLinesAsync(ledgerPath))[^1]);
+                    armedAtLaunch = prelaunch.RootElement.GetProperty("operations").EnumerateArray()
+                        .Count(o => o.GetProperty("effect").GetInt32() == (int)DispatchEvidence.PossiblyDispatched) == 2;
+                    if (fault == "missing") throw new InvalidOperationException("missing-child-report");
+                    observe(child);
+                },
+                () => { removals++; return Task.FromResult(true); }, _ => Task.CompletedTask))
+                .Throws<InvalidOperationException>();
+
+            await Assert.That(armedAtLaunch).IsTrue();
+            await Assert.That(removals).IsEqualTo(0);
+            using var last = JsonDocument.Parse((await File.ReadAllLinesAsync(ledgerPath))[^1]);
+            var root = last.RootElement;
+            await Assert.That(root.GetProperty("resources").GetArrayLength()).IsEqualTo(0);
+            var operations = root.GetProperty("operations").EnumerateArray().ToArray();
+            await Assert.That(operations.Length).IsEqualTo(2);
+            foreach (var operation in operations)
+            {
+                await Assert.That(operation.GetProperty("acknowledged").GetBoolean()).IsFalse();
+                await Assert.That(operation.GetProperty("effect").GetInt32()).IsEqualTo((int)DispatchEvidence.PossiblyDispatched);
+                var coordinates = operation.GetProperty("coordinates").EnumerateArray().Select(c => c.GetString());
+                await Assert.That(coordinates.SequenceEqual(new[]
+                {
+                    input.Settings.OrganizationId, input.Settings.ProjectId, input.Settings.Environment,
+                    input.Settings.Folder, input.Settings.WriteKey, input.Settings.Origin
+                })).IsTrue();
+            }
+            await Assert.That(initial.ProducerCleanup).IsEqualTo(new LocalProducerCleanup("unavailable", 0, 0));
+        }
+        finally { File.Delete(ledgerPath); }
+    }
+
+    [Test]
+    public async Task OmittedCreateReceiptCannotClearPrearmedWriteUncertainty()
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var initial = NativeWorkflow.EmptyReport(input);
+        var child = NativeWorkflow.EmptyReport(input);
+        child.ExecutionCompleted = true;
+        var wire = JsonSerializer.SerializeToNode(child, NativeWorkflow.JsonOptions)!.AsObject();
+        wire.Remove("createEffect");
+        string ledgerPath = Path.Combine(Path.GetTempPath(), $"secretkit-supplied-{Guid.NewGuid():N}.jsonl");
+        int removals = 0;
+        LocalNativeReport? persisted = null;
+        try
+        {
+            await Assert.That(async () => await LocalProfileConformance.ObserveSuppliedWriteAsync(
+                input, initial, ledgerPath, (_, observe) =>
+                {
+                    observe(Manifest.Parse<LocalNativeReport>(Encoding.UTF8.GetBytes(wire.ToJsonString())));
+                    return Task.CompletedTask;
+                },
+                () => { removals++; return Task.FromResult(true); },
+                report => { persisted = report; return Task.CompletedTask; }))
+                .Throws<ReleaseException>().WithMessage("json-contract");
+
+            using var last = JsonDocument.Parse((await File.ReadAllLinesAsync(ledgerPath))[^1]);
+            var operations = last.RootElement.GetProperty("operations").EnumerateArray().ToArray();
+            await Assert.That(operations.Select(o => o.GetProperty("kind").GetString())
+                .SequenceEqual(["child-create", "child-update"])).IsTrue();
+            await Assert.That(operations.All(o => !o.GetProperty("acknowledged").GetBoolean() &&
+                o.GetProperty("effect").GetInt32() == (int)DispatchEvidence.PossiblyDispatched)).IsTrue();
+            await Assert.That(last.RootElement.GetProperty("resources").GetArrayLength()).IsEqualTo(0);
+            await Assert.That(removals).IsEqualTo(0);
+            await Assert.That(ReferenceEquals(persisted, initial)).IsTrue();
+        }
+        finally { File.Delete(ledgerPath); }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SuppliedApprovalRecoveryRetainsSelectedCoordinatesWithoutGrantingCleanup(bool interrupted)
+    {
+        const string approvalKey = "SDK_12345678_APPROVAL";
+        var request = Request();
+        request["settings"]!["approvalKey"] = approvalKey;
+        var input = LocalProfileConformance.Admit(Bytes(request), Binding);
+        var initial = NativeWorkflow.EmptyReport(input);
+        string ledgerPath = Path.Combine(Path.GetTempPath(), $"secretkit-supplied-{Guid.NewGuid():N}.jsonl");
+        bool prearmed = false;
+        int removals = 0;
+        try
+        {
+            var report = await LocalProfileConformance.ObserveSuppliedWriteAsync(input, initial, ledgerPath,
+                (_, observe) =>
+                {
+                    prearmed = ApprovalAttempt() == (DispatchEvidence.PossiblyDispatched, false);
+                    var child = NativeWorkflow.EmptyReport(input);
+                    if (interrupted) NativeWorkflow.MarkExecutionIncomplete(child);
+                    else child.ApprovalEffect = DispatchEvidence.Pending;
+                    observe(child);
+                    return Task.CompletedTask;
+                },
+                () => { removals++; return Task.FromResult(true); }, _ => Task.CompletedTask);
+
+            await Assert.That(prearmed).IsTrue();
+            await Assert.That(ApprovalAttempt()).IsEqualTo(interrupted
+                ? (DispatchEvidence.PossiblyDispatched, false) : (DispatchEvidence.Pending, true));
+            await Assert.That(removals).IsEqualTo(0);
+            await Assert.That(report.ProducerCleanup).IsEqualTo(new LocalProducerCleanup("unavailable", 0, 0));
+        }
+        finally { File.Delete(ledgerPath); }
+
+        (DispatchEvidence Effect, bool Acknowledged) ApprovalAttempt()
+        {
+            using var last = JsonDocument.Parse(File.ReadLines(ledgerPath).Last());
+            var row = last.RootElement.GetProperty("operations").EnumerateArray()
+                .SingleOrDefault(o => o.GetProperty("kind").GetString() == "child-approval");
+            if (row.ValueKind == JsonValueKind.Undefined ||
+                !row.GetProperty("coordinates").EnumerateArray().Select(c => c.GetString()).SequenceEqual(
+                    [input.Settings.OrganizationId, input.Settings.ProjectId, input.Settings.Environment,
+                        input.Settings.Folder, approvalKey, input.Settings.Origin]))
+                return (DispatchEvidence.NotDispatched, false);
+            return ((DispatchEvidence)row.GetProperty("effect").GetInt32(), row.GetProperty("acknowledged").GetBoolean());
+        }
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task SuppliedWriteRecoveryRecordsTheHostsActualCleanupOutcome(bool removed, bool cannotPersistReport)
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var child = NativeWorkflow.EmptyReport(input);
+        child.CreateEffect = DispatchEvidence.Applied;
+        string ledgerPath = Path.Combine(Path.GetTempPath(), $"secretkit-supplied-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            Task<LocalNativeReport> Run() => LocalProfileConformance.ObserveSuppliedWriteAsync(
+                input, NativeWorkflow.EmptyReport(input), ledgerPath, (_, observe) =>
+                {
+                    observe(child);
+                    return Task.CompletedTask;
+                },
+                () => Task.FromResult(removed),
+                _ => cannotPersistReport ? throw new IOException("offline-report-write") : Task.CompletedTask);
+            if (cannotPersistReport)
+                await Assert.That(async () => await Run()).Throws<IOException>();
+            else
+                await Assert.That((await Run()).ProducerCleanup).IsEqualTo(new LocalProducerCleanup("unavailable", 0, 0));
+
+            using var last = JsonDocument.Parse((await File.ReadAllLinesAsync(ledgerPath))[^1]);
+            var root = last.RootElement;
+            var create = root.GetProperty("operations").EnumerateArray().Single(o => o.GetProperty("kind").GetString() == "child-create");
+            await Assert.That(create.GetProperty("acknowledged").GetBoolean()).IsTrue();
+            await Assert.That(create.GetProperty("effect").GetInt32()).IsEqualTo((int)DispatchEvidence.Applied);
+            var resource = root.GetProperty("resources").EnumerateArray().Single();
+            await Assert.That(resource.GetProperty("removed").GetBoolean()).IsEqualTo(removed);
+        }
+        finally { File.Delete(ledgerPath); }
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task SuppliedWriteStillCleansUpAndReportsWhenJournalFails(bool failDuringAdoption)
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var initial = NativeWorkflow.EmptyReport(input);
+        var child = NativeWorkflow.EmptyReport(input);
+        child.CreateEffect = DispatchEvidence.Applied;
+        string journal = Path.Combine(Path.GetTempPath(), $"secretkit-supplied-{Guid.NewGuid():N}.jsonl");
+        LocalNativeReport? written = null;
+        bool resourcePresent = false;
+        try
+        {
+            Task<LocalNativeReport> Run() => LocalProfileConformance.ObserveSuppliedWriteAsync(
+                input, initial, journal, (ledger, observe) =>
+                {
+                    resourcePresent = true;
+                    if (failDuringAdoption) ledger.Dispose();
+                    observe(child);
+                    ledger.Dispose();
+                    return Task.CompletedTask;
+                },
+                () =>
+                {
+                    bool removed = resourcePresent;
+                    resourcePresent = false;
+                    return Task.FromResult(removed);
+                },
+                final =>
+                {
+                    written = final;
+                    return Task.CompletedTask;
+                });
+
+            if (failDuringAdoption)
+            {
+                AggregateException? reported = null;
+                try { await Run(); }
+                catch (AggregateException error) { reported = error; }
+                await Assert.That(reported?.InnerExceptions.Count).IsEqualTo(2);
+                await Assert.That(reported?.InnerExceptions.All(error => error is ObjectDisposedException)).IsTrue();
+            }
+            else
+                await Assert.That(async () => await Run()).Throws<ObjectDisposedException>();
+            await Assert.That(resourcePresent).IsFalse();
+            await Assert.That(written?.CreateEffect).IsEqualTo(DispatchEvidence.Applied);
+            await Assert.That(written?.Cases.Single(c => c.Id == "cleanup").Status).IsEqualTo("passed");
+        }
+        finally { File.Delete(journal); }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CausalFinalizationAttemptsReportPersistenceWhenProducerCleanupFaults(bool persistenceFails)
+    {
+        var report = NativeWorkflow.EmptyReport(LocalProfileConformance.Admit(Bytes(Request()), Binding));
+        var journalFailure = new IOException("offline-producer-cleanup-journal");
+        var reportFailure = new IOException("offline-causal-report-write");
+        LocalProducerCleanup? persistedCleanup = null;
+
+        Task FinalizeAsync() => LocalProfileConformance.FinalizeCausalReportAsync(report,
+            () => Task.FromException<LocalProducerCleanup>(journalFailure),
+            () =>
+            {
+                persistedCleanup = report.ProducerCleanup;
+                return persistenceFails ? Task.FromException(reportFailure) : Task.CompletedTask;
+            });
+
+        Exception? observed = null;
+        try { await FinalizeAsync(); }
+        catch (Exception error) { observed = error; }
+        await Assert.That(persistedCleanup).IsEqualTo(new LocalProducerCleanup("unavailable", 0, 0));
+        if (persistenceFails)
+            await Assert.That(observed is AggregateException aggregate &&
+                aggregate.InnerExceptions.SequenceEqual([journalFailure, reportFailure])).IsTrue();
+        else
+            await Assert.That(ReferenceEquals(observed, journalFailure)).IsTrue();
+    }
+
+    [Test]
+    public async Task CausalPhasesRetainExecutionAndBothReportWriteFailuresInOrder()
+    {
+        var report = NativeWorkflow.EmptyReport(LocalProfileConformance.Admit(Bytes(Request()), Binding));
+        var execution = new InvalidOperationException("offline-causal-execution");
+        var reconciliation = new IOException("offline-reconciliation-write");
+        var persistence = new IOException("offline-final-write");
+        var cleanup = new LocalProducerCleanup("incomplete", 1, 2);
+        Exception? observed = null;
+
+        try
+        {
+            await LocalProfileConformance.RunCausalPhasesAsync(
+                () => Task.FromException(execution),
+                _ => Task.FromException(reconciliation),
+                _ => LocalProfileConformance.FinalizeCausalReportAsync(report, () => Task.FromResult(cleanup),
+                    () => Task.FromException(persistence)));
+        }
+        catch (Exception error) { observed = error; }
+
+        await Assert.That(report.ProducerCleanup).IsEqualTo(cleanup);
+        await Assert.That(observed is AggregateException aggregate &&
+            aggregate.InnerExceptions.SequenceEqual([execution, reconciliation, persistence])).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CausalReleaseFaultPreservesPriorPhaseFailures(bool phaseFails)
+    {
+        var execution = new InvalidOperationException("offline-causal-execution");
+        var persistence = new IOException("offline-causal-persistence");
+        var release = new IOException("offline-causal-release");
+        Exception? observed = null;
+
+        try
+        {
+            await LocalProfileConformance.RunWithReleaseAsync(
+                () => LocalProfileConformance.RunCausalPhasesAsync(
+                    () => phaseFails ? Task.FromException(execution) : Task.CompletedTask, _ => Task.CompletedTask,
+                    _ => phaseFails ? Task.FromException(persistence) : Task.CompletedTask),
+                () => ValueTask.FromException(release));
+        }
+        catch (Exception error) { observed = error; }
+
+        if (phaseFails)
+            await Assert.That(observed is AggregateException
+            {
+                InnerExceptions: [AggregateException phases, var last]
+            } && phases.InnerExceptions.SequenceEqual([execution, persistence]) && ReferenceEquals(last, release)).IsTrue();
+        else
+            await Assert.That(ReferenceEquals(observed, release)).IsTrue();
+    }
+
+    [Test]
+    public async Task SuppliedWriteRetainsLaunchFailureWhenJournalAndReportWritesFail()
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var initial = NativeWorkflow.EmptyReport(input);
+        var child = NativeWorkflow.EmptyReport(input);
+        child.CreateEffect = DispatchEvidence.Applied;
+        var launchFailure = new InvalidOperationException("offline-launch");
+        var reportFailure = new IOException("offline-report-write");
+        string journal = Path.Combine(Path.GetTempPath(), $"secretkit-supplied-{Guid.NewGuid():N}.jsonl");
+        bool removed = false;
+        try
+        {
+            AggregateException? reported = null;
+            try
+            {
+                await LocalProfileConformance.ObserveSuppliedWriteAsync(input, initial, journal, (ledger, observe) =>
+                {
+                    observe(child);
+                    ledger.Dispose();
+                    throw launchFailure;
+                },
+                () => Task.FromResult(removed = true),
+                _ => throw reportFailure);
+            }
+            catch (AggregateException error) { reported = error; }
+
+            await Assert.That(removed).IsTrue();
+            await Assert.That(reported?.InnerExceptions.Count).IsEqualTo(3);
+            await Assert.That(ReferenceEquals(reported?.InnerExceptions[0], launchFailure)).IsTrue();
+            await Assert.That(reported?.InnerExceptions[1].GetType()).IsEqualTo(typeof(ObjectDisposedException));
+            await Assert.That(ReferenceEquals(reported?.InnerExceptions[2], reportFailure)).IsTrue();
+        }
+        finally { File.Delete(journal); }
+    }
+
+    [Test]
+    public async Task SuppliedRecreationRetainsDispatchFailureWhenReceiptWriteFails()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"secretkit-supplied-{Guid.NewGuid():N}.jsonl");
+        var interruption = new OperationCanceledException("offline-recreation-interrupted");
+        try
+        {
+            using var ledger = new LocalProducerLedger("fixture-owner", "fixture-run", path);
+            Exception? observed = null;
+            try
+            {
+                await LocalProfileConformance.TrackSuppliedMutationAsync(ledger, "host-recreate-create", [],
+                    () => DispatchEvidence.PossiblyDispatched, () =>
+                    {
+                        ledger.Dispose();
+                        throw interruption;
+                    });
+            }
+            catch (Exception error) { observed = error; }
+
+            await Assert.That(observed is AggregateException
+            {
+                InnerExceptions: [var first, ObjectDisposedException]
+            } && ReferenceEquals(first, interruption)).IsTrue();
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Test]
+    public async Task InterruptedSuppliedRecreationRetainsSeparateDeleteAndCreateAttempts()
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var settings = input.Settings;
+        string?[] coordinates =
+            [settings.OrganizationId, settings.ProjectId, settings.Environment, settings.Folder, settings.ReadKey, settings.Origin];
+        string ledgerPath = Path.Combine(Path.GetTempPath(), $"secretkit-supplied-{Guid.NewGuid():N}.jsonl");
+        bool removalPrearmed = false, replacementPrearmed = false;
+        try
+        {
+            await Assert.That(async () => await LocalProfileConformance.ObserveSuppliedWriteAsync(
+                input, NativeWorkflow.EmptyReport(input), ledgerPath, async (ledger, _) =>
+                {
+                    await LocalProfileConformance.TrackSuppliedMutationAsync(ledger, "host-recreate-delete", coordinates,
+                        () => DispatchEvidence.Applied, () =>
+                        {
+                            removalPrearmed = ReadEffect("host-recreate-delete") == DispatchEvidence.PossiblyDispatched;
+                            return Task.FromResult(true);
+                        });
+                    await LocalProfileConformance.TrackSuppliedMutationAsync(ledger, "host-recreate-create", coordinates,
+                        () => DispatchEvidence.PossiblyDispatched, () =>
+                        {
+                            replacementPrearmed = ReadEffect("host-recreate-create") == DispatchEvidence.PossiblyDispatched;
+                            throw new OperationCanceledException("offline-replacement-interrupted");
+                        });
+                }, () => throw new InvalidOperationException("unowned-cleanup"), _ => Task.CompletedTask))
+                .Throws<OperationCanceledException>();
+
+            await Assert.That(removalPrearmed && replacementPrearmed).IsTrue();
+            await Assert.That(ReadEffect("host-recreate-delete")).IsEqualTo(DispatchEvidence.Applied);
+            await Assert.That(ReadEffect("host-recreate-create")).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+        }
+        finally { File.Delete(ledgerPath); }
+
+        DispatchEvidence ReadEffect(string kind)
+        {
+            using var row = JsonDocument.Parse(File.ReadLines(ledgerPath).Last());
+            var attempt = row.RootElement.GetProperty("operations").EnumerateArray()
+                .Single(o => o.GetProperty("kind").GetString() == kind);
+            if (!attempt.GetProperty("coordinates").EnumerateArray().Select(c => c.GetString()).SequenceEqual(coordinates))
+                throw new InvalidOperationException("wrong-recreation-coordinates");
+            return (DispatchEvidence)attempt.GetProperty("effect").GetInt32();
+        }
+    }
 
     [Test]
     [Arguments(false)]
@@ -80,6 +884,91 @@ public sealed class LocalProfileAdmissionTests
             .IsEqualTo(interrupted ? "unavailable" : "failed");
         await Assert.That(report.Cases.Single(c => c.Id == "cleanup").Status).IsEqualTo("passed");
         LocalProfileConformance.ValidateReport(report, Binding);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ReceiptPersistenceFailureDoesNotReplaceDispatchFailure(bool canceled)
+    {
+        var report = NativeWorkflow.EmptyReport(LocalProfileConformance.Admit(Bytes(Request()), Binding));
+        var reference = new SecretReference(new SecretAuthority(), new InfisicalSecretAddress(
+            "project", "environment", "/", "key"));
+        var issuer = new MutationReceiptIssuer();
+        var receipt = issuer.Create(reference);
+        Exception dispatch = canceled ? new OperationCanceledException() : new InvalidOperationException();
+        var persistence = new IOException();
+
+        var result = await Assert.That(() => NativeWorkflow.CaptureCreateAsync(report, receipt, () =>
+        {
+            issuer.BeginDispatch(receipt, reference);
+            return Task.FromException<bool>(dispatch);
+        }, () => Task.FromException(persistence))).Throws<AggregateException>();
+
+        await Assert.That(result is { InnerExceptions: [var first, var second] } &&
+            ReferenceEquals(first, dispatch) && ReferenceEquals(second, persistence)).IsTrue();
+        await Assert.That(report.CreateEffect).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+        await Assert.That(report.ExecutionCompleted).IsFalse();
+    }
+
+    [Test]
+    public async Task ReportPublicationKeepsFirstWriteExclusiveAndUpdatesExistingCheckpoint()
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var report = NativeWorkflow.EmptyReport(input);
+        var directory = Directory.CreateTempSubdirectory("secretkit-local-report-");
+        string path = Path.Combine(directory.FullName, "report.json");
+        try
+        {
+            await Assert.That(() => NativeWorkflow.WriteReportAsync(path, report, create: false))
+                .Throws<FileNotFoundException>();
+            await NativeWorkflow.WriteReportAsync(path, report, create: true);
+            report.CreateEffect = DispatchEvidence.Applied;
+            await Assert.That(() => NativeWorkflow.WriteReportAsync(path, report, create: true))
+                .Throws<IOException>();
+            await Assert.That(Manifest.Parse<LocalNativeReport>(await File.ReadAllBytesAsync(path)).CreateEffect)
+                .IsEqualTo(DispatchEvidence.NotDispatched);
+
+            await NativeWorkflow.WriteReportAsync(path, report, create: false);
+            await Assert.That(Manifest.Parse<LocalNativeReport>(await File.ReadAllBytesAsync(path)).CreateEffect)
+                .IsEqualTo(DispatchEvidence.Applied);
+            await Assert.That(directory.GetFiles().Select(file => file.Name).ToArray()).IsEquivalentTo(["report.json"]);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Test]
+    [Arguments(DispatchEvidence.NotDispatched)]
+    [Arguments(DispatchEvidence.Applied)]
+    public async Task FailedReportUpdatePreservesTheLastPublishedReceipt(DispatchEvidence effect)
+    {
+        var input = LocalProfileConformance.Admit(Bytes(Request()), Binding);
+        var report = NativeWorkflow.EmptyReport(input);
+        report.CreateEffect = effect;
+        var directory = Directory.CreateTempSubdirectory("secretkit-local-report-");
+        string path = Path.Combine(directory.FullName, "report.json");
+        try
+        {
+            await NativeWorkflow.WriteReportAsync(path, report, create: true);
+            byte[] baseline = await File.ReadAllBytesAsync(path);
+            await Assert.That(() => NativeWorkflow.WriteReportAsync(
+                path, report with { ProducerCleanup = null! }, create: false)).Throws<JsonException>();
+
+            byte[] retained = await File.ReadAllBytesAsync(path);
+            await Assert.That(retained.SequenceEqual(baseline)).IsTrue();
+            var checkpoint = Manifest.Parse<LocalNativeReport>(retained);
+            LocalProfileConformance.ValidateChildReport(checkpoint, Binding, input.Settings, approvalSelected: false);
+            int removals = 0;
+            await LocalProfileConformance.ReconcileCleanupAsync(checkpoint, () =>
+            {
+                removals++;
+                return Task.FromResult(true);
+            }, () => Task.CompletedTask);
+            await Assert.That(removals).IsEqualTo(effect == DispatchEvidence.Applied ? 1 : 0);
+            await Assert.That(checkpoint.ExecutionCompleted).IsFalse();
+            await Assert.That(directory.GetFiles().Select(file => file.Name).ToArray()).IsEquivalentTo(["report.json"]);
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     [Test]
@@ -141,7 +1030,7 @@ public sealed class LocalProfileAdmissionTests
             SslOptions = new() { RemoteCertificateValidationCallback = (_, _, _, _) => true }
         };
         tokens.Dispose();
-        await using var client = new InfisicalClient(new Uri("https://provider.invalid"), tokens,
+        await using var client = new InfisicalConnection(new Uri("https://provider.invalid"), tokens,
             new() { Transport = InfisicalTransportOptions.HostControlled(handler) });
         await Assert.That(client.Authority).IsNotNull();
     }
@@ -324,6 +1213,22 @@ public sealed class LocalProfileAdmissionTests
     }
 
     [Test]
+    public async Task CurrentFrozenProfileVersionIsAdmittedWithoutAcceptingAStaleBinding()
+    {
+        using var fixture = new FrozenFixture(useCurrentVersion: true);
+        LocalNativeBinding frozen = LocalProfileConformance.Freeze(fixture.Source, fixture.Originals, fixture.Record);
+        JsonObject request = Request();
+        request["binding"] = JsonSerializer.SerializeToNode(frozen, NativeWorkflow.JsonOptions);
+
+        var admitted = LocalProfileConformance.Admit(Bytes(request), frozen);
+        await Assert.That(admitted.Binding.Version).IsEqualTo(frozen.Version);
+
+        request["binding"]!["version"] = Binding.Version;
+        await Assert.That(() => LocalProfileConformance.Admit(Bytes(request), frozen))
+            .Throws<InvalidOperationException>().WithMessage("local-native-contract");
+    }
+
+    [Test]
     [Arguments("source")]
     [Arguments("profile")]
     [Arguments("original")]
@@ -366,7 +1271,7 @@ public sealed class LocalProfileAdmissionTests
         internal string Source => Path.Combine(root, "source");
         internal string Originals => Path.Combine(root, "originals");
         internal string Record => Path.Combine(root, "record");
-        internal FrozenFixture()
+        internal FrozenFixture(bool useCurrentVersion = false)
         {
             string profile = Path.Combine(Source, "docs/internal/local/infisical-runtime.json");
             Directory.CreateDirectory(Path.GetDirectoryName(profile)!);
@@ -375,7 +1280,8 @@ public sealed class LocalProfileAdmissionTests
             while (checkout is not null && !File.Exists(Path.Combine(checkout.FullName, "SecretKit.slnx")))
                 checkout = checkout.Parent;
             LocalProfile template = LocalQualification.ReadProfile(checkout!.FullName);
-            File.WriteAllText(profile, JsonSerializer.Serialize(template with { Version = Binding.Version },
+            string version = useCurrentVersion ? template.Version : Binding.Version;
+            File.WriteAllText(profile, JsonSerializer.Serialize(template with { Version = version },
                 Manifest.JsonOptions));
             File.WriteAllText(Path.Combine(Source, "input.cs"), "controlled source");
             File.WriteAllText(Path.Combine(Source, "THIRD-PARTY-NOTICES.md"), "controlled notices");
@@ -384,18 +1290,24 @@ public sealed class LocalProfileAdmissionTests
                 string[] dependencies = id switch
                 {
                     "SecretKit.Core" => [],
-                    "SecretKit.Infisical" => ["SecretKit.Core", "Refit"],
+                    "SecretKit.Infisical" => ["SecretKit.Core"],
                     "SecretKit.Extensions.Configuration" => ["SecretKit.Core", "Microsoft.Extensions.Configuration"],
-                    _ => ["SecretKit.Core", "SecretKit.Infisical", "Microsoft.Extensions.Hosting.Abstractions",
+                    "SecretKit.Extensions.Hosting" => ["SecretKit.Core", "Microsoft.Extensions.DependencyInjection",
+                        "Microsoft.Extensions.DependencyInjection.Abstractions", "Microsoft.Extensions.Http",
+                        "Microsoft.Extensions.Http.Resilience", "Polly.Core"],
+                    "SecretKit.Extensions.Hosting.Infisical" => ["SecretKit.Core", "SecretKit.Extensions.Hosting",
+                        "SecretKit.Infisical", "Microsoft.Extensions.Hosting.Abstractions",
                         "Microsoft.Extensions.DependencyInjection.Abstractions",
-                        "Microsoft.Extensions.Diagnostics.HealthChecks"]
+                        "Microsoft.Extensions.Diagnostics.HealthChecks", "Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions",
+                        "Microsoft.Extensions.Logging.Abstractions", "Microsoft.Extensions.Options"],
+                    _ => throw new InvalidOperationException("Unexpected local package.")
                 };
                 string entries = string.Concat(dependencies.Select(d =>
-                    $"""<dependency id="{d}" version="{(d.StartsWith("SecretKit.", StringComparison.Ordinal) ? "[" + Binding.Version + "]" : "1.0.0")}" />"""));
+                    $"""<dependency id="{d}" version="{(d.StartsWith("SecretKit.", StringComparison.Ordinal) ? "[" + version + "]" : "1.0.0")}" />"""));
                 (string Name, string Content)[] files =
                 [
                     (id + ".nuspec", $"""
-                        <package><metadata><id>{id}</id><version>{Binding.Version}</version>
+                        <package><metadata><id>{id}</id><version>{version}</version>
                         <license type="expression">MIT</license>
                         <repository type="git" url="{Manifest.Repository}" commit="{new string('a', 40)}"/>
                         <dependencies><group targetFramework="net10.0">{entries}</group></dependencies>
@@ -404,9 +1316,9 @@ public sealed class LocalProfileAdmissionTests
                     ("README.md", "controlled"),
                     ("THIRD-PARTY-NOTICES.md", "controlled notices")
                 ];
-                byte[] spdx = CreateSpdxManifest(id, Binding.Version, files,
+                byte[] spdx = CreateSpdxManifest(id, version, files,
                     dependencies.Where(d => !d.StartsWith("SecretKit.", StringComparison.Ordinal)).ToArray());
-                using var zip = ZipFile.Open(Path.Combine(Originals, $"{id}.{Binding.Version}.nupkg"), ZipArchiveMode.Create);
+                using var zip = ZipFile.Open(Path.Combine(Originals, $"{id}.{version}.nupkg"), ZipArchiveMode.Create);
                 foreach ((string name, string content) in files)
                 {
                     WriteBytes(zip, name, Encoding.UTF8.GetBytes(content));

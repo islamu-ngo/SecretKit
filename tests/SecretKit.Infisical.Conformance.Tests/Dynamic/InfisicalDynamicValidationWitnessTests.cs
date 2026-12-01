@@ -1,4 +1,3 @@
-using SecretKit.Infisical.Dynamic;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -6,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -22,6 +22,116 @@ public sealed class InfisicalDynamicValidationWitnessTests
     {
         IgnoreReadOnlyProperties = false
     };
+
+    [Test]
+    [Arguments("good", 0, 0)]
+    [Arguments("cleanup-lease-list-denied", 4, 2)]
+    [Arguments("cleanup-substituted-admin-id", 4, 2)]
+    [Arguments("cleanup-substituted-observer-id", 4, 2)]
+    [Arguments("cleanup-lease-disagreement", 4, 2)]
+    [Arguments("cleanup-lease-relist-disagreement", 2, 0)]
+    public async Task ValidationCleanupDoesNotDeleteDefinitionOrFolderWithoutLeaseInventory(string mode,
+        int retainedRecords, int retainedRoles)
+    {
+        await using var wire = new ValidationWire(mode);
+        var result = await RunAsync(wire, "CreateValidationRuleAsync",
+            input: Input("CreateValidationRuleAsync", true, "active"));
+
+        bool clean = retainedRecords == 0;
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(wire.DefinitionDeletes).IsEqualTo(clean ? 1 : 0);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(clean ? 1 : 0);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!clean);
+        await Assert.That(result.Passed).IsEqualTo(clean);
+        await Assert.That(wire.Issued.Count).IsEqualTo(2);
+        await Assert.That(wire.RecordCount).IsEqualTo(retainedRecords);
+        await Assert.That(wire.RoleCount).IsEqualTo(retainedRoles);
+    }
+
+    [Test]
+    public async Task ValidationCleanupRetainsDefinitionAndFolderAfterUncertainIssuance()
+    {
+        await using var wire = new ValidationWire("lost-issuance");
+        var result = await RunAsync(wire, "UpdateValidationRuleAsync");
+
+        await Assert.That(wire.Issued.Count).IsEqualTo(1);
+        await Assert.That(wire.DefinitionDeletes).IsEqualTo(0);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(0);
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(wire.RecordCount).IsEqualTo(2); // Folder and definition.
+        await Assert.That(wire.RoleCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("cleanup-hidden-seed", true)]
+    [Arguments("cleanup-rejected-seed", false)]
+    public async Task ValidationCleanupRetainsFolderWhenSeedDispatchIsUnsettled(string mode, bool retain)
+    {
+        await using var wire = new ValidationWire(mode);
+        var result = await RunAsync(wire, "CreateValidationRuleAsync",
+            input: Input("CreateValidationRuleAsync", true, "active"));
+
+        await Assert.That(wire.DefinitionCreates).IsEqualTo(1);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retain ? 0 : 1);
+        await Assert.That(wire.DefinitionDeletes).IsEqualTo(0);
+        await Assert.That(wire.Issued.Count).IsEqualTo(0);
+        await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
+        await Assert.That(wire.RecordCount).IsEqualTo(retain ? 1 : 0);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ValidationSeedCancellationRetainsFolderOnlyAfterDispatch(bool dispatched)
+    {
+        await using var wire = new ValidationWire(dispatched ? "cleanup-cancel-seed" : "good");
+        using var env = CreateEnvironment(wire, new());
+        var input = Input("CreateValidationRuleAsync").Deserialize<ValidationPoliciesEffects.PolicyInput>(Options)
+            ?? throw new InvalidOperationException("missing-fixture-input");
+        var trial = input.DynamicTrial ?? throw new InvalidOperationException("missing-fixture-trial");
+        var probe = new NativeCaseProbe();
+        using var cancellation = new CancellationTokenSource();
+        if (!dispatched) await cancellation.CancelAsync();
+
+        Exception? initializationFailure = null;
+        var execution = ExecuteAsync();
+        bool cleanupIncomplete = false;
+        try
+        {
+            if (dispatched) await wire.SeedResponseHeld.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            try
+            {
+                await execution.WaitAsync(TimeSpan.FromSeconds(45));
+            }
+            catch (NativeCaseFailureException error) when (dispatched && error.Message == "cleanup-incomplete")
+            {
+                cleanupIncomplete = true;
+            }
+        }
+        await Assert.That(wire.DefinitionCreates).IsEqualTo(dispatched ? 1 : 0);
+        await Assert.That(wire.DefinitionDeletes).IsEqualTo(0);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(dispatched ? 0 : 1);
+        await Assert.That(wire.RecordCount).IsEqualTo(dispatched ? 1 : 0);
+        await Assert.That(cleanupIncomplete).IsEqualTo(dispatched);
+        await Assert.That(initializationFailure).IsAssignableTo<OperationCanceledException>();
+
+        async Task ExecuteAsync()
+        {
+            await using var folder = new StaticOwnedFixture(env, input.Fixture, probe, "offline");
+            await folder.InitializeAsync(CancellationToken.None);
+            await using var validation = new OwnedDynamicValidation(env, trial, folder, probe, wire);
+            // Assert after disposal so a cleanup failure cannot hide a different seed outcome.
+            try { await validation.InitializeAsync(cancellation.Token); }
+            catch (Exception error) { initializationFailure = error; }
+        }
+    }
 
     [Test]
     [Arguments("CreateValidationRuleAsync", "kind.DynamicSecrets", "independent-effect", "active")]
@@ -53,12 +163,16 @@ public sealed class InfisicalDynamicValidationWitnessTests
         var input = Input(method, applied, transition);
         // When the registered family executes actual native CRUD and typed SQL acquisition.
         var result = await RunAsync(wire, method, variant, boundary, input);
+        bool retain = method == "CreateValidationRuleAsync" && boundary is ("cancellation-boundary" or "lost-response-no-replay");
+        int remaining = retain ? applied ? 2 : 1 : 0; // Parent and, after a committed create, the rule.
         // Then both issued pairs, wrong-password controls and cleanup are independently witnessed.
         bool mutation = method is "CreateValidationRuleAsync" or "UpdateValidationRuleAsync" or "DeleteValidationRuleAsync";
         await Assert.That(wire.RuntimeMutations).IsEqualTo(mutation && applied ? 1 : 0);
-        await Assert.That(wire.RecordCount).IsEqualTo(0);
-        await Assert.That(result.ReasonCode).IsEqualTo("observed");
-        await Assert.That(result.Passed).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo(retain ? "cleanup-incomplete" : "observed");
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(result.Passed).IsEqualTo(!retain);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retain ? 0 : 1);
         await Assert.That(wire.Issued.Count).IsEqualTo(2);
         await Assert.That(wire.Issued.Select(i => i.DefinitionId).Distinct().Count()).IsEqualTo(1);
         await Assert.That(wire.Issued.Select(i => i.User).Distinct().Count()).IsEqualTo(2);
@@ -84,7 +198,7 @@ public sealed class InfisicalDynamicValidationWitnessTests
             wire.WrongPasswordRejected.Contains(i.Id) && wire.AcceptedAgain.Contains(i.Id) &&
             wire.RejectedAfterCleanup.Contains(i.Id))).IsTrue();
         await Assert.That(wire.FinalInventoryCoversEveryIssuedName).IsTrue();
-        await Assert.That(wire.RecordCount).IsEqualTo(0);
+        await Assert.That(wire.RecordCount).IsEqualTo(remaining);
         await Assert.That(wire.RoleCount).IsEqualTo(0);
     }
 
@@ -104,9 +218,7 @@ public sealed class InfisicalDynamicValidationWitnessTests
     [Arguments("retain-fresh", "cleanup-incomplete")]
     [Arguments("retain-lease", "cleanup-incomplete")]
     [Arguments("retain-definition", "cleanup-incomplete")]
-    [Arguments("retain-rule", "cleanup-incomplete")]
     [Arguments("cleanup-ack", "cleanup-incomplete")]
-    [Arguments("lost-issuance", "cleanup-incomplete")]
     public async Task MetadataCannotCertifyIssuanceAuthenticationOrAbsence(string mode, string reason)
     {
         // Given a metadata-correct rule and an independently injected downstream fault.
@@ -121,6 +233,42 @@ public sealed class InfisicalDynamicValidationWitnessTests
             await Assert.That(wire.RoleCount).IsGreaterThan(0);
         else
             await Assert.That(wire.RoleCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("good", false)]
+    [Arguments("retain-rule", true)]
+    public async Task ValidationCleanupRetainsFolderWhenRuleRemovalIsUnconfirmed(string mode, bool retain)
+    {
+        await using var wire = new ValidationWire(mode);
+        var result = await RunAsync(wire, "UpdateValidationRuleAsync");
+
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retain ? 0 : 1);
+        await Assert.That(result.Passed).IsEqualTo(!retain);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
+        if (retain) await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(wire.Issued.Count).IsEqualTo(2);
+        await Assert.That(wire.DefinitionDeletes).IsEqualTo(1);
+        await Assert.That(wire.RoleCount).IsEqualTo(0);
+        await Assert.That(wire.RecordCount).IsEqualTo(retain ? 2 : 0); // Folder and rule.
+    }
+
+    [Test]
+    [Arguments("rule-seed-hidden", true)]
+    [Arguments("rule-seed-rejected", false)]
+    public async Task ValidationRuleCleanupRetainsFolderAfterUnacknowledgedSeed(string mode, bool retain)
+    {
+        await using var wire = new ValidationWire(mode);
+        var result = await RunAsync(wire, "UpdateValidationRuleAsync");
+
+        await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
+        await Assert.That(wire.RuleSeedRequests).IsEqualTo(1);
+        await Assert.That(wire.RuntimeMutations).IsEqualTo(0);
+        await Assert.That(wire.RuleDeleteRequests).IsEqualTo(0);
+        await Assert.That(wire.DefinitionCreates).IsEqualTo(0);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retain ? 0 : 1);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
     }
 
     [Test]
@@ -207,8 +355,12 @@ public sealed class InfisicalDynamicValidationWitnessTests
         bool applied = boundary is not "denied-authority" and not "cancellation-boundary";
         var input = ShapeInput(method, shape, applied, transition);
         var result = await RunAsync(wire, method, input: input, boundary: boundary);
-        await Assert.That(result.ReasonCode).IsEqualTo("observed");
-        await Assert.That(result.Passed).IsTrue();
+        bool retain = method == "CreateValidationRuleAsync" && boundary is ("cancellation-boundary" or "lost-response-no-replay");
+        await Assert.That(result.ReasonCode).IsEqualTo(retain ? "cleanup-incomplete" : "observed");
+        await Assert.That(result.Passed).IsEqualTo(!retain);
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retain ? 0 : 1);
         bool mutation = method is "CreateValidationRuleAsync" or "UpdateValidationRuleAsync" or "DeleteValidationRuleAsync";
         await Assert.That(wire.RuntimeMutations).IsEqualTo(mutation && applied ? 1 : 0);
         await Assert.That(wire.Issued.Count).IsEqualTo(2);
@@ -249,7 +401,8 @@ public sealed class InfisicalDynamicValidationWitnessTests
         await Assert.That(wire.ProjectInventoryBeforeOwnership && wire.ProjectInventoriesOnly &&
             wire.AdminAcquisitionsOnly && wire.NonforceRevocationsOnly &&
             wire.FinalInventoryCoversEveryIssuedName).IsTrue();
-        await Assert.That(wire.RecordCount).IsEqualTo(0);
+        if (retain) await Assert.That(wire.RuleDeleteRequests).IsEqualTo(0);
+        await Assert.That(wire.RecordCount).IsEqualTo(retain ? applied ? 2 : 1 : 0);
         await Assert.That(wire.RoleCount).IsEqualTo(0);
     }
 
@@ -363,13 +516,13 @@ public sealed class InfisicalDynamicValidationWitnessTests
         string member = method switch
         {
             "CreateValidationRuleAsync" or "UpdateValidationRuleAsync" =>
-                $"SecretKit.Infisical.InfisicalClient.{method}(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalValidationInput,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+                $"SecretKit.Infisical.InfisicalPolicyClient.{method}(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalValidationInput,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             "DeleteValidationRuleAsync" =>
-                $"SecretKit.Infisical.InfisicalClient.{method}(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+                $"SecretKit.Infisical.InfisicalPolicyClient.{method}(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             "GetValidationRuleAsync" =>
-                $"SecretKit.Infisical.InfisicalClient.{method}(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
+                $"SecretKit.Infisical.InfisicalPolicyClient.{method}(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
             "ListValidationRulesAsync" =>
-                $"SecretKit.Infisical.InfisicalClient.{method}(SecretKit.Core.SecretReference,System.Int32,System.Boolean,System.Threading.CancellationToken)",
+                $"SecretKit.Infisical.InfisicalPolicyClient.{method}(SecretKit.Core.SecretReference,System.Int32,System.Boolean,System.Threading.CancellationToken)",
             _ => throw new ArgumentOutOfRangeException(nameof(method))
         };
         var row = new NativeCaseDefinition(new("Infisical", operation, variant, "offline", boundary), member);
@@ -393,7 +546,14 @@ public sealed class InfisicalDynamicValidationWitnessTests
                 }
             }
         };
-        using var env = NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
+        using var env = CreateEnvironment(wire, families);
+        var registry = new NativeCaseRegistry();
+        ValidationPoliciesEffects.Register(registry, env, [row], supplyBackend ? wire : null);
+        return (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
+    }
+
+    private static NativeEnvironment CreateEnvironment(ValidationWire wire, JsonObject families) =>
+        NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
         {
             origin = wire.Origin.AbsoluteUri,
             allowLoopbackDevelopmentHttp = true,
@@ -404,10 +564,6 @@ public sealed class InfisicalDynamicValidationWitnessTests
             observer = "observer",
             families
         }, Options));
-        var registry = new NativeCaseRegistry();
-        ValidationPoliciesEffects.Register(registry, env, [row], supplyBackend ? wire : null);
-        return (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
-    }
 
     // Native records, retained SQL roles, and immutable issued credentials have
     // distinct stores. A rule update replaces its constraint object; issuance
@@ -434,8 +590,16 @@ public sealed class InfisicalDynamicValidationWitnessTests
         internal HashSet<Guid> RejectedAfterCleanup { get; } = [];
         internal int ProviderMutations { get; private set; }
         internal int RuntimeMutations { get; private set; }
+        internal int RuleSeedRequests { get; private set; }
+        internal int RuleDeleteRequests { get; private set; }
         internal int DefinitionCreates { get; private set; }
         internal int DefinitionUpdates { get; private set; }
+        internal int DefinitionDeletes { get; private set; }
+        internal int FolderDeletes { get; private set; }
+        private int cleanupLeaseLists;
+        private bool definitionCleanupStarted;
+        private readonly TaskCompletionSource seedResponseHeld = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal Task SeedResponseHeld => seedResponseHeld.Task;
         internal bool ProjectInventoryBeforeOwnership { get; private set; }
         internal bool ProjectInventoriesOnly { get; private set; } = true;
         internal bool AdminAcquisitionsOnly { get; private set; } = true;
@@ -492,7 +656,14 @@ public sealed class InfisicalDynamicValidationWitnessTests
                     await stream.ReadExactlyAsync(body, shutdown.Token);
                     var json = JsonNode.Parse(length == 0 ? "{}"u8.ToArray() : body)!.AsObject();
                     (int Status, object Payload) result;
-                    lock (folders) result = Handle(request[0], new(Origin, request[1]), principal, json);
+                    Uri uri = new(Origin, request[1]);
+                    lock (folders) result = Handle(request[0], uri, principal, json);
+                    if (mode == "cleanup-cancel-seed" && request[0] == "POST" && uri.AbsolutePath == "/api/v1/dynamic-secrets")
+                    {
+                        seedResponseHeld.SetResult();
+                        await Task.Delay(Timeout.InfiniteTimeSpan, shutdown.Token);
+                        return;
+                    }
                     byte[] response = JsonSerializer.SerializeToUtf8Bytes(result.Payload);
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(
                         $"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"),
@@ -523,14 +694,18 @@ public sealed class InfisicalDynamicValidationWitnessTests
                 {
                     string id = Guid.NewGuid().ToString("D");
                     folders[id] = (Text(body, "name"), Text(body, "path").TrimEnd('/') + "/" + Text(body, "name"));
-                    return (200, new { folder = Folder(id) });
+                    return (200, new { folder = Folder(id, "change") });
                 }
-                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(Folder).ToArray() });
+                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(id => Folder(id, "list")).ToArray() });
                 string selector = Uri.UnescapeDataString(path.Split('/').Last());
                 string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
                 if (found is null) return (404, new { });
-                object folder = Folder(found);
-                if (method == "DELETE") folders.Remove(found);
+                object folder = Folder(found, method == "DELETE" ? "metadata" : "get");
+                if (method == "DELETE")
+                {
+                    FolderDeletes++;
+                    folders.Remove(found);
+                }
                 return (200, new { folder });
             }
             if (!path.StartsWith("/api/v1/dynamic-secrets", StringComparison.Ordinal)) return (404, new { });
@@ -538,6 +713,8 @@ public sealed class InfisicalDynamicValidationWitnessTests
             {
                 if (method == "GET") return (200, new { dynamicSecrets = definitions.Values.Select(DefinitionJson).ToArray() });
                 DefinitionCreates++;
+                if (mode is "cleanup-hidden-seed" or "cleanup-cancel-seed") return (200, new { });
+                if (mode == "cleanup-rejected-seed") return (403, new { });
                 var definition = new Definition(Guid.NewGuid(), Text(body, "name"),
                     folders.Single(f => f.Value.Path == Text(body, "path")).Key,
                     Text(body, "defaultTTL"), Text(body, "maxTTL"), Text(body, "path"));
@@ -628,10 +805,35 @@ public sealed class InfisicalDynamicValidationWitnessTests
             string name = Uri.UnescapeDataString(segments[4]);
             if (!definitions.TryGetValue(name, out var foundDefinition)) return (404, new { });
             if (segments.Length > 5)
+            {
+                // Keep lease clearance favorable so only the substituted ID can block deletion.
+                if (definitionCleanupStarted && mode is ("cleanup-substituted-admin-id" or "cleanup-substituted-observer-id"))
+                    return (200, new { leases = Array.Empty<object>() });
+                if (principal == "administrative")
+                {
+                    cleanupLeaseLists++;
+                    if (mode == "cleanup-lease-list-denied") return (403, new { });
+                    if (mode == "cleanup-lease-disagreement") return (200, new { leases = new[] { LeaseJson(Issued[0]) } });
+                }
+                if (principal == "observer" && mode == "cleanup-lease-relist-disagreement" && cleanupLeaseLists >= 2)
+                    return (200, new { leases = new[] { LeaseJson(Issued[0]) } });
                 return (200, new { leases = leases.Values.Where(l => l.DefinitionId == foundDefinition.Id).Select(LeaseJson).ToArray() });
+            }
+            if (method == "GET" && principal == "administrative")
+            {
+                definitionCleanupStarted = true;
+                if (mode == "cleanup-substituted-admin-id")
+                    return (200, new { dynamicSecret = DefinitionJson(foundDefinition with { Id = Guid.Parse(UnrelatedId) }) });
+            }
+            if (method == "GET" && principal == "observer" && definitionCleanupStarted && mode == "cleanup-substituted-observer-id")
+                return (200, new { dynamicSecret = DefinitionJson(foundDefinition with { Id = Guid.Parse(UnrelatedId) }) });
             if (method == "PATCH") DefinitionUpdates++;
             // Definition removal deliberately does not touch the backend role store.
-            if (method == "DELETE" && mode != "retain-definition") definitions.Remove(name);
+            if (method == "DELETE")
+            {
+                DefinitionDeletes++;
+                if (mode != "retain-definition") definitions.Remove(name);
+            }
             return (200, new { dynamicSecret = DefinitionJson(foundDefinition) });
         }
 
@@ -665,6 +867,12 @@ public sealed class InfisicalDynamicValidationWitnessTests
             }
             if (method == "POST")
             {
+                if (principal == "setup")
+                {
+                    RuleSeedRequests++;
+                    if (mode == "rule-seed-hidden") return (503, new { });
+                    if (mode == "rule-seed-rejected") return (403, new { });
+                }
                 string id = Guid.NewGuid().ToString("D");
                 var rule = new JsonObject
                 {
@@ -676,8 +884,9 @@ public sealed class InfisicalDynamicValidationWitnessTests
                 };
                 ReplaceRule(rule, body);
                 rules.Add(id, rule);
-                return (200, Response("secretValidationRule", rule));
+                return (201, Response("secretValidationRule", rule));
             }
+            if (method == "DELETE") RuleDeleteRequests++;
             string selector = uri.AbsolutePath.Split('/').Last();
             if (!rules.TryGetValue(selector, out var found)) return (404, new { });
             if (method == "PATCH") ReplaceRule(found, body);
@@ -709,17 +918,25 @@ public sealed class InfisicalDynamicValidationWitnessTests
             ["updatedAt"] = Epoch
         };
 
-        private object Folder(string id) => new
+        private JsonObject Folder(string id, string shape)
         {
-            id,
-            envId = EnvironmentId,
-            name = folders[id].Name,
-            path = folders[id].Path,
-            projectId = "project",
-            environment = new { envSlug = "env" },
-            createdAt = Epoch,
-            updatedAt = Epoch
-        };
+            var result = new JsonObject
+            {
+                ["id"] = id,
+                ["envId"] = EnvironmentId,
+                ["name"] = folders[id].Name,
+                ["createdAt"] = JsonValue.Create(Epoch),
+                ["updatedAt"] = JsonValue.Create(Epoch)
+            };
+            if (shape == "list") result["relativePath"] = folders[id].Path;
+            else if (shape != "metadata") result["path"] = folders[id].Path;
+            if (shape == "get")
+            {
+                result["projectId"] = "project";
+                result["environment"] = new JsonObject { ["envId"] = EnvironmentId, ["envName"] = "Env", ["envSlug"] = "env" };
+            }
+            return result;
+        }
         private static object DefinitionJson(Definition definition) => new
         {
             id = definition.Id,

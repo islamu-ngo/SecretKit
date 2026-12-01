@@ -7,17 +7,21 @@ namespace SecretKit.Infisical.Conformance.Tests;
 public sealed class InfisicalRotationCancellationAdmissionTests
 {
     [Test]
-    [Arguments("RotateSecretsAsync", "profile.PostgresCredentials", true)]
-    [Arguments("RotateSecretsAsync", "profile.MysqlCredentials", true)]
-    [Arguments("RotateSecretsAsync", "profile.MssqlCredentials", true)]
-    [Arguments("SetAutomaticRotationAsync", "enabled.true", true)]
-    [Arguments("SetAutomaticRotationAsync", "enabled.false", true)]
-    [Arguments("GetAsync", "profile.PostgresCredentials", false)]
-    [Arguments("ListAsync", "profile.PostgresCredentials", false)]
-    [Arguments("RotateSecretsAsync", "precondition.RequireCompareAndSwap.rejected", false)]
-    [Arguments("SetAutomaticRotationAsync", "precondition.RequireIdempotency.rejected", false)]
-    public async Task NativeMutationCancellationNeedsCompletionEvidenceBeforeOwnership(
-        string method, string variant, bool needsCompletion)
+    [Arguments("RotateSecretsAsync", "profile.PostgresCredentials", "cancellation-boundary", true)]
+    [Arguments("RotateSecretsAsync", "profile.MysqlCredentials", "cancellation-boundary", true)]
+    [Arguments("RotateSecretsAsync", "profile.MssqlCredentials", "cancellation-boundary", true)]
+    [Arguments("SetAutomaticRotationAsync", "enabled.true", "cancellation-boundary", true)]
+    [Arguments("SetAutomaticRotationAsync", "enabled.false", "cancellation-boundary", true)]
+    [Arguments("GetAsync", "profile.PostgresCredentials", "cancellation-boundary", false)]
+    [Arguments("ListAsync", "profile.PostgresCredentials", "cancellation-boundary", false)]
+    [Arguments("RotateSecretsAsync", "precondition.RequireCompareAndSwap.rejected", "cancellation-boundary", false)]
+    [Arguments("SetAutomaticRotationAsync", "precondition.RequireIdempotency.rejected", "cancellation-boundary", false)]
+    [Arguments("RotateSecretsAsync", "precondition.None", "lost-response-no-replay", true)]
+    [Arguments("SetAutomaticRotationAsync", "enabled.true", "lost-response-no-replay", true)]
+    [Arguments("RotateSecretsAsync", "precondition.RequireCompareAndSwap.rejected", "lost-response-no-replay", false)]
+    [Arguments("SetAutomaticRotationAsync", "precondition.RequireIdempotency.rejected", "lost-response-no-replay", false)]
+    public async Task NativeUncertainMutationNeedsCompletionEvidenceBeforeOwnership(
+        string method, string variant, string boundary, bool needsCompletion)
     {
         // Given: native transport with no server-completion witness.
         var profile = variant.EndsWith("MysqlCredentials", StringComparison.Ordinal) ?
@@ -32,7 +36,7 @@ public sealed class InfisicalRotationCancellationAdmissionTests
         var admission = InfisicalLifecycleFamilies.Catalog.Single(a =>
             a.Operation == "i.runtime.InfisicalRotationClient." + method);
         var row = new NativeCaseDefinition(new("Infisical", admission.Operation, variant,
-            "owned-cancellation", "cancellation-boundary"), admission.Member);
+            "owned-cancellation", boundary), admission.Member);
         var options = new JsonSerializerOptions(InfisicalLifecycleFamilies.Options)
         {
             IgnoreReadOnlyProperties = false
@@ -69,7 +73,7 @@ public sealed class InfisicalRotationCancellationAdmissionTests
         var registry = new NativeCaseRegistry();
         InfisicalRotationClientEffects.Register(registry, env, [row], factory: owner);
 
-        // When: the native cancellation scenario is admitted.
+        // When: the native scenario is admitted.
         var result = (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
 
         // Then: no ownership or provider dispatch can precede the missing witness.

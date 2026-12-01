@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -22,6 +23,7 @@ internal static partial class LocalProfileConformance
     internal static bool SameBinding(LocalNativeBinding left, LocalNativeBinding right) =>
         left.Version == right.Version && left.ProfileSha256 == right.ProfileSha256 &&
         left.SourceSha256 == right.SourceSha256 && left.RecordSha256 == right.RecordSha256 &&
+        left.Packages.All(p => p is not null) && right.Packages.All(p => p is not null) &&
         left.Packages.OrderBy(p => p.Id, StringComparer.Ordinal)
             .SequenceEqual(right.Packages.OrderBy(p => p.Id, StringComparer.Ordinal));
 
@@ -69,17 +71,23 @@ internal static partial class LocalProfileConformance
         return installation;
     }
 
-    internal static async Task<LocalNativeReport> RunFromEnvironmentAsync() =>
-        (await RunSelectedAsync(causal: false)).Report;
-    internal static async Task<LocalNativeReport> RunCausalFromEnvironmentAsync() =>
-        (await RunSelectedAsync(causal: true, enterprise:
-            Environment.GetEnvironmentVariable("SECRETKIT_ENTERPRISE_HARDENING_COHORT") is { Length: > 0 })).Report;
-    internal static async Task<EnterpriseHardeningNativeObservation> RunEnterpriseFromEnvironmentAsync() =>
-        (await RunSelectedAsync(causal: true, enterprise: true)).Enterprise ??
-            throw new InvalidOperationException("enterprise-native-observation-unavailable");
+    internal static Task<LocalNativeReport> RunFromEnvironmentAsync() =>
+        RunSelectedAsync(causal: false);
+    internal static Task<LocalNativeReport> RunCausalFromEnvironmentAsync() =>
+        RunSelectedAsync(causal: true, enterprise:
+            Environment.GetEnvironmentVariable("SECRETKIT_ENTERPRISE_HARDENING_COHORT") is { Length: > 0 });
 
-    private static async Task<(LocalNativeReport Report, EnterpriseHardeningNativeObservation? Enterprise)>
-        RunSelectedAsync(bool causal, bool enterprise = false)
+    internal static void RequireFullNativeReport(LocalNativeReport report)
+    {
+        NativeWorkflow.Require(report.Cases.Length == 21 &&
+            report.Cases.All(c => c.Id == "deployment-binding" || c.Status == "passed") &&
+            report.SupplementalCases.Length == 6 && report.SupplementalCases.All(c => c.Status == "passed") &&
+            report.ProducerCleanup.Status == "complete" && report.CreateEffect == DispatchEvidence.Applied);
+        // The child report records causal observations, not provider authority for this bearer.
+        throw new InvalidOperationException("local-native-provider-authority-unavailable");
+    }
+
+    private static async Task<LocalNativeReport> RunSelectedAsync(bool causal, bool enterprise = false)
     {
         // These are live-only inputs. The separately filterable offline class never enters here.
         NativeWorkflow.Require(Required("SECRETKIT_LOCAL_NATIVE_AUTHORITY") == "owned-local-native-execution" &&
@@ -98,10 +106,10 @@ internal static partial class LocalProfileConformance
             LocalNativeInput input = Admit(bytes, binding);
             LocalNativeReport initial = NativeWorkflow.EmptyReport(input);
             // A report with the complete denominator exists before any pod/provider dispatch.
-            await WriteAsync(reportPath, initial, FileMode.CreateNew);
+            await NativeWorkflow.WriteReportAsync(reportPath, initial, create: true);
             using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(5));
             if (!causal)
-                return (await RunSuppliedAsync(root, originals, records, reportPath, bytes, input, initial, deadline.Token), null);
+                return await RunSuppliedAsync(root, originals, records, reportPath, bytes, input, initial, deadline.Token);
             EnterpriseHardeningNativeSelection? enterpriseSelection = null;
             if (enterprise)
             {
@@ -117,59 +125,53 @@ internal static partial class LocalProfileConformance
             string output = Path.Combine(root, "artifacts/local-native", Guid.NewGuid().ToString("N"));
             ConsumerInstallation installation = await InstallAsync(root, originals, records, output, deadline.Token);
             NativeWorkflow.Require(SameBinding(binding, Freeze(root, originals, records)));
-            await using var proof = new LocalNativeProof(sandbox, settings, binding,
+            var proof = new LocalNativeProof(sandbox, settings, binding,
                 Path.Combine(output, "producer-ledger.jsonl"));
-            if (enterpriseSelection is not null) proof.SelectEnterprise(enterpriseSelection);
             string childReport = Path.Combine(output, "native-report.json");
             LocalNativeReport report = initial with { ProofRun = proof.RunId };
             byte[]? producedBytes = null;
-            try
+            await RunWithReleaseAsync(RunProofAsync, proof.DisposeAsync);
+            return report;
+
+            async Task RunProofAsync()
             {
-                // The finalizer encloses the very first setup mutation, including
-                // partial actor/configuration/credential issuance and failed launch.
+                if (enterpriseSelection is not null) proof.SelectEnterprise(enterpriseSelection);
+                try
+                {
+                    await RunCausalPhasesAsync(ExecuteAsync, cleanupToken => ReconcileCleanupAsync(report,
+                        () => proof.RemoveSecretAsync(settings.ProjectId, settings.Environment, settings.Folder,
+                            settings.WriteKey, cleanupToken), () => NativeWorkflow.WriteReportAsync(reportPath, report, create: false)),
+                        cleanupToken => FinalizeCausalReportAsync(report, () => proof.CleanupAsync(cleanupToken),
+                            () => NativeWorkflow.WriteReportAsync(reportPath, report, create: false)));
+                }
+                finally
+                {
+                    if (producedBytes is not null) Array.Clear(producedBytes);
+                }
+                if (enterpriseSelection is not null)
+                {
+                    NativeWorkflow.Require(enterpriseSelection ==
+                        SelectEnterpriseCohort(root, enterpriseCohort!, binding, enterpriseSelection.Sdk));
+                    ValidateInstalledEnterpriseObservation(proof, enterpriseSelection, binding, report);
+                }
+                RequireFullNativeReport(report);
+            }
+
+            async Task ExecuteAsync()
+            {
                 producedBytes = await proof.ProduceAsync(deadline.Token);
                 input = proof.AdmitProduced(producedBytes);
                 settings = input.Settings;
                 report = NativeWorkflow.EmptyReport(input);
-                await WriteAsync(reportPath, report, FileMode.Truncate);
+                await NativeWorkflow.WriteReportAsync(reportPath, report, create: false);
                 proof.BeginChild();
                 await LaunchAsync(root, Path.Combine(installation.Binary,
                     "Release/net10.0/SecretKit.InfisicalConsumer.dll"), childReport, producedBytes,
-                    settings.Recreate ? Recreate : null, observed =>
-                    {
-                        proof.ObserveChildReport(observed);
-                        report = observed;
-                    }, proof, deadline.Token);
+                    settings.Recreate ? Recreate : null,
+                    observed => proof.ObserveChildReport(observed, validated => report = validated), proof, deadline.Token);
                 NativeWorkflow.Require(SameBinding(binding, Freeze(root, originals, records)));
                 ValidateReport(report, binding, proof);
             }
-            finally
-            {
-                // Cleanup retains its own bounded opportunity even if observation or
-                // the execution deadline failed after an acknowledged create.
-                using var cleanupDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                try
-                {
-                    await ReconcileCleanupAsync(report, () => proof.RemoveSecretAsync(settings.ProjectId,
-                        settings.Environment, settings.Folder, settings.WriteKey, cleanupDeadline.Token),
-                        () => WriteAsync(reportPath, report, FileMode.Truncate));
-                }
-                finally
-                {
-                    report.ProducerCleanup = await proof.CleanupAsync(cleanupDeadline.Token);
-                    await WriteAsync(reportPath, report, FileMode.Truncate);
-                    if (producedBytes is not null) Array.Clear(producedBytes);
-                }
-            }
-            EnterpriseHardeningNativeObservation? enterpriseObservation = null;
-            if (enterpriseSelection is not null)
-            {
-                NativeWorkflow.Require(enterpriseSelection ==
-                    SelectEnterpriseCohort(root, enterpriseCohort!, binding, enterpriseSelection.Sdk));
-                enterpriseObservation = RegisterEnterpriseExecution(proof, enterpriseSelection, binding, report);
-                NativeWorkflow.Require(enterpriseObservation.NativeQualified);
-            }
-            return (report, enterpriseObservation);
 
             async Task Recreate()
             {
@@ -195,31 +197,29 @@ internal static partial class LocalProfileConformance
         var installation = await InstallAsync(root, originals, records, output, token);
         NativeWorkflow.Require(SameBinding(input.Binding, Freeze(root, originals, records)));
         using var tokens = new LocalNativeTokens(settings.Setup.Token);
-        await using var client = new InfisicalClient(new(settings.Origin), tokens,
+        await using var client = new InfisicalConnection(new(settings.Origin), tokens,
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = settings.AllowLoopbackDevelopmentHttp });
+        var clientSecrets = new InfisicalSecretClient(client);
         SecretReference Select(string key) => new(client.Authority,
             new InfisicalSecretAddress(settings.ProjectId, settings.Environment, settings.Folder, key));
-        var before = await client.ReadNativeAsync(Select(settings.WriteKey), token);
+        var before = await clientSecrets.ReadNativeAsync(Select(settings.WriteKey), token);
         if (before.IsSuccess) before.Value.Dispose();
         NativeWorkflow.Require(before.Status == SecretStatus.Absent);
-        var report = initial;
-        try
-        {
-            await LaunchAsync(root, Path.Combine(installation.Binary, "Release/net10.0/SecretKit.InfisicalConsumer.dll"),
-                Path.Combine(output, "native-report.json"), bytes, settings.Recreate ? Recreate : null,
-                observed => { ValidateReport(observed, input.Binding); report = observed; }, null, token);
-            NativeWorkflow.Require(SameBinding(input.Binding, Freeze(root, originals, records)));
-            ValidateReport(report, input.Binding);
-        }
-        finally
-        {
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            await ReconcileCleanupAsync(report, () => Remove(settings.WriteKey, cleanup.Token),
-                () => WriteAsync(reportPath, report, FileMode.Truncate));
-        }
-        return report;
+        return await ObserveSuppliedWriteAsync(input, initial, Path.Combine(output, "supplied-write-ledger.jsonl"),
+            async (ledger, observe) =>
+            {
+                await LaunchAsync(root, Path.Combine(installation.Binary, "Release/net10.0/SecretKit.InfisicalConsumer.dll"),
+                    Path.Combine(output, "native-report.json"), bytes, settings.Recreate ? () => Recreate(ledger) : null,
+                    observe, null, token);
+                NativeWorkflow.Require(SameBinding(input.Binding, Freeze(root, originals, records)));
+            },
+            async () =>
+            {
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                return await Remove(settings.WriteKey, cleanup.Token);
+            }, report => NativeWorkflow.WriteReportAsync(reportPath, report, create: false));
 
-        async Task<bool> Remove(string key, CancellationToken ct)
+        async Task<bool> Remove(string key, CancellationToken ct, LocalProducerLedger? ledger = null)
         {
             var reference = new SecretReference(client.Authority,
                 new InfisicalBulkAddress(settings.ProjectId, settings.Environment, settings.Folder));
@@ -227,19 +227,107 @@ internal static partial class LocalProfileConformance
                 settings.ProjectId, settings.Environment, settings.Folder);
             InfisicalBulkSecret[] items = [new InfisicalBulkSecret(key)];
             var receipt = new InfisicalBulkReceipt(client, reference, items, InfisicalBulkOperation.Delete);
-            var removed = await client.DeleteSecretsAsync(reference, items, authority, receipt, ct);
-            return removed.IsSuccess && removed.Value.AllApplied && receipt.Evidence == DispatchEvidence.Applied;
+            return ledger is null ? await Delete() : await TrackSuppliedMutationAsync(ledger,
+                "host-recreate-delete", SuppliedCoordinates(settings, key), () => receipt.Evidence, Delete);
+
+            async Task<bool> Delete()
+            {
+                var removed = await clientSecrets.DeleteSecretsAsync(reference, items, authority, receipt, ct);
+                return removed.IsSuccess && removed.Value.AllApplied && receipt.Evidence == DispatchEvidence.Applied;
+            }
         }
-        async Task Recreate()
+        async Task Recreate(LocalProducerLedger ledger)
         {
-            NativeWorkflow.Require(await Remove(settings.ReadKey, token));
+            NativeWorkflow.Require(await Remove(settings.ReadKey, token, ledger));
             using var material = SecretMaterial.FromText(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
             var reference = Select(settings.ReadKey);
             var receipt = client.CreateReceipt(reference);
-            var created = await client.CreateAsync(reference, material, receipt, token);
-            NativeWorkflow.Require(created.IsSuccess && created.Value.Disposition == InfisicalChangeDisposition.Applied &&
-                receipt.Evidence == DispatchEvidence.Applied);
+            NativeWorkflow.Require(await TrackSuppliedMutationAsync(ledger, "host-recreate-create",
+                SuppliedCoordinates(settings, settings.ReadKey), () => receipt.Evidence, async () =>
+                {
+                    var created = await clientSecrets.CreateAsync(reference, material, receipt, token);
+                    return created.IsSuccess && created.Value.Disposition == InfisicalChangeDisposition.Applied &&
+                        receipt.Evidence == DispatchEvidence.Applied;
+                }));
         }
+    }
+
+    private static string?[] SuppliedCoordinates(LocalNativeSettings settings, string key) =>
+        [settings.OrganizationId, settings.ProjectId, settings.Environment, settings.Folder, key, settings.Origin];
+
+    internal static async Task<bool> TrackSuppliedMutationAsync(LocalProducerLedger ledger, string operation,
+        string?[] coordinates, Func<DispatchEvidence> effect, Func<Task<bool>> send)
+    {
+        int attempt = ledger.Begin(operation, coordinates: coordinates);
+        ledger.Effect(attempt, DispatchEvidence.PossiblyDispatched);
+        bool result = false;
+        List<Exception> failures = [];
+        try { result = await send(); }
+        catch (Exception error) { failures.Add(error); }
+        try { ledger.Effect(attempt, effect(), acknowledged: true); }
+        catch (Exception error) { failures.Add(error); }
+        ThrowFailures(failures, "supplied-recreation-receipt-failed");
+        return result;
+    }
+
+    internal static async Task<LocalNativeReport> ObserveSuppliedWriteAsync(LocalNativeInput input,
+        LocalNativeReport initial, string ledgerPath, Func<LocalProducerLedger, Action<LocalNativeReport>, Task> launch,
+        Func<Task<bool>> remove, Func<LocalNativeReport, Task> persist)
+    {
+        var settings = input.Settings;
+        var coordinates = SuppliedCoordinates(settings, settings.WriteKey);
+        string target = "fixture:" + settings.ProjectId + ":" + settings.WriteKey;
+        using var ledger = new LocalProducerLedger(settings.Owner, Guid.NewGuid().ToString("N"), ledgerPath);
+        int create = ledger.Begin("child-create", target, coordinates);
+        int update = ledger.Begin("child-update", target, coordinates);
+        ledger.Effect(create, DispatchEvidence.PossiblyDispatched);
+        ledger.Effect(update, DispatchEvidence.PossiblyDispatched);
+        int approval = -1;
+        if (settings.ApprovalKey is { } approvalKey)
+        {
+            // Retain recovery coordinates without granting ownership of this fixture.
+            approval = ledger.Begin("child-approval", coordinates: SuppliedCoordinates(settings, approvalKey));
+            ledger.Effect(approval, DispatchEvidence.PossiblyDispatched);
+        }
+
+        var report = initial;
+        List<Exception> failures = [];
+        try
+        {
+            await launch(ledger, observed =>
+            {
+                NativeWorkflow.Require(ReferenceEquals(report, initial));
+                ValidateChildReport(observed, input.Binding, settings, approvalSelected: approval >= 0);
+                // Validated ownership survives a local journal write failure.
+                report = observed;
+                if (observed.CreateEffect == DispatchEvidence.Applied)
+                    ledger.Add(target, 0, null, external: true, coordinates: coordinates);
+                if (observed.CreateEffect != DispatchEvidence.NotDispatched || observed.ExecutionCompleted)
+                    ledger.Effect(create, observed.CreateEffect, acknowledged: true);
+                if (observed.UpdateEffect != DispatchEvidence.NotDispatched || observed.ExecutionCompleted)
+                    ledger.Effect(update, observed.UpdateEffect, acknowledged: true);
+                if (approval >= 0 && (observed.ApprovalEffect != DispatchEvidence.NotDispatched || observed.ExecutionCompleted))
+                    ledger.Effect(approval, observed.ApprovalEffect, acknowledged: true);
+            });
+            ValidateReport(report, input.Binding);
+        }
+        catch (Exception error) { failures.Add(error); }
+        finally
+        {
+            await ReconcileCleanupAsync(report, remove, async () =>
+            {
+                try
+                {
+                    if (report.CreateEffect == DispatchEvidence.Applied)
+                        ledger.ExternalCleanup(target, report.Cases.Single(c => c.Id == "cleanup").Status == "passed");
+                }
+                catch (Exception error) { failures.Add(error); }
+                try { await persist(report); }
+                catch (Exception error) { failures.Add(error); }
+            });
+        }
+        ThrowFailures(failures, "supplied-write-finalization-failed");
+        return report;
     }
 
     internal static async Task ReconcileCleanupAsync(LocalNativeReport report, Func<Task<bool>> remove,
@@ -258,6 +346,68 @@ internal static partial class LocalProfileConformance
         await persist();
     }
 
+    internal static async Task FinalizeCausalReportAsync(LocalNativeReport report,
+        Func<Task<LocalProducerCleanup>> cleanup, Func<Task> persist)
+    {
+        List<Exception> failures = [];
+        try { report.ProducerCleanup = await cleanup(); }
+        catch (Exception error) { failures.Add(error); }
+        try { await persist(); }
+        catch (Exception error) { failures.Add(error); }
+        ThrowFailures(failures, "causal-report-finalization-failed");
+    }
+
+    internal static async Task RunCausalPhasesAsync(Func<Task> execute, Func<CancellationToken, Task> reconcile,
+        Func<CancellationToken, Task> finalize)
+    {
+        List<Exception> failures = [];
+        try { await execute(); }
+        catch (Exception error) { failures.Add(error); }
+        // Cleanup retains a bounded opportunity independent of the execution deadline.
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try { await reconcile(deadline.Token); }
+        catch (Exception error) { failures.Add(error); }
+        try { await finalize(deadline.Token); }
+        catch (Exception error) { failures.Add(error); }
+        ThrowFailures(failures, "causal-run-finalization-failed");
+    }
+
+    internal static async Task RunWithReleaseAsync(Func<Task> run, Func<ValueTask> release)
+    {
+        List<Exception> failures = [];
+        try { await run(); }
+        catch (Exception error) { failures.Add(error); }
+        try { await release(); }
+        catch (Exception error) { failures.Add(error); }
+        ThrowFailures(failures, "causal-run-release-failed");
+    }
+
+    internal static void ValidateChildReport(LocalNativeReport report, LocalNativeBinding binding,
+        LocalNativeSettings settings, bool approvalSelected, LocalNativeProof? proof = null)
+    {
+        // Correspondence with the admitted input is not proof of the server's deployment.
+        NativeWorkflow.Require(report.DeclaredServerVersion == settings.ServerVersion &&
+            report.DeclaredEdition == settings.Edition);
+        ValidateReport(report, binding, proof);
+        // The child may report an interruption, but only the host observes cleanup.
+        NativeWorkflow.Require(report.Cases.Single(c => c.Id == "cleanup") is
+        { Status: "unavailable", Reason: "not-observed" or "execution-incomplete" } &&
+            report.ProducerCleanup is { Status: "unavailable", OutstandingKnown: 0, Uncertain: 0 } &&
+            (report.UpdateEffect == DispatchEvidence.NotDispatched || report.CreateEffect == DispatchEvidence.Applied));
+        NativeWorkflow.Require(
+            (report.Cases.Single(c => c.Id == "create").Status != "passed" ||
+                report.CreateEffect == DispatchEvidence.Applied) &&
+            (report.Cases.Single(c => c.Id == "update-value").Status != "passed" ||
+                report.UpdateEffect == DispatchEvidence.Applied));
+        // A selected submission can carry a receipt, but the child cannot independently observe approval.
+        var approval = report.Cases.Single(c => c.Id == "pending-approval");
+        if (approvalSelected)
+            NativeWorkflow.Require(approval.Status != "passed");
+        else
+            NativeWorkflow.Require(report.ApprovalEffect == DispatchEvidence.NotDispatched &&
+                approval is { Status: "unavailable", Reason: "not-observed" or "execution-incomplete" });
+    }
+
     internal static void ValidateReport(LocalNativeReport report, LocalNativeBinding binding, LocalNativeProof? proof = null)
     {
         NativeWorkflow.Require(report.SchemaVersion == 1 &&
@@ -267,6 +417,7 @@ internal static partial class LocalProfileConformance
             report.Platform is "linux-x64" or "linux-arm64" or "win-x64" or "win-arm64" or "osx-x64" or "osx-arm64" &&
             Enum.IsDefined(report.CreateEffect) && Enum.IsDefined(report.UpdateEffect) && Enum.IsDefined(report.ApprovalEffect) &&
             report.Cases.Length == NativeWorkflow.CaseIds.Length &&
+            report.Cases.All(c => c is not null) &&
             report.Cases.Select(c => c.Id).SequenceEqual(NativeWorkflow.CaseIds) &&
             report.Cases.All(c => c.Status is "passed" or "failed" or "unavailable" &&
                 c.Reason is "not-observed" or "observed" or "deadline-or-cancellation" or
@@ -274,6 +425,7 @@ internal static partial class LocalProfileConformance
                     "selected-origin-system-trust-and-proxy" or "owned-resource-cleanup" or "cleanup-unconfirmed" or
                     "authoritative-proof-unavailable" or "owned-causal-observation" or "trial-unavailable" or "stale-trial") &&
             report.SupplementalCases.Length == 6 &&
+            report.SupplementalCases.All(c => c is not null) &&
             report.SupplementalCases.Select(c => c.Id).SequenceEqual(NativeLifetimeTrials.Ids) &&
             report.SupplementalCases.All(c => c.Status is "passed" or "failed" or "unavailable" &&
                 c.Reason is "observed" or "not-observed" or "trial-unavailable" or "stale-trial" or
@@ -283,103 +435,151 @@ internal static partial class LocalProfileConformance
             report.ProducerCleanup.Uncertain is >= 0 and <= 10000 &&
             (report.ProducerCleanup.Status != "complete" ||
                 report.ProducerCleanup.OutstandingKnown == 0 && report.ProducerCleanup.Uncertain == 0));
-        // No supported endpoint currently proves these host declarations for the selected
-        // opaque tokens. Distinct strings and a policy digest are not principal proof.
+        // Distinct strings and a policy digest are not principal proof for supplied tokens.
         if (proof is null)
             NativeWorkflow.Require(report.ProofRun is null && report.Cases.Where(c => c.Id is
-                "deployment-binding" or "actor-binding" or "policy-binding").All(c => c.Status == "unavailable") &&
+                "deployment-binding" or "actor-binding" or "policy-binding").All(c => c is
+                { Status: "unavailable", Reason: "authoritative-proof-unavailable" }) &&
                 report.SupplementalCases.All(c => c.Status == "unavailable") &&
                 report.ProducerCleanup.Status == "unavailable");
         else proof.ValidateReport(report);
     }
 
-    private static async Task LaunchAsync(string root, string binary, string report,
+    private static Task LaunchAsync(string root, string binary, string report,
         byte[] input, Func<Task>? recreate, Action<LocalNativeReport> observe, LocalNativeProof? proof, CancellationToken token)
     {
-        using var process = new Process
-        {
-            StartInfo = new ProcessStartInfo("dotnet")
-            {
-                WorkingDirectory = root,
-                UseShellExecute = false,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            }
-        };
-        process.StartInfo.Environment.Clear();
+        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = root };
+        foreach (string argument in new[] { binary, "native", report }) start.ArgumentList.Add(argument);
+        return LaunchAsync(start, report, input, recreate, observe, proof, token);
+    }
+
+    internal static async Task LaunchAsync(ProcessStartInfo start, string report,
+        byte[] input, Func<Task>? recreate, Action<LocalNativeReport> observe, LocalNativeProof? proof, CancellationToken token)
+    {
+        start.UseShellExecute = false;
+        start.RedirectStandardInput = true;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        start.Environment.Clear();
         foreach (string key in new[] { "PATH", "HOME", "DOTNET_ROOT" })
-            if (Environment.GetEnvironmentVariable(key) is { } value) process.StartInfo.Environment[key] = value;
-        foreach (string argument in new[] { binary, "native", report }) process.StartInfo.ArgumentList.Add(argument);
+            if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
+        using var process = new Process { StartInfo = start };
         process.Start();
         // Discard all stderr: SDK/host diagnostics are never an evidence channel.
-        Task error = process.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
+        using var drainStop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        Task error = process.StandardError.BaseStream.CopyToAsync(Stream.Null, drainStop.Token);
+        List<Exception> failures = [];
+        bool exitedSuccessfully = false;
         try
         {
-            // First line is a bounded complete JSON envelope; subsequent input is control only.
-            using JsonDocument envelope = JsonDocument.Parse(input);
-            string compact = JsonSerializer.Serialize(envelope.RootElement, NativeWorkflow.JsonOptions);
-            await process.StandardInput.WriteLineAsync(compact.AsMemory(), token);
-            await process.StandardInput.FlushAsync(token);
-            string? line;
+            Stream childInput = process.StandardInput.BaseStream;
+            using (JsonDocument envelope = JsonDocument.Parse(input))
+                await NativeWorkflow.WritePrivateFrameAsync(childInput, envelope.RootElement, token);
             bool handled = false;
-            while ((line = await process.StandardOutput.ReadLineAsync(token)) is not null)
+            while (await NativeWorkflow.ReadControlFrameAsync(process.StandardOutput, token) is { } frame)
             {
-                if (line.StartsWith("LOCAL_TRIAL ", StringComparison.Ordinal))
+                try
                 {
-                    NativeWorkflow.Require(proof is not null);
-                    string[] command = line.Split(' ');
-                    NativeWorkflow.Require(command.Length == 3);
-                    LocalTrialExchange result = await proof.ExchangeAsync(command[1], command[2], token);
-                    await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(result,
-                        NativeWorkflow.JsonOptions).AsMemory(), token);
-                    await process.StandardInput.FlushAsync(token);
-                    continue;
+                    ReadOnlySpan<byte> line = frame;
+                    if (line.EndsWith("\r"u8)) line = line[..^1];
+                    if (line.StartsWith("LOCAL_TRIAL "u8))
+                    {
+                        NativeWorkflow.Require(proof is not null);
+                        string id = SplitCommand(line["LOCAL_TRIAL "u8.Length..], out ReadOnlySpan<byte> operation);
+                        NativeWorkflow.Require(operation.IndexOf((byte)' ') < 0);
+                        LocalTrialExchange result = await proof.ExchangeAsync(id, Encoding.UTF8.GetString(operation), token);
+                        await NativeWorkflow.WritePrivateFrameAsync(childInput, result, token);
+                        continue;
+                    }
+                    if (line.StartsWith("LOCAL_RENEWED "u8))
+                    {
+                        NativeWorkflow.Require(proof is not null);
+                        var (id, effect, value) = ParseRenewalFrame(line);
+                        Array.Clear(frame);
+                        await proof.AcknowledgeRenewalAsync(id, value, effect, token);
+                        await childInput.WriteAsync("acknowledged\n"u8.ToArray(), token);
+                        await childInput.FlushAsync(token);
+                        continue;
+                    }
+                    NativeWorkflow.Require(line.SequenceEqual("LOCAL_RECREATE"u8) && !handled);
+                    if (recreate is null) throw new InvalidOperationException("local-native-recreation-not-selected");
+                    handled = true;
+                    await recreate();
+                    await childInput.WriteAsync("continue\n"u8.ToArray(), token);
+                    await childInput.FlushAsync(token);
                 }
-                if (line.StartsWith("LOCAL_RENEWED ", StringComparison.Ordinal))
-                {
-                    NativeWorkflow.Require(proof is not null);
-                    string[] command = line.Split(' ', 4);
-                    NativeWorkflow.Require(command.Length == 4 && Enum.TryParse<DispatchEvidence>(command[2], out _));
-                    string? value = JsonSerializer.Deserialize<string>(command[3], NativeWorkflow.JsonOptions);
-                    await proof.AcknowledgeRenewalAsync(command[1], value, Enum.Parse<DispatchEvidence>(command[2]), token);
-                    await process.StandardInput.WriteLineAsync("acknowledged".AsMemory(), token);
-                    await process.StandardInput.FlushAsync(token);
-                    continue;
-                }
-                NativeWorkflow.Require(line == "LOCAL_RECREATE" && !handled);
-                if (recreate is null) throw new InvalidOperationException("local-native-recreation-not-selected");
-                handled = true;
-                await recreate();
-                await process.StandardInput.WriteLineAsync("continue".AsMemory(), token);
-                await process.StandardInput.FlushAsync(token);
+                finally { Array.Clear(frame); }
             }
             process.StandardInput.Close();
             await process.WaitForExitAsync(token);
-            await error;
             NativeWorkflow.Require(process.ExitCode is 0 or 1);
+            exitedSuccessfully = process.ExitCode == 0;
         }
+        catch (Exception failure) { failures.Add(failure); }
         finally
         {
+            bool teardownFailed = false;
             try
             {
                 if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(CancellationToken.None); }
-                try { await error; } catch (OperationCanceledException) { }
             }
-            finally
+            catch (Exception failure)
+            {
+                failures.Add(failure);
+                teardownFailed = true;
+                try { await drainStop.CancelAsync(); }
+                catch (Exception drainCancellationFailure) { failures.Add(drainCancellationFailure); }
+            }
+            try { await error; }
+            catch (OperationCanceledException) when (teardownFailed || token.IsCancellationRequested)
+            {
+                if (!teardownFailed &&
+                    !failures.Any(failure => failure is OperationCanceledException canceled && canceled.CancellationToken == token))
+                    failures.Add(new OperationCanceledException(token));
+            }
+            catch (Exception failure) { failures.Add(failure); }
+            try
             {
                 // Read the durable effect witness even when the control channel or child
                 // exit failed. Only a validated, bound report can authorize cleanup.
                 if (File.Exists(report))
-                    observe(Manifest.Parse<LocalNativeReport>(
-                        Manifest.ReadFile(Path.GetDirectoryName(report)!, Path.GetFileName(report), 131072)));
+                {
+                    var checkpoint = Manifest.Parse<LocalNativeReport>(
+                        Manifest.ReadFile(Path.GetDirectoryName(report)!, Path.GetFileName(report), 131072));
+                    bool completed = checkpoint.ExecutionCompleted;
+                    observe(checkpoint);
+                    if (exitedSuccessfully && !completed)
+                        throw new InvalidOperationException("local-native-child-checkpoint-incomplete");
+                }
+                else if (exitedSuccessfully)
+                    throw new InvalidOperationException("local-native-child-checkpoint-missing");
             }
+            catch (Exception failure) { failures.Add(failure); }
         }
+        ThrowFailures(failures, "local-native-child-finalization-failed");
     }
-    private static async Task WriteAsync(string path, LocalNativeReport report, FileMode mode)
+
+    private static string SplitCommand(ReadOnlySpan<byte> input, out ReadOnlySpan<byte> remainder)
     {
-        await using var stream = new FileStream(path, mode, FileAccess.Write, FileShare.Read);
-        await JsonSerializer.SerializeAsync(stream, report, NativeWorkflow.JsonOptions);
+        int separator = input.IndexOf((byte)' ');
+        NativeWorkflow.Require(separator > 0 && separator < input.Length - 1);
+        remainder = input[(separator + 1)..];
+        return Encoding.UTF8.GetString(input[..separator]);
+    }
+
+    internal static (string Id, DispatchEvidence Effect, string? Value) ParseRenewalFrame(ReadOnlySpan<byte> line)
+    {
+        NativeWorkflow.Require(line.StartsWith("LOCAL_RENEWED "u8));
+        string id = SplitCommand(line["LOCAL_RENEWED "u8.Length..], out ReadOnlySpan<byte> renewal);
+        string name = SplitCommand(renewal, out ReadOnlySpan<byte> value);
+        NativeWorkflow.Require(Enum.TryParse<DispatchEvidence>(name, out var effect));
+        return (id, effect, JsonSerializer.Deserialize<string>(value, NativeWorkflow.JsonOptions));
+    }
+
+    private static void ThrowFailures(List<Exception> failures, string reason)
+    {
+        if (failures.Count == 1) ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        if (failures.Count > 1) throw new AggregateException(reason, failures);
     }
     private static string Required(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ?
         value : throw new InvalidOperationException("local-native-authority-or-input-missing");

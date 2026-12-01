@@ -119,10 +119,11 @@ public sealed class InfisicalRotationMaterialTests
                 binding.SetupSettled && binding.NeverEnabled).IsTrue();
             var arm = await source.ArmAsync(binding, CancellationToken.None);
             using var http = new HttpClient(fixture.MetadataTransport, disposeHandler: false);
-            var authority = new SecretAuthority();
-            var client = new InfisicalRotationClient(environment.Origin, authority,
-                new(authority, environment.Tokens(NativeIdentityRole.Runtime), input.ProjectId),
-                new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+
+            var clientTokens = environment.Tokens(NativeIdentityRole.Runtime);
+            await using var clientConnection = new InfisicalConnection(environment.Origin, clientTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+            var authority = clientConnection.Authority;
+            var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, input.ProjectId));
             var got = await client.GetAsync(new(authority, new InfisicalRotationAddress(input.ProjectId,
                 input.Environment, input.Folder, profile, input.RotationId)));
             await Assert.That(got.Status).IsEqualTo(SecretStatus.Success);
@@ -285,10 +286,11 @@ public sealed class InfisicalRotationMaterialTests
         await trial.ArmAsync(CancellationToken.None);
         using var boundary = new LifecycleTransport("lost-response-no-replay", fixture.MetadataTransport);
         using var http = new HttpClient(boundary);
-        var authority = new SecretAuthority();
-        var client = new InfisicalRotationClient(environment.Origin, authority,
-            new(authority, environment.Tokens(NativeIdentityRole.Runtime), input.ProjectId),
-            new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+
+        var clientTokens = environment.Tokens(NativeIdentityRole.Runtime);
+        await using var clientConnection = new InfisicalConnection(environment.Origin, clientTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+        var authority = clientConnection.Authority;
+        var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, input.ProjectId));
         boundary.Arm();
         var result = await client.GetAsync(new(authority, new InfisicalRotationAddress(input.ProjectId,
             input.Environment, input.Folder, input.Profile, input.RotationId)));

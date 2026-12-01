@@ -224,7 +224,7 @@ public sealed class InfisicalIdentityPermissionCalibrationTests
                 {
                     using var request = row.Action switch
                     {
-                        IdentityPermissionAction.Create => MembershipOperations.AddProjectIdentity(organization, project, identity, new MembershipRoleSelection(role: "no-access")),
+                        IdentityPermissionAction.Create => MembershipOperations.AddProjectIdentityWithRoleSelection(organization, project, identity, new MembershipRoleSelection(role: "no-access")),
                         IdentityPermissionAction.AssignRole => MembershipOperations.UpdateProjectIdentityRoles(organization, project, identity, [new(role)]),
                         _ => MembershipOperations.RemoveProjectIdentity(organization, project, identity)
                     };

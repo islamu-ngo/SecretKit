@@ -660,8 +660,12 @@ internal sealed class InfisicalTemplatePrincipalFixture : IAsyncDisposable
                 secret = new
                 {
                     id = secretIds[coordinate],
+                    _id = secretIds[coordinate],
                     secretKey = key,
                     secretValue = Encoding.UTF8.GetString(bytes),
+                    secretComment = "",
+                    createdAt = Date,
+                    updatedAt = Date,
                     secretValueHidden = false,
                     version = 1,
                     type = "shared",

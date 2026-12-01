@@ -16,7 +16,9 @@ internal static class ProxyPatchEffects
             if (retainedTrial is not null) await retainedTrial.DisposeAsync();
             return true;
         });
-        await c.EnsureProjectAsync(token, true);
+        bool serviceClear = true;
+        bool referencesCleared = true;
+        await c.EnsureProjectAsync(token, true, mayRemove: () => serviceClear && referencesCleared);
         const string environment = "witness";
         await c.NeedAsync(() => ProjectOperations.CreateEnvironment(c.OrganizationId, c.ProjectId,
             "Witness", environment), NativeIdentityRole.Setup, token);
@@ -28,8 +30,18 @@ internal static class ProxyPatchEffects
             opened => retainedTrial = opened, token);
         string[] fixtureNames = [name + "-first", name + "-second", name + "-selected"];
         foreach (string owned in fixtureNames)
-            c.Cleanup(async ct => await backend.RemoveFixtureAsync(c.ProjectId, owned,
-                c.Environment.Tokens(NativeIdentityRole.Setup), ct) is SecretStatus.Success or SecretStatus.Absent);
+            c.Cleanup(async ct =>
+            {
+                if (!serviceClear) return false;
+                bool removed = false;
+                try
+                {
+                    removed = await backend.RemoveFixtureAsync(c.ProjectId, owned,
+                        c.Environment.Tokens(NativeIdentityRole.Setup), ct) is SecretStatus.Success or SecretStatus.Absent;
+                    return removed;
+                }
+                finally { referencesCleared &= removed; }
+            });
         using var first = await backend.PrepareAsync(c.OrganizationId, c.ProjectId, environment,
             fixtureNames[0], c.Environment.Tokens(NativeIdentityRole.Setup), token);
         using var second = await backend.PrepareAsync(c.OrganizationId, c.ProjectId, environment,
@@ -42,24 +54,28 @@ internal static class ProxyPatchEffects
         string? id = null;
         c.Cleanup(async ct =>
         {
-            foreach (string candidate in new[] { name, renamed })
-            {
-                var current = await c.ExecuteAsync(() => ProxiedServiceAdministrationOperations.GetByName(
-                    c.OrganizationId, c.ProjectId, environment, candidate), NativeIdentityRole.Observer, ct);
-                // Absence unestablished: no complete observer inventory for proxied services.
-                if (!current.IsSuccess) return false;
-                using var found = current.Value;
-                if (id is not null && found.Id != id) return false;
-                var deleted = await c.ExecuteAsync(() => ProxiedServiceAdministrationOperations.Delete(
-                    c.OrganizationId, c.ProjectId, found.Id), NativeIdentityRole.Setup, ct);
-                if (deleted.IsSuccess) deleted.Value.Dispose();
-                var absent = await c.ExecuteAsync(() => ProxiedServiceAdministrationOperations.Get(
-                    c.OrganizationId, c.ProjectId, found.Id), NativeIdentityRole.Observer, ct);
-                if (absent.IsSuccess) absent.Value.Dispose();
-                // Absence unestablished: no complete observer inventory for proxied services.
-                return false;
-            }
-            return true;
+            if (serviceClear) return true; // No create was attempted; source close is checked separately.
+            if (id is not { } ownedId || !trial.CanDeleteAcknowledgedService(ownedId)) return false;
+            var current = await c.ExecuteAsync(() => ProxiedServiceAdministrationOperations.Get(
+                c.OrganizationId, c.ProjectId, ownedId), NativeIdentityRole.Observer, ct);
+            if (!current.IsSuccess) return false;
+            using var found = current.Value;
+            if (found.Id != ownedId || (found.Name != name && found.Name != renamed)) return false;
+
+            var deleted = await c.ExecuteAsync(() => ProxiedServiceAdministrationOperations.Delete(
+                c.OrganizationId, c.ProjectId, ownedId), NativeIdentityRole.Setup, ct);
+            if (deleted.IsSuccess) deleted.Value.Dispose();
+            var absent = await c.ExecuteAsync(() => ProxiedServiceAdministrationOperations.Get(
+                c.OrganizationId, c.ProjectId, ownedId), NativeIdentityRole.Observer, ct);
+            using var retained = absent.IsSuccess ? absent.Value : null;
+            if (!trial.UsesControlledInventory || !deleted.IsSuccess || !AbsenceWitness.Concealed(absent)) return false;
+            var listed = await c.ExecuteAsync(() => ProxiedServiceAdministrationOperations.List(
+                c.OrganizationId, c.ProjectId, environment), NativeIdentityRole.Observer, ct);
+            using var inventory = listed.IsSuccess ? listed.Value : null;
+            serviceClear = AbsenceWitness.Holds(absent, listed, c.ProjectSlug,
+                new AbsenceTarget<ProxiedServiceSummary>(ownedId, name, s => s.Id, s => s.Name)) &&
+                !listed.Value.Services.Any(s => s.Name == renamed);
+            return serviceClear;
         });
         using var baselineFirst = new ProxiedServiceCredentialInput(ProxiedServiceCredentialRole.HeaderRewrite,
             headerName: "X-First", headerPrefix: "First ", headerPurpose: ProxiedServiceHeaderPurpose.Password,
@@ -70,6 +86,8 @@ internal static class ProxyPatchEffects
         using var creation = new ProxiedServiceCreation(c.ProjectId, environment, name,
             first.HostPattern, [baselineFirst, baselineSecond], isEnabled: true);
         await trial.ArmAsync("Create", "seed", "selected-contract", null, token);
+        // Until acknowledged removal and independent absence agree, keep recovery dependencies.
+        serviceClear = false;
         using var original = await c.NeedAsync(() => ProxiedServiceAdministrationOperations.Create(
             c.OrganizationId, creation), NativeIdentityRole.Setup, token);
         id = original.Id;

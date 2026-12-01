@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
 using SecretKit.Infisical.Management;
@@ -69,7 +70,18 @@ internal sealed record ShareViewLimitFacts(
     [property: JsonRequired] int ViewsAfterExhaustedAccess,
     [property: JsonRequired] DateTimeOffset ExhaustedObservationTime,
     [property: JsonRequired] SecretStatus ExhaustedStatus,
-    [property: JsonRequired] bool MaterialReturned);
+    [property: JsonRequired] bool MaterialReturned)
+{
+    internal static bool MatchesDelivery(int? maximumViews, int viewsAfter, DateTimeOffset expiresAt,
+        ShareViewLimitFacts? exhaustion) =>
+        maximumViews is { } maximum
+            ? maximum > 0 && viewsAfter <= maximum && exhaustion is { } measured &&
+                measured.MaximumViews == maximum && measured.ViewsBeforeExhaustedAccess == maximum &&
+                measured.ViewsAfterExhaustedAccess == maximum && !measured.MaterialReturned &&
+                measured.ExhaustedObservationTime != default && measured.ExhaustedObservationTime < expiresAt &&
+                measured.ExhaustedStatus is SecretStatus.Denied or SecretStatus.Absent
+            : exhaustion is null;
+}
 
 internal sealed class ShareDeliveryFacts(string shareId, SecretStatus recipientStatus, SecretStatus deniedStatus,
     int viewsBefore, int viewsAfter, DateTimeOffset expiresAt, DateTimeOffset expiredObservationTime,
@@ -206,15 +218,26 @@ internal static class GovernanceEffects
                 negativeSelectors.SecretKey is not null || negativeSelectors.SecretPath is not null ||
                 negativeSelectors.UserAgentType is not null) &&
             c.Variant is not ("eventClass.array.empty" or "eventType.array.empty");
-        bool MatchPage(ManagementPage<AuditRow> page) => page.IsComplete &&
-            page.Items.Select((row, index) => row.Ordinal == index).All(equal => equal) &&
-            page.Items.All(row => row.Outcome.IsSuccess) &&
-            page.Items.Count(row => row.Outcome.Value.Id == selected.Id &&
-                row.Outcome.Value.EventClass == eventClass && row.Outcome.Value.EventType == selected.EventType &&
-                row.Outcome.Value.ProjectId == scope.ProjectId) == 1;
-        await c.CaseAsync(() => GovernanceOperations.ReadAudit(scope.OrganizationId, selected.From, selected.Until,
-            scope.ProjectId, selectors: selectors), MatchPage, async (applied, ct) =>
+        bool MatchPage(ManagementPage<AuditRow> page)
+        {
+            if (!page.IsComplete ||
+                page.Items.Where((row, index) => row.Ordinal != index || !row.Outcome.IsSuccess).Any())
+                return false;
+            var selectedRows = page.Items.Select(row => row.Outcome.Value)
+                .Where(row => row.Id == selected.Id).Take(2).ToArray();
+            if (selectedRows is not [var entry]) return false;
+            return entry.EventClass == selected.EventClass && entry.EventType == selected.EventType &&
+                entry.ProjectId == scope.ProjectId && entry.ActorType == selected.ActorType &&
+                (!entry.UserAgentType.IsPresent || entry.UserAgentType.IsNull ||
+                    entry.UserAgentType.Value == selected.UserAgentType) &&
+                AuditTimeMatches(entry.CreatedAt, selected.From, selected.Until);
+        }
+        Func<ManagementRequest<ManagementPage<AuditRow>>> positive = () => GovernanceOperations.ReadAudit(
+            scope.OrganizationId, selected.From, selected.Until, scope.ProjectId, selectors: selectors);
+        await c.CaseAsync(positive, MatchPage, async (applied, ct) =>
             {
+                var observerPage = await c.ExecuteAsync(positive, NativeIdentityRole.Observer, ct);
+                if (!observerPage.IsSuccess || !MatchPage(observerPage.Value)) return false;
                 foreach (var role in applied ? new[] { NativeIdentityRole.Administrative, NativeIdentityRole.Observer } :
                     new[] { NativeIdentityRole.Observer })
                 {
@@ -226,8 +249,9 @@ internal static class GovernanceEffects
                             filtered.Value.Items.Any(r => !r.Outcome.IsSuccess || r.Outcome.Value.Id == selected.Id))
                             return false;
                     }
+                    // Leave a gap so the negative does not depend on provider endpoint inclusion.
                     var outsideWindow = await c.ExecuteAsync(() => GovernanceOperations.ReadAudit(scope.OrganizationId,
-                        selected.Until, selected.Until.AddMinutes(1), scope.ProjectId, selectors: selectors), role, ct);
+                        selected.Until.AddMinutes(1), selected.Until.AddMinutes(2), scope.ProjectId, selectors: selectors), role, ct);
                     if (!outsideWindow.IsSuccess || !outsideWindow.Value.IsComplete ||
                         outsideWindow.Value.Items.Any(r => !r.Outcome.IsSuccess || r.Outcome.Value.Id == selected.Id))
                         return false;
@@ -239,6 +263,13 @@ internal static class GovernanceEffects
                     facts.EnabledClasses.Contains(eventClass);
             }, token);
     }
+
+    internal static bool AuditTimeMatches(string? timestamp, DateTimeOffset from, DateTimeOffset until) =>
+        // Mirror the wire converter's zone gate; the JSON ISO parser alone accepts local time.
+        timestamp is { Length: >= 20 } && (timestamp[^1] == 'Z' ||
+            (timestamp.Length >= 25 && timestamp[^6] is '+' or '-' && timestamp[^3] == ':')) &&
+        JsonSerializer.SerializeToElement(timestamp).TryGetDateTimeOffset(out var createdAt) &&
+        createdAt >= from && createdAt <= until;
 
     private static bool TriggerMatches(OwnedAuditScope scope, TriggeredAuditEvent triggered, AuditEventClass eventClass) =>
         triggered.OrganizationId == scope.OrganizationId && triggered.ProjectId == scope.ProjectId &&
@@ -292,7 +323,8 @@ internal static class GovernanceEffects
             _ => null
         };
         string? id = null;
-        // The recipient channel's lookup is corroborated by the SDK observer's exact read and complete share inventory.
+        DispatchEvidence? createDisposition = null;
+        // The recipient channel's lookup is corroborated by complete SDK inventory and an exact read when an ID is known.
         async ValueTask<bool> ShareAbsent(string? shareId, CancellationToken ct)
         {
             if (shareId is not null && !AbsenceWitness.Concealed(await c.ExecuteAsync(
@@ -302,16 +334,28 @@ internal static class GovernanceEffects
         }
         c.Cleanup(async ct =>
         {
+            string? originalId = id;
+            // Without the original ID, inventory proves neither ownership nor that an uncertain create has settled.
+            if (originalId is null && createDisposition is not (DispatchEvidence.NotDispatched or DispatchEvidence.Rejected))
+                return false;
             SecretOutcome<SharedSecretMetadata> found = await observer.FindOwnedAsync(c.OrganizationId, name,
                 c.Environment.Tokens(NativeIdentityRole.Observer), ct);
-            if (found.Status == SecretStatus.Absent) return await ShareAbsent(id, ct);
-            if (!found.IsSuccess) return false;
-            if (id is not null && found.Value.Id != id) return false;
+            if (found.Status == SecretStatus.Absent) return await ShareAbsent(originalId, ct);
+            if (originalId is null || !found.IsSuccess || found.Value.Id != originalId || !MatchesScope(found.Value))
+                return false;
+            var inventory = await c.ExecuteAsync(() => SharingOperations.ListShares(c.OrganizationId),
+                NativeIdentityRole.Observer, ct);
+            if (!inventory.IsSuccess || !inventory.Value.IsComplete)
+                return false;
+            var candidates = inventory.Value.Items.Where(s => s.Id == originalId || s.Name == name).ToArray();
+            if (candidates.Length != 1 || candidates[0].Id != originalId || !MatchesScope(candidates[0]))
+                return false;
             SecretOutcome<SharedSecretMetadata> removed = await c.ExecuteAsync(
-                () => SharingOperations.DeleteShare(c.OrganizationId, found.Value.Id), NativeIdentityRole.Setup, ct);
+                () => SharingOperations.DeleteShare(c.OrganizationId, originalId), NativeIdentityRole.Setup, ct);
             SecretOutcome<SharedSecretMetadata> absent = await observer.FindOwnedAsync(c.OrganizationId, name,
                 c.Environment.Tokens(NativeIdentityRole.Observer), ct);
-            return removed.IsSuccess && absent.Status == SecretStatus.Absent && await ShareAbsent(found.Value.Id, ct);
+            return removed.IsSuccess && removed.Value.Name == name &&
+                absent.Status == SecretStatus.Absent && await ShareAbsent(originalId, ct);
         });
         Func<ManagementRequest<CreatedShare>> create = () => SharingOperations.CreateShare(c.OrganizationId, name,
             material, 5, audience, views, password, external, emails);
@@ -322,8 +366,9 @@ internal static class GovernanceEffects
         }
         ShareAccessFacts? baseline = id is null ? null :
             await observer.ObserveViewsAsync(id, c.Environment.Tokens(NativeIdentityRole.Observer), token);
-        bool Match(SharedSecretMetadata m) => m.Name == name && (id is null || m.Id == id) &&
-            m.OrganizationId.IsPresent && !m.OrganizationId.IsNull && m.OrganizationId.Value == c.OrganizationId &&
+        bool MatchesScope(SharedSecretMetadata m) => m.Name == name &&
+            m.OrganizationId.IsPresent && !m.OrganizationId.IsNull && m.OrganizationId.Value == c.OrganizationId;
+        bool Match(SharedSecretMetadata m) => MatchesScope(m) && (id is null || m.Id == id) &&
             m.AccessType == (audience == ShareAudience.Organization ? "organization" : "anyone") &&
             (views is null || m.ExpiresAfterViews.IsPresent && !m.ExpiresAfterViews.IsNull && m.ExpiresAfterViews.Value == views) &&
             (external is null || m.AllowExternalEmails.IsPresent && !m.AllowExternalEmails.IsNull && m.AllowExternalEmails.Value == external);
@@ -334,26 +379,27 @@ internal static class GovernanceEffects
             bool absent = c.Operation == "CreateShare" && !applied || c.Operation == "DeleteShare" && applied;
             if (absent) return found.Status == SecretStatus.Absent && await ShareAbsent(id, ct);
             if (!found.IsSuccess || !Match(found.Value)) return false;
+            int? immediateViews = null;
             if (c.Operation == "AccessShare")
             {
                 ShareAccessFacts after = await observer.ObserveViewsAsync(found.Value.Id,
                     c.Environment.Tokens(NativeIdentityRole.Observer), ct);
                 if (baseline is null || after.ShareId != id || baseline.ShareId != id ||
-                    after.ConsumedViews != baseline.ConsumedViews + (applied ? 1 : 0)) return false;
+                    baseline.ConsumedViews < 0 ||
+                    (long)after.ConsumedViews != (long)baseline.ConsumedViews + (applied ? 1 : 0)) return false;
+                immediateViews = after.ConsumedViews;
             }
             using ShareDeliveryFacts delivered = await observer.DeliverAsync(c.OrganizationId, found.Value.Id, password,
                 c.Environment.Tokens(NativeIdentityRole.Runtime), c.Environment.Tokens(NativeIdentityRole.Denied), ct);
             return delivered.ShareId == found.Value.Id && delivered.RecipientStatus == SecretStatus.Success &&
                 delivered.DeniedStatus == SecretStatus.Denied && delivered.Material is not null &&
                 ProxiedServiceAdministrationEffects.SameMaterial(delivered.Material, material) &&
-                delivered.ViewsAfter == delivered.ViewsBefore + 1 &&
-                delivered.Audience == audience && (views is null || delivered.MaximumViews == views) &&
-                (views is null || delivered.ViewLimit is { } exhausted &&
-                    exhausted.MaximumViews == views && exhausted.ViewsBeforeExhaustedAccess == views &&
-                    exhausted.ViewsAfterExhaustedAccess == views && !exhausted.MaterialReturned &&
-                    exhausted.ExhaustedObservationTime != default &&
-                    exhausted.ExhaustedObservationTime < delivered.ExpiresAt &&
-                    exhausted.ExhaustedStatus is SecretStatus.Denied or SecretStatus.Absent) &&
+                delivered.ViewsBefore >= 0 && (long)delivered.ViewsAfter == (long)delivered.ViewsBefore + 1 &&
+                (immediateViews is null || delivered.ViewsBefore == immediateViews) &&
+                delivered.Audience == audience &&
+                ShareViewLimitFacts.MatchesDelivery(delivered.MaximumViews, delivered.ViewsAfter,
+                    delivered.ExpiresAt, delivered.ViewLimit) &&
+                (views is null || delivered.MaximumViews == views) &&
                 (external is null || delivered.AllowExternalEmails == external) &&
                 (emails is null || delivered.AuthorizedEmails is not null && delivered.AuthorizedEmails.SequenceEqual(emails)) &&
                 delivered.ExpiresAt == DateTimeOffset.Parse(found.Value.ExpiresAt, CultureInfo.InvariantCulture) &&
@@ -368,7 +414,11 @@ internal static class GovernanceEffects
                     if (!Match(share.Metadata)) return false;
                     id = share.Metadata.Id;
                     return true;
-                }, Observe, token); break;
+                }, Observe, token, (evidence, _) =>
+                {
+                    createDisposition = evidence;
+                    return ValueTask.CompletedTask;
+                }); break;
             case "AccessShare":
                 await c.CaseAsync(() => SharingOperations.AccessShare(c.OrganizationId, id!, password),
                     value => Match(value.Metadata) && ProxiedServiceAdministrationEffects.SameMaterial(value.Material, material),

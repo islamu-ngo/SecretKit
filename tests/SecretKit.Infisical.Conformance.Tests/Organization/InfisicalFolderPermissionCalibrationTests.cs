@@ -8,6 +8,29 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // without FolderPermissionEffects.Dispatch/Witness/Activate or the effect client.
 public sealed class InfisicalFolderPermissionCalibrationTests
 {
+    [Test]
+    [Arguments("before")]
+    [Arguments("after")]
+    [Arguments("copy")]
+    public async Task ListPlanMustRetainEveryPrincipalControlPair(string window)
+    {
+        await using var fixture = new InfisicalFolderPermissionFixture("list-principal-" + window);
+        using var capability = SecretMaterial.FromText("folder-capability");
+        var root = fixture.Root(FolderPermissionContract.Operations[0], FolderPermissionAction.Read, "independent-effect");
+        FolderPermissionTrial? retained = null;
+        try
+        {
+            await Assert.That(async () =>
+                await FolderPermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, capability,
+                    trial => retained = trial, CancellationToken.None)).Throws<NativeCaseFailureException>();
+            await Assert.That(fixture.Originals).IsEqualTo(0);
+        }
+        finally
+        {
+            if (retained is not null) await retained.DisposeAsync();
+        }
+    }
+
     public static IEnumerable<(string Operation, string Variant, string Boundary)> Cases() =>
         InfisicalFolderPermissionGateTests.Cases();
     [Test]
@@ -144,36 +167,36 @@ public sealed class InfisicalFolderPermissionCalibrationTests
                         row.Principal == root.Authorities.Administrative ? NativeIdentityRole.Administrative :
                         row.Principal == root.Authorities.Denied ? NativeIdentityRole.Denied : NativeIdentityRole.Observer;
                     var tokens = new FolderPermissionTokens(env.Tokens(role));
-                    await using var client = new InfisicalClient(env.Origin, tokens,
+                    await using var client = new InfisicalConnection(env.Origin, tokens,
                         new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+                    var clientInventory = new InfisicalInventoryClient(client);
+                    var clientPolicy = new InfisicalPolicyClient(client);
                     var target = new SecretReference(client.Authority, new InfisicalFolderAddress(row.Project,
                         row.Environment, row.EnvironmentId.ToString(), row.Path,
                         row.List || row.Action == FolderPermissionAction.Create ? null : row.Id.ToString(), row.List ? null : row.Name));
                     var selected = new FolderPermissionTokens(env.Tokens(role));
                     var authority = new InfisicalNativeAuthority(client.Authority, selected, row.Project, row.Environment, row.Path);
                     MutationReceipt? receipt = row.Action == FolderPermissionAction.Read ? null : client.CreateReceipt(target);
-                    SecretStatus status; FolderPermissionValue[] values = []; bool complete = true;
+                    SecretStatus status; FolderPermissionResponse[] values = []; bool complete = true;
                     // Direct public SDK calls; neither FolderPermissionClient nor effect helpers are used.
-                    FolderPermissionValue Copy(InfisicalFolder value) => new(Guid.Parse(value.Id),
-                        Guid.Parse(value.EnvironmentId), value.Name, value.Description, value.Path!);
                     if (row.List)
                     {
-                        var result = await client.ListFoldersAsync(target, cancellationToken: timeout.Token);
+                        var result = await clientInventory.ListFoldersAsync(target, cancellationToken: timeout.Token);
                         status = result.Status;
-                        if (result.IsSuccess) { values = result.Value.Items.Select(Copy).ToArray(); complete = result.Value.IsComplete; }
+                        if (result.IsSuccess) { values = result.Value.Items.Select(FolderPermissionResponse.From).ToArray(); complete = result.Value.IsComplete; }
                     }
                     else
                     {
                         var result = row.Action switch
                         {
-                            FolderPermissionAction.Read => await client.GetFolderAsync(target, timeout.Token),
-                            FolderPermissionAction.Create => await client.CreateFolderAsync(target, authority, receipt!, "changed", timeout.Token),
-                            FolderPermissionAction.Edit => await client.UpdateFolderAsync(target, authority, receipt!, "changed", cancellationToken: timeout.Token),
-                            FolderPermissionAction.Delete => await client.DeleteFolderAsync(target, authority, receipt!, cancellationToken: timeout.Token),
+                            FolderPermissionAction.Read => await clientInventory.GetFolderAsync(target, timeout.Token),
+                            FolderPermissionAction.Create => await clientPolicy.CreateFolderAsync(target, authority, receipt!, "changed", timeout.Token),
+                            FolderPermissionAction.Edit => await clientPolicy.UpdateFolderAsync(target, authority, receipt!, "changed", cancellationToken: timeout.Token),
+                            FolderPermissionAction.Delete => await clientPolicy.DeleteFolderAsync(target, authority, receipt!, cancellationToken: timeout.Token),
                             _ => throw new NativeCaseFailureException("missing-input")
                         };
                         status = result.Status;
-                        if (result.IsSuccess) values = [Copy(result.Value)];
+                        if (result.IsSuccess) values = [FolderPermissionResponse.From(result.Value)];
                     }
                     attempts.Add(new(row, row.Action == FolderPermissionAction.Read ? tokens.Hash : selected.Hash,
                         null, status, receipt?.Evidence, values, complete));

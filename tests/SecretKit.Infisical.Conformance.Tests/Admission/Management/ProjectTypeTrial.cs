@@ -147,7 +147,7 @@ internal sealed class ProjectTypeTrial(IProjectTypeSource source, ProjectTypeRoo
             p.Roles.Value.Select(r => r.Id).Distinct().Count() == e.Roles.Length &&
             p.Roles.Value.All(r => e.Roles.Any(s => r.Id == s.Id && r.Name == s.Name && r.Slug == s.Slug &&
                 r.CreatedAt == s.CreatedAt && r.UpdatedAt == s.UpdatedAt && Field(r.Description, s.Description) &&
-                Field(r.Version, s.Version) && r.HasPermissions && !r.PermissionsIsNull && !r.IncludesPermissionValues)));
+                Field(r.Version, s.Version) && r.HasPermissions && !r.PermissionsIsNull)));
     private static bool Field<T>(ProjectField<T> field, T value) where T : notnull =>
         field.IsPresent && !field.IsNull && EqualityComparer<T>.Default.Equals(field.Value, value);
     private static bool NullableString(ProjectField<string> field, string? value) =>

@@ -87,6 +87,10 @@ public sealed class InfisicalGatewayPatchEffectTests
     [Arguments("source-root")]
     [Arguments("arm-attempt")]
     [Arguments("fence-arm")]
+    [Arguments("missing-request-id")]
+    [Arguments("duplicate-request-id")]
+    [Arguments("request-count")]
+    [Arguments("applied-effect-mismatch")]
     [Arguments("observation-binding")]
     [Arguments("cleanup-root")]
     public async Task DirectInjectedEvidenceIsValidatedByHost(string fault)
@@ -95,8 +99,24 @@ public sealed class InfisicalGatewayPatchEffectTests
         var result = await Calibrate(fixture, "patch.persistence-unestablished", "independent-effect",
             new Tampered(fixture.Source.CreateObserver(), fault));
         await Assert.That(result.Passed).IsFalse();
-        await Assert.That(result.ReasonCode is "observer-unavailable" or "cleanup-incomplete").IsTrue();
-        await Assert.That(fixture.ResidualCount).IsEqualTo(fault == "fence-arm" ? 1 : 0);
+        bool uncertainCustody = fault is "missing-request-id" or "duplicate-request-id" or "request-count";
+        await Assert.That(fixture.ResidualCount).IsEqualTo(uncertainCustody || fault == "fence-arm" ? 1 : 0);
+        if (uncertainCustody)
+        {
+            await Assert.That(fixture.GatewayCount).IsEqualTo(1);
+            var original = fixture.Source.Fences[^1];
+            await Assert.That(fixture.Storage(original.GatewayId)).IsNotNull();
+            await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(fixture.Destroyed && fixture.BorrowedPreserved).IsTrue();
+        }
+        else if (fault == "applied-effect-mismatch")
+        {
+            await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+            await Assert.That(result.CleanupIncomplete).IsFalse();
+        }
+        else
+            await Assert.That(result.ReasonCode is "observer-unavailable" or "cleanup-incomplete").IsTrue();
         await Assert.That(fixture.Source.Registrations).IsEqualTo(0);
     }
 
@@ -250,6 +270,8 @@ public sealed class InfisicalGatewayPatchEffectTests
     }
     private sealed class Tampered(IGatewayPatchObserver inner, string fault) : IGatewayPatchObserver
     {
+        private string? seedRequestId;
+
         public async ValueTask<GatewayPatchBinding> OpenAsync(GatewayPatchRootAttempt root,
             GatewayPatchAuthenticationInput baseline, GatewayPatchAuthenticationInput selected, CancellationToken token)
         {
@@ -265,7 +287,16 @@ public sealed class InfisicalGatewayPatchEffectTests
         public async ValueTask<GatewayPatchFence> CompleteAsync(GatewayPatchArm arm, DispatchEvidence receipt, CancellationToken token)
         {
             var result = await inner.CompleteAsync(arm, receipt, token);
-            return fault == "fence-arm" ? result with { Arm = arm with { AttemptId = "foreign" } } : result;
+            if (arm.Operation == "Create") seedRequestId = result.ProviderRequestId;
+            return (fault, arm.Operation) switch
+            {
+                ("fence-arm", _) => result with { Arm = arm with { AttemptId = "foreign" } },
+                ("missing-request-id", "Update") => result with { ProviderRequestId = null },
+                ("duplicate-request-id", "Update") => result with { ProviderRequestId = seedRequestId },
+                ("request-count", "Update") => result with { MatchedRequests = 2 },
+                ("applied-effect-mismatch", "Update") => result with { AuthenticationApplied = false },
+                _ => result
+            };
         }
         public async ValueTask<GatewayPatchObservation> ObserveAsync(GatewayPatchBinding binding, GatewayPatchFence fence,
             CancellationToken token)

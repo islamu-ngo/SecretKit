@@ -99,6 +99,55 @@ public sealed class InfisicalShareObserverTests
     }
 
     [Test]
+    [Arguments("foreign-organization")]
+    [Arguments("different-name")]
+    [Arguments("previous-nonce")]
+    [Arguments("absent-with-id")]
+    [Arguments("present-without-id")]
+    public async Task ShareLookupRejectsUnboundOrContradictoryEvidence(string fault)
+    {
+        using var handler = new Handler(async (request, token) =>
+        {
+            JsonObject body = JsonNode.Parse(await request.Content!.ReadAsByteArrayAsync(token))!.AsObject();
+            if (fault == "previous-nonce") body["nonce"] = "unrelated-lookup";
+            return Reply(body, new
+            {
+                organizationId = fault == "foreign-organization" ? "other" : Organization,
+                ownedName = fault == "different-name" ? "other" : "owned",
+                status = fault == "present-without-id" ? SecretStatus.Success : SecretStatus.Absent,
+                shareId = fault == "absent-with-id" ? "candidate" : null
+            });
+        });
+        using var sdk = new Handler((_, _) => throw new InvalidOperationException("unexpected exact read"));
+        using var transport = new ManagementTransport(new("https://infisical.invalid/"),
+            new() { Transport = InfisicalTransportOptions.HostControlled(sdk) });
+        var observer = new InfisicalShareObserver(new(Settings, handler), new(transport));
+
+        await Assert.That(async () =>
+            await observer.FindOwnedAsync(Organization, "owned", new Source("observer"), CancellationToken.None))
+            .Throws<NativeCaseFailureException>();
+    }
+
+    [Test]
+    public async Task ShareLookupCannotTurnAReportedCandidateAndConcealedExactReadIntoAbsence()
+    {
+        using var handler = new Handler(async (request, token) =>
+        {
+            JsonObject body = JsonNode.Parse(await request.Content!.ReadAsByteArrayAsync(token))!.AsObject();
+            return Reply(body, new { organizationId = Organization, ownedName = "owned", status = SecretStatus.Success, shareId = "candidate" });
+        });
+        using var sdk = new Handler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+        using var transport = new ManagementTransport(new("https://infisical.invalid/"),
+            new() { Transport = InfisicalTransportOptions.HostControlled(sdk) });
+        var observer = new InfisicalShareObserver(new(Settings, handler), new(transport));
+
+        var result = await observer.FindOwnedAsync(Organization, "owned", new Source("observer"), CancellationToken.None);
+
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+    }
+
+    [Test]
     [Arguments("organization")]
     [Arguments("share")]
     [Arguments("recipient")]
@@ -146,6 +195,8 @@ public sealed class InfisicalShareObserverTests
     [Arguments("zero-maximum")]
     [Arguments("negative-maximum")]
     [Arguments("substituted-maximum")]
+    [Arguments("recipient-success-above-limit")]
+    [Arguments("orphan-limit")]
     [Arguments("before")]
     [Arguments("after")]
     [Arguments("negative-before")]
@@ -194,6 +245,11 @@ public sealed class InfisicalShareObserverTests
                         exhausted["maximumViews"] = -1;
                         break;
                     case "substituted-maximum": exhausted["maximumViews"] = 5; break;
+                    case "recipient-success-above-limit":
+                        facts["viewsBefore"] = 4;
+                        facts["viewsAfter"] = 5;
+                        break;
+                    case "orphan-limit": facts["maximumViews"] = null; break;
                     case "before": exhausted["viewsBeforeExhaustedAccess"] = 3; break;
                     case "after": exhausted["viewsAfterExhaustedAccess"] = 5; break;
                     case "negative-before": exhausted["viewsBeforeExhaustedAccess"] = -1; break;

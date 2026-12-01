@@ -201,6 +201,8 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
             }
             CleanupJournal.Add((root.Id, resource));
         }
+        if (Fault == "borrowed-mutated")
+            memberships[BorrowedMember] = memberships[BorrowedMember] with { Active = false };
         windows.Remove(root.Id); armed.Remove(root.Id);
         // Keep reservation and issuance tombstones; recovery and late work use
         // the original root after all provider records and replies disappear.
@@ -363,7 +365,6 @@ internal sealed class InfisicalOrganizationUserFixture : IAsyncDisposable
             var responseRow = method == "PATCH" ? before with { Role = role ?? before.Role, Active = active ?? before.Active } : before;
             responses.Add(Wire(responseRow, false)); // May honestly or falsely echo; storage is separate.
         }
-        if (Fault == "borrowed-mutated") memberships[BorrowedMember] = memberships[BorrowedMember] with { Active = false };
         return parts.Length == 6 ? (200, new { membership = responses.Single() }, original) :
             (200, new { memberships = responses }, original);
     }

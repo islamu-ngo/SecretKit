@@ -58,8 +58,8 @@ public sealed class NativeTokenPolicyTests
             await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.Ready);
             await Assert.That((await session.RenewAsync(cancellationToken)).Status).IsEqualTo(SecretStatus.Success);
             await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.Applied);
-            await using var reader = new InfisicalClient(origin, session, network);
-            var result = await reader.ReadAsync(new SecretReference(reader.Authority,
+            await using var reader = new InfisicalConnection(origin, session, network);
+            var result = await new InfisicalSecretClient(reader).ReadAsync(new SecretReference(reader.Authority,
                 new InfisicalSecretAddress(project, "dev", "/", key)), cancellationToken);
             Require(result.Status, DispatchEvidence.NotDispatched);
             using var value = result.Value;

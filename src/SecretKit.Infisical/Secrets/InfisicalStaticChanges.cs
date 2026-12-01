@@ -1,7 +1,10 @@
+using System.Globalization;
 using System.Security.Cryptography;
-using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
+using SecretKit.Internal;
 
 namespace SecretKit.Infisical;
 
@@ -36,7 +39,7 @@ public sealed class InfisicalStaticChange
     public override string ToString() => $"[InfisicalStaticChange:{Disposition}]";
 }
 
-public sealed partial class InfisicalClient
+public sealed partial class InfisicalSecretClient
 {
     /// <summary>Creates a selected shared secret; provider policy may submit an approval instead.</summary>
     /// <remarks>Copies borrowed material before awaiting. Retain the receipt across cancellation or Unknown:
@@ -56,18 +59,19 @@ public sealed partial class InfisicalClient
     private async ValueTask<SecretOutcome<InfisicalStaticChange>> ChangeValueAsync(SecretReference target,
         SecretMaterial material, MutationReceipt receipt, HttpMethod method, CancellationToken cancellationToken)
     {
-        ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-            InfisicalOperation.StaticMutation, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _shutdown.Token).ConfigureAwait(false);
+        Connection.ThrowIfDisposed(cancellationToken);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(Connection.OperationTimeout, Connection.Time,
+            InfisicalOperation.StaticMutation, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+            shutdown: Connection.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalStaticChange>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalStaticChange>> ExecuteAsync(OperationBudget budget)
         {
             ArgumentNullException.ThrowIfNull(target);
             ArgumentNullException.ThrowIfNull(material);
             ArgumentNullException.ThrowIfNull(receipt);
-            operationToken.ThrowIfCancellationRequested();
+            budget.Check();
             if (!target.BelongsTo(Authority) || target.Address is not InfisicalSecretAddress address ||
-                !_receipts.Owns(receipt) || !receipt.IsFor(target) || receipt.Evidence != DispatchEvidence.NotDispatched)
+                !Connection.Receipts.Owns(receipt) || !receipt.IsFor(target) || receipt.Evidence != DispatchEvidence.NotDispatched)
             {
                 return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Invalid);
             }
@@ -79,7 +83,7 @@ public sealed partial class InfisicalClient
             }
 
             // Copy before awaiting token/network work; the caller continues owning its original.
-            if (material.GetUtf8ByteCount() > _requestLimit)
+            if (material.GetUtf8ByteCount() > Connection.RequestLimit)
                 return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Invalid,
                     reason: SecretFailureReason.RequestTooLarge);
             byte[] payload;
@@ -95,7 +99,7 @@ public sealed partial class InfisicalClient
                     writer.WriteString("type", "shared");
                     writer.WriteBoolean("skipMultilineEncoding", true);
                     writer.WriteEndObject();
-                }, _requestLimit);
+                }, Connection.RequestLimit);
             }
             if (payload.Length == 0)
             {
@@ -106,7 +110,7 @@ public sealed partial class InfisicalClient
             IDisposable operationLease;
             try
             {
-                operationLease = _operations.Enter();
+                operationLease = Connection.Drain.Enter();
             }
             catch
             {
@@ -116,70 +120,26 @@ public sealed partial class InfisicalClient
 
             try
             {
-                using var linked = new InfisicalOperationBudget(_operationTimeout, _time, operationToken, _shutdown.Token);
                 using var content = new ByteArrayContent(payload);
                 content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                 using HttpRequestMessage request = method == HttpMethod.Post
-                    ? await _staticWire.CreateAsync(address.Key, content, linked.Token).ConfigureAwait(false)
-                    : await _staticWire.UpdateAsync(address.Key, content, linked.Token).ConfigureAwait(false);
-                SecretOutcome<JsonDocument> result = await ReadDocumentAsync(request, linked, receipt, target).ConfigureAwait(false);
-                if (!result.IsSuccess)
+                    ? RuntimeWire.CreateSecretV4(address.Key, content)
+                    : RuntimeWire.UpdateSecretV4(address.Key, content);
+                var context = StaticMutationWireContext.Default;
+                return method == HttpMethod.Post
+                    ? await ReadChangeAsync(context.CreateSecretV4Result).ConfigureAwait(false)
+                    : await ReadChangeAsync(context.UpdateSecretV4Result).ConfigureAwait(false);
+
+                async ValueTask<SecretOutcome<InfisicalStaticChange>> ReadChangeAsync<T>(JsonTypeInfo<T> metadata)
+                    where T : StaticMutationAcknowledgement, IWireResponse
                 {
-                    SecretStatus status = receipt.Evidence == DispatchEvidence.PossiblyDispatched
-                        ? SecretStatus.Unknown : result.Status;
-                    return SecretOutcome<InfisicalStaticChange>.Failure(status,
-                        status is SecretStatus.Throttled or SecretStatus.Unavailable ? result.RetryAfter : null,
-                        result.Reason, result.CorrelationId);
+                    var result = await Connection.Dispatch.ReadResponseAsync(request, budget,
+                        (response, limit, token) => WireMaterialScope.ReadAcknowledgementAsync(response, limit, metadata, token),
+                        receipt, target, typedResponse: true).ConfigureAwait(false);
+                    return result.IsSuccess
+                        ? ObserveStaticChange(result.Value, address, receipt)
+                        : result.ConvertFailure<InfisicalStaticChange>();
                 }
-
-                using JsonDocument document = result.Value;
-                JsonElement root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object)
-                {
-                    return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                }
-
-                if (root.TryGetProperty("approval", out JsonElement approval) &&
-                    approval.ValueKind == JsonValueKind.Object)
-                {
-                    if (root.TryGetProperty("secret", out _) ||
-                        !approval.TryGetProperty("id", out JsonElement id) || id.ValueKind != JsonValueKind.String ||
-                        !Guid.TryParse(id.GetString(), out _) ||
-                        (approval.TryGetProperty("hasMerged", out JsonElement merged) &&
-                            merged.ValueKind != JsonValueKind.False))
-                    {
-                        return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                    }
-
-                    _receipts.Record(receipt, DispatchEvidence.Pending);
-                    return SecretOutcome<InfisicalStaticChange>.Success(new(
-                        InfisicalChangeDisposition.SubmittedForApproval, null, id.GetString()));
-                }
-
-                if (!root.TryGetProperty("secret", out JsonElement secret) || secret.ValueKind != JsonValueKind.Object ||
-                    !secret.TryGetProperty("secretKey", out JsonElement key) || key.ValueKind != JsonValueKind.String ||
-                    !secret.TryGetProperty("workspace", out JsonElement project) || project.ValueKind != JsonValueKind.String ||
-                    !secret.TryGetProperty("environment", out JsonElement environment) || environment.ValueKind != JsonValueKind.String)
-                {
-                    return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                }
-
-                if (key.GetString() != address.Key || project.GetString() != address.ProjectId ||
-                    environment.GetString() != address.Environment ||
-                    secret.TryGetProperty("secretPath", out JsonElement path) &&
-                        (path.ValueKind != JsonValueKind.String || path.GetString() != address.Folder) ||
-                    secret.TryGetProperty("type", out JsonElement type) &&
-                        (type.ValueKind != JsonValueKind.String || type.GetString() != "shared") ||
-                    secret.TryGetProperty("version", out JsonElement returnedVersion) &&
-                        returnedVersion.ValueKind == JsonValueKind.Number &&
-                        returnedVersion.TryGetInt32(out int number) && number <= 0)
-                    return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-
-                if (Version(secret) is not { } version)
-                    return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-
-                _receipts.Record(receipt, DispatchEvidence.Applied);
-                return SecretOutcome<InfisicalStaticChange>.Success(new(InfisicalChangeDisposition.Applied, version, null));
             }
             finally
             {
@@ -187,5 +147,32 @@ public sealed partial class InfisicalClient
                 operationLease.Dispose();
             }
         }
+    }
+
+    private SecretOutcome<InfisicalStaticChange> ObserveStaticChange(StaticMutationAcknowledgement acknowledgement,
+        InfisicalSecretAddress address, MutationReceipt receipt)
+    {
+        if (acknowledgement.Approval is { } approval)
+        {
+            if (!acknowledgement.HasSecret && approval.IsUnmerged && Guid.TryParse(approval.Id, out _))
+            {
+                Connection.Receipts.Record(receipt, DispatchEvidence.Pending);
+                return SecretOutcome<InfisicalStaticChange>.Success(new(
+                    InfisicalChangeDisposition.SubmittedForApproval, null, approval.Id));
+            }
+        }
+        else if (acknowledgement.Secret is { } secret &&
+            secret.SecretKey == address.Key && secret.Workspace == address.ProjectId &&
+            secret.Environment == address.Environment &&
+            (!secret.HasSecretPath || secret.SecretPath == address.Folder) &&
+            (!secret.HasType || secret.Type == "shared") &&
+            secret.Version.PositiveInt32 is { } version)
+        {
+            Connection.Receipts.Record(receipt, DispatchEvidence.Applied);
+            return SecretOutcome<InfisicalStaticChange>.Success(new(
+                InfisicalChangeDisposition.Applied, version.ToString(CultureInfo.InvariantCulture), null));
+        }
+
+        return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
     }
 }

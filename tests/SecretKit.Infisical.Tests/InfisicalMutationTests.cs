@@ -12,13 +12,13 @@ public sealed class InfisicalMutationTests
     public async Task ForeignReceiptIsRejectedBeforeCredentialAcquisition()
     {
         var backend = new Backend();
-        await using var client = new InfisicalClient(new Uri("https://infisical.test"),
+        await using var client = new InfisicalConnection(new Uri("https://infisical.test"),
             new UnavailableTokens(), new InfisicalNetworkOptions(), null, backend);
         SecretReference target = Target(client);
         var receipt = new MutationReceiptIssuer().Create(target);
         using SecretMaterial material = SecretMaterial.FromText(Material());
 
-        SecretOutcome<InfisicalStaticChange> result = await client.CreateAsync(target, material, receipt);
+        SecretOutcome<InfisicalStaticChange> result = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -35,8 +35,8 @@ public sealed class InfisicalMutationTests
     public async Task IssuedReceiptRejectsForeignWritersAndClients()
     {
         var backend = new Backend();
-        await using InfisicalClient owner = Client(backend);
-        await using var other = new InfisicalClient(new Uri("https://infisical.test"),
+        await using InfisicalConnection owner = Client(backend);
+        await using var other = new InfisicalConnection(new Uri("https://infisical.test"),
             new UnavailableTokens(), new InfisicalNetworkOptions(), null, new Backend());
         SecretReference target = Target(owner);
         MutationReceipt receipt = owner.CreateReceipt(target);
@@ -46,12 +46,12 @@ public sealed class InfisicalMutationTests
         await Assert.That(() => foreign.Record(receipt, DispatchEvidence.Applied)).Throws<InvalidOperationException>();
         await Assert.That(() => other.CreateReceipt(target)).Throws<ArgumentException>();
         using SecretMaterial material = SecretMaterial.FromText(Material());
-        var rejected = await other.CreateAsync(Target(other), material, receipt);
+        var rejected = await new InfisicalSecretClient(other).CreateAsync(Target(other), material, receipt);
         await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Committed.Task.IsCompleted).IsFalse();
 
-        var accepted = await owner.CreateAsync(target, material, receipt);
+        var accepted = await new InfisicalSecretClient(owner).CreateAsync(target, material, receipt);
         await Assert.That(accepted.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
     }
@@ -61,7 +61,7 @@ public sealed class InfisicalMutationTests
     {
         var backend = new Backend();
         var tokens = new BarrierTokens();
-        await using var client = new InfisicalClient(new Uri("https://infisical.test"), tokens,
+        await using var client = new InfisicalConnection(new Uri("https://infisical.test"), tokens,
             new InfisicalNetworkOptions(), null, backend);
         SecretReference target = Target(client);
         MutationReceipt receipt = client.CreateReceipt(target);
@@ -74,13 +74,13 @@ public sealed class InfisicalMutationTests
         bool[] outcomes = await Task.WhenAll(first, second);
         await Assert.That(outcomes.Count(success => success)).IsEqualTo(1);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
-        using SecretRead observed = (await client.ReadAsync(target)).Value;
+        using SecretRead observed = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(observed.Observation.Version).IsEqualTo("1");
         await Assert.That(observed.Material.Reveal()).IsEqualTo(material.Reveal());
 
         async Task<bool> AttemptAsync()
         {
-            try { return (await client.CreateAsync(target, material, receipt)).IsSuccess; }
+            try { return (await new InfisicalSecretClient(client).CreateAsync(target, material, receipt)).IsSuccess; }
             catch (InvalidOperationException) { return false; }
         }
     }
@@ -108,6 +108,9 @@ public sealed class InfisicalMutationTests
     [Arguments("type", "\"personal\"", SecretStatus.Unknown)]
     [Arguments("version", "0", SecretStatus.Unknown)]
     [Arguments("version", "-1", SecretStatus.Unknown)]
+    [Arguments("version", "1.0", SecretStatus.Unknown)]
+    [Arguments("version", "1e0", SecretStatus.Unknown)]
+    [Arguments("version", "2147483648", SecretStatus.Unknown)]
     [Arguments("secretKey", null, SecretStatus.Unknown)]
     [Arguments("workspace", null, SecretStatus.Unknown)]
     [Arguments("environment", null, SecretStatus.Unknown)]
@@ -115,6 +118,10 @@ public sealed class InfisicalMutationTests
     [Arguments("version", "\"1\"", SecretStatus.Unknown)]
     [Arguments("secretPath", null, SecretStatus.Success)]
     [Arguments("type", null, SecretStatus.Success)]
+    [Arguments("secretPath", "null", SecretStatus.Unknown)]
+    [Arguments("secretPath", "1", SecretStatus.Unknown)]
+    [Arguments("type", "null", SecretStatus.Unknown)]
+    [Arguments("type", "1", SecretStatus.Unknown)]
     public async Task MutationEvidenceDistinguishesContradictionsFromMissingFields(
         string field, string? wireValue, SecretStatus expected)
     {
@@ -136,19 +143,19 @@ public sealed class InfisicalMutationTests
             fields[field] = replacement.RootElement.Clone();
         }
         var backend = new Backend { MutationResponse = JsonSerializer.Serialize(new { secret = fields }) };
-        await using InfisicalClient client = Client(backend);
+        await using InfisicalConnection client = Client(backend);
         SecretReference target = Target(client);
         var receipt = client.CreateReceipt(target);
         using SecretMaterial material = SecretMaterial.FromText(Material());
-        var result = await client.CreateAsync(target, material, receipt);
+        var result = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
         await Assert.That(result.Status).IsEqualTo(expected);
         await Assert.That(receipt.Evidence).IsEqualTo(expected == SecretStatus.Success
             ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
         // The backend committed once even when its response cannot prove the
         // selected effect. A read does not rewrite that receipt's evidence.
-        using SecretRead read = (await client.ReadAsync(target)).Value;
+        using SecretRead read = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo(material.Reveal());
-        await Assert.That((await client.CreateAsync(target, material, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalSecretClient(client).CreateAsync(target, material, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
     }
 
     [Test]
@@ -158,19 +165,19 @@ public sealed class InfisicalMutationTests
     {
         string value = Material() + "\n\n";
         var backend = new Backend();
-        await using InfisicalClient client = Client(backend);
+        await using InfisicalConnection client = Client(backend);
         SecretReference target = Target(client);
         var receipt = client.CreateReceipt(target);
         using SecretMaterial material = SecretMaterial.FromText(value);
 
         SecretOutcome<InfisicalStaticChange> result = update
-            ? await client.UpdateValueAsync(target, material, receipt)
-            : await client.CreateAsync(target, material, receipt);
+            ? await new InfisicalSecretClient(client).UpdateValueAsync(target, material, receipt)
+            : await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
 
         await Assert.That(result.Value.Disposition).IsEqualTo(InfisicalChangeDisposition.Applied);
         await Assert.That(result.Value.Version).IsEqualTo("1");
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
-        using SecretRead observed = (await client.ReadAsync(target)).Value;
+        using SecretRead observed = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(observed.Material.Reveal()).IsEqualTo(value);
         await Assert.That(material.Reveal()).IsEqualTo(value);
         await Assert.That(JsonSerializer.Serialize(result).Contains(value, StringComparison.Ordinal)).IsFalse();
@@ -180,22 +187,22 @@ public sealed class InfisicalMutationTests
     public async Task CommittedLostResponseRemainsUnknownWithoutReplay()
     {
         var backend = new Backend { DropResponse = true };
-        await using InfisicalClient client = Client(backend);
+        await using InfisicalConnection client = Client(backend);
         SecretReference target = Target(client);
         var receipt = client.CreateReceipt(target);
         string value = Material();
         using SecretMaterial material = SecretMaterial.FromText(value);
 
-        SecretOutcome<InfisicalStaticChange> result = await client.CreateAsync(target, material, receipt);
+        SecretOutcome<InfisicalStaticChange> result = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        using SecretRead observed = (await client.ReadAsync(target)).Value;
+        using SecretRead observed = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(observed.Material.Reveal()).IsEqualTo(value);
         await Assert.That(observed.Observation.Version).IsEqualTo("1");
-        SecretOutcome<InfisicalStaticChange> replay = await client.CreateAsync(target, material, receipt);
+        SecretOutcome<InfisicalStaticChange> replay = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
         await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
-        using SecretRead unchanged = (await client.ReadAsync(target)).Value;
+        using SecretRead unchanged = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(unchanged.Observation.Version).IsEqualTo("1");
     }
 
@@ -203,24 +210,24 @@ public sealed class InfisicalMutationTests
     public async Task DuplicateMutationResponseRetainsUncertaintyWithoutReplay()
     {
         var backend = new Backend { AmbiguousResponse = true };
-        await using InfisicalClient client = Client(backend);
+        await using InfisicalConnection client = Client(backend);
         SecretReference target = Target(client);
         var receipt = client.CreateReceipt(target);
         using SecretMaterial material = SecretMaterial.FromText(Material());
 
-        SecretOutcome<InfisicalStaticChange> result = await client.CreateAsync(target, material, receipt);
+        SecretOutcome<InfisicalStaticChange> result = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(() => result.Value).Throws<InvalidOperationException>();
-        using SecretRead observed = (await client.ReadAsync(target)).Value;
+        using SecretRead observed = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(observed.Material.Reveal()).IsEqualTo(material.Reveal());
         await Assert.That(observed.Observation.Version).IsEqualTo("1");
 
-        SecretOutcome<InfisicalStaticChange> replay = await client.CreateAsync(target, material, receipt);
+        SecretOutcome<InfisicalStaticChange> replay = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
 
         await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
-        using SecretRead unchanged = (await client.ReadAsync(target)).Value;
+        using SecretRead unchanged = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(unchanged.Observation.Version).IsEqualTo("1");
     }
 
@@ -228,17 +235,17 @@ public sealed class InfisicalMutationTests
     public async Task SubmittedApprovalIsNotAppliedMaterial()
     {
         var backend = new Backend { Approval = true };
-        await using InfisicalClient client = Client(backend);
+        await using InfisicalConnection client = Client(backend);
         SecretReference target = Target(client);
         var receipt = client.CreateReceipt(target);
         using SecretMaterial material = SecretMaterial.FromText(Material());
 
-        SecretOutcome<InfisicalStaticChange> result = await client.UpdateValueAsync(target, material, receipt);
+        SecretOutcome<InfisicalStaticChange> result = await new InfisicalSecretClient(client).UpdateValueAsync(target, material, receipt);
 
         await Assert.That(result.Value.Disposition).IsEqualTo(InfisicalChangeDisposition.SubmittedForApproval);
         await Assert.That(result.Value.Version is null).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
-        await Assert.That((await client.ReadAsync(target)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(target)).Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(JsonSerializer.Serialize(result.Value).Contains(result.Value.ApprovalId!, StringComparison.Ordinal)).IsFalse();
     }
 
@@ -248,20 +255,20 @@ public sealed class InfisicalMutationTests
     public async Task DefiniteRejectionIsNotAnUnknownWriteAndCannotReuseItsReceipt(bool update)
     {
         var backend = new Backend { Reject = true };
-        await using InfisicalClient client = Client(backend);
+        await using InfisicalConnection client = Client(backend);
         SecretReference target = Target(client);
         var receipt = client.CreateReceipt(target);
         using SecretMaterial material = SecretMaterial.FromText(Material());
 
         SecretOutcome<InfisicalStaticChange> result = update
-            ? await client.UpdateValueAsync(target, material, receipt)
-            : await client.CreateAsync(target, material, receipt);
+            ? await new InfisicalSecretClient(client).UpdateValueAsync(target, material, receipt)
+            : await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
         await Assert.That(() => result.Value).Throws<InvalidOperationException>();
-        await Assert.That((await client.ReadAsync(target)).Status).IsEqualTo(SecretStatus.Unknown);
-        SecretOutcome<InfisicalStaticChange> replay = await client.CreateAsync(target, material, receipt);
+        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(target)).Status).IsEqualTo(SecretStatus.Unknown);
+        SecretOutcome<InfisicalStaticChange> replay = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
         await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
     }
@@ -270,65 +277,86 @@ public sealed class InfisicalMutationTests
     public async Task CancelBeforeDispatchDoesNotAcquireCredentialsOrChangeState()
     {
         var backend = new Backend();
-        await using InfisicalClient client = Client(backend);
+        await using InfisicalConnection client = Client(backend);
         SecretReference target = Target(client);
         var receipt = client.CreateReceipt(target);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         using SecretMaterial material = SecretMaterial.FromText(Material());
 
-        await Assert.That(async () => await client.CreateAsync(target, material, receipt, cancellation.Token))
+        await Assert.That(async () => await new InfisicalSecretClient(client).CreateAsync(target, material, receipt, cancellation.Token))
             .Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
-        await Assert.That((await client.ReadAsync(target)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(target)).Status).IsEqualTo(SecretStatus.Unknown);
     }
 
     [Test]
     public async Task CancelAfterCommitPropagatesAndRetainsUncertainEffect()
     {
         var backend = new Backend { HoldResponse = true };
-        await using InfisicalClient client = Client(backend);
+        await using InfisicalConnection client = Client(backend);
         SecretReference target = Target(client);
         var receipt = client.CreateReceipt(target);
         using var cancellation = new CancellationTokenSource();
         using SecretMaterial material = SecretMaterial.FromText(Material());
-        Task<SecretOutcome<InfisicalStaticChange>> pending = client.CreateAsync(target, material, receipt, cancellation.Token).AsTask();
+        Task<SecretOutcome<InfisicalStaticChange>> pending = new InfisicalSecretClient(client).CreateAsync(target, material, receipt, cancellation.Token).AsTask();
         await backend.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         cancellation.Cancel();
 
         await Assert.That(async () => await pending).Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        using SecretRead observed = (await client.ReadAsync(target)).Value;
+        using SecretRead observed = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(observed.Observation.Version).IsEqualTo("1");
         await Assert.That(observed.Material.Reveal()).IsEqualTo(material.Reveal());
-        SecretOutcome<InfisicalStaticChange> replay = await client.CreateAsync(target, material, receipt);
+        SecretOutcome<InfisicalStaticChange> replay = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
         await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        using SecretRead unchanged = (await client.ReadAsync(target)).Value;
+        using SecretRead unchanged = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(unchanged.Observation.Version).IsEqualTo("1");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CancellationAtResponseEofPreservesAppliedSingleWriteEvidence(bool update)
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var backend = new Backend { AtResponseEof = cancellation.Cancel };
+        await using InfisicalConnection client = Client(backend);
+        SecretReference target = Target(client);
+        var receipt = client.CreateReceipt(target);
+        using SecretMaterial material = SecretMaterial.FromText(Material());
+
+        await Assert.That(async () =>
+        {
+            _ = update
+                ? await new InfisicalSecretClient(client).UpdateValueAsync(target, material, receipt, cancellation.Token)
+                : await new InfisicalSecretClient(client).CreateAsync(target, material, receipt, cancellation.Token);
+        }).Throws<OperationCanceledException>();
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
     }
 
     [Test]
     public async Task VersionSelectorCannotPretendToBeAWritePrecondition()
     {
         var backend = new Backend();
-        await using InfisicalClient client = Client(backend);
+        await using InfisicalConnection client = Client(backend);
         var target = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "env", "/", "key", 7));
         var receipt = client.CreateReceipt(target);
         using SecretMaterial material = SecretMaterial.FromText(Material());
 
-        SecretOutcome<InfisicalStaticChange> result = await client.UpdateValueAsync(target, material, receipt);
+        SecretOutcome<InfisicalStaticChange> result = await new InfisicalSecretClient(client).UpdateValueAsync(target, material, receipt);
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Unsupported);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
-        await Assert.That((await client.ReadAsync(Target(client))).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(Target(client))).Status).IsEqualTo(SecretStatus.Unknown);
     }
 
     private static string Material() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-    private static SecretReference Target(InfisicalClient client) =>
+    private static SecretReference Target(InfisicalConnection client) =>
         new(client.Authority, new InfisicalSecretAddress("project", "env", "/", "key"));
-    private static InfisicalClient Client(Backend backend) =>
+    private static InfisicalConnection Client(Backend backend) =>
         new(new Uri("https://infisical.test"), new Tokens(), new InfisicalNetworkOptions(), null, backend);
 
     private sealed class Tokens : IInfisicalTokenSource
@@ -350,6 +378,7 @@ public sealed class InfisicalMutationTests
         public bool AmbiguousResponse { get; init; }
         public bool Reject { get; init; }
         public string? MutationResponse { get; init; }
+        public Action? AtResponseEof { get; init; }
         public TaskCompletionSource Committed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _never = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -359,10 +388,11 @@ public sealed class InfisicalMutationTests
             {
                 return _value is null ? Json(404, new { }) : Json(200, new
                 {
-                    secret = new { secretKey = "key", secretValue = _value, secretValueHidden = false, version = _version }
+                    secret = new { id = "resource", workspace = "project", environment = "env", secretPath = "/", type = "shared", _id = "resource", secretComment = "", createdAt = "2026-01-01T00:00:00Z", updatedAt = "2026-01-01T00:00:00Z", secretKey = "key", secretValue = _value, secretValueHidden = false, version = _version }
                 });
             }
 
+            await Assert.That(request.Options.TryGetValue(SecretKitRequestOptions.NonIdempotentKey, out bool effect) && effect).IsTrue();
             using JsonDocument body = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(token));
             if (body.RootElement.GetProperty("projectId").GetString() != "project" ||
                 body.RootElement.GetProperty("environment").GetString() != "env" ||
@@ -411,15 +441,32 @@ public sealed class InfisicalMutationTests
                 };
             }
 
-            return Json(200, new
+            var acknowledgement = new
             {
                 secret = new { secretKey = "key", workspace = "project", environment = "env", version = _version }
-            });
+            };
+            return AtResponseEof is { } atEof
+                ? new(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new EofSignalStream(
+                        JsonSerializer.SerializeToUtf8Bytes(acknowledgement), atEof))
+                }
+                : Json(200, acknowledgement);
         }
 
         private static HttpResponseMessage Json<T>(int status, T body) => new((HttpStatusCode)status)
         {
             Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
         };
+    }
+
+    private sealed class EofSignalStream(byte[] body, Action atEof) : MemoryStream(body, writable: false)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int count = await base.ReadAsync(buffer, cancellationToken);
+            if (count == 0) atEof();
+            return count;
+        }
     }
 }

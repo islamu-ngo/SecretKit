@@ -40,6 +40,21 @@ public sealed class InfisicalMemberPermissionEffectTests
         else await Clean(provider);
     }
     [Test]
+    [Arguments("reuse-read-ingress-before", 0)]
+    [Arguments("reuse-read-ingress-after", 1)]
+    public async Task EachOrganizationReadNeedsItsOwnIngressRequest(string fault, int originals)
+    {
+        await using var provider = new InfisicalMemberPermissionFixture(fault);
+        var result = await RunAsync(provider, "i.management.RoleChangeOperations.UpdateOrganizationRole",
+            "permission.Member.read", "independent-effect");
+
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(provider.Originals).IsEqualTo(originals);
+        await Assert.That(provider.Closes).IsEqualTo(1);
+        await Clean(provider);
+    }
+
+    [Test]
     [Arguments("i.management.ProjectTemplateOperations.CreateProjectTemplate", "template-echo")]
     [Arguments("i.management.ProjectTemplateOperations.UpdateProjectTemplate", "template-echo")]
     [Arguments("i.management.RoleChangeOperations.CreateProjectRole", "assignment-echo")]

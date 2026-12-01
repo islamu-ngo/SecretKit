@@ -8,6 +8,29 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // without ImportPermissionEffects.Dispatch/Witness/Activate or the effect client.
 public sealed class InfisicalImportPermissionCalibrationTests
 {
+    [Test]
+    [Arguments("before")]
+    [Arguments("after")]
+    [Arguments("copy")]
+    public async Task ListPlanMustRetainEveryPrincipalControlPair(string window)
+    {
+        await using var fixture = new InfisicalImportPermissionFixture("list-principal-" + window);
+        using var capability = SecretMaterial.FromText("import-capability");
+        var root = fixture.Root(ImportPermissionContract.Operations[0], ImportPermissionAction.Read, "independent-effect");
+        ImportPermissionTrial? retained = null;
+        try
+        {
+            await Assert.That(async () =>
+                await ImportPermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, capability,
+                    trial => retained = trial, CancellationToken.None)).Throws<NativeCaseFailureException>();
+            await Assert.That(fixture.Originals).IsEqualTo(0);
+        }
+        finally
+        {
+            if (retained is not null) await retained.DisposeAsync();
+        }
+    }
+
     public static IEnumerable<(string Operation, string Variant, string Boundary)> Cases() =>
         InfisicalImportPermissionGateTests.Cases();
     [Test]
@@ -15,6 +38,28 @@ public sealed class InfisicalImportPermissionCalibrationTests
     public async Task DirectSdkCalibratesAllActionsAndOriginalBoundaries(string operation, string variant, string boundary)
     {
         await using var fixture = new InfisicalImportPermissionFixture();
+        await CalibrateAsync(fixture, operation, variant, boundary);
+    }
+    [Test]
+    [Arguments("wrong-list-project")]
+    [Arguments("wrong-journal-project")]
+    public async Task WrongSourceProjectInEitherListOrSignedChangeFailsBeforeOriginal(string fault)
+    {
+        await using var fixture = new InfisicalImportPermissionFixture(fault);
+        string operation = ImportPermissionContract.Operations[0];
+        string? failure = null;
+        try
+        {
+            await CalibrateAsync(fixture, operation,
+                ImportPermissionContract.Variant(operation, ImportPermissionAction.Read), "independent-effect");
+        }
+        catch (NativeCaseFailureException e) { failure = e.Message; }
+        await Assert.That(failure).IsEqualTo("effect-mismatch");
+        await Assert.That(fixture.Originals).IsEqualTo(0);
+        await InfisicalImportPermissionEffectTests.Clean(fixture);
+    }
+    private static async Task CalibrateAsync(InfisicalImportPermissionFixture fixture, string operation, string variant, string boundary)
+    {
         var action = InfisicalImportPermissionGateTests.Action(operation, variant);
         using var env = fixture.Environment(action);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -146,36 +191,34 @@ public sealed class InfisicalImportPermissionCalibrationTests
                         row.Principal == root.Authorities.Administrative ? NativeIdentityRole.Administrative :
                         row.Principal == root.Authorities.Denied ? NativeIdentityRole.Denied : NativeIdentityRole.Observer;
                     var tokens = new ImportPermissionTokens(env.Tokens(role));
-                    await using var client = new InfisicalClient(env.Origin, tokens,
+                    await using var client = new InfisicalConnection(env.Origin, tokens,
                         new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+                    var clientImports = new InfisicalImportClient(client);
                     var target = new SecretReference(client.Authority, new InfisicalImportAddress(row.Project, row.Environment, row.Path, row.FolderId.ToString(),
                         row.List || row.Action == ImportPermissionAction.Create ? null : row.Id.ToString()));
                     var selected = new ImportPermissionTokens(env.Tokens(role));
                     var authority = new InfisicalNativeAuthority(client.Authority, selected, row.Project, row.Environment, row.Path);
                     MutationReceipt? receipt = row.Action == ImportPermissionAction.Read ? null : client.CreateReceipt(target);
-                    SecretStatus status; ImportPermissionValue[] values = []; bool complete = true;
+                    SecretStatus status; InfisicalImport[] values = []; bool complete = true;
                     // Direct public SDK calls; neither ImportPermissionClient nor effect helpers are used.
-                    ImportPermissionValue Copy(InfisicalImport value) => new(Guid.Parse(value.Id), Guid.Parse(value.FolderId),
-                        value.SourceEnvironment, value.SourcePath, value.SourceProjectId!, value.Position, value.IsReplication,
-                        value.ReplicationReportedSuccessful, value.ReplicationStatus, value.LastReplicated);
                     if (row.List)
                     {
-                        var result = await client.ListImportsAsync(target, cancellationToken: timeout.Token);
+                        var result = await clientImports.ListImportsAsync(target, cancellationToken: timeout.Token);
                         status = result.Status;
-                        if (result.IsSuccess) { values = result.Value.Items.Select(Copy).ToArray(); complete = result.Value.IsComplete; }
+                        if (result.IsSuccess) { values = result.Value.Items.ToArray(); complete = result.Value.IsComplete; }
                     }
                     else
                     {
                         var result = row.Action switch
                         {
-                            ImportPermissionAction.Read => await client.GetImportAsync(target, timeout.Token),
-                            ImportPermissionAction.Create => await client.CreateImportAsync(target, new("source-b", ImportPermissionContract.SourcePath(row, true), row.Project), false, authority, receipt!, timeout.Token),
-                            ImportPermissionAction.Edit => await client.UpdateImportAsync(target, authority, receipt!, "source-b", ImportPermissionContract.SourcePath(row, true), 7.5, timeout.Token),
-                            ImportPermissionAction.Delete => await client.DeleteImportAsync(target, authority, receipt!, cancellationToken: timeout.Token),
+                            ImportPermissionAction.Read => await clientImports.GetImportAsync(target, timeout.Token),
+                            ImportPermissionAction.Create => await clientImports.CreateImportAsync(target, new("source-b", ImportPermissionContract.SourcePath(row, true), row.Project), false, authority, receipt!, timeout.Token),
+                            ImportPermissionAction.Edit => await clientImports.UpdateImportAsync(target, authority, receipt!, "source-b", ImportPermissionContract.SourcePath(row, true), 7.5, timeout.Token),
+                            ImportPermissionAction.Delete => await clientImports.DeleteImportAsync(target, authority, receipt!, cancellationToken: timeout.Token),
                             _ => throw new NativeCaseFailureException("missing-input")
                         };
                         status = result.Status;
-                        if (result.IsSuccess) values = [Copy(result.Value)];
+                        if (result.IsSuccess) values = [result.Value];
                     }
                     attempts.Add(new(row, row.Action == ImportPermissionAction.Read ? tokens.Hash : selected.Hash,
                         null, status, receipt?.Evidence, values, complete));

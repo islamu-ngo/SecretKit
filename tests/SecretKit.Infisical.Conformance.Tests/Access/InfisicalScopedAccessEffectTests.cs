@@ -193,6 +193,7 @@ public sealed class InfisicalScopedAccessEffectTests
         private readonly string mode;
         private readonly Task accept;
         private bool selected;
+        private string? observedSelectedGroupId;
         private bool replaced;
         private const string Replacement = "00000000-0000-0000-0000-000000000099";
         internal Uri Origin { get; }
@@ -334,10 +335,16 @@ public sealed class InfisicalScopedAccessEffectTests
                 return (200, Wrap("secret", new JsonObject
                 {
                     ["id"] = key,
+                    ["_id"] = key,
                     ["secretKey"] = key,
                     ["secretValue"] = value,
+                    ["secretComment"] = "",
                     ["workspace"] = project,
                     ["environment"] = "witness",
+                    ["secretPath"] = "/",
+                    ["type"] = "shared",
+                    ["createdAt"] = Date,
+                    ["updatedAt"] = Date,
                     ["version"] = 1,
                     ["secretValueHidden"] = false
                 }));
@@ -345,6 +352,13 @@ public sealed class InfisicalScopedAccessEffectTests
             if (p[2] != "projects") return (404, new JsonObject());
             if (p.Length == 3)
             {
+                if (method == "GET")
+                    return (200, new JsonObject
+                    {
+                        ["projects"] = new JsonArray(projects.Values.Select(project => project.DeepClone()).ToArray()),
+                        ["totalCount"] = projects.Count
+                    });
+                if (method != "POST") return (405, new JsonObject());
                 string id = Guid.NewGuid().ToString();
                 projects[id] = Stamp(new JsonObject
                 {
@@ -412,13 +426,12 @@ public sealed class InfisicalScopedAccessEffectTests
                 if (method == "GET")
                 {
                     // Swap only at cleanup discovery, after the exact observer read.
-                    if (selected && !replaced && mode == "replace-group")
+                    if (observedSelectedGroupId is { } observedId && credential == "observer" &&
+                        !replaced && mode == "replace-group" && groups.Remove(observedId, out var original))
                     {
                         replaced = true;
-                        var old = groups.First();
-                        groups.Remove(old.Key);
-                        old.Value["id"] = Replacement;
-                        groups[Replacement] = old.Value;
+                        original["id"] = Replacement;
+                        groups[Replacement] = original;
                     }
                     return (200, Array(Corrupt(groups.Values.Select(g => Without(g, "customRoleSlug")), poison)));
                 }
@@ -440,6 +453,8 @@ public sealed class InfisicalScopedAccessEffectTests
             if (!groups.TryGetValue(group, out var value)) return (404, new JsonObject());
             if (p.Length == 4)
             {
+                if (method == "GET" && selected && credential == "observer")
+                    observedSelectedGroupId = group;
                 if (method == "PATCH")
                 {
                     foreach (var (key, item) in body) value[key] = item?.DeepClone();

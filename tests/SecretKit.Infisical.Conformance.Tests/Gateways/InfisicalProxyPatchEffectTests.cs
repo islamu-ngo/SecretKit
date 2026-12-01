@@ -62,6 +62,36 @@ public sealed class InfisicalProxyPatchEffectTests
     }
 
     [Test]
+    [Arguments("late", 1)]
+    [Arguments("close-pending", 0)]
+    [Arguments("delete-unconfirmed", 0)]
+    [Arguments("arm-refused", 0)]
+    public async Task OriginalProxyCleanupRequiresSettlementDeleteAcknowledgmentAndTerminalInventory(
+        string fault, int remainingServices)
+    {
+        await using var fixture = new InfisicalProxyPatchEffectFixture(fault);
+        using var environment = fixture.Environment();
+        var definition = Definition("patch.empty", "independent-effect");
+        var registry = new NativeCaseRegistry();
+        InfisicalGovernanceFamilies.Register(registry, environment, [definition], fixture.Observers);
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None))[0];
+
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(fixture.ServiceCount).IsEqualTo(remainingServices);
+        await Assert.That(result.ReasonCode).IsEqualTo(fault is "late" or "arm-refused" ? "observer-unavailable" : "cleanup-incomplete");
+        bool retain = fault is "late" or "delete-unconfirmed";
+        await Assert.That((fixture.ProjectCount, fixture.ReferenceCount)).IsEqualTo(retain ? (1, 6) : (0, 0));
+        if (fault == "arm-refused")
+        {
+            await Assert.That(fixture.Patches).IsEmpty();
+            await Assert.That(fixture.ResidualCount).IsEqualTo(0);
+        }
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(fault != "arm-refused");
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(0);
+        await Assert.That(fixture.Source.PrivateCopiesDestroyed).IsTrue();
+    }
+
+    [Test]
     [Arguments("ignored-selected-row")]
     [Arguments("retained-removed-row")]
     [Arguments("optional-retained-ignored")]

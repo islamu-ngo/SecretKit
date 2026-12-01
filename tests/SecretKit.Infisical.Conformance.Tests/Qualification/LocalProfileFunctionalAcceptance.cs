@@ -8,7 +8,9 @@ internal static class LocalProfileFunctionalAcceptance
     {
         NativeWorkflow.ValidateBinding(expected);
         LocalProfileConformance.ValidateReport(report, expected);
-        return report.CreateEffect == DispatchEvidence.Applied && report.Cases.All(c => c.Id switch
+        return report.ExecutionCompleted &&
+            report.CreateEffect == DispatchEvidence.Applied && report.UpdateEffect == DispatchEvidence.Applied &&
+            report.Cases.All(c => c.Id switch
         {
             "read" or "read-native" or "inspect" or "repeat-revision" or "selected-revision" or
             "denied-read" or "runtime-write-denied" or "create" or "update-value" or "recreation" or

@@ -1,7 +1,7 @@
-using SecretKit.Infisical.Dynamic;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.Infisical.Management;
 using SecretKit.TestFixtures;
 

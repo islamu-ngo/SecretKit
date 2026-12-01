@@ -96,14 +96,33 @@ internal sealed class InfisicalValidationPermissionBackend(string fault, byte[] 
         var item = values.Values.SingleOrDefault(v => v.State.Project == project && v.State.Environment == environment && v.State.Path == path && v.State.Name == name);
         return item.State is null ? null : new
         {
+            id = item.State.Id,
+            _id = item.State.Id,
             secretKey = item.State.Name,
             secretValue = Encoding.UTF8.GetString(item.Value),
+            secretComment = "",
             secretValueHidden = false,
             workspace = item.State.Project,
             environment = item.State.Environment,
+            secretPath = item.State.Path,
+            type = "shared",
+            createdAt = "2026-01-01T00:00:00Z",
+            updatedAt = "2026-01-01T00:00:01Z",
             version = item.State.Version
         };
     }
+    internal object[] Inventory(string project, string environment, string path) => values.Values
+        .Where(item => item.State.Project == project && item.State.Environment == environment && item.State.Path == path)
+        .Select(item => (object)new
+        {
+            id = item.State.Id,
+            secretKey = item.State.Name,
+            workspace = item.State.Project,
+            environment = item.State.Environment,
+            secretPath = item.State.Path,
+            type = "shared",
+            version = item.State.Version
+        }).ToArray();
     internal void Fence() => fenced = true;
     internal void Clear()
     {

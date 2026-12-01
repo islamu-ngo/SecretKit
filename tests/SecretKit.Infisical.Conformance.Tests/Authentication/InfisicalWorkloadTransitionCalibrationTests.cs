@@ -229,9 +229,9 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
             }
             async Task DirectRead(SecretMaterial material, WorkloadTransitionPrincipal canary, bool allowed)
             {
-                await using var client = new InfisicalClient(env.Origin, new DirectTokens(material),
+                await using var client = new InfisicalConnection(env.Origin, new DirectTokens(material),
                     new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
-                var result = await client.ReadAsync(new(client.Authority,
+                var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
                     new InfisicalSecretAddress(canary.Project, "witness", "/", canary.CanaryKey)), deadline.Token);
                 using var read = result.IsSuccess ? result.Value : null;
                 await Assert.That(allowed ? read?.Material.Reveal() == canary.CanaryValue : result.Status == SecretStatus.Denied).IsTrue();

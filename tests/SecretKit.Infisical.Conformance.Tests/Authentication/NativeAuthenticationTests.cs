@@ -44,18 +44,19 @@ public sealed class NativeAuthenticationTests
                     ReportedMaximumTtl = TimeSpan.FromTicks(checked(issued.AccessTokenMaxTTL.GetInt64() * TimeSpan.TicksPerSecond))
                 }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10), network);
             await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.Ready);
-            await using var reader = new InfisicalClient(origin, session, network);
+            await using var reader = new InfisicalConnection(origin, session, network);
+            var readerSecrets = new InfisicalSecretClient(reader);
             var selected = new SecretReference(reader.Authority,
                 new InfisicalSecretAddress(project, "dev", "/", key));
             await VerifyRead();
-            var denied = await reader.ReadAsync(new SecretReference(reader.Authority,
+            var denied = await readerSecrets.ReadAsync(new SecretReference(reader.Authority,
                 new InfisicalSecretAddress(otherProject, "dev", "/", key)), cancellationToken);
             if (denied.IsSuccess) denied.Value.Dispose();
             await Assert.That(denied.Status).IsEqualTo(SecretStatus.Denied);
             var writeTarget = new SecretReference(reader.Authority,
                 new InfisicalSecretAddress(project, "dev", "/", "SDK_NATIVE_TOKEN_DENIED"));
             var writeReceipt = reader.CreateReceipt(writeTarget);
-            var write = await reader.CreateAsync(writeTarget, expected, writeReceipt, cancellationToken);
+            var write = await readerSecrets.CreateAsync(writeTarget, expected, writeReceipt, cancellationToken);
             await Assert.That(write.Status).IsEqualTo(SecretStatus.Denied);
             await Assert.That(writeReceipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
 
@@ -89,13 +90,13 @@ public sealed class NativeAuthenticationTests
             }
             // Generic revocation addresses the renewed credential, not an asserted
             // token-management row state. Both routes must deny an actual fresh read.
-            var revoked = await reader.ReadAsync(selected, cancellationToken);
+            var revoked = await readerSecrets.ReadAsync(selected, cancellationToken);
             if (revoked.IsSuccess) revoked.Value.Dispose();
             await Assert.That(revoked.Status).IsEqualTo(SecretStatus.Denied);
 
             async Task VerifyRead()
             {
-                var result = await reader.ReadAsync(selected, cancellationToken);
+                var result = await readerSecrets.ReadAsync(selected, cancellationToken);
                 Require(result.Status, "token-runtime-read", DispatchEvidence.NotDispatched);
                 using var observed = result.Value;
                 await Assert.That(observed.Material.Reveal() == expected.Reveal()).IsTrue();

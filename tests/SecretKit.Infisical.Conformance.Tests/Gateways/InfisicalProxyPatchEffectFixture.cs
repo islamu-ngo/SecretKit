@@ -46,6 +46,7 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
     internal DateTimeOffset Now => DateTimeOffset.Parse(Date, CultureInfo.InvariantCulture).AddTicks(Sequence);
     internal int ResidualCount => services.Count + projects.Count + references.Count + ownedReferences.Count;
     internal int ServiceCount => services.Count;
+    internal int ProjectCount => projects.Count;
     internal int ReferenceCount => references.Count;
     internal bool BorrowedStatePreserved => borrowed == "borrowed-root-and-authority" && Mode != "borrowed-damage";
     internal bool PrivateCopiesDestroyed => copies.All(c =>
@@ -210,7 +211,7 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
     {
         string[] p = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (p.Length < 3) return (404, new());
-        if (p[2] != "proxied-services") return ProjectResponse(method, p, body, actor);
+        if (p[2] != "proxied-services") return ProjectResponse(method, uri, p, body, actor);
         string? id = p.Length > 3 ? p[3] : null;
         if (method == "POST")
         {
@@ -286,13 +287,28 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
         if (id == "slug") id = services.Keys.SingleOrDefault(k => Text(services[k], "name") == p[4]);
         if (id is null || !services.TryGetValue(id, out var service)) return (404, new());
         JsonObject result = service.DeepClone().AsObject();
-        if (method == "DELETE") { services.Remove(id); result.Remove("credentials"); Tick(); }
+        if (method == "DELETE")
+        {
+            services.Remove(id);
+            result.Remove("credentials");
+            Tick();
+            if (Mode == "close-pending") pendingActions.Add(id);
+            if (Mode == "delete-unconfirmed") return (403, new());
+        }
         return (200, ServiceReply(result));
     }
 
-    private (int, JsonObject) ProjectResponse(string method, string[] p, JsonObject body, string actor)
+    private (int, JsonObject) ProjectResponse(string method, Uri uri, string[] p, JsonObject body, string actor)
     {
         if (actor == "denied-token") return (403, new());
+        if (p is ["api", "v1", "projects"] && method == "GET")
+        {
+            string? type = uri.Query.Length == 0 ? null : Query(uri).GetValueOrDefault("type");
+            JsonNode[] matching = projects.Values
+                .Where(project => type is null || Text(project, "type") == type)
+                .Select(project => project.DeepClone()).ToArray();
+            return (200, new() { ["projects"] = new JsonArray(matching), ["totalCount"] = matching.Length });
+        }
         if (p[2] == "projects" && p.Length == 3 && method == "POST")
         {
             string id = Guid.NewGuid().ToString();
@@ -336,8 +352,10 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
                 }
             });
         }
-        if (p[2] != "projects") return (404, new());
-        string? key = p[3] == "slug" ? projects.Keys.SingleOrDefault(k => Text(projects[k], "slug") == p[4]) : p[3];
+        if (p[2] != "projects" || p.Length < 4) return (404, new());
+        string? key = p[3] == "slug"
+            ? p.Length == 5 ? projects.Keys.SingleOrDefault(k => Text(projects[k], "slug") == p[4]) : null
+            : p[3];
         if (key is null || !projects.TryGetValue(key, out var saved)) return (404, new());
         if (p.Length > 4 && p[4] == "environments")
         {

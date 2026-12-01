@@ -8,6 +8,29 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // without TagPermissionEffects.Dispatch/Witness/Activate or the effect client.
 public sealed class InfisicalTagPermissionCalibrationTests
 {
+    [Test]
+    [Arguments("before")]
+    [Arguments("after")]
+    [Arguments("copy")]
+    public async Task ListPlanMustRetainEveryPrincipalControlPair(string window)
+    {
+        await using var fixture = new InfisicalTagPermissionFixture("list-principal-" + window);
+        using var capability = SecretMaterial.FromText("tag-capability");
+        var root = fixture.Root(TagPermissionContract.Operations[0], TagPermissionAction.Read, "independent-effect");
+        TagPermissionTrial? retained = null;
+        try
+        {
+            await Assert.That(async () =>
+                await TagPermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, capability,
+                    trial => retained = trial, CancellationToken.None)).Throws<NativeCaseFailureException>();
+            await Assert.That(fixture.Originals).IsEqualTo(0);
+        }
+        finally
+        {
+            if (retained is not null) await retained.DisposeAsync();
+        }
+    }
+
     public static IEnumerable<(string Operation, string Variant, string Boundary)> Cases() =>
         InfisicalTagPermissionGateTests.Cases();
     [Test]
@@ -140,36 +163,36 @@ public sealed class InfisicalTagPermissionCalibrationTests
                         row.Principal == root.Authorities.Administrative ? NativeIdentityRole.Administrative :
                         row.Principal == root.Authorities.Denied ? NativeIdentityRole.Denied : NativeIdentityRole.Observer;
                     var tokens = new TagPermissionTokens(env.Tokens(role));
-                    await using var client = new InfisicalClient(env.Origin, tokens,
+                    await using var client = new InfisicalConnection(env.Origin, tokens,
                         new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+                    var clientInventory = new InfisicalInventoryClient(client);
+                    var clientPolicy = new InfisicalPolicyClient(client);
                     var target = new SecretReference(client.Authority, new InfisicalTagAddress(row.Project, row.List ? null :
                         row.Action == TagPermissionAction.Create ? row.TagSlug : row.Id.ToString(),
                         row.Action == TagPermissionAction.Create ? InfisicalOrganizationSelector.Slug : InfisicalOrganizationSelector.Id));
                     var selected = new TagPermissionTokens(env.Tokens(role));
                     var authority = new InfisicalNativeAuthority(client.Authority, selected, row.Project);
                     MutationReceipt? receipt = row.Action == TagPermissionAction.Read ? null : client.CreateReceipt(target);
-                    SecretStatus status; TagPermissionValue[] values = []; bool complete = true;
+                    SecretStatus status; TagPermissionResponse[] values = []; bool complete = true;
                     // Direct public SDK calls; neither TagPermissionClient nor effect helpers are used.
-                    TagPermissionValue Copy(InfisicalTag value) => new(Guid.Parse(value.Id),
-                        value.ProjectId, value.Name ?? "", value.Slug, value.Color ?? "");
                     if (row.List)
                     {
-                        var result = await client.ListTagsAsync(target, cancellationToken: timeout.Token);
+                        var result = await clientInventory.ListTagsAsync(target, cancellationToken: timeout.Token);
                         status = result.Status;
-                        if (result.IsSuccess) { values = result.Value.Items.Select(Copy).ToArray(); complete = result.Value.IsComplete; }
+                        if (result.IsSuccess) { values = result.Value.Items.Select(TagPermissionResponse.From).ToArray(); complete = result.Value.IsComplete; }
                     }
                     else
                     {
                         var result = row.Action switch
                         {
-                            TagPermissionAction.Read => await client.GetTagAsync(target, timeout.Token),
-                            TagPermissionAction.Create => await client.CreateTagAsync(target, "#A1B2C3", authority, receipt!, timeout.Token),
-                            TagPermissionAction.Edit => await client.UpdateTagAsync(target, row.TagSlug + "-changed", "#A1B2C3", authority, receipt!, timeout.Token),
-                            TagPermissionAction.Delete => await client.DeleteTagAsync(target, authority, receipt!, cancellationToken: timeout.Token),
+                            TagPermissionAction.Read => await clientInventory.GetTagAsync(target, timeout.Token),
+                            TagPermissionAction.Create => await clientPolicy.CreateTagAsync(target, "#A1B2C3", authority, receipt!, timeout.Token),
+                            TagPermissionAction.Edit => await clientPolicy.UpdateTagAsync(target, row.TagSlug + "-changed", "#A1B2C3", authority, receipt!, timeout.Token),
+                            TagPermissionAction.Delete => await clientPolicy.DeleteTagAsync(target, authority, receipt!, cancellationToken: timeout.Token),
                             _ => throw new NativeCaseFailureException("missing-input")
                         };
                         status = result.Status;
-                        if (result.IsSuccess) values = [Copy(result.Value)];
+                        if (result.IsSuccess) values = [TagPermissionResponse.From(result.Value)];
                     }
                     attempts.Add(new(row, row.Action == TagPermissionAction.Read ? tokens.Hash : selected.Hash,
                         null, status, receipt?.Evidence, values, complete));

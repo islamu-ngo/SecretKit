@@ -173,7 +173,7 @@ public sealed class InfisicalGroupPermissionCalibrationTests
                     using var request = row.Action switch
                     {
                         GroupPermissionAction.Read => MembershipOperations.GetProjectGroup(organization, project, group),
-                        GroupPermissionAction.Create => MembershipOperations.AddProjectGroup(organization, project, group, new MembershipRoleSelection(role: "no-access")),
+                        GroupPermissionAction.Create => MembershipOperations.AddProjectGroupWithRoleSelection(organization, project, group, new MembershipRoleSelection(role: "no-access")),
                         _ => MembershipOperations.RemoveProjectGroup(organization, project, group)
                     };
                     var result = await Send(request);

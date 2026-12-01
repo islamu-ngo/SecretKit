@@ -66,12 +66,16 @@ internal sealed class ImportPermissionTrial : IAsyncDisposable
             var rows = issued.Rows.Where(r => r.Window == window).ToArray();
             foreach (var action in Enum.GetValues<ImportPermissionAction>())
             {
-                foreach (string control in new[] { "selected", "project", "environment", "path" })
-                    trial.Require(rows.Count(r => r.Principal == root.Authorities.Runtime && r.Control == control && r.Action == action && !r.List) == 1);
-                foreach (string principal in new[] { root.Authorities.Setup, root.Authorities.Denied,
-                    root.Authorities.Administrative, root.Authorities.Observer })
-                    trial.Require(rows.Count(r => r.Principal == principal && r.Control == "selected" &&
-                        r.Action == action && !r.List) == 1);
+                foreach (bool list in action == ImportPermissionAction.Read ? new[] { false, true } : new[] { false })
+                {
+                    foreach (string control in new[] { "selected", "project", "environment", "path" })
+                        trial.Require(rows.Count(r => r.Principal == root.Authorities.Runtime && r.Control == control &&
+                            r.Action == action && r.List == list) == 1);
+                    foreach (string principal in new[] { root.Authorities.Setup, root.Authorities.Denied,
+                        root.Authorities.Administrative, root.Authorities.Observer })
+                        trial.Require(rows.Count(r => r.Principal == principal && r.Control == "selected" &&
+                            r.Action == action && r.List == list) == 1);
+                }
             }
             trial.Require(rows.Length == 40 && rows.Count(r => r.List) == 8 &&
                 rows.Where(r => r.List).All(r => r.Action == ImportPermissionAction.Read));
@@ -233,10 +237,21 @@ internal sealed class ImportPermissionTrial : IAsyncDisposable
             ImportPermissionValue[] expectedValues = !allowed ? [] : row.List ? states.Values
                 .Where(s => Issued.Rows.Any(r => r.Id == s.Folder && r.Project == row.Project &&
                     r.Environment == row.Environment && r.Path == row.Path))
-                .Select(s => s.Value!).OrderBy(v => v.Id).ToArray() :
+                .Select(s => s.Value!).ToArray() :
                 [row.Action == ImportPermissionAction.Delete ? previous.Value! : expected.Value!];
-            Require(attempt.Complete && attempt.Values.Select(v => v.Id).Distinct().Count() == attempt.Values.Length &&
-                attempt.Values.OrderBy(v => v.Id).SequenceEqual(expectedValues), "effect-mismatch");
+            var remaining = expectedValues.ToDictionary(v => v.Id);
+            Require(attempt.Complete && attempt.Values.Length == remaining.Count, "effect-mismatch");
+            // Consume each import ID exactly once. Only list rows expose the source
+            // project; the signed resource change and inventory bind it on every route.
+            foreach (var value in attempt.Values)
+                Require(Guid.TryParse(value.Id, out var id) && remaining.Remove(id, out var state) &&
+                    Guid.TryParse(value.FolderId, out var folder) && folder == state.FolderId &&
+                    value.SourceProjectId == (row.List ? state.SourceProject : null) &&
+                    value.SourceEnvironment == state.SourceEnvironment && value.SourcePath == state.SourcePath &&
+                    value.Position == state.Position && value.IsReplication == state.Replication &&
+                    value.ReplicationReportedSuccessful == state.ReplicationSuccess &&
+                    value.ReplicationStatus == state.ReplicationStatus && value.LastReplicated == state.LastReplicated,
+                    "effect-mismatch");
             if (allowed && row.List) Require(attempt.Values.Length > 0, "effect-mismatch");
         }
         Require(ingresses.Length == attempts.Length + (activate ? 1 : 0), "effect-mismatch");

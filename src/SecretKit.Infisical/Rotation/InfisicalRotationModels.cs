@@ -99,12 +99,6 @@ public sealed class InfisicalRotationProgress
     /// <summary>The protected reported job identifier, not a receipt correlation key.</summary>
     [JsonIgnore]
     public string? LastJobId { get; }
-    /// <summary>Always false: metadata observation does not verify consumer delivery.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Unverified consumer delivery belongs to each observed rotation result.")]
-    public bool ConsumerDeliveryVerified => false;
-    /// <summary>Always false: metadata observation does not verify fleet convergence.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Unverified fleet convergence belongs to each observed rotation result.")]
-    public bool FleetConvergenceVerified => false;
     /// <summary>Returns a fixed label without coordinates or provider text.</summary>
     public override string ToString() => "[InfisicalRotationProgress]";
 }

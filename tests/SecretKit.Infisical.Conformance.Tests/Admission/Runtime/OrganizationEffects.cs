@@ -10,71 +10,71 @@ internal static class OrganizationEffects
         IReadOnlyList<NativeCaseDefinition> expected)
     {
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.CreateEnvironmentAsync",
-            "SecretKit.Infisical.InfisicalClient.CreateEnvironmentAsync(SecretKit.Core.SecretReference,System.String,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Nullable<System.Double>,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.CreateEnvironmentAsync(SecretKit.Core.SecretReference,System.String,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Nullable<System.Double>,System.Threading.CancellationToken)",
             ["position.omitted", "position.value"], true,
             (d, p, t) => EnvironmentAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.CreateFolderAsync",
-            "SecretKit.Infisical.InfisicalClient.CreateFolderAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.String,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.CreateFolderAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.String,System.Threading.CancellationToken)",
             ["description.omitted", "description.value"], true,
             (d, p, t) => FolderAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.CreateTagAsync",
-            "SecretKit.Infisical.InfisicalClient.CreateTagAsync(SecretKit.Core.SecretReference,System.String,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.CreateTagAsync(SecretKit.Core.SecretReference,System.String,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             ["input.target-color"], true,
             (d, p, t) => TagAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.DeleteEnvironmentAsync",
-            "SecretKit.Infisical.InfisicalClient.DeleteEnvironmentAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Boolean,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.DeleteEnvironmentAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Boolean,System.Threading.CancellationToken)",
             ["hardDelete.false", "hardDelete.true"], true,
             (d, p, t) => EnvironmentAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.DeleteFolderAsync",
-            "SecretKit.Infisical.InfisicalClient.DeleteFolderAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Boolean,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.DeleteFolderAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Boolean,System.Threading.CancellationToken)",
             ["forceDelete.false", "forceDelete.true", "selector.id", "selector.name"], true,
             (d, p, t) => FolderAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.DeleteTagAsync",
-            "SecretKit.Infisical.InfisicalClient.DeleteTagAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.DeleteTagAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             ["input.target"], true,
             (d, p, t) => TagAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.GetEnvironmentAsync",
-            "SecretKit.Infisical.InfisicalClient.GetEnvironmentAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalInventoryClient.GetEnvironmentAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
             ["selector.Id", "selector.Slug"], false,
             (d, p, t) => EnvironmentAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.GetFolderAsync",
-            "SecretKit.Infisical.InfisicalClient.GetFolderAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalInventoryClient.GetFolderAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
             ["selector.exact"], false,
             (d, p, t) => FolderAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.GetTagAsync",
-            "SecretKit.Infisical.InfisicalClient.GetTagAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalInventoryClient.GetTagAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
             ["selector.Id", "selector.Slug"], false,
             (d, p, t) => TagAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.ListFoldersAsync",
-            "SecretKit.Infisical.InfisicalClient.ListFoldersAsync(SecretKit.Core.SecretReference,System.Int32,System.Boolean,System.Nullable<System.DateTimeOffset>,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalInventoryClient.ListFoldersAsync(SecretKit.Core.SecretReference,System.Int32,System.Boolean,System.Nullable<System.DateTimeOffset>,System.Threading.CancellationToken)",
             ["recursive.false", "recursive.true", "lastSecretModified.omitted", "lastSecretModified.value"], false,
             (d, p, t) => FolderAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.ListTagsAsync",
-            "SecretKit.Infisical.InfisicalClient.ListTagsAsync(SecretKit.Core.SecretReference,System.Int32,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalInventoryClient.ListTagsAsync(SecretKit.Core.SecretReference,System.Int32,System.Threading.CancellationToken)",
             ["collection.bounded"], false,
             (d, p, t) => TagAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.MoveFolderAsync",
-            "SecretKit.Infisical.InfisicalClient.MoveFolderAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalFolderAddress,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.MoveFolderAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalFolderAddress,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             ["input.target-destination"], true,
             (d, p, t) => FolderAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.RestoreEnvironmentAsync",
-            "SecretKit.Infisical.InfisicalClient.RestoreEnvironmentAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.RestoreEnvironmentAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             ["input.target"], true,
             (d, p, t) => EnvironmentAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.UpdateEnvironmentAsync",
-            "SecretKit.Infisical.InfisicalClient.UpdateEnvironmentAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.String,System.String,System.Nullable<System.Double>,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.UpdateEnvironmentAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.String,System.String,System.Nullable<System.Double>,System.Threading.CancellationToken)",
             ["name.omitted", "name.value", "slug.omitted", "slug.value", "position.omitted", "position.value"], true,
             (d, p, t) => EnvironmentAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.UpdateFolderAsync",
-            "SecretKit.Infisical.InfisicalClient.UpdateFolderAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.String,System.Boolean,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.UpdateFolderAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.String,System.Boolean,System.Threading.CancellationToken)",
             ["description.omitted", "description.value", "clearDescription.false", "clearDescription.true"], true,
             (d, p, t) => FolderAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.UpdateFoldersAsync",
-            "SecretKit.Infisical.InfisicalClient.UpdateFoldersAsync(SecretKit.Core.SecretReference,System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalFolderUpdate>,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.UpdateFoldersAsync(SecretKit.Core.SecretReference,System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalFolderUpdate>,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             ["description.omitted", "description.null", "description.value", "result.all-selected", "result.partial"], true,
             (d, p, t) => FolderAsync(env, d, p, t));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.UpdateTagAsync",
-            "SecretKit.Infisical.InfisicalClient.UpdateTagAsync(SecretKit.Core.SecretReference,System.String,System.String,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.UpdateTagAsync(SecretKit.Core.SecretReference,System.String,System.String,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             ["input.target-slug-color"], true,
             (d, p, t) => TagAsync(env, d, p, t));
     }
@@ -134,10 +134,10 @@ internal static class OrganizationEffects
         bool update = d.Key.Operation.EndsWith(".UpdateEnvironmentAsync", StringComparison.Ordinal);
         bool delete = d.Key.Operation.EndsWith(".DeleteEnvironmentAsync", StringComparison.Ordinal);
         bool restore = !create && !get && !update && !delete;
-        SecretReference Target(InfisicalClient c, bool bySlug = false) => new(c.Authority,
+        SecretReference Target(InfisicalConnection c, bool bySlug = false) => new(c.Authority,
             new InfisicalEnvironmentAddress(i.Fixture.ProjectId, bySlug || id is null ? slug : id,
                 bySlug || id is null ? InfisicalOrganizationSelector.Slug : InfisicalOrganizationSelector.Id));
-        InfisicalNativeAuthority Authority(InfisicalClient c, NativeIdentityRole role) =>
+        InfisicalNativeAuthority Authority(InfisicalConnection c, NativeIdentityRole role) =>
             new(c.Authority, env.Tokens(role), i.Fixture.ProjectId);
         // The runtime API has no environment inventory: the observer's project read lists every live and
         // soft-deleted environment, so absence needs a concealed exact read and an omission from both.
@@ -178,11 +178,11 @@ internal static class OrganizationEffects
             {
                 SecretReference seed = Target(f.Setup);
                 var receipt = f.Setup.CreateReceipt(seed);
-                SecretOutcome<InfisicalEnvironment> result = await f.Setup.CreateEnvironmentAsync(seed,
+                SecretOutcome<InfisicalEnvironment> result = await new InfisicalPolicyClient(f.Setup).CreateEnvironmentAsync(seed,
                     "seed", Authority(f.Setup, NativeIdentityRole.Setup), receipt, 1, token);
                 p.Contract(result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
                 id = result.Value.Id;
-                SecretOutcome<InfisicalEnvironment> initial = await f.Observer.GetEnvironmentAsync(Target(f.Observer), token);
+                SecretOutcome<InfisicalEnvironment> initial = await new InfisicalInventoryClient(f.Observer).GetEnvironmentAsync(Target(f.Observer), token);
                 p.Contract(initial.IsSuccess && initial.Value.Id == id && initial.Value.Slug == slug &&
                     initial.Value.Name == "seed" && initial.Value.Position == 1 && initial.Value.SoftDeletedAt is null,
                     NativeFailure.ObserverUnavailable);
@@ -190,17 +190,17 @@ internal static class OrganizationEffects
                 {
                     SecretReference soft = Target(f.Setup);
                     var softReceipt = f.Setup.CreateReceipt(soft);
-                    var softResult = await f.Setup.DeleteEnvironmentAsync(soft,
+                    var softResult = await new InfisicalPolicyClient(f.Setup).DeleteEnvironmentAsync(soft,
                         Authority(f.Setup, NativeIdentityRole.Setup), softReceipt, cancellationToken: token);
                     p.Contract(softResult.IsSuccess && softReceipt.Evidence == DispatchEvidence.Applied,
                         NativeFailure.MissingPrerequisite);
-                    var softObserved = await f.Observer.GetEnvironmentAsync(Target(f.Observer), token);
+                    var softObserved = await new InfisicalInventoryClient(f.Observer).GetEnvironmentAsync(Target(f.Observer), token);
                     p.Contract(await EnvironmentSoftDeletedAsync(softObserved, token),
                         NativeFailure.ObserverUnavailable);
                 }
             }
             bool denied = InfisicalImportPolicyFamilies.Denied(d);
-            InfisicalClient c = denied ? f.Denied : f.Runtime;
+            InfisicalConnection c = denied ? f.Denied : f.Runtime;
             bool bySlug = get && d.Key.Variant == "selector.Slug";
             SecretReference target = Target(c, bySlug);
             var receiptMain = c.CreateReceipt(target);
@@ -209,14 +209,14 @@ internal static class OrganizationEffects
                 (!create && !get && !update && !delete ? "/restore" : "");
             StaticDispatch<InfisicalEnvironment> dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env,
                 d, p, path, get ? "GET" : create || !update && !delete ? "POST" : update ? "PATCH" : "DELETE",
-                ct => create ? c.CreateEnvironmentAsync(target, i.Name ?? "created",
+                ct => create ? new InfisicalPolicyClient(c).CreateEnvironmentAsync(target, i.Name ?? "created",
                     Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime), receiptMain, i.Position, ct) :
-                    get ? c.GetEnvironmentAsync(target, ct) :
-                    update ? c.UpdateEnvironmentAsync(target, Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime),
+                    get ? new InfisicalInventoryClient(c).GetEnvironmentAsync(target, ct) :
+                    update ? new InfisicalPolicyClient(c).UpdateEnvironmentAsync(target, Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime),
                         receiptMain, i.Name, i.RenameSlug ? renamed : null, i.Position, ct) :
-                    delete ? c.DeleteEnvironmentAsync(target, Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime),
+                    delete ? new InfisicalPolicyClient(c).DeleteEnvironmentAsync(target, Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime),
                         receiptMain, i.HardDelete, ct) :
-                    c.RestoreEnvironmentAsync(target, Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime),
+                    new InfisicalPolicyClient(c).RestoreEnvironmentAsync(target, Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime),
                         receiptMain, ct), token);
             InfisicalImportPolicyFamilies.Result(dispatch, get ? null : receiptMain,
                 denied ? SecretStatus.Denied : SecretStatus.Success,
@@ -227,7 +227,7 @@ internal static class OrganizationEffects
             var observerTarget = new SecretReference(f.Observer.Authority, new InfisicalEnvironmentAddress(
                 i.Fixture.ProjectId, id ?? expectedSlug, id is null ?
                     InfisicalOrganizationSelector.Slug : InfisicalOrganizationSelector.Id));
-            var observed = await f.Observer.GetEnvironmentAsync(observerTarget, token);
+            var observed = await new InfisicalInventoryClient(f.Observer).GetEnvironmentAsync(observerTarget, token);
             bool absent = create && !i.ExpectedApplied || delete && i.HardDelete && i.ExpectedApplied;
             bool softDeleted = delete && !i.HardDelete && i.ExpectedApplied ||
                 !create && !get && !update && !delete && !i.ExpectedApplied;
@@ -256,7 +256,7 @@ internal static class OrganizationEffects
             {
                 // A seeded or acknowledged ID remains owned when soft deletion conceals its exact read.
                 // A lost create is located by its owned slug before hard deletion.
-                var found = await f.Observer.GetEnvironmentAsync(Target(f.Observer), cleanup.Token);
+                var found = await new InfisicalInventoryClient(f.Observer).GetEnvironmentAsync(Target(f.Observer), cleanup.Token);
                 bool absent = await EnvironmentAbsentAsync(found, cleanup.Token);
                 if (!absent)
                 {
@@ -265,9 +265,9 @@ internal static class OrganizationEffects
                     if (found.IsSuccess) id = found.Value.Id;
                     var owned = Target(f.Administrative);
                     var r = f.Administrative.CreateReceipt(owned);
-                    var removed = await f.Administrative.DeleteEnvironmentAsync(owned,
+                    var removed = await new InfisicalPolicyClient(f.Administrative).DeleteEnvironmentAsync(owned,
                         Authority(f.Administrative, NativeIdentityRole.Administrative), r, true, cleanup.Token);
-                    var gone = await f.Observer.GetEnvironmentAsync(Target(f.Observer), cleanup.Token);
+                    var gone = await new InfisicalInventoryClient(f.Observer).GetEnvironmentAsync(Target(f.Observer), cleanup.Token);
                     p.Contract((removed.IsSuccess || AbsenceWitness.Concealed(removed)) &&
                         await EnvironmentAbsentAsync(gone, cleanup.Token), NativeFailure.CleanupIncomplete);
                 }
@@ -293,13 +293,13 @@ internal static class OrganizationEffects
         bool update = d.Key.Operation.EndsWith(".UpdateTagAsync", StringComparison.Ordinal);
         bool delete = d.Key.Operation.EndsWith(".DeleteTagAsync", StringComparison.Ordinal);
         bool list = d.Key.Operation.EndsWith(".ListTagsAsync", StringComparison.Ordinal);
-        SecretReference Target(InfisicalClient c, bool bySlug = false, bool collection = false) =>
+        SecretReference Target(InfisicalConnection c, bool bySlug = false, bool collection = false) =>
             new(c.Authority, new InfisicalTagAddress(i.Fixture.ProjectId, collection ? null : bySlug || id is null ? slug : id,
                 bySlug || id is null ? InfisicalOrganizationSelector.Slug : InfisicalOrganizationSelector.Id));
-        InfisicalNativeAuthority Authority(InfisicalClient c, NativeIdentityRole role) =>
+        InfisicalNativeAuthority Authority(InfisicalConnection c, NativeIdentityRole role) =>
             new(c.Authority, env.Tokens(role), i.Fixture.ProjectId);
         async ValueTask<bool> TagAbsentAsync(SecretOutcome<InfisicalTag> exact, CancellationToken t) =>
-            AbsenceWitness.Holds(exact, await f.Observer.ListTagsAsync(Target(f.Observer, collection: true),
+            AbsenceWitness.Holds(exact, await new InfisicalInventoryClient(f.Observer).ListTagsAsync(Target(f.Observer, collection: true),
                 cancellationToken: t), new AbsenceTarget<InfisicalTag>(id, slug, tag => tag.Id, tag => tag.Slug));
         try
         {
@@ -307,15 +307,15 @@ internal static class OrganizationEffects
             {
                 var seed = Target(f.Setup);
                 var r = f.Setup.CreateReceipt(seed);
-                var result = await f.Setup.CreateTagAsync(seed, color, Authority(f.Setup, NativeIdentityRole.Setup), r, token);
+                var result = await new InfisicalPolicyClient(f.Setup).CreateTagAsync(seed, color, Authority(f.Setup, NativeIdentityRole.Setup), r, token);
                 p.Contract(result.IsSuccess && r.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
                 id = result.Value.Id;
-                var initial = await f.Observer.GetTagAsync(Target(f.Observer), token);
+                var initial = await new InfisicalInventoryClient(f.Observer).GetTagAsync(Target(f.Observer), token);
                 p.Contract(initial.IsSuccess && initial.Value.Slug == slug && initial.Value.Color == color,
                     NativeFailure.ObserverUnavailable);
             }
             bool denied = InfisicalImportPolicyFamilies.Denied(d);
-            InfisicalClient c = denied ? f.Denied : f.Runtime;
+            InfisicalConnection c = denied ? f.Denied : f.Runtime;
             bool bySlug = d.Key.Variant == "selector.Slug";
             var target = Target(c, bySlug, list);
             var receipt = c.CreateReceipt(target);
@@ -324,7 +324,7 @@ internal static class OrganizationEffects
             if (list)
             {
                 var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "GET",
-                    ct => c.ListTagsAsync(target, i.MaximumItems, ct), token);
+                    ct => new InfisicalInventoryClient(c).ListTagsAsync(target, i.MaximumItems, ct), token);
                 InfisicalImportPolicyFamilies.Result(dispatch, null,
                     denied ? SecretStatus.Denied : SecretStatus.Success, default, p);
                 if (dispatch.Outcome is { IsSuccess: true } result)
@@ -337,12 +337,12 @@ internal static class OrganizationEffects
             {
                 var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path,
                     create ? "POST" : update ? "PATCH" : delete ? "DELETE" : "GET",
-                    ct => create ? c.CreateTagAsync(target, color,
+                    ct => create ? new InfisicalPolicyClient(c).CreateTagAsync(target, color,
                         Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime), receipt, ct) :
-                        update ? c.UpdateTagAsync(target, renamed, "#654321",
+                        update ? new InfisicalPolicyClient(c).UpdateTagAsync(target, renamed, "#654321",
                             Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime), receipt, ct) :
-                        delete ? c.DeleteTagAsync(target, Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime), receipt, ct) :
-                        c.GetTagAsync(target, ct), token);
+                        delete ? new InfisicalPolicyClient(c).DeleteTagAsync(target, Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime), receipt, ct) :
+                        new InfisicalInventoryClient(c).GetTagAsync(target, ct), token);
                 InfisicalImportPolicyFamilies.Result(dispatch, create || update || delete ? receipt : null,
                     denied ? SecretStatus.Denied : SecretStatus.Success,
                     InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
@@ -352,7 +352,7 @@ internal static class OrganizationEffects
                     p.Contract(read.Value.Id == id && read.Value.Slug == slug && read.Value.Color == color,
                         NativeFailure.ContractMismatch);
             }
-            var observed = await f.Observer.GetTagAsync(Target(f.Observer), token);
+            var observed = await new InfisicalInventoryClient(f.Observer).GetTagAsync(Target(f.Observer), token);
             bool absent = create && !i.ExpectedApplied || delete && i.ExpectedApplied;
             bool witnessedAbsent = absent && await TagAbsentAsync(observed, token);
             p.Effect(absent ? witnessedAbsent ? NativeObservation.Matched : NativeObservation.Mismatched :
@@ -365,14 +365,14 @@ internal static class OrganizationEffects
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             try
             {
-                var found = await f.Observer.GetTagAsync(Target(f.Observer), cleanup.Token);
+                var found = await new InfisicalInventoryClient(f.Observer).GetTagAsync(Target(f.Observer), cleanup.Token);
                 if (found.IsSuccess)
                 {
                     id = found.Value.Id;
                     var owned = Target(f.Administrative);
-                    var removed = await f.Administrative.DeleteTagAsync(owned,
+                    var removed = await new InfisicalPolicyClient(f.Administrative).DeleteTagAsync(owned,
                         Authority(f.Administrative, NativeIdentityRole.Administrative), f.Administrative.CreateReceipt(owned), cleanup.Token);
-                    var gone = await f.Observer.GetTagAsync(Target(f.Observer), cleanup.Token);
+                    var gone = await new InfisicalInventoryClient(f.Observer).GetTagAsync(Target(f.Observer), cleanup.Token);
                     p.Contract((removed.IsSuccess || AbsenceWitness.Concealed(removed)) &&
                         await TagAbsentAsync(gone, cleanup.Token), NativeFailure.CleanupIncomplete);
                 }
@@ -401,17 +401,17 @@ internal static class OrganizationEffects
         string name = "sk-" + Guid.NewGuid().ToString("N"), renamed = "sk-" + Guid.NewGuid().ToString("N");
         string? id = null;
         string destination = f.Folder;
-        SecretReference Target(InfisicalClient c, string? selectedId, string? selectedName, string? parent = null) =>
+        SecretReference Target(InfisicalConnection c, string? selectedId, string? selectedName, string? parent = null) =>
             new(c.Authority, new InfisicalFolderAddress(i.Fixture.ProjectId, i.Fixture.Environment,
                 i.Fixture.EnvironmentId, parent ?? f.Folder, selectedId, selectedName));
         if (!create)
         {
             var seed = Target(f.Setup, null, name);
             var r = f.Setup.CreateReceipt(seed);
-            var result = await f.Setup.CreateFolderAsync(seed, f.Authority(f.Setup, NativeIdentityRole.Setup), r, "seed", token);
+            var result = await new InfisicalPolicyClient(f.Setup).CreateFolderAsync(seed, f.Authority(f.Setup, NativeIdentityRole.Setup), r, "seed", token);
             p.Contract(result.IsSuccess && r.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
             id = result.Value.Id;
-            var initial = await f.Observer.GetFolderAsync(Target(f.Observer, id, name), token);
+            var initial = await new InfisicalInventoryClient(f.Observer).GetFolderAsync(Target(f.Observer, id, name), token);
             p.Contract(initial.IsSuccess && initial.Value.Description == "seed", NativeFailure.ObserverUnavailable);
             if (list && i.LastSecretModified is not null)
             {
@@ -421,7 +421,7 @@ internal static class OrganizationEffects
         }
         if (move) (destination, _) = await f.AddFolderAsync(token);
         bool denied = InfisicalImportPolicyFamilies.Denied(d);
-        InfisicalClient c = denied ? f.Denied : f.Runtime;
+        InfisicalConnection c = denied ? f.Denied : f.Runtime;
         NativeIdentityRole role = denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime;
         var authority = move ? new InfisicalNativeAuthority(c.Authority, env.Tokens(role), i.Fixture.ProjectId) :
             f.Authority(c, role);
@@ -435,11 +435,11 @@ internal static class OrganizationEffects
             // Two independently owned children make partial versus complete observable.
             string secondName = "sk-" + Guid.NewGuid().ToString("N");
             var secondTarget = Target(f.Setup, null, secondName);
-            var second = await f.Setup.CreateFolderAsync(secondTarget,
+            var second = await new InfisicalPolicyClient(f.Setup).CreateFolderAsync(secondTarget,
                 f.Authority(f.Setup, NativeIdentityRole.Setup), f.Setup.CreateReceipt(secondTarget), "seed", token);
             p.Contract(second.IsSuccess, NativeFailure.MissingPrerequisite);
             var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "PATCH",
-                ct => c.UpdateFoldersAsync(target,
+                ct => new InfisicalPolicyClient(c).UpdateFoldersAsync(target,
                     [new(id!, renamed, i.Description, i.ClearDescription),
                         new(second.Value.Id, secondName + "-new", i.Description, i.ClearDescription)], authority, receipt, ct), token);
             InfisicalImportPolicyFamilies.Result(dispatch, receipt, denied ? SecretStatus.Denied : SecretStatus.Success,
@@ -449,7 +449,7 @@ internal static class OrganizationEffects
                 p.Contract(result.Value.IsComplete == !i.PartialBatch, NativeFailure.ContractMismatch);
             // The response cannot decide unreturned effects. Independently read
             // every selected child against the selected, explicit expected state.
-            var secondObserved = await f.Observer.GetFolderAsync(Target(f.Observer, second.Value.Id, null), token);
+            var secondObserved = await new InfisicalInventoryClient(f.Observer).GetFolderAsync(Target(f.Observer, second.Value.Id, null), token);
             p.Contract(secondObserved.IsSuccess, NativeFailure.ObserverUnavailable);
             bool secondApplied = i.PartialBatch ? i.BatchApplied![1] : i.ExpectedApplied;
             p.Effect(secondObserved.Value.Name == (secondApplied ? secondName + "-new" : secondName) &&
@@ -459,7 +459,7 @@ internal static class OrganizationEffects
         else if (move)
         {
             var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "POST",
-                ct => c.MoveFolderAsync(target, new(i.Fixture.ProjectId, i.Fixture.Environment,
+                ct => new InfisicalPolicyClient(c).MoveFolderAsync(target, new(i.Fixture.ProjectId, i.Fixture.Environment,
                     i.Fixture.EnvironmentId, destination), authority, receipt, ct), token);
             InfisicalImportPolicyFamilies.Result(dispatch, receipt, denied ? SecretStatus.Denied : SecretStatus.Success,
                 InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
@@ -468,7 +468,7 @@ internal static class OrganizationEffects
         else if (list)
         {
             var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "GET",
-                ct => c.ListFoldersAsync(target, i.MaximumItems, i.Recursive, i.LastSecretModified, ct), token);
+                ct => new InfisicalInventoryClient(c).ListFoldersAsync(target, i.MaximumItems, i.Recursive, i.LastSecretModified, ct), token);
             InfisicalImportPolicyFamilies.Result(dispatch, null, denied ? SecretStatus.Denied : SecretStatus.Success, default, p);
             if (dispatch.Outcome is { IsSuccess: true } result)
                 p.Contract(result.Value.IsComplete &&
@@ -480,10 +480,10 @@ internal static class OrganizationEffects
         {
             var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path,
                 create ? "POST" : get ? "GET" : delete ? "DELETE" : "PATCH",
-                ct => create ? c.CreateFolderAsync(target, authority, receipt, i.Description, ct) :
-                    get ? c.GetFolderAsync(target, ct) : delete ?
-                    c.DeleteFolderAsync(target, authority, receipt, i.ForceDelete, ct) :
-                    c.UpdateFolderAsync(target, authority, receipt, i.Description, i.ClearDescription, ct), token);
+                ct => create ? new InfisicalPolicyClient(c).CreateFolderAsync(target, authority, receipt, i.Description, ct) :
+                    get ? new InfisicalInventoryClient(c).GetFolderAsync(target, ct) : delete ?
+                    new InfisicalPolicyClient(c).DeleteFolderAsync(target, authority, receipt, i.ForceDelete, ct) :
+                    new InfisicalPolicyClient(c).UpdateFolderAsync(target, authority, receipt, i.Description, i.ClearDescription, ct), token);
             InfisicalImportPolicyFamilies.Result(dispatch, get ? null : receipt, denied ? SecretStatus.Denied : SecretStatus.Success,
                 InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
                     denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, p);
@@ -493,10 +493,18 @@ internal static class OrganizationEffects
                     NativeFailure.ContractMismatch);
         }
         string parent = move && i.ExpectedApplied ? destination : f.Folder;
-        var collection = await f.Observer.ListFoldersAsync(Target(f.Observer, null, null, parent), cancellationToken: token);
+        var collection = await new InfisicalInventoryClient(f.Observer).ListFoldersAsync(Target(f.Observer, null, null, parent), cancellationToken: token);
         p.Contract(collection.IsSuccess && collection.Value.IsComplete, NativeFailure.ObserverUnavailable);
+        if (delete && i.ExpectedApplied)
+        {
+            var exact = await new InfisicalInventoryClient(f.Observer).GetFolderAsync(Target(f.Observer, id, null), token);
+            p.Effect(AbsenceWitness.Holds(exact, collection, new AbsenceTarget<InfisicalFolder>(
+                id, name, folder => folder.Id, folder => folder.Name))
+                ? NativeObservation.Matched : NativeObservation.Mismatched);
+            return;
+        }
         InfisicalFolder? observed = collection.Value.Items.SingleOrDefault(folder => id is null ? folder.Name == name : folder.Id == id);
-        bool absent = create && !i.ExpectedApplied || delete && i.ExpectedApplied;
+        bool absent = create && !i.ExpectedApplied;
         bool firstApplied = batch && i.PartialBatch ? i.BatchApplied![0] : i.ExpectedApplied;
         string expectedName = !create && !get && !list && !delete && !move && firstApplied ? renamed : name;
         string? expectedDescription = create ? i.Description : !get && !list && !delete && !move && firstApplied ?
@@ -506,7 +514,7 @@ internal static class OrganizationEffects
                 NativeObservation.Matched : NativeObservation.Mismatched);
         if (move && i.ExpectedApplied)
         {
-            var old = await f.Observer.ListFoldersAsync(Target(f.Observer, null, null), cancellationToken: token);
+            var old = await new InfisicalInventoryClient(f.Observer).ListFoldersAsync(Target(f.Observer, null, null), cancellationToken: token);
             p.Effect(old.IsSuccess && old.Value.IsComplete && old.Value.Items.All(folder => folder.Id != id) ?
                 NativeObservation.Matched : NativeObservation.Mismatched);
         }

@@ -59,9 +59,9 @@ internal static class TemporalMembershipEffects
                 await c.NeedAsync(() => MembershipMutationOperations.InviteProjectMembers(c.OrganizationId, project,
                     new(usernames: [username!]), ["no-access"]), NativeIdentityRole.Setup, token);
             else
-                await c.NeedAsync(() => group ? MembershipOperations.AddProjectGroup(c.OrganizationId, project,
+                await c.NeedAsync(() => group ? MembershipOperations.AddProjectGroupWithRoleSelection(c.OrganizationId, project,
                     principal, new MembershipRoleSelection(roles: [new("no-access")])) :
-                    MembershipOperations.AddProjectIdentity(c.OrganizationId, project, principal,
+                    MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId, project, principal,
                         new MembershipRoleSelection(roles: [new("no-access")])), NativeIdentityRole.Setup, token);
         }
         async ValueTask<State?> Read(CancellationToken ct)
@@ -108,7 +108,7 @@ internal static class TemporalMembershipEffects
             await c.NeedAsync(() => MembershipMutationOperations.InviteProjectMembers(c.OrganizationId,
                 controlProject.Id, new(usernames: [username!]), ["viewer"]), NativeIdentityRole.Setup, token);
         else
-            await c.NeedAsync(() => MembershipOperations.AddProjectIdentity(c.OrganizationId, controlProject.Id,
+            await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId, controlProject.Id,
                 runtime, new MembershipRoleSelection(roles: [new("viewer")])), NativeIdentityRole.Setup, token);
         var control = await ProjectCanary.CreateAsync(c, controlProject.Id, "witness", token);
         c.Probe.Contract(await control.ReadAsync(NativeIdentityRole.Runtime, true, token),
@@ -223,10 +223,10 @@ internal static class TemporalMembershipEffects
             Func<ManagementRequest<MembershipSummary>> request = c.Operation switch
             {
                 "AddProjectGroup" when list => () => MembershipOperations.AddProjectGroup(c.OrganizationId, project, principal, roles),
-                "AddProjectGroup" => () => MembershipOperations.AddProjectGroup(c.OrganizationId, project, principal,
+                "AddProjectGroup" => () => MembershipOperations.AddProjectGroupWithRoleSelection(c.OrganizationId, project, principal,
                     new MembershipRoleSelection(roles: roles)),
                 "AddProjectIdentity" when list => () => MembershipOperations.AddProjectIdentity(c.OrganizationId, project, principal, roles),
-                "AddProjectIdentity" => () => MembershipOperations.AddProjectIdentity(c.OrganizationId, project, principal,
+                "AddProjectIdentity" => () => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId, project, principal,
                     new MembershipRoleSelection(roles: roles)),
                 "UpdateProjectIdentityRoles" => () => MembershipOperations.UpdateProjectIdentityRoles(c.OrganizationId, project, principal, roles),
                 _ => throw new NativeCaseFailureException("contract-mismatch")

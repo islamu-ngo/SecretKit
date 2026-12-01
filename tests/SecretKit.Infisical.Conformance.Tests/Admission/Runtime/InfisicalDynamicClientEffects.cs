@@ -1,6 +1,6 @@
-using SecretKit.Infisical.Dynamic;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -266,14 +266,14 @@ internal static class InfisicalDynamicClientEffects
             folder.Path, folder.FolderId);
         using var transport = new LifecycleTransport(row.Key.Case);
         var selected = new LifecycleSelectedTokens(env, NativeIdentityRole.Setup);
-        await using var client = new InfisicalDynamicClient(env.Origin, selected, scope,
-            new()
-            {
-                AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp,
-                Transport = InfisicalTransportOptions.HostControlled(transport)
-            });
-        await using var observer = new InfisicalDynamicClient(env.Origin, env.Tokens(NativeIdentityRole.Observer),
-            scope, new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        await using var clientConnection = new InfisicalConnection(env.Origin, selected, new()
+        {
+            AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp,
+            Transport = InfisicalTransportOptions.HostControlled(transport)
+        });
+        await using var client = new InfisicalDynamicClient(clientConnection, scope);
+        await using var observerConnection = new InfisicalConnection(env.Origin, env.Tokens(NativeIdentityRole.Observer), new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        await using var observer = new InfisicalDynamicClient(observerConnection, scope);
         string name = "definition-" + Guid.NewGuid().ToString("N");
         // Both names are caller-owned before dispatch, including an uncertain response.
         string? renamedName = method == "UpdateDefinitionAsync" && variant == "newName.value" ?
@@ -472,15 +472,13 @@ internal static class InfisicalDynamicClientEffects
                             await client.RevokeAsync(lease, receipt, force, cancellation.Token) :
                             await client.RevokeLeaseAsync(lease.Reference, receipt, force, cancellation.Token);
                         status = revoked.Status;
-                        if (revoked.IsSuccess) probe.Contract(revoked.Value.ForcedRecordRemoval == force &&
-                            !revoked.Value.ExternalRevocationVerified, NativeFailure.ContractMismatch);
+                        if (revoked.IsSuccess) probe.Contract(revoked.Value.ForcedRecordRemoval == force, NativeFailure.ContractMismatch);
                         break;
                     case "DeleteDefinitionAsync":
                         receipt = new(target, InfisicalDynamicOperation.DeleteDefinition);
                         var deleted = await client.DeleteDefinitionAsync(definition!, receipt, force, cancellation.Token);
                         status = deleted.Status;
-                        if (deleted.IsSuccess) probe.Contract(deleted.Value.ForcedRecordRemoval == force &&
-                            !deleted.Value.ExternalRevocationVerified, NativeFailure.ContractMismatch);
+                        if (deleted.IsSuccess) probe.Contract(deleted.Value.ForcedRecordRemoval == force, NativeFailure.ContractMismatch);
                         break;
                     default:
                         probe.Contract(false, NativeFailure.ContractMismatch);
@@ -513,7 +511,8 @@ internal static class InfisicalDynamicClientEffects
             bool removed = method == "DeleteDefinitionAsync" && !denied && !cancel;
             bool notCreated = method == "CreateDefinitionAsync" && (denied || cancel);
             probe.Contract(removed || notCreated ?
-                await AbsenceWitness.DefinitionAbsentAsync(observer, independentlyObserved, currentName, null, token) :
+                await AbsenceWitness.DefinitionAbsentAsync(observer, independentlyObserved, currentName,
+                    removed ? definition!.Id : null, token) :
                 independentlyObserved.IsSuccess, NativeFailure.ObserverUnavailable);
             if (!removed && independentlyObserved.IsSuccess)
             {
@@ -692,16 +691,55 @@ internal static class InfisicalDynamicClientEffects
                         var current = await client.InspectDefinitionAsync(client.Definition(ownedName), cleanup.Token);
                         if (current.IsSuccess)
                         {
+                            var independentDefinition = await observer.InspectDefinitionAsync(observer.Definition(ownedName), cleanup.Token);
+                            if (!independentDefinition.IsSuccess || independentDefinition.Value.Id != current.Value.Id)
+                            {
+                                cleanupComplete = false;
+                                continue;
+                            }
                             var leases = await client.ListLeasesAsync(current.Value, cleanup.Token);
-                            cleanupComplete &= leases.IsSuccess && leases.Value.IsComplete;
-                            if (leases.IsSuccess)
-                                foreach (var orphan in leases.Value.Items)
+                            if (!leases.IsSuccess || !leases.Value.IsComplete)
+                            {
+                                cleanupComplete = false;
+                                continue;
+                            }
+                            var independentLeases = await observer.ListLeasesAsync(independentDefinition.Value, cleanup.Token);
+                            if (!independentLeases.IsSuccess || !independentLeases.Value.IsComplete ||
+                                !leases.Value.Items.Select(l => l.Reference.Id).Order()
+                                    .SequenceEqual(independentLeases.Value.Items.Select(l => l.Reference.Id).Order()))
+                            {
+                                cleanupComplete = false;
+                                continue;
+                            }
+                            bool revoked = true;
+                            foreach (var orphan in leases.Value.Items)
+                            {
+                                var removed = await client.RevokeLeaseAsync(orphan.Reference,
+                                    new(orphan.Reference, InfisicalDynamicOperation.Revoke),
+                                    cancellationToken: cleanup.Token);
+                                revoked &= removed.IsSuccess;
+                            }
+                            if (!revoked)
+                            {
+                                cleanupComplete = false;
+                                continue;
+                            }
+                            if (leases.Value.Items.Count > 0)
+                            {
+                                var remaining = await client.ListLeasesAsync(current.Value, cleanup.Token);
+                                if (!remaining.IsSuccess || !remaining.Value.IsComplete || remaining.Value.Items.Count != 0)
                                 {
-                                    var removed = await client.RevokeLeaseAsync(orphan.Reference,
-                                        new(orphan.Reference, InfisicalDynamicOperation.Revoke),
-                                        cancellationToken: cleanup.Token);
-                                    cleanupComplete &= removed.IsSuccess;
+                                    cleanupComplete = false;
+                                    continue;
                                 }
+                                var independentlyRemaining = await observer.ListLeasesAsync(independentDefinition.Value, cleanup.Token);
+                                if (!independentlyRemaining.IsSuccess || !independentlyRemaining.Value.IsComplete ||
+                                    independentlyRemaining.Value.Items.Count != 0)
+                                {
+                                    cleanupComplete = false;
+                                    continue;
+                                }
+                            }
                             var removedDefinition = await client.DeleteDefinitionAsync(current.Value,
                                 new(current.Value.Target, InfisicalDynamicOperation.DeleteDefinition),
                                 cancellationToken: cleanup.Token);
@@ -758,7 +796,11 @@ internal static class InfisicalDynamicClientEffects
                 catch (Exception) { cleanupComplete = false; }
             }
             lease?.Dispose();
-            if (!cleanupComplete) probe.Contract(false, NativeFailure.CleanupIncomplete);
+            if (!cleanupComplete)
+            {
+                folder.RetainForRecovery();
+                probe.Contract(false, NativeFailure.CleanupIncomplete);
+            }
         }
     }
 
@@ -818,7 +860,7 @@ internal static class InfisicalDynamicClientEffects
         // scope matching: only a complete inventory with every rule explicitly inactive
         // (including an empty inventory) excludes that competing explanation.
         await using var observer = env.CreateObserverClient();
-        var rules = await observer.ListValidationRulesAsync(new(observer.Authority,
+        var rules = await new InfisicalPolicyClient(observer).ListValidationRulesAsync(new(observer.Authority,
             new InfisicalValidationAddress(projectId, InfisicalValidationKind.DynamicSecrets)),
             cancellationToken: token);
         probe.Contract(rules.IsSuccess && rules.Value.IsComplete &&

@@ -12,7 +12,8 @@ public sealed class LeaseAliasLifecycleTests
     public async Task AliasRevocationInvalidatesEveryHeldCopy(bool inspect)
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var lease = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         using var first = lease.CopyCredentials().Value;
@@ -34,10 +35,12 @@ public sealed class LeaseAliasLifecycleTests
     public async Task AcquisitionJoinsEarlierMetadataAndMetadataOnlyCleanupRemainsUsable()
     {
         using var wire = new DynamicWireFixture();
-        await using var seed = wire.Client();
+        await using var seedConnection = wire.Connection();
+        await using var seed = new InfisicalDynamicClient(seedConnection, wire.Scope);
         var original = await wire.CreateDatabaseAsync(seed);
         using var seeded = (await seed.AcquireDatabaseAsync(original, new(original.Target, InfisicalDynamicOperation.Acquire))).Value;
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = (await client.InspectDefinitionAsync(client.Definition(original.Target.Name))).Value;
         var listed = (await client.ListLeasesAsync(definition)).Value.Items.Single();
         await Assert.That((await client.RenewLeaseAsync(listed,
@@ -61,7 +64,8 @@ public sealed class LeaseAliasLifecycleTests
     public async Task SameLeaseUuidUnderDifferentDefinitionsDoesNotShareAuthority()
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var firstDefinition = await wire.CreateDatabaseAsync(client);
         var secondDefinition = await wire.CreateDatabaseAsync(client, "second");
         using var first = (await client.AcquireDatabaseAsync(firstDefinition, new(firstDefinition.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -84,7 +88,8 @@ public sealed class LeaseAliasLifecycleTests
     public async Task AliasMutationAdmissionBlocksCompetingMutationCopyAndReveal()
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var lease = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         using var copy = lease.CopyCredentials().Value;
@@ -115,7 +120,8 @@ public sealed class LeaseAliasLifecycleTests
     public async Task LaterReadsCannotReviveUncertainOrRevokedAliasState(bool revoked)
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var lease = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         using var copy = lease.CopyCredentials().Value;
@@ -148,7 +154,8 @@ public sealed class LeaseAliasLifecycleTests
     public async Task StaleAliasRenewalCannotAcceptRegressingCanonicalEvidence(string fault)
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var lease = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         var stale = (await client.ListLeasesAsync(definition)).Value.Items.Single();
@@ -177,7 +184,8 @@ public sealed class LeaseAliasLifecycleTests
     public async Task StaleAliasUsesSharedDeadlineAndSameVersionRenewalRemainsAccepted()
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var lease = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         var stale = (await client.ListLeasesAsync(definition)).Value.Items.Single();
@@ -197,7 +205,8 @@ public sealed class LeaseAliasLifecycleTests
     public async Task ReadCannotExtendUsableDeadline()
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var lease = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         var alias = (await client.ListLeasesAsync(definition)).Value.Items.Single();
@@ -217,7 +226,8 @@ public sealed class LeaseAliasLifecycleTests
     public async Task ExactReferenceReceiptAuthoritySurvivesSharedLifecycle()
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var lease = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         var alias = (await client.ListLeasesAsync(definition)).Value.Items.Single();
@@ -237,7 +247,8 @@ public sealed class LeaseAliasLifecycleTests
     public async Task MetadataRenewalOutlivesDisposedWrapperAndExtendsIndependentCopy()
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var lease = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         using var copy = lease.CopyCredentials().Value;
@@ -261,7 +272,8 @@ public sealed class LeaseAliasLifecycleTests
     public async Task RetainedMetadataDoesNotRootDisposedMaterialWrapper()
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         var held = await RetainMetadataAsync(client, definition);
         GC.Collect();
@@ -278,7 +290,8 @@ public sealed class LeaseAliasLifecycleTests
     public async Task NativeStatusOnAliasBlocksHeldMaterialWithoutRecoveryFromLaterRead()
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var lease = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         using var copy = lease.CopyCredentials().Value;
@@ -296,7 +309,8 @@ public sealed class LeaseAliasLifecycleTests
     public async Task PruningOtherAdmissionsCannotSplitHeldCopyLifecycle()
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         var held = await RetainCopyAsync(client, definition);
         using var copy = held.Copy;

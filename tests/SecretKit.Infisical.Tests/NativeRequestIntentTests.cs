@@ -239,20 +239,20 @@ public sealed class NativeRequestIntentTests
         var tokens = new ObservedTokens();
         using var wire = new ObservedWire();
         var authority = new SecretAuthority();
-        await using var client = new InfisicalRotationClient(Origin, authority,
-            new(authority, tokens, "selected"),
-            new() { Transport = InfisicalTransportOptions.HostControlled(wire) });
+        await using var rotationConnection = new InfisicalConnection(Origin, tokens, new() { Transport = InfisicalTransportOptions.HostControlled(wire) });
+        await using var client = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "selected"));
         var address = new InfisicalRotationAddress("selected", "prod", "/",
             InfisicalRotationProfile.PostgresCredentials, id);
         var target = new SecretReference(authority, address);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         var content = new DisposalContent();
+        using var budget = new SecretKit.Internal.OperationBudget(
+            TimeSpan.FromSeconds(30), TimeProvider.System, CancellationToken.None);
 
-        SecretOutcome<System.Text.Json.JsonDocument> result = await client.SendConstructedAsync(address,
-            _ => Task.FromResult(new HttpRequestMessage(fault == "method" ? HttpMethod.Get : HttpMethod.Post,
+        var result = await client.SendConstructedAsync(address,
+            new HttpRequestMessage(fault == "method" ? HttpMethod.Get : HttpMethod.Post,
                 destination)
-            { Content = content }), target, InfisicalRotationAction.RotateSecrets,
-            receipt, CancellationToken.None);
+            { Content = content }, target, InfisicalRotationAction.RotateSecrets, receipt, budget);
         if (result.IsSuccess) result.Value.Dispose();
 
         await Assert.That(tokens.Acquired).IsFalse();
@@ -286,23 +286,24 @@ public sealed class NativeRequestIntentTests
         };
         var tokens = new ObservedTokens();
         using var wire = new ObservedWire();
-        await using var client = new InfisicalDynamicClient(Origin, tokens,
-            new("selected", "prod", "/", Guid.NewGuid()),
-            new() { Transport = InfisicalTransportOptions.HostControlled(wire) });
+        await using var dynamicConnection = new InfisicalConnection(Origin, tokens, new() { Transport = InfisicalTransportOptions.HostControlled(wire) });
+        await using var client = new InfisicalDynamicClient(dynamicConnection, new("selected", "prod", "/", Guid.NewGuid()));
         var receipt = new InfisicalDynamicMutationReceipt(client.Definition("selected"),
             InfisicalDynamicOperation.CreateDefinition);
         HttpContent? ownedContent = null;
 
-        SecretOutcome<System.Text.Json.JsonDocument> result = await client.SendAsync(
+        using var budget = new SecretKit.Internal.OperationBudget(
+            TimeSpan.FromSeconds(30), TimeProvider.System, CancellationToken.None);
+        var result = await client.SendCoreAsync<SecretKit.Infisical.Wire.CreateDynamicSecretResult>(
             new(HttpMethod.Post, Path),
-            (content, _, _) =>
+            content =>
             {
                 ownedContent = content;
-                return Task.FromResult(new HttpRequestMessage(fault == "method" ? HttpMethod.Get : HttpMethod.Post,
+                return new HttpRequestMessage(fault == "method" ? HttpMethod.Get : HttpMethod.Post,
                     destination)
-                { Content = content });
-            }, _ => [123, 125], receipt, CancellationToken.None);
-        if (result.IsSuccess) result.Value.Dispose();
+                { Content = content };
+            }, _ => [123, 125], receipt, budget,
+            static (_, _) => throw new InvalidOperationException("A malformed request cannot reach response parsing."));
 
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Sent).IsFalse();
@@ -315,7 +316,8 @@ public sealed class NativeRequestIntentTests
     public async Task EscapedDynamicNamesPreserveDefinitionAndLeaseRouting()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         using var profile = new SecretKit.Infisical.Dynamic.NativeSqlDefinitionProfile(
             SecretKit.Infisical.Dynamic.NativeSqlEngine.Postgres, "database.test", 5432,
             DynamicWireFixture.Material(), DynamicWireFixture.Material(), "database", "CREATE {{username}}", "DROP {{username}}");

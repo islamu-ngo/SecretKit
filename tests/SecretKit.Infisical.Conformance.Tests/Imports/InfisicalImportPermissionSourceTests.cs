@@ -68,17 +68,17 @@ public sealed class InfisicalImportPermissionSourceTests
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         var selected = new Tokens("setup");
-        await using var first = new InfisicalClient(fixture.Origin, selected,
+        await using var first = new InfisicalConnection(fixture.Origin, selected,
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
-        await using var second = new InfisicalClient(fixture.Origin, selected,
+        await using var second = new InfisicalConnection(fixture.Origin, selected,
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
         var target = new SecretReference(first.Authority, new InfisicalImportAddress(row.Project,
             row.Environment, row.Path, row.FolderId.ToString()));
-        var foreign = await second.ListImportsAsync(target);
+        var foreign = await new InfisicalImportClient(second).ListImportsAsync(target);
         await Assert.That(foreign.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(selected.Calls).IsEqualTo(0);
         var receipt = first.CreateReceipt(target);
-        var result = await first.CreateImportAsync(target, new("source-b", ImportPermissionContract.SourcePath(row, true), row.Project),
+        var result = await new InfisicalImportClient(first).CreateImportAsync(target, new("source-b", ImportPermissionContract.SourcePath(row, true), row.Project),
             false, new(first.Authority, selected, row.Project, row.Environment, row.Path), receipt);
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);

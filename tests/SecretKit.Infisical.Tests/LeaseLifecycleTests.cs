@@ -18,9 +18,8 @@ public sealed class LeaseLifecycleTests
     {
         using var wire = new DynamicWireFixture();
         using var delayed = new CancelAtEofWire(wire);
-        await using var client = new InfisicalDynamicClient(new("https://dynamic.test"),
-            new FailureEvidenceTests.Tokens(), new(wire.Project, wire.Environment, wire.FolderPath, wire.FolderId),
-            new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(delayed) }, wire.Time);
+        await using var dynamicConnection = new InfisicalConnection(new("https://dynamic.test"), new FailureEvidenceTests.Tokens(), new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(delayed) }, wire.Time);
+        await using var client = new InfisicalDynamicClient(dynamicConnection, new(wire.Project, wire.Environment, wire.FolderPath, wire.FolderId));
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         using InfisicalDatabaseLease? lease = operation is InfisicalDynamicOperation.Renew or InfisicalDynamicOperation.Revoke
             ? (await client.AcquireDatabaseAsync(definition,
@@ -114,7 +113,8 @@ public sealed class LeaseLifecycleTests
     public async Task InspectionNeverIssuesMaterialAndIndependentCopiesOutliveLocalDisposal()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         await Assert.That((await client.ListDefinitionsAsync()).Value.Items.Count).IsEqualTo(1);
         await Assert.That((await client.InspectDefinitionAsync(definition.Target)).Value.Id).IsEqualTo(definition.Id);
@@ -151,7 +151,8 @@ public sealed class LeaseLifecycleTests
     public async Task NativeRenewalCapsDeadlineAndExpiredConsumptionAndRenewalFailClosed()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         using InfisicalDatabaseLease lease = (await client.AcquireDatabaseAsync(definition,
             new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -180,7 +181,8 @@ public sealed class LeaseLifecycleTests
     public async Task ExplicitScopedRevocationInvalidatesCopiesButNotOtherLeases()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         using InfisicalDatabaseLease first = (await client.AcquireDatabaseAsync(definition,
             new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -194,7 +196,7 @@ public sealed class LeaseLifecycleTests
         await Assert.That(() => copy.RevealUsername()).Throws<InvalidOperationException>();
         using InfisicalDatabaseCredentials other = second.CopyCredentials().Value;
         await Assert.That(other.RevealUsername().Length > 0).IsTrue();
-        await Assert.That(deleted.ExternalRevocationVerified).IsFalse();
+        await Assert.That(deleted.NativeStatus).IsNull();
         await Assert.That(deleted.ForcedRecordRemoval).IsFalse();
         await Assert.That(revoke.Evidence).IsEqualTo(DispatchEvidence.Applied);
     }
@@ -203,7 +205,8 @@ public sealed class LeaseLifecycleTests
     public async Task LostCommittedAcquisitionIsUnknownAndCannotReplayOrGuessCleanup()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         wire.DropNextMutation = true;
         var acquire = new InfisicalDynamicMutationReceipt(definition.Target, InfisicalDynamicOperation.Acquire);
@@ -219,7 +222,8 @@ public sealed class LeaseLifecycleTests
     public async Task LostCommittedRenewalRetainsUnknownAndDoesNotReplayOrRevoke()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         using InfisicalDatabaseLease lease = (await client.AcquireDatabaseAsync(definition,
             new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -241,7 +245,8 @@ public sealed class LeaseLifecycleTests
     public async Task PreSendAndPostCommitCancellationPreserveCallerHeldAcquisitionReceipt(bool afterSend)
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         using var cancellation = new CancellationTokenSource();
         var receipt = new InfisicalDynamicMutationReceipt(definition.Target, InfisicalDynamicOperation.Acquire);
@@ -263,7 +268,8 @@ public sealed class LeaseLifecycleTests
     public async Task CancelCommittedRenewalAndConcurrentRevokePreserveTruthfulState()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         using InfisicalDatabaseLease lease = (await client.AcquireDatabaseAsync(definition,
             new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -290,7 +296,8 @@ public sealed class LeaseLifecycleTests
     public async Task RevocationCancellationRetainsPreDispatchOrLostCommittedDeletion(bool afterSend)
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         using InfisicalDatabaseLease lease = (await client.AcquireDatabaseAsync(definition,
             new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -315,7 +322,8 @@ public sealed class LeaseLifecycleTests
     public async Task ClientDisposalDoesNotDisposeHostTransportOrImplicitlyRevokeLeases()
     {
         using var wire = new DynamicWireFixture();
-        InfisicalDynamicClient first = wire.Client();
+        await using var firstConnection = wire.Connection();
+        InfisicalDynamicClient first = new InfisicalDynamicClient(firstConnection, wire.Scope);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(first);
         using InfisicalDatabaseLease lease = (await first.AcquireDatabaseAsync(definition,
             new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -323,7 +331,8 @@ public sealed class LeaseLifecycleTests
         using InfisicalDatabaseCredentials credentials = lease.CopyCredentials().Value;
         await Assert.That(credentials.RevealPassword().Length > 0).IsTrue();
         await Assert.That(wire.LeaseCount).IsEqualTo(1);
-        await using InfisicalDynamicClient second = wire.Client();
+        await using var secondConnection = wire.Connection();
+        await using InfisicalDynamicClient second = new InfisicalDynamicClient(secondConnection, wire.Scope);
         InfisicalDynamicDefinition inspected = (await second.InspectDefinitionAsync(second.Definition(definition.Target.Name))).Value;
         await Assert.That((await second.ListLeasesAsync(inspected)).Value.Items.Count).IsEqualTo(1);
     }
@@ -332,8 +341,10 @@ public sealed class LeaseLifecycleTests
     public async Task ForeignScopesAndWrongOperationReceiptsFailBeforeMutation()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient first = wire.Client();
-        await using InfisicalDynamicClient second = wire.Client();
+        await using var firstConnection = wire.Connection();
+        await using InfisicalDynamicClient first = new InfisicalDynamicClient(firstConnection, wire.Scope);
+        await using var secondConnection = wire.Connection();
+        await using InfisicalDynamicClient second = new InfisicalDynamicClient(secondConnection, wire.Scope);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(first);
         var acquire = new InfisicalDynamicMutationReceipt(definition.Target, InfisicalDynamicOperation.Acquire);
         await Assert.That((await second.AcquireDatabaseAsync(definition, acquire)).Status).IsEqualTo(SecretStatus.Invalid);
@@ -353,7 +364,8 @@ public sealed class LeaseLifecycleTests
     public async Task ForeignReturnedLeaseCoordinatesAndPolicyCannotBecomeUsableMaterial()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         foreach (string fault in new[] { "folder", "definition", "name", "max-expiry", "missing-data" })
         {
@@ -416,15 +428,16 @@ internal sealed class DynamicWireFixture : HttpMessageHandler
     {
         lock (_gate) { _leases[id].Expires = expires; _leases[id].Status = status; }
     }
-    internal InfisicalDynamicClient Client(int maximumItems = 128, int maximumBytes = 1024 * 1024,
+    internal InfisicalDynamicScope Scope => new(Project, Environment, FolderPath, FolderId);
+    internal InfisicalConnection Connection(int maximumBytes = 1024 * 1024,
         int maximumRequestBytes = 1024 * 1024) =>
-        new(new Uri("https://dynamic.test"), new Tokens(this), new(Project, Environment, FolderPath, FolderId),
+        new(new Uri("https://dynamic.test"), new Tokens(this),
             new InfisicalNetworkOptions
             {
                 MaximumResponseBytes = maximumBytes,
                 MaximumRequestBytes = maximumRequestBytes,
                 Transport = InfisicalTransportOptions.HostControlled(this)
-            }, Time, maximumItems);
+            }, Time);
     internal TaskCompletionSource ArmCommitBarrier()
     {
         _committed = new(TaskCreationOptions.RunContinuationsAsynchronously);

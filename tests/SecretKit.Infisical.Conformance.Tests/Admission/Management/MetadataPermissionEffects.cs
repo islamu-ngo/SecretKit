@@ -182,9 +182,8 @@ internal static class MetadataPermissionEffects
                 bool allowed = role == NativeIdentityRole.Observer || role == NativeIdentityRole.Runtime &&
                     after && trial.Outcome == MetadataPermissionOutcome.Applied &&
                     MetadataPermissionContract.Expected(root.Operator, row);
-                await using var client = new InfisicalDynamicClient(env.Origin, env.Tokens(role),
-                    new(row.ProjectSlug, row.Environment, row.Path, row.Folder),
-                    new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+                await using var clientConnection = new InfisicalConnection(env.Origin, env.Tokens(role), new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+                await using var client = new InfisicalDynamicClient(clientConnection, new(row.ProjectSlug, row.Environment, row.Path, row.Folder));
                 var target = client.Definition(row.Name);
                 var inspected = await client.InspectDefinitionAsync(target, token);
                 // Explicit read-root permission is separate from the conditional lease

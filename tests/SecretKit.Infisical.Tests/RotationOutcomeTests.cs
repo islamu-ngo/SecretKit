@@ -33,7 +33,9 @@ public sealed class RotationOutcomeTests
             ? new IOException("protected-acquisition-canary")
             : new HttpRequestException("protected-acquisition-canary")
         };
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
@@ -55,7 +57,9 @@ public sealed class RotationOutcomeTests
             OnAcquire = cancellation.Cancel,
             AcquisitionFault = new OperationCanceledException("protected-cancellation-canary")
         };
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         try
@@ -92,7 +96,9 @@ public sealed class RotationOutcomeTests
                 OnAcquire = () => entered.TrySetResult(),
                 PendingAcquisition = acquisition.Task
             };
-            await using var client = Client(http, tokens);
+            await using var clientConnection = Connection(http, tokens);
+            await using var client = new InfisicalRotationClient(clientConnection,
+                new(clientConnection.Authority, tokens, "private-project"));
             var target = Target(client);
             var receipt = new InfisicalRotationReceipt(target, operation == "automatic" ?
                 InfisicalRotationAction.EnableAutomaticRotation : InfisicalRotationAction.RotateSecrets);
@@ -137,8 +143,12 @@ public sealed class RotationOutcomeTests
             using var wire = new RotationWire(profile);
             using var http = new HttpClient(wire);
             using var tokens = new Tokens();
-            await using var client = Client(http, tokens);
+            await using var clientConnection = Connection(http, tokens);
+            await using var client = new InfisicalRotationClient(clientConnection,
+                new(clientConnection.Authority, tokens, "private-project"));
             var target = Target(client, profile);
+            var list = (await client.ListAsync(new(client.Authority, new InfisicalRotationScope("private-project")))).Value;
+            await Assert.That(list.Items.Single().Address.Profile).IsEqualTo(profile);
             var initial = (await client.GetAsync(target)).Value;
             await Assert.That(initial.Address.Profile).IsEqualTo(profile);
             var trigger = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
@@ -147,8 +157,7 @@ public sealed class RotationOutcomeTests
             await Assert.That(trigger.Dispatch).IsEqualTo(InfisicalRotationDispatch.ResponseObserved);
             await Assert.That(trigger.Effect).IsEqualTo(InfisicalRotationEffect.AcceptedPending);
             await Assert.That(wire.Rotations).IsEqualTo(1);
-            await Assert.That(pending.ConsumerDeliveryVerified).IsFalse();
-            await Assert.That(pending.FleetConvergenceVerified).IsFalse();
+            await Assert.That(pending.Address.Profile).IsEqualTo(profile);
             await Assert.That((await client.RotateSecretsAsync(target, trigger)).Status).IsEqualTo(SecretStatus.Invalid);
             await Assert.That(wire.Rotations).IsEqualTo(1);
             foreach (bool enabled in new[] { false, true })
@@ -174,13 +183,15 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { Status = status };
         using var http = new HttpClient(wire);
         using var tokens = new Tokens();
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var observed = (await client.GetAsync(target)).Value;
         await Assert.That(observed.NativeStatus).IsEqualTo(status);
         await Assert.That(observed.LastJobId).IsEqualTo("job-private");
         await Assert.That(wire.Rotations).IsEqualTo(0);
-        await Assert.That(observed.ConsumerDeliveryVerified).IsFalse();
+        await Assert.That(observed.LastRotationManual).IsTrue();
     }
 
     [Test]
@@ -189,7 +200,9 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { ListCount = 2 };
         using var http = new HttpClient(wire);
         using var tokens = new Tokens();
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var scope = new SecretReference(client.Authority, new InfisicalRotationScope("private-project"));
         var result = (await client.ListAsync(scope, 1)).Value;
         await Assert.That(result.IsComplete).IsFalse();
@@ -201,12 +214,41 @@ public sealed class RotationOutcomeTests
     }
 
     [Test]
+    [Arguments("projectId", 1)]
+    [Arguments("projectId", 2)]
+    [Arguments("id", 1)]
+    [Arguments("id", 2)]
+    public async Task ListValidatesScopeAndUniquenessBeyondTheReturnedPrefix(string field, int maximumItems)
+    {
+        var first = RotationWire.Sample(InfisicalRotationProfile.PostgresCredentials, Id, "success", true);
+        var second = RotationWire.Sample(InfisicalRotationProfile.PostgresCredentials, OtherId, "success", true);
+        second[field] = field == "id" ? Id : "foreign-project";
+        using var wire = new RotationWire
+        {
+            RawBody = JsonSerializer.Serialize(new { secretRotations = new[] { first, second } })
+        };
+        using var http = new HttpClient(wire);
+        using var tokens = new Tokens();
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
+        var scope = new SecretReference(client.Authority, new InfisicalRotationScope("private-project"));
+
+        var result = await client.ListAsync(scope, maximumItems);
+
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+    }
+
+    [Test]
     public async Task ScopeReceiptActionAndMandatoryPreconditionsFailBeforeToken()
     {
         using var wire = new RotationWire();
         using var http = new HttpClient(wire);
         using var tokens = new Tokens { Forbidden = true };
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var trigger = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         var sameCoordinates = Target(client);
@@ -223,7 +265,9 @@ public sealed class RotationOutcomeTests
         await Assert.That((await client.GetAsync(otherProject)).Status).IsEqualTo(SecretStatus.Invalid);
         var otherInstance = new SecretReference(new SecretAuthority(), target.Address);
         await Assert.That((await client.GetAsync(otherInstance)).Status).IsEqualTo(SecretStatus.Invalid);
-        await using var scoped = Client(http, tokens, environment: "different-env", path: "/different-path");
+        await using var scopedConnection = Connection(http, tokens);
+        await using var scoped = new InfisicalRotationClient(scopedConnection,
+            new(scopedConnection.Authority, tokens, "private-project", environment: "different-env", folder: "/different-path"));
         await Assert.That((await scoped.GetAsync(Target(scoped))).Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That((await scoped.ListAsync(new(scoped.Authority, new InfisicalRotationScope("private-project")))).Status)
             .IsEqualTo(SecretStatus.Invalid);
@@ -252,7 +296,9 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { ResponseCode = code };
         using var http = new HttpClient(wire);
         using var tokens = new Tokens();
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(expected);
@@ -263,6 +309,11 @@ public sealed class RotationOutcomeTests
     }
 
     [Test]
+    [Arguments("rotationInterval", "\"not-a-number\"")]
+    [Arguments("parameters", "{\"username1\":\"only-one-account\"}")]
+    [Arguments("secretsMapping", "{\"username\":\"mapping\",\"password\":\"\"}")]
+    [Arguments("connection", "{\"id\":\"7dd128d5-fedd-445f-aaef-6aec4bb35335\",\"name\":\"selected\",\"app\":\"mysql\"}")]
+    [Arguments("rotateAtUtc", "{\"hours\":24,\"minutes\":0}")]
     [Arguments("projectId", "\"wrong-project\"")]
     [Arguments("id", "\"7dd128d5-fedd-445f-aaef-6aec4bb35335\"")]
     [Arguments("type", "\"redis-credentials\"")]
@@ -278,7 +329,9 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { ReplacementField = field, Replacement = replacement };
         using var http = new HttpClient(wire);
         using var tokens = new Tokens();
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
@@ -294,7 +347,9 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { Oversized = true, KnownLength = knownLength };
         using var http = new HttpClient(wire);
         using var tokens = new Tokens();
-        await using var client = Client(http, tokens, responseLimit: 1024);
+        await using var clientConnection = Connection(http, tokens, responseLimit: 1024);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
@@ -312,7 +367,9 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { RawBody = body };
         using var http = new HttpClient(wire);
         using var tokens = new Tokens();
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
@@ -325,7 +382,9 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { LoseResponse = true };
         using var http = new HttpClient(wire);
         using var tokens = new Tokens();
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
@@ -345,7 +404,9 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { HoldResponse = true };
         using var http = new HttpClient(wire);
         using var tokens = new Tokens();
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var before = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         using var alreadyCanceled = new CancellationTokenSource();
@@ -371,7 +432,9 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { HoldResponse = true };
         using var http = new HttpClient(wire);
         using var tokens = new Tokens();
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         var first = client.RotateSecretsAsync(target, receipt).AsTask();
@@ -388,7 +451,9 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire();
         using var http = new HttpClient(wire);
         using var tokens = new Tokens();
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var progress = (await client.GetAsync(target)).Value;
         string serialized = JsonSerializer.Serialize(progress) + JsonSerializer.Serialize(target) +
@@ -412,7 +477,9 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { IgnoreSetting = true };
         using var http = new HttpClient(wire);
         using var tokens = new Tokens();
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.DisableAutomaticRotation);
         await Assert.That((await client.SetAutomaticRotationAsync(target, false, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
@@ -434,7 +501,7 @@ public sealed class RotationOutcomeTests
             "https://rotation.example/private-path", "https://rotation.example?private=query"
         })
         {
-            await Assert.That(() => new InfisicalRotationClient(new(invalid), authority, admin))
+            await Assert.That(() => new InfisicalConnection(new(invalid), tokens))
                 .Throws<ArgumentException>();
         }
         await Assert.That(() => new InfisicalRotationAddress(new string('p', 1025), "env", "/",
@@ -455,7 +522,9 @@ public sealed class RotationOutcomeTests
         using var http = new HttpClient(wire);
         using var cancellation = new CancellationTokenSource();
         using var tokens = new Tokens { OnIssued = cancellation.Cancel };
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         await Assert.That(async () => await client.RotateSecretsAsync(target, receipt,
@@ -482,12 +551,12 @@ public sealed class RotationOutcomeTests
             "handler" => new() { Transport = InfisicalTransportOptions.HostControlled(wire) },
             _ => new() { Transport = InfisicalTransportOptions.HostControlled(http) }
         };
-        await using var client = new InfisicalRotationClient(new("https://rotation.example"), authority,
-            new(authority, tokens, "private-project"), network);
+        await using var rotationConnection = new InfisicalConnection(new("https://rotation.example"), tokens, network);
+        await using var client = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         await client.DisposeAsync();
         await client.DisposeAsync();
-        await Assert.That(async () => await client.ListAsync(new(authority,
+        await Assert.That(async () => await client.ListAsync(new(rotationConnection.Authority,
             new InfisicalRotationScope("private-project")))).Throws<ObjectDisposedException>();
         await Assert.That(async () => await client.GetAsync(target)).Throws<ObjectDisposedException>();
         var rotate = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
@@ -514,7 +583,9 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { HoldResponse = true };
         using var http = new HttpClient(wire);
         using var tokens = new Tokens();
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         var pending = client.RotateSecretsAsync(target, receipt).AsTask();
@@ -537,7 +608,9 @@ public sealed class RotationOutcomeTests
         InfisicalRotationClient? selected = null;
         Task? stop = null;
         using var tokens = new Tokens { OnIssued = () => stop = selected!.DisposeAsync().AsTask() };
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         selected = client;
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
@@ -557,9 +630,8 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { HoldResponse = true };
         using var tokens = new Tokens();
         var authority = new SecretAuthority();
-        await using var client = new InfisicalRotationClient(new("https://rotation.example"), authority,
-            new(authority, tokens, "private-project"),
-            new() { Transport = InfisicalTransportOptions.HostControlled(wire) });
+        await using var rotationConnection = new InfisicalConnection(new("https://rotation.example"), tokens, new() { Transport = InfisicalTransportOptions.HostControlled(wire) });
+        await using var client = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         Task<SecretOutcome<InfisicalRotationProgress>> pending = client.RotateSecretsAsync(target, receipt).AsTask();
@@ -588,7 +660,9 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire();
         using var http = new HttpClient(wire);
         using var tokens = new Tokens { Forbidden = true };
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         await client.DisposeAsync();
         using var cancellation = new CancellationTokenSource();
@@ -607,14 +681,12 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire { HoldResponse = true };
         using var tokens = new Tokens();
         var clock = new InfisicalTransportOwnershipTests.ShutdownClock();
-        var authority = new SecretAuthority();
-        var client = new InfisicalRotationClient(new("https://rotation.example"), authority,
-            new(authority, tokens, "private-project"),
-            new()
-            {
-                Transport = InfisicalTransportOptions.HostControlled(wire),
-                ShutdownTimeout = TimeSpan.FromSeconds(5)
-            }, clock);
+        await using var rotationConnection = new InfisicalConnection(new("https://rotation.example"), tokens, new()
+        {
+            Transport = InfisicalTransportOptions.HostControlled(wire),
+            ShutdownTimeout = TimeSpan.FromSeconds(5)
+        }, clock);
+        var client = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         Task<SecretOutcome<InfisicalRotationProgress>> pending = client.RotateSecretsAsync(target, receipt).AsTask();
@@ -653,14 +725,12 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire();
         using var tokens = new InfisicalTransportOwnershipTests.CallbackTokens();
         var clock = new InfisicalTransportOwnershipTests.ShutdownClock();
-        var authority = new SecretAuthority();
-        var client = new InfisicalRotationClient(new("https://rotation.example"), authority,
-            new(authority, tokens, "private-project"),
-            new()
-            {
-                Transport = InfisicalTransportOptions.HostControlled(wire),
-                ShutdownTimeout = TimeSpan.FromSeconds(5)
-            }, clock);
+        await using var rotationConnection = new InfisicalConnection(new("https://rotation.example"), tokens, new()
+        {
+            Transport = InfisicalTransportOptions.HostControlled(wire),
+            ShutdownTimeout = TimeSpan.FromSeconds(5)
+        }, clock);
+        var client = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "private-project"));
         Task<SecretOutcome<InfisicalRotationProgress>> pending = client.GetAsync(Target(client)).AsTask();
         Task? stop = null;
         try
@@ -697,9 +767,7 @@ public sealed class RotationOutcomeTests
     {
         using var tokens = new Tokens { Forbidden = true };
         var authority = new SecretAuthority();
-        await Assert.That(() => new InfisicalRotationClient(new("https://rotation.example"), authority,
-            new(authority, tokens, "private-project"),
-            new() { ShutdownTimeout = TimeSpan.FromSeconds(seconds) })).Throws<ArgumentException>();
+        await Assert.That(() => new InfisicalConnection(new("https://rotation.example"), tokens, new() { ShutdownTimeout = TimeSpan.FromSeconds(seconds) })).Throws<ArgumentException>();
     }
 
     [Test]
@@ -712,9 +780,8 @@ public sealed class RotationOutcomeTests
         var clock = new InfisicalTransportOwnershipTests.ShutdownClock();
         using var tokens = new Tokens();
         var authority = new SecretAuthority();
-        var client = new InfisicalRotationClient(new($"http://127.0.0.1:{port}"), authority,
-            new(authority, tokens, "private-project"),
-            new() { AllowLoopbackDevelopmentHttp = true, ShutdownTimeout = TimeSpan.FromSeconds(5) }, clock);
+        var rotationConnection = new InfisicalConnection(new($"http://127.0.0.1:{port}"), tokens, new() { AllowLoopbackDevelopmentHttp = true, ShutdownTimeout = TimeSpan.FromSeconds(5) }, clock);
+        var client = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         Task<SecretOutcome<InfisicalRotationProgress>> pending = client.RotateSecretsAsync(target, receipt).AsTask();
@@ -726,26 +793,14 @@ public sealed class RotationOutcomeTests
             $"POST /api/v2/secret-rotations/postgres-credentials/{Id}/rotate-secrets HTTP/1.1");
         while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 }) { }
 
-        Task stop = client.DisposeAsync().AsTask();
+        Task stop = rotationConnection.DisposeAsync().AsTask();
         await clock.ShutdownArmed.Task.WaitAsync(deadline.Token);
         clock.Advance(TimeSpan.FromSeconds(5));
         await Assert.That(async () => await stop.WaitAsync(deadline.Token)).Throws<TimeoutException>();
         await Assert.That(pending.IsCompleted).IsFalse();
         byte[] body = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            secretRotation = new
-            {
-                id = Id,
-                projectId = "private-project",
-                type = "postgres-credentials",
-                environment = new { slug = "private-env" },
-                folder = new { path = "/private-path" },
-                rotationStatus = "pending",
-                isAutoRotationEnabled = true,
-                isLastRotationManual = true,
-                lastRotationAttemptedAt = "2026-10-09T10:00:00Z",
-                lastRotatedAt = "2026-10-08T10:00:00Z"
-            }
+            secretRotation = RotationWire.Sample(InfisicalRotationProfile.PostgresCredentials, Id, "pending", true)
         });
         await stream.WriteAsync(Encoding.ASCII.GetBytes(
             $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\n\r\n"), deadline.Token);
@@ -757,7 +812,7 @@ public sealed class RotationOutcomeTests
         await Assert.That(receipt.Effect).IsEqualTo(InfisicalRotationEffect.AcceptedPending);
         // EOF is the actual owned SocketsHttpHandler cleanup, after the reserved response settled.
         await Assert.That(await stream.ReadAsync(new byte[1], deadline.Token)).IsEqualTo(0);
-        await Assert.That(client.DisposeAsync().AsTask()).IsSameReferenceAs(stop);
+        await Assert.That(rotationConnection.DisposeAsync().AsTask()).IsSameReferenceAs(stop);
     }
 
     [Test]
@@ -775,7 +830,9 @@ public sealed class RotationOutcomeTests
             OnAcquire = () => entered.TrySetResult(),
             PendingAcquisition = acquisition.Task
         };
-        await using var client = Client(http, tokens);
+        await using var clientConnection = Connection(http, tokens);
+        await using var client = new InfisicalRotationClient(clientConnection,
+            new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         Task<SecretOutcome<InfisicalRotationProgress>> pending = client.RotateSecretsAsync(target, receipt).AsTask();
@@ -799,14 +856,12 @@ public sealed class RotationOutcomeTests
         using var wire = new RotationWire();
         using var tokens = new Tokens();
         var clock = new InfisicalTransportOwnershipTests.ShutdownClock();
-        var authority = new SecretAuthority();
-        await using var client = new InfisicalRotationClient(new("https://rotation.example"), authority,
-            new(authority, tokens, "private-project"),
-            new()
-            {
-                Transport = InfisicalTransportOptions.HostControlled(wire),
-                ShutdownTimeout = TimeSpan.FromSeconds(5)
-            }, clock);
+        await using var rotationConnection = new InfisicalConnection(new("https://rotation.example"), tokens, new()
+        {
+            Transport = InfisicalTransportOptions.HostControlled(wire),
+            ShutdownTimeout = TimeSpan.FromSeconds(5)
+        }, clock);
+        await using var client = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "private-project"));
         using var parent = new Activity("rotation-completion-disposal").Start();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Exception? callbackFailure = null;
@@ -847,14 +902,9 @@ public sealed class RotationOutcomeTests
         }
     }
 
-    private static InfisicalRotationClient Client(HttpClient http, Tokens tokens, int responseLimit = 4096,
-        string? environment = null, string? path = null)
-    {
-        var authority = new SecretAuthority();
-        return new(new Uri("https://rotation.example"), authority,
-            new(authority, tokens, "private-project", environment, path),
+    private static InfisicalConnection Connection(HttpClient http, Tokens tokens, int responseLimit = 4096) =>
+        new(new Uri("https://rotation.example"), tokens,
             new() { Transport = InfisicalTransportOptions.HostControlled(http), MaximumResponseBytes = responseLimit });
-    }
 
     private static SecretReference Target(InfisicalRotationClient client,
         InfisicalRotationProfile profile = InfisicalRotationProfile.PostgresCredentials) =>
@@ -984,17 +1034,94 @@ public sealed class RotationOutcomeTests
             return new(HttpStatusCode.OK) { Content = content };
         }
 
+        private static (string App, object Parameters, object Mapping) ProfileFixture(InfisicalRotationProfile selected) => selected switch
+        {
+            InfisicalRotationProfile.PostgresCredentials =>
+                ("postgres", new { username1 = "read-account-a", username2 = "read-account-b" }, new { username = "fixture", password = "fixture" }),
+            InfisicalRotationProfile.MssqlCredentials =>
+                ("mssql", new { username1 = "fixture", username2 = "fixture" }, new { username = "fixture", password = "fixture" }),
+            InfisicalRotationProfile.MysqlCredentials =>
+                ("mysql", new { username1 = "fixture", username2 = "fixture" }, new { username = "fixture", password = "fixture" }),
+            InfisicalRotationProfile.OracledbCredentials =>
+                ("oracledb", new { username1 = "fixture", username2 = "fixture" }, new { username = "fixture", password = "fixture" }),
+            InfisicalRotationProfile.Auth0ClientSecret =>
+                ("auth0", new { clientId = "fixture" }, new { clientId = "fixture", clientSecret = "fixture" }),
+            InfisicalRotationProfile.AzureClientSecret =>
+                ("azure-client-secrets", new { objectId = "fixture", clientId = "fixture" }, new { clientId = "fixture", clientSecret = "fixture" }),
+            InfisicalRotationProfile.AwsIamUserSecret =>
+                ("aws", new { userName = "fixture" }, new { accessKeyId = "fixture", secretAccessKey = "fixture" }),
+            InfisicalRotationProfile.LdapPassword =>
+                ("ldap", new { dn = "fixture" }, new { dn = "fixture", password = "fixture" }),
+            InfisicalRotationProfile.OktaClientSecret =>
+                ("okta", new { clientId = "fixture" }, new { clientId = "fixture", clientSecret = "fixture" }),
+            InfisicalRotationProfile.RedisCredentials =>
+                ("redis", new { permissionScope = "fixture" }, new { username = "fixture", password = "fixture" }),
+            InfisicalRotationProfile.MongodbCredentials =>
+                ("mongodb", new { username1 = "fixture", username2 = "fixture" }, new { username = "fixture", password = "fixture" }),
+            InfisicalRotationProfile.DatabricksServicePrincipalSecret =>
+                ("databricks", new { servicePrincipalId = "fixture", clientId = "fixture" }, new { clientId = "fixture", clientSecret = "fixture" }),
+            InfisicalRotationProfile.UnixLinuxLocalAccount =>
+                ("ssh", new { username = "fixture" }, new { username = "fixture", password = "fixture" }),
+            InfisicalRotationProfile.DbtServiceToken =>
+                ("dbt", new { tokenName = "fixture", permissionGrants = new[] { new { permissionSet = "readonly" } } }, new { serviceToken = "fixture" }),
+            InfisicalRotationProfile.WindowsLocalAccount =>
+                ("smb", new { username = "fixture" }, new { username = "fixture", password = "fixture" }),
+            InfisicalRotationProfile.OpenRouterApiKey =>
+                ("open-router", new { name = "fixture" }, new { apiKey = "fixture" }),
+            InfisicalRotationProfile.LitellmApiKey =>
+                ("litellm", new { name = "fixture" }, new { apiKey = "fixture" }),
+            InfisicalRotationProfile.OpenaiServiceAccount =>
+                ("openai", new { projectId = "fixture", name = "fixture" }, new { apiKey = "fixture" }),
+            InfisicalRotationProfile.HpIloLocalAccount =>
+                ("ssh", new { username = "fixture" }, new { username = "fixture", password = "fixture" }),
+            InfisicalRotationProfile.SupabaseApiKey =>
+                ("supabase", new { projectRef = "fixture", keyType = "publishable" }, new { apiKey = "fixture" }),
+            InfisicalRotationProfile.SalesforceOauthCredentials =>
+                ("salesforce", new { appId = "fixture", appName = "fixture" }, new { consumerKey = "fixture", consumerSecret = "fixture" }),
+            InfisicalRotationProfile.DatadogApplicationKeySecret =>
+                ("datadog", new { serviceAccountId = "fixture" }, new { applicationKeyId = "fixture", applicationKey = "fixture" }),
+            InfisicalRotationProfile.DatadogApiKey =>
+                ("datadog", new { name = "fixture" }, new { apiKeyId = "fixture", apiKey = "fixture" }),
+            InfisicalRotationProfile.ConvexAccessKey =>
+                ("convex", new { namePrefix = "fixture" }, new { accessKey = "fixture" }),
+            InfisicalRotationProfile.FireworksApiKey =>
+                ("fireworks", new { serviceAccountUserId = "fixture" }, new { apiKey = "fixture" }),
+            InfisicalRotationProfile.SnowflakeUserKeyPair =>
+                ("snowflake", new { username = "fixture" }, new { privateKey = "fixture", publicKey = "fixture" }),
+            InfisicalRotationProfile.CloudflareApiToken =>
+                ("cloudflare", new { name = "fixture", policies = new[] { new { effect = "allow", scope = "account", permissionGroupIds = new[] { "fixture" } } } }, new { tokenId = "fixture", apiToken = "fixture" }),
+            InfisicalRotationProfile.CloudflareR2AccessKey =>
+                ("cloudflare", new { name = "fixture", buckets = new[] { new { name = "fixture" } } }, new { accessKeyId = "fixture", secretAccessKey = "fixture" }),
+            InfisicalRotationProfile.StripeApiKey =>
+                ("stripe", new { permissions = new[] { "account_link_write" } }, new { apiKey = "fixture" }),
+            InfisicalRotationProfile.GcpServiceAccountKey =>
+                ("gcp", new { serviceAccountEmail = "account@example.test" }, new { serviceAccountKey = "fixture" }),
+            _ => throw new ArgumentOutOfRangeException(nameof(selected))
+        };
+
         private Dictionary<string, object?> Rotation(string id)
         {
-            var state = new Dictionary<string, object?>
+            var state = Sample(profile, id, Status, Enabled);
+            if (ReplacementField is not null)
+            {
+                using var replacement = JsonDocument.Parse(Replacement!);
+                state[ReplacementField] = replacement.RootElement.Clone();
+            }
+            return state;
+        }
+
+        internal static Dictionary<string, object?> Sample(InfisicalRotationProfile profile, string id, string status, bool enabled)
+        {
+            var fixture = ProfileFixture(profile);
+            return new Dictionary<string, object?>
             {
                 ["id"] = id,
                 ["projectId"] = "private-project",
                 ["type"] = InfisicalRotationClient.WireProfile(profile),
                 ["environment"] = new { slug = "private-env", id = OtherId, name = "private-env-name" },
                 ["folder"] = new { path = "/private-path", id = OtherId },
-                ["rotationStatus"] = Status,
-                ["isAutoRotationEnabled"] = Enabled,
+                ["rotationStatus"] = status,
+                ["isAutoRotationEnabled"] = enabled,
                 ["isLastRotationManual"] = true,
                 ["lastRotationAttemptedAt"] = "2026-10-09T10:00:00Z",
                 ["lastRotatedAt"] = "2026-10-08T10:00:00Z",
@@ -1002,22 +1129,16 @@ public sealed class RotationOutcomeTests
                 ["lastRotationJobId"] = "job-private",
                 ["lastRotationMessage"] = "private-provider-message",
                 ["name"] = "private-name",
-                ["parameters"] = new { username1 = "private-user", password = "private-config" },
-                ["secretsMapping"] = new { password = "private-secret" },
+                ["parameters"] = fixture.Parameters,
+                ["secretsMapping"] = fixture.Mapping,
                 ["createdAt"] = "2026-10-01T10:00:00Z",
                 ["updatedAt"] = "2026-10-09T10:00:00Z",
                 ["folderId"] = OtherId,
                 ["connectionId"] = OtherId,
-                ["connection"] = new { app = "postgres", name = "private-connection", id = OtherId },
+                ["connection"] = new { app = fixture.App, name = "private-connection", id = OtherId },
                 ["rotateAtUtc"] = new { hours = 10, minutes = 0 },
                 ["rotationInterval"] = 1
             };
-            if (ReplacementField is not null)
-            {
-                using var replacement = JsonDocument.Parse(Replacement!);
-                state[ReplacementField] = replacement.RootElement.Clone();
-            }
-            return state;
         }
     }
 

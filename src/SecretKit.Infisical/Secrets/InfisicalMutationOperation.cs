@@ -40,14 +40,14 @@ public sealed class InfisicalMutationOperation
     public override string ToString() => "[InfisicalMutationOperation]";
 }
 
-public sealed partial class InfisicalClient
+public sealed partial class InfisicalSecretClient
 {
     /// <summary>Prepares a create without I/O; keep the borrowed material alive until execution completes.</summary>
     public InfisicalMutationOperation PrepareCreate(SecretReference target, SecretMaterial material)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(material);
-        return new(CreateReceipt(target), (receipt, cancellationToken) => CreateAsync(target, material, receipt, cancellationToken));
+        return new(Connection.CreateReceipt(target), (receipt, cancellationToken) => CreateAsync(target, material, receipt, cancellationToken));
     }
 
     /// <summary>Prepares an update without I/O; keep the borrowed material alive until execution completes.</summary>
@@ -55,6 +55,6 @@ public sealed partial class InfisicalClient
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(material);
-        return new(CreateReceipt(target), (receipt, cancellationToken) => UpdateValueAsync(target, material, receipt, cancellationToken));
+        return new(Connection.CreateReceipt(target), (receipt, cancellationToken) => UpdateValueAsync(target, material, receipt, cancellationToken));
     }
 }

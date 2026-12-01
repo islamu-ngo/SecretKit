@@ -30,6 +30,12 @@ public sealed class InfisicalNetworkOptions
     [JsonIgnore]
     public IWebProxy? Proxy { get; init; }
 
+    /// <summary>Creates an owned primary for the selected origin using this SDK-safe network policy.</summary>
+    /// <remarks>Validates the original origin and rejects host-controlled transport. The caller or its
+    /// handler factory must dispose the returned handler, including its independent private trust copies.</remarks>
+    public HttpMessageHandler CreateSafePrimaryHandler(Uri origin) =>
+        InfisicalTransportBinding.CreateSafePrimary(origin, this);
+
     /// <summary>Returns a fixed label without proxy or pipeline details.</summary>
     public override string ToString() => "[InfisicalNetworkOptions]";
 }

@@ -88,7 +88,7 @@ internal static class MembershipMutationsEffects
             try { c.Probe.Contract(!first.AsSpan().SequenceEqual(second), NativeFailure.MissingInput); }
             finally { Array.Clear(first); Array.Clear(second); }
         }
-        await using var secondReader = new InfisicalClient(c.Environment.Origin, secondary,
+        await using var secondReader = new InfisicalConnection(c.Environment.Origin, secondary,
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = c.Environment.AllowLoopbackDevelopmentHttp });
         var firstSelection = new MembershipPrincipals(usernames: [usernames[0]]);
         var secondSelection = new MembershipPrincipals(emails: [emails[1]]);

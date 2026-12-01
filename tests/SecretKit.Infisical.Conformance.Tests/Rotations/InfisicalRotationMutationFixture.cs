@@ -408,7 +408,7 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
         }
     }
 
-    internal InfisicalClient Consumer(NativeEnvironment env, NativeIdentityRole role) =>
+    internal InfisicalConnection Consumer(NativeEnvironment env, NativeIdentityRole role) =>
         new(Origin, env.Tokens(role), new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
 
     private sealed class MutationHandler(InfisicalRotationMutationFixture fixture) : HttpMessageHandler
@@ -416,8 +416,7 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            string wire = string.Concat(fixture.Profile.ToString().Select((c, i) =>
-                char.IsUpper(c) && i != 0 ? "-" + char.ToLowerInvariant(c) : char.ToLowerInvariant(c).ToString()));
+            string wire = InfisicalRotationResponseProjection.WireType(fixture.Profile);
             string expected = "/api/v2/secret-rotations/" + wire + "/" + Rotation;
             bool manual = fixture.root!.Action == InfisicalRotationAction.RotateSecrets;
             Need(fixture.armed && !fixture.fenced &&
@@ -464,19 +463,13 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
                 }
             }
             if (denied) return new(HttpStatusCode.Forbidden) { Content = new StringContent("{}") };
-            var projection = new
-            {
-                id = Rotation,
-                projectId = Project,
-                type = wire,
-                environment = new { slug = "testing" },
-                folder = new { path = "/owned-mutation" },
-                rotationStatus = "success",
-                isAutoRotationEnabled = manual ? fixture.enabled : selected,
-                lastRotationAttemptedAt = Clock,
-                lastRotatedAt = Clock,
-                nextRotationAt = (string?)null
-            };
+            // Both generated action decoders require the profile's full detail envelope.
+            // This metadata does not supply settlement or backend evidence.
+            var projection = InfisicalRotationResponseProjection.CreateControlled(
+                (Rotation, Project, "testing", "/owned-mutation"), "controlled-mutation-rotation",
+                (fixture.Profile, wire), Clock,
+                fixture.NativeFields.ToDictionary(field => field, field => "mutation-" + field),
+                manual ? fixture.enabled : selected);
             return new(HttpStatusCode.OK)
             { Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { secretRotation = projection })) };
         }
@@ -536,7 +529,25 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
                         string value = selected.Material.Reveal();
                         if (Mode == "wrong-material" && role == "runtime") value = "wrong-" + value;
                         int version = selected.Version + (Mode == "mixed-generation" && destination == "mutation-" + NativeFields[^1] ? 1 : 0);
-                        payload = new { secret = new { secretKey = destination, secretValue = value, secretValueHidden = false, version } };
+                        payload = new
+                        {
+                            secret = new
+                            {
+                                id = destination,
+                                _id = destination,
+                                workspace = Project,
+                                environment = "testing",
+                                type = "shared",
+                                secretPath = "/owned-mutation",
+                                secretKey = destination,
+                                secretValue = value,
+                                secretValueHidden = false,
+                                secretComment = "",
+                                createdAt = Clock,
+                                updatedAt = Clock,
+                                version
+                            }
+                        };
                     }
                 }
                 response = JsonSerializer.SerializeToUtf8Bytes(payload);

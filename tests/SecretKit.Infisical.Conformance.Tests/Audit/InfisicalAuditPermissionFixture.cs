@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -19,10 +17,7 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
     internal const string Organization = "10000000-0000-0000-0000-000000000001";
     internal static MemberPermissionAuthorities Authorities => InfisicalMemberPermissionFixture.Authorities;
     private readonly object gate = new();
-    private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-    private readonly CancellationTokenSource shutdown = new();
-    private readonly ConcurrentBag<Task> connections = [];
-    private readonly Task accept;
+    private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<AuditPermissionJournal, InfisicalAuditPermissionWriter> writers = [];
     private readonly Dictionary<string, string> hostTokens = new()
     {
@@ -68,7 +63,7 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
     private bool closed, closing, armed, settled, assigned, copied;
     private Task? delayed;
     internal string Fault { get; }
-    internal Uri Origin { get; }
+    internal Uri Origin => server.Origin;
     internal AuditPermissionProfile Profile { get; }
     internal InfisicalAuditPermissionFixtureSource Source { get; }
     internal ConcurrentBag<byte[]> Copies { get; } = [];
@@ -80,6 +75,7 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
     internal TaskCompletionSource PublisherEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal TaskCompletionSource PublisherRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal int Originals { get; private set; }
+    internal int OriginalAttempts { get; private set; }
     internal int Opens { get; private set; }
     internal int Closes { get; private set; }
     internal int Generated => storageBindings.Count;
@@ -94,8 +90,11 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
         foreach (var journal in Enum.GetValues<AuditPermissionJournal>()) writers.Add(journal, new(journal));
         borrowed = Borrowed();
         Profile = new("controlled-audit", "controlled-epoch", "controlled-v1", writers.Values.Select(w => w.Pin).ToImmutableArray(), AuditPermissionContract.Hash(borrowed));
-        listener.Start();
-        Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"); Source = new(this); accept = AcceptAsync();
+        Source = new(this);
+        server = new((method, uri, bearer, json, bytes) =>
+        {
+            lock (gate) return Handle(method, uri, bearer, json, bytes);
+        }, Copies.Add);
     }
     internal AuditPermissionInput Input(string operation, AuditPermissionAction action) =>
         new(new(new("https://role-source.invalid/"), "coordinator-token", "audit-coordinator", 30), "audit-capability", Profile,
@@ -219,7 +218,7 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
     }
     private async Task IssueDelayedAsync()
     {
-        IssuerEntered.TrySetResult(); await IssuerRelease.Task.WaitAsync(shutdown.Token);
+        IssuerEntered.TrySetResult(); await IssuerRelease.Task.WaitAsync(server.Stopping);
         lock (gate) CommitCreation(AuditPermissionPlan.Deferred, admitted: true);
     }
     internal AuditPermissionPacket Step(AuditPermissionRoot selected, AuditPermissionStep step, string? capability)

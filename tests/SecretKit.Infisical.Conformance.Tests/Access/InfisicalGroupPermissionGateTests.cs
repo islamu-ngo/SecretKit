@@ -36,12 +36,13 @@ public sealed class InfisicalGroupPermissionGateTests
         else InfisicalProjectFamilies.Register(registry, env, [definition]);
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
         await Assert.That(result.Passed).IsFalse();
-        // The pre-existing organization Groups.read canary enters its old setup
-        // path. This fixture refuses that unregistered work, including cleanup.
+        // The legacy canary fails setup and cleanup. The probe preserves the first
+        // diagnosis and reports the later cleanup failure separately.
         // Other Groups actions stop at the original unavailable gate.
         bool legacyCanary = GroupPermissionContract.Scope(operation) == GroupPermissionScope.Organization &&
             variant == "permission.Groups.read";
-        await Assert.That(result.ReasonCode).IsEqualTo(legacyCanary ? "cleanup-incomplete" : "observer-unavailable");
+        await Assert.That(result.ReasonCode).IsEqualTo(legacyCanary ? "missing-prerequisite" : "observer-unavailable");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(legacyCanary);
         await Assert.That(provider.Opens).IsEqualTo(0);
     }
 }

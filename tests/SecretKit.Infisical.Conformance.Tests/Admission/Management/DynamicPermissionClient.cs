@@ -1,5 +1,5 @@
-using SecretKit.Infisical.Dynamic;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -88,9 +88,8 @@ internal static class DynamicPermissionClient
             throw new SecretKit.TestFixtures.NativeCaseFailureException("missing-input");
         using var tokens = new DynamicPermissionTokens(DynamicPermissionContract.Bootstrap(row.Action) ?
             env.Tokens(NativeIdentityRole.Setup) : null, env.Tokens(role));
-        await using var client = new InfisicalDynamicClient(env.Origin, tokens,
-            new(row.Slug, row.Environment, row.Path, row.Folder),
-            new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        await using var clientConnection = new InfisicalConnection(env.Origin, tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        await using var client = new InfisicalDynamicClient(clientConnection, new(row.Slug, row.Environment, row.Path, row.Folder));
         var target = client.Definition(row.Name);
         InfisicalDynamicDefinition? bound = null;
         if (DynamicPermissionContract.Bootstrap(row.Action))

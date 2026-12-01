@@ -109,7 +109,8 @@ public sealed class InfisicalValidationPermissionCalibrationTests
             {
                 var pre = await Writes(row, false); var actor = issued!.Actors[row.Actor];
                 using var tokens = actor.Owned ? new MemberPermissionTokens(actor.Credential) : new MemberPermissionTokens(env.Tokens(actor.Principal == root.Authorities.Runtime ? NativeIdentityRole.Runtime : NativeIdentityRole.Denied));
-                await using var client = new InfisicalClient(env.Origin, tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+                await using var client = new InfisicalConnection(env.Origin, tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+                var clientPolicy = new InfisicalPolicyClient(client);
                 string project = issued.Id(row.Project);
                 var target = new SecretReference(client.Authority, new InfisicalValidationAddress(project, InfisicalValidationKind.StaticSecrets, row.Action == ValidationPermissionAction.Create ? null : issued.Id(row.Target), "dev", row.Slug));
                 var auth = new InfisicalNativeAuthority(client.Authority, tokens, project); var receipt = client.CreateReceipt(target);
@@ -118,10 +119,10 @@ public sealed class InfisicalValidationPermissionCalibrationTests
                     new(5, 80, "^KEY_[A-Z0-9_]+_X$", "KEY_", "_X"), new(8, 40, edit ? "^NEXT_[A-Z0-9_]+_OK$" : "^PASS_[A-Z0-9_]+_OK$", edit ? "NEXT_" : "PASS_", "_OK"), environment: "dev", secretPath: row.Slug);
                 var result = row.Action switch
                 {
-                    ValidationPermissionAction.Read => await client.GetValidationRuleAsync(target, deadline.Token),
-                    ValidationPermissionAction.Create => await client.CreateValidationRuleAsync(target, input, auth, receipt, deadline.Token),
-                    ValidationPermissionAction.Edit => await client.UpdateValidationRuleAsync(target, input, auth, receipt, deadline.Token),
-                    _ => await client.DeleteValidationRuleAsync(target, auth, receipt, deadline.Token)
+                    ValidationPermissionAction.Read => await clientPolicy.GetValidationRuleAsync(target, deadline.Token),
+                    ValidationPermissionAction.Create => await clientPolicy.CreateValidationRuleAsync(target, input, auth, receipt, deadline.Token),
+                    ValidationPermissionAction.Edit => await clientPolicy.UpdateValidationRuleAsync(target, input, auth, receipt, deadline.Token),
+                    _ => await clientPolicy.DeleteValidationRuleAsync(target, auth, receipt, deadline.Token)
                 };
                 bool allowed = row.Control == "selected" && (after && applied ? row.Action == action : !create && (int)row.Action == ((int)action + 1) % 4);
                 await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied);
@@ -151,15 +152,16 @@ public sealed class InfisicalValidationPermissionCalibrationTests
             causal.Complete(packet, rows.Length * 16);
             await Assert.That(packet.Storage.Payload.Content.Inventory.OrderBy(s => s.Row).SequenceEqual(states.Values.OrderBy(s => s.Row))).IsTrue();
             await using var observer = env.CreateObserverClient();
+            var observerPolicy = new InfisicalPolicyClient(observer);
             foreach (var project in new[] { ValidationPermissionPlan.Project, ValidationPermissionPlan.OtherProject, ValidationPermissionPlan.CopyProject }.Select(issued!.Id).Where(p => p.Length > 0))
             {
-                var list = await observer.ListValidationRulesAsync(new(observer.Authority, new InfisicalValidationAddress(project, InfisicalValidationKind.StaticSecrets)), cancellationToken: deadline.Token);
+                var list = await observerPolicy.ListValidationRulesAsync(new(observer.Authority, new InfisicalValidationAddress(project, InfisicalValidationKind.StaticSecrets)), cancellationToken: deadline.Token);
                 await Assert.That(list.IsSuccess && list.Value.IsComplete).IsTrue();
                 await Assert.That(list.Value.Items.Select(r => r.Id).Order().SequenceEqual(states.Values.Where(s => s.Project == project).Select(s => s.Target).Order())).IsTrue();
                 foreach (var rule in list.Value.Items)
                 {
                     var state = states.Values.Single(s => s.Target == rule.Id); var row = plan.Rows.Single(r => r.Key == state.Row);
-                    var read = await observer.GetValidationRuleAsync(new(observer.Authority, new InfisicalValidationAddress(project, InfisicalValidationKind.StaticSecrets, rule.Id, rule.Environment, rule.SecretPath)), deadline.Token);
+                    var read = await observerPolicy.GetValidationRuleAsync(new(observer.Authority, new InfisicalValidationAddress(project, InfisicalValidationKind.StaticSecrets, rule.Id, rule.Environment, rule.SecretPath)), deadline.Token);
                     await Assert.That(read.IsSuccess && ValidationPermissionPlan.Snapshot(row, root.Organization, read.Value, state.Version) == state).IsTrue();
                 }
             }
@@ -170,13 +172,14 @@ public sealed class InfisicalValidationPermissionCalibrationTests
             foreach (var p in ValidationPermissionPlan.Probes(row, after))
             {
                 var actor = issued!.Actors[p.Actor]; using var tokens = actor.Owned ? new MemberPermissionTokens(actor.Credential) : new MemberPermissionTokens(env.Tokens(NativeIdentityRole.Runtime));
-                await using var c = new InfisicalClient(env.Origin, tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+                await using var c = new InfisicalConnection(env.Origin, tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+                var cSecrets = new InfisicalSecretClient(c);
                 string project = issued.Id(row.Project); var address = new InfisicalSecretAddress(project, p.Environment, p.Path, p.Name); var target = new SecretReference(c.Authority, address);
                 var receipt = c.CreateReceipt(target); using var value = SecretMaterial.FromText(p.Value);
                 byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new { projectId = project, environment = p.Environment, secretPath = p.Path, secretValue = p.Value, type = "shared", skipMultilineEncoding = true });
                 string hash; try { hash = ValidationPermissionContract.RawHash(bytes); } finally { CryptographicOperations.ZeroMemory(bytes); }
-                var write = p.Update ? await c.UpdateValueAsync(target, value, receipt, deadline.Token) : await c.CreateAsync(target, value, receipt, deadline.Token);
-                var read = await observer.ReadAsync(new(observer.Authority, address), deadline.Token); string? actual = null, version = null;
+                var write = p.Update ? await cSecrets.UpdateValueAsync(target, value, receipt, deadline.Token) : await cSecrets.CreateAsync(target, value, receipt, deadline.Token);
+                var read = await new InfisicalSecretClient(observer).ReadAsync(new(observer.Authority, address), deadline.Token); string? actual = null, version = null;
                 if (read.IsSuccess) { using var material = read.Value; actual = ValidationPermissionContract.Hash(material.Material.Reveal()); version = material.Observation.Version; }
                 bool absent = await AbsenceWitness.SecretAbsentAsync(observer, read, address, deadline.Token);
                 result.Add(new(p, hash, write.Status, receipt, receipt.Evidence, write.IsSuccess ? write.Value.Version : null, read.Status, actual, version, absent));

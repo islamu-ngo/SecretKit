@@ -399,7 +399,7 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
             new ProjectRoleChange(roleSlug, roleSlug,
                 permissions: [new ProjectRolePermission(ProjectRoleSubject.Secrets, ProjectRoleAction.Read)])),
             NativeIdentityRole.Setup, token)).Id;
-        await NeedAsync(() => MembershipOperations.AddProjectIdentity(OrganizationId, allowedProject, IdentityId,
+        await NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(OrganizationId, allowedProject, IdentityId,
             new MembershipRoleSelection(role: roleSlug)), NativeIdentityRole.Setup, token);
         string slug = ProjectFamilyContext.FreshName();
         Core.OwnProject(slug);
@@ -412,22 +412,22 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
         {
             await NeedAsync(() => ProjectOperations.CreateEnvironment(OrganizationId, project, "Witness", "witness"),
                 NativeIdentityRole.Setup, token);
-            await using InfisicalClient setup = Environment.CreateClient(NativeIdentityRole.Setup);
+            await using InfisicalConnection setup = Environment.CreateClient(NativeIdentityRole.Setup);
             var reference = new SecretReference(setup.Authority, new InfisicalSecretAddress(project, "witness", "/", key));
             var receipt = setup.CreateReceipt(reference);
-            SecretOutcome<InfisicalStaticChange> created = await setup.CreateAsync(reference, canary, receipt, token);
+            SecretOutcome<InfisicalStaticChange> created = await new InfisicalSecretClient(setup).CreateAsync(reference, canary, receipt, token);
             Probe.Contract(created.IsSuccess && created.Value.Disposition == InfisicalChangeDisposition.Applied &&
                 receipt.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
-            await using InfisicalClient observer = Environment.CreateObserverClient();
+            await using InfisicalConnection observer = Environment.CreateObserverClient();
             Probe.Contract(await ReadCanaryAsync(observer, project, true, token), NativeFailure.MissingPrerequisite);
         }
-        await using InfisicalClient denied = Environment.CreateDeniedClient();
+        await using InfisicalConnection denied = Environment.CreateDeniedClient();
         Probe.Contract(await ReadCanaryAsync(denied, allowedProject, false, token), NativeFailure.MissingPrerequisite);
     }
 
     public async ValueTask<bool> UseTokenAsync(SecretMaterial material, bool enabled, CancellationToken token)
     {
-        await using var consumer = new InfisicalClient(Environment.Origin, new AuthenticationTokenSource(material), Network);
+        await using var consumer = new InfisicalConnection(Environment.Origin, new AuthenticationTokenSource(material), Network);
         bool matched = await ReadCanaryAsync(consumer, allowedProject, enabled, token) &&
             await ReadCanaryAsync(consumer, deniedProject, false, token);
         if (matched && enabled)
@@ -435,9 +435,9 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
         return matched;
     }
 
-    private async ValueTask<bool> ReadCanaryAsync(InfisicalClient client, string project, bool allowed, CancellationToken token)
+    private async ValueTask<bool> ReadCanaryAsync(InfisicalConnection client, string project, bool allowed, CancellationToken token)
     {
-        SecretOutcome<SecretRead> result = await client.ReadAsync(new(client.Authority,
+        SecretOutcome<SecretRead> result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
             new InfisicalSecretAddress(project, "witness", "/", key)), token);
         if (!result.IsSuccess) return !allowed && result.Status == SecretStatus.Denied;
         using SecretRead read = result.Value;
@@ -759,11 +759,6 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
             }
         }
         Probe.Effect(await observe(applied, token) ? NativeObservation.Matched : NativeObservation.Mismatched);
-        if (applied)
-        {
-            Environment.ConfirmPrerequisite(Definition.Key.Scope, "selected-administrative-identity", NativeObservation.Matched);
-            Environment.ConfirmPrerequisite(Definition.Key.Scope, "scoped-administrative-rights", NativeObservation.Matched);
-        }
     }
 
     public async ValueTask DisposeAsync()

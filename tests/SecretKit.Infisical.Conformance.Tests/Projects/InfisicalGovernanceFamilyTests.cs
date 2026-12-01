@@ -73,7 +73,6 @@ public sealed class InfisicalGovernanceFamilyTests
     [Arguments("independent-effect", "good", "observed")]
     [Arguments("denied-authority", "good", "observed")]
     [Arguments("cancellation-boundary", "good", "observed")]
-    [Arguments("lost-response-no-replay", "good", "observed")]
     [Arguments("independent-effect", "heartbeat-drift", "effect-mismatch")]
     [Arguments("independent-effect", "cleanup", "cleanup-incomplete")]
     public async Task GatewayCreationMeasuresActualAgentAndCleanup(string caseName, string mode, string reason)
@@ -86,6 +85,22 @@ public sealed class InfisicalGovernanceFamilyTests
         await Assert.That(backend.AdministrativeMutations).IsEqualTo(
             caseName is "denied-authority" or "cancellation-boundary" ? 0 : 1);
         if (mode != "cleanup") await Assert.That(backend.GatewayCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task LostGatewayCreationDoesNotAuthenticateAnUnboundGateway()
+    {
+        await using var backend = new Backend("good");
+        using NativeEnvironment environment = Environment(backend.Origin);
+        NativeCaseResult result = await RunAsync(environment, Definition("GatewayAdministrationOperations.Create",
+            "auth.Token", "lost-response-no-replay"), backend.Observers);
+
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(backend.AdministrativeMutations).IsEqualTo(1);
+        await Assert.That(backend.AcceptedAgents).IsEqualTo(0);
+        await Assert.That(backend.GatewayCount).IsEqualTo(0);
     }
 
     [Test]
@@ -149,7 +164,6 @@ public sealed class InfisicalGovernanceFamilyTests
     [Arguments("CreateShare", "audience.Anyone", "selected-contract")]
     [Arguments("CreateShare", "password.omitted", "denied-authority")]
     [Arguments("CreateShare", "password.value", "cancellation-boundary")]
-    [Arguments("CreateShare", "password.value", "lost-response-no-replay")]
     [Arguments("GetShare", "selector.exact", "selected-contract")]
     [Arguments("DeleteShare", "input.organizationId-shareId", "independent-effect")]
     [Arguments("ListShares", "collection.bounded", "selected-contract")]
@@ -166,10 +180,32 @@ public sealed class InfisicalGovernanceFamilyTests
     }
 
     [Test]
-    [Arguments("CreateShare", "password.value", "share-renamed")]
-    [Arguments("GetShare", "selector.exact", "share-renamed")]
-    [Arguments("GetShare", "selector.exact", "share-delete-renamed")]
-    public async Task RenamedAcknowledgedShareCannotBeCertifiedAsCleaned(string operation, string variant, string mode)
+    [Arguments("SharingOperations.CreateShare", "password.value", "good", 1, "cleanup-incomplete")]
+    [Arguments("ManagementClient.ExecuteAsync", "factory.i.management.SharingOperations.CreateShare", "good", 1, "cleanup-incomplete")]
+    [Arguments("SharingOperations.CreateShare", "password.value", "share-create-absent", 0, "effect-mismatch")]
+    public async Task LostShareCreateCannotSettleCleanupWithoutItsOriginalId(
+        string operation, string variant, string mode, int remaining, string reason)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+
+        NativeCaseResult result = await RunAsync(environment, Definition(operation, variant, "lost-response-no-replay"),
+            backend.Observers);
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(backend.ShareCount).IsEqualTo(remaining);
+        await Assert.That(backend.ShareCreateRequests).IsEqualTo(1);
+        await Assert.That(backend.ShareDeleteRequests).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("CreateShare", "password.value", "share-renamed", 0, 1)]
+    [Arguments("GetShare", "selector.exact", "share-renamed", 0, 1)]
+    [Arguments("GetShare", "selector.exact", "share-delete-renamed", 1, 1)]
+    [Arguments("GetShare", "selector.exact", "share-delete-response-renamed", 1, 0)]
+    public async Task RenamedAcknowledgedShareCannotBeCertifiedAsCleaned(string operation, string variant, string mode,
+        int deletes, int remaining)
     {
         await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
@@ -177,8 +213,10 @@ public sealed class InfisicalGovernanceFamilyTests
         NativeCaseResult result = await RunAsync(environment,
             Definition("SharingOperations." + operation, variant), backend.Observers);
 
+        await Assert.That(backend.ShareDeleteRequests).IsEqualTo(deletes);
+        await Assert.That(backend.ShareCount).IsEqualTo(remaining);
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
-        await Assert.That(backend.ShareCount).IsEqualTo(1);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
     }
 
     [Test]
@@ -253,7 +291,6 @@ public sealed class InfisicalGovernanceFamilyTests
 
     [Test]
     [Arguments("factory.i.management.GatewayAdministrationOperations.Create", "selected-contract")]
-    [Arguments("factory.i.management.SharingOperations.CreateShare", "lost-response-no-replay")]
     [Arguments("factory.i.management.GovernanceOperations.SetProjectAuditSettings", "denied-authority")]
     [Arguments("factory.i.management.ProxiedServiceAdministrationOperations.Create", "independent-effect")]
     public async Task GenericClientExecutesTheSelectedClosedFactory(string variant, string caseName)
@@ -298,6 +335,28 @@ public sealed class InfisicalGovernanceFamilyTests
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(kind == "share" ? backend.ShareCount : backend.ProxyCount).IsEqualTo(2);
+        if (kind == "share")
+            await Assert.That(backend.ShareDeleteRequests).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("good", "observed", false, 1, 0)]
+    [Arguments("share-list-organization-omitted", "effect-mismatch", true, 0, 1)]
+    [Arguments("share-list-organization-null", "effect-mismatch", true, 0, 1)]
+    [Arguments("share-list-incomplete", "cleanup-incomplete", true, 0, 1)]
+    public async Task ShareCleanupRequiresConfirmedOrganization(string mode, string reason,
+        bool cleanupIncomplete, int deletes, int remaining)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+
+        var result = await RunAsync(environment, Definition("SharingOperations.GetShare", "selector.exact"),
+            backend.Observers);
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(cleanupIncomplete);
+        await Assert.That(backend.ShareDeleteRequests).IsEqualTo(deletes);
+        await Assert.That(backend.ShareCount).IsEqualTo(remaining);
     }
 
     [Test]
@@ -360,6 +419,49 @@ public sealed class InfisicalGovernanceFamilyTests
     }
 
     [Test]
+    [Arguments("audit-contradictory-duplicate", "contract-mismatch")]
+    [Arguments("audit-wrong-actor-type", "contract-mismatch")]
+    [Arguments("audit-wrong-agent-type", "contract-mismatch")]
+    [Arguments("audit-matching-agent-type", "observed")]
+    [Arguments("audit-null-agent-type", "observed")]
+    [Arguments("audit-null-timestamp", "contract-mismatch")]
+    [Arguments("audit-offsetless-timestamp", "contract-mismatch")]
+    [Arguments("audit-numeric-offset", "observed")]
+    [Arguments("audit-before-window", "contract-mismatch")]
+    [Arguments("audit-after-window", "contract-mismatch")]
+    [Arguments("audit-at-window-start", "observed")]
+    [Arguments("audit-at-window-end", "observed")]
+    [Arguments("audit-observer-empty", "effect-mismatch")]
+    [Arguments("duplicate-audit", "effect-mismatch")]
+    public async Task AuditReadRequiresConsistentSelectedAndObserverPages(string mode, string reason)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+
+        var result = await RunAsync(environment, Definition("GovernanceOperations.ReadAudit", "actorType.selected"),
+            backend.Observers);
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(backend.AuditScopeCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("2026-10-12T00:00:00.000", false)]
+    [Arguments(null, false)]
+    [Arguments(Date, true)]
+    [Arguments("2026-10-12T01:00:00.000+01:00", true)]
+    [Arguments("2026-10-11T19:00:00.000-05:00", true)]
+    [Arguments("2026-10-12T00:00:00.000+01:00", false)]
+    public async Task AuditEvidenceTimeRequiresExplicitZoneAndComparesInstants(string? timestamp, bool expected)
+    {
+        var center = new DateTimeOffset(2026, 10, 12, 0, 0, 0, TimeSpan.Zero);
+
+        bool matched = GovernanceEffects.AuditTimeMatches(timestamp, center.AddMinutes(-1), center.AddMinutes(1));
+
+        await Assert.That(matched).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task DuplicateAuditPersistenceCannotCertifySettings()
     {
         await using var backend = new Backend("duplicate-audit");
@@ -377,6 +479,42 @@ public sealed class InfisicalGovernanceFamilyTests
         var result = await RunAsync(environment, Definition("SharingOperations.CreateShare",
             "maximumViews.value"), backend.Observers);
         await Assert.That(result.Passed).IsFalse();
+        await Assert.That(backend.ShareCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("maximumViews.value", "share-at-cap", true)]
+    [Arguments("maximumViews.value", "share-above-cap", false)]
+    [Arguments("password.value", "share-reported-cap", true)]
+    [Arguments("password.value", "share-reported-above-cap", false)]
+    [Arguments("password.value", "share-reported-orphan-exhaustion", false)]
+    [Arguments("password.value", "share-reported-missing-exhaustion", false)]
+    public async Task FiniteShareDeliveryRespectsCapWithInjectedObserver(string variant, string mode, bool passed)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+        var result = await RunAsync(environment, Definition("SharingOperations.CreateShare",
+            variant), backend.Observers);
+        await Assert.That(result.Passed).IsEqualTo(passed);
+        if (!passed)
+            await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(backend.ShareCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("good", true)]
+    [Arguments("share-delivery-stale-count", false)]
+    [Arguments("share-delivery-advanced-count", false)]
+    [Arguments("share-negative-baseline", false)]
+    public async Task ShareDeliveryMustStartAtTheObservedAccessCount(string mode, bool passed)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+        var result = await RunAsync(environment, Definition("SharingOperations.AccessShare",
+            "password.value"), backend.Observers);
+        await Assert.That(result.Passed).IsEqualTo(passed);
+        await Assert.That(result.ReasonCode).IsEqualTo(passed ? "observed" : "effect-mismatch");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
         await Assert.That(backend.ShareCount).IsEqualTo(0);
     }
 
@@ -531,6 +669,8 @@ public sealed class InfisicalGovernanceFamilyTests
         public int ProducedEvents { get; private set; }
         public int GatewayCount { get { lock (gate) return gateways.Count; } }
         public int ShareCount { get { lock (gate) return shares.Count; } }
+        public int ShareCreateRequests { get; private set; }
+        public int ShareDeleteRequests { get; private set; }
         public int ProjectCount { get { lock (gate) return projects.Count; } }
         public int ProxyCount { get { lock (gate) return services.Count; } }
         public int AuditScopeCount { get { lock (gate) return auditSettings.Count; } }
@@ -687,11 +827,38 @@ public sealed class InfisicalGovernanceFamilyTests
                     return timestamp >= DateTimeOffset.Parse(query["startDate"].Single(), CultureInfo.InvariantCulture) &&
                         timestamp <= DateTimeOffset.Parse(query["endDate"].Single(), CultureInfo.InvariantCulture);
                 }
-                return (200, new()
+                var rows = new JsonArray(auditEvents
+                    .Where(e => Matches(auditSelectors[e.Key])).Select(e => e.Value.DeepClone()).ToArray());
+                // Alter the positive wire response, not the fixture's selector or persistence state.
+                if (mode == "audit-observer-empty" && role == "observer-token") rows.Clear();
+                foreach (JsonNode? row in rows)
                 {
-                    ["auditLogs"] = new JsonArray(auditEvents
-                    .Where(e => Matches(auditSelectors[e.Key])).Select(e => e.Value.DeepClone()).ToArray())
-                });
+                    var triggered = auditSelectors[Text(row!.AsObject(), "id")];
+                    switch (mode)
+                    {
+                        case "audit-wrong-actor-type": row["actor"]!["type"] = "user"; break;
+                        case "audit-wrong-agent-type": row["userAgentType"] = "web"; break;
+                        case "audit-matching-agent-type": row["userAgentType"] = "cli"; break;
+                        case "audit-null-agent-type": row["userAgentType"] = null; break;
+                        case "audit-null-timestamp": row["createdAt"] = null; break;
+                        case "audit-offsetless-timestamp": row["createdAt"] = "2026-10-12T00:00:00.000"; break;
+                        case "audit-numeric-offset": row["createdAt"] = "2026-10-12T01:00:00.000+01:00"; break;
+                        case "audit-before-window": row["createdAt"] = WindowDate(triggered.From.AddMilliseconds(-1)); break;
+                        case "audit-after-window": row["createdAt"] = WindowDate(triggered.Until.AddMilliseconds(1)); break;
+                        case "audit-at-window-start": row["createdAt"] = WindowDate(triggered.From); break;
+                        case "audit-at-window-end": row["createdAt"] = WindowDate(triggered.Until.ToOffset(TimeSpan.FromHours(1))); break;
+                    }
+                }
+                if (mode == "audit-contradictory-duplicate" && rows.Count == 1)
+                {
+                    JsonNode contradiction = rows[0]!.DeepClone();
+                    contradiction["event"]!["type"] = "create-secret";
+                    rows.Add(contradiction);
+                }
+                return (200, new() { ["auditLogs"] = rows });
+
+                static string WindowDate(DateTimeOffset time) =>
+                    time.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
             }
             if (p[2] == "projects") return ProjectResponse(method, p, body);
             if (p[2] == "identities")
@@ -712,10 +879,12 @@ public sealed class InfisicalGovernanceFamilyTests
 
         private (int, JsonObject) ShareResponse(string method, string[] p, JsonObject body)
         {
+            if (method == "DELETE") ShareDeleteRequests++;
             if (p.Length == 3 && method == "POST")
             {
+                ShareCreateRequests++;
                 string id = Guid.NewGuid().ToString();
-                shares[id] = new()
+                JsonObject row = new()
                 {
                     ["id"] = id,
                     ["name"] = body["name"]!.DeepClone(),
@@ -735,27 +904,48 @@ public sealed class InfisicalGovernanceFamilyTests
                     ["lastViewedAt"] = null,
                     ["userId"] = null
                 };
-                shareValues[id] = Text(body, "secretValue"); views[id] = 0;
+                if (mode != "share-create-absent")
+                {
+                    shares[id] = row;
+                    shareValues[id] = Text(body, "secretValue"); views[id] = 0;
+                }
                 if (mode == "share-cleanup-substitution")
                 {
                     var foreign = Clone(shares[id]); foreign["id"] = ForeignId; foreign["name"] = "unrelated";
                     shares[ForeignId] = foreign; shareValues[ForeignId] = "unrelated"; views[ForeignId] = 0;
                 }
-                JsonObject created = Clone(shares[id]);
+                JsonObject created = Clone(row);
                 created.Remove("isAuthorizedUser"); created.Remove("isPasswordProtected");
                 return (200, created);
             }
             if (p.Length == 3)
+            {
+                if (mode == "share-list-incomplete" && shares.Count == 1)
+                {
+                    JsonObject owned = ShareMetadata(shares.Values.Single());
+                    var page = new JsonArray(owned);
+                    for (int i = 1; i < 100; i++)
+                    {
+                        JsonObject unrelated = Clone(owned);
+                        unrelated["id"] = new Guid(i, 0, 0, new byte[8]).ToString();
+                        unrelated["name"] = $"unrelated-{i}";
+                        page.Add(unrelated);
+                    }
+                    return (200, new() { ["secrets"] = page, ["totalCount"] = 101 });
+                }
                 return (200, new()
                 {
                     ["secrets"] = new JsonArray(shares.Values.Select(s =>
                     {
                         var value = ShareMetadata(s);
                         if (mode == "share-cleanup-substitution" && Text(s, "id") != ForeignId) value["id"] = ForeignId;
+                        if (mode == "share-list-organization-omitted") value.Remove("orgId");
+                        if (mode == "share-list-organization-null") value["orgId"] = null;
                         return (JsonNode)value;
                     }).ToArray()),
                     ["totalCount"] = shares.Count
                 });
+            }
             if (!shares.TryGetValue(p[3], out JsonObject? share)) return (404, new());
             if (p.Length > 4 && expiredShares.Contains(p[3])) return (403, new());
             if (p.Length > 4 && mode != "unlimited-views" &&
@@ -766,6 +956,7 @@ public sealed class InfisicalGovernanceFamilyTests
             {
                 if (mode == "share-delete-renamed") share["name"] = "renamed-original";
                 else { shares.Remove(p[3]); shareValues.Remove(p[3]); }
+                if (mode == "share-delete-response-renamed") result["name"] = "renamed-original";
             }
             else if (p.Length > 4)
             {
@@ -1028,7 +1219,8 @@ public sealed class InfisicalGovernanceFamilyTests
         public ValueTask<ShareAccessFacts> ObserveViewsAsync(string shareId, IInfisicalTokenSource observer, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            lock (gate) return ValueTask.FromResult(new ShareAccessFacts(shareId, views[shareId]));
+            lock (gate) return ValueTask.FromResult(new ShareAccessFacts(shareId,
+                views[shareId] - (mode == "share-negative-baseline" ? 1 : 0)));
         }
 
         public async ValueTask<ShareDeliveryFacts> DeliverAsync(string organizationId, string shareId, SecretMaterial? password,
@@ -1092,6 +1284,27 @@ public sealed class InfisicalGovernanceFamilyTests
                 SecretOutcome<SharedValue> expired = await ReadAsync(() => SharingOperations.AccessShare(organizationId, shareId, password),
                     organizationId, runtime, token);
                 if (expired.IsSuccess) expired.Value.Dispose();
+                // Change only the observer's delivery measurement; retain the
+                // separate exhaustion probe and its actual controlled counters.
+                if (mode is "share-at-cap" or "share-above-cap")
+                {
+                    after = maximumViews!.Value + (mode == "share-above-cap" ? 1 : 0);
+                    before = after - 1;
+                }
+                if (mode.StartsWith("share-reported-", StringComparison.Ordinal))
+                {
+                    maximumViews = mode == "share-reported-orphan-exhaustion" ? null : 1;
+                    after = mode == "share-reported-above-cap" ? 2 : 1;
+                    before = after - 1;
+                    limit = mode == "share-reported-missing-exhaustion" ? null :
+                        new(1, 1, 1, expiry.AddSeconds(-1), SecretStatus.Denied, false);
+                }
+                if (mode is "share-delivery-stale-count" or "share-delivery-advanced-count" or "share-negative-baseline")
+                {
+                    int shift = mode == "share-delivery-advanced-count" ? 1 : -1;
+                    before += shift;
+                    after += shift;
+                }
                 var facts = new ShareDeliveryFacts(shareId, received.Status, refused.Status, before, after,
                     expiry, expiry, expired.Status, material, audience, maximumViews, external, emails, limit);
                 material = null;

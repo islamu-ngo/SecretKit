@@ -85,6 +85,76 @@ public sealed class InfisicalIdentityFamilyTests
     }
 
     [Test]
+    public async Task FixtureProjectIdentityCleanupObservesExactRemoval()
+    {
+        await using var backend = new Backend("good");
+        using var environment = Environment(backend.Origin);
+        var c = new ProjectFamilyContext(environment, "Identities",
+            Definition("IdentityOperations.CreateProjectIdentity", "roles.omitted", "selected-contract"), new());
+        CancellationToken token = CancellationToken.None;
+        await c.EnsureProjectAsync(token);
+        var created = await c.ExecuteAsync(() => IdentityOperations.CreateProjectIdentity(Org, c.ProjectId, "fixture"),
+            NativeIdentityRole.Setup, token);
+        await Assert.That(created.Status).IsEqualTo(SecretStatus.Success).Because("create");
+        string id = created.Value.Id;
+        var listed = await c.ExecuteAsync(() => IdentityOperations.ListProjectIdentities(Org, c.ProjectId, search: "fixture"),
+            NativeIdentityRole.Observer, token);
+        await Assert.That(listed.Status).IsEqualTo(SecretStatus.Success).Because("list after create");
+        await Assert.That(listed.Value.IsComplete && listed.Value.Items.Single().Id == id).IsTrue();
+        var clear = await c.ExecuteAsync(() => IdentityOperations.UpdateProjectIdentity(Org, c.ProjectId, id, deleteProtection: false),
+            NativeIdentityRole.Setup, token);
+        await Assert.That(clear.Status).IsEqualTo(SecretStatus.Success).Because("clear protection");
+        var deleted = await c.ExecuteAsync(() => IdentityOperations.DeleteProjectIdentity(Org, c.ProjectId, id),
+            NativeIdentityRole.Setup, token);
+        await Assert.That(deleted.Status).IsEqualTo(SecretStatus.Success).Because("delete");
+        var read = await c.ExecuteAsync(() => IdentityOperations.GetProjectIdentity(Org, c.ProjectId, id),
+            NativeIdentityRole.Observer, token);
+        var remaining = await c.ExecuteAsync(() => IdentityOperations.ListProjectIdentities(Org, c.ProjectId, search: "fixture"),
+            NativeIdentityRole.Observer, token);
+        await Assert.That(AbsenceWitness.Holds(read, remaining,
+            new AbsenceTarget<IdentitySummary>(id, "fixture", x => x.Id, x => x.Name))).IsTrue();
+        await c.CleanupAsync();
+        await Assert.That(backend.OwnedCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task TemplateUnlinkRemovesAuthMethodFromExactIdentityReadback()
+    {
+        await using var backend = new Backend("good");
+        using var environment = Environment(backend.Origin);
+        var c = new ProjectFamilyContext(environment, "IdentityTemplates",
+            Definition("IdentityTemplateOperations.DeleteIdentityTemplateUsage",
+                "input.organizationId-templateId-identityId", "selected-contract"), new());
+        CancellationToken token = CancellationToken.None;
+        var template = await c.NeedAsync(() => IdentityTemplateOperations.CreateIdentityTemplate(Org,
+            "fixture-template", new IdentityTemplateOidcFields("https://issuer.invalid", "fixture-issuer")),
+            NativeIdentityRole.Setup, token);
+        var identity = await c.NeedAsync(() => IdentityOperations.CreateOrganizationIdentity(Org, "fixture", "member"),
+            NativeIdentityRole.Setup, token);
+        await c.NeedAsync(() => WorkloadIdentityAuthenticationOperations.AttachOidcAuth(Org, identity.Id,
+            new(boundClaims: new Dictionary<string, string> { ["sub"] = "fixture-subject" },
+                templateId: WorkloadAuthNullableText.FromValue(template.Id))), NativeIdentityRole.Setup, token);
+
+        var before = await c.NeedAsync(() => IdentityOperations.GetOrganizationIdentity(Org, identity.Id),
+            NativeIdentityRole.Observer, token);
+        await Assert.That(before.AuthMethods.IsPresent && !before.AuthMethods.IsNull &&
+            before.AuthMethods.Value.SequenceEqual(["oidc-auth"])).IsTrue();
+        var removed = await c.NeedAsync(() => IdentityTemplateOperations.DeleteIdentityTemplateUsage(Org, template.Id, identity.Id),
+            NativeIdentityRole.Administrative, token);
+        await Assert.That(removed.Items.Single().IdentityId).IsEqualTo(identity.Id);
+
+        var after = await c.ExecuteAsync(() => IdentityOperations.GetOrganizationIdentity(Org, identity.Id),
+            NativeIdentityRole.Observer, token);
+        var exact = await c.ExecuteAsync(() => WorkloadIdentityAuthenticationOperations.GetOidcAuth(Org, identity.Id),
+            NativeIdentityRole.Observer, token);
+        await Assert.That(AbsenceWitness.Unattached(exact, after, "oidc-auth")).IsTrue();
+        string missingIdentityId = Guid.NewGuid().ToString();
+        var missing = await c.ExecuteAsync(() => WorkloadIdentityAuthenticationOperations.GetOidcAuth(Org, missingIdentityId),
+            NativeIdentityRole.Observer, token);
+        await Assert.That(AbsenceWitness.Concealed(missing)).IsTrue();
+    }
+
+    [Test]
     public async Task ExactAdmissionDenominatorBindsWithoutLiveInputs()
     {
         string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
@@ -327,7 +397,10 @@ public sealed class InfisicalIdentityFamilyTests
             {
                 if (path.Length == 3 && method == "GET")
                     return (200, new JsonObject
-                    { ["projects"] = new JsonArray(projects.Values.Select(p => p.DeepClone()).ToArray()) });
+                    {
+                        ["projects"] = new JsonArray(projects.Values.Select(p => p.DeepClone()).ToArray()),
+                        ["totalCount"] = projects.Count
+                    });
                 if (path.Length == 3 && method == "POST")
                 {
                     string id = Guid.NewGuid().ToString();
@@ -471,6 +544,9 @@ public sealed class InfisicalIdentityFamilyTests
             }
             JsonObject value = (JsonObject)identity.DeepClone();
             value.Remove("fixtureRole");
+            if (project is null && method == "GET" && auth.TryGetValue(id, out var attachment) &&
+                templates.TryGetValue(Text(attachment, "templateId"), out var attachedTemplate))
+                value["authMethods"] = new JsonArray(JsonValue.Create(Text(attachedTemplate, "authMethod") + "-auth"));
             if (project is null && method != "GET")
             {
                 value.Remove("activeLockoutAuthMethods");
@@ -648,7 +724,8 @@ public sealed class InfisicalIdentityFamilyTests
                 }
                 auth[identity] = value;
             }
-            if (!auth.TryGetValue(identity, out var config)) return (404, new JsonObject());
+            if (!auth.TryGetValue(identity, out var config))
+                return (method == "GET" && identities.ContainsKey(identity) ? 400 : 404, new JsonObject());
             JsonObject returned = (JsonObject)config.DeepClone();
             if (kind == "ldap" && method != "GET") { returned.Remove("bindDN"); returned.Remove("ldapCaCertificate"); }
             return (200, new JsonObject { [envelope] = returned });

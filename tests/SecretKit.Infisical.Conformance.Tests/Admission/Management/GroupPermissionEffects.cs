@@ -166,7 +166,7 @@ internal static class GroupPermissionClient
             using var change = row.Action switch
             {
                 GroupPermissionAction.Read => MembershipOperations.GetProjectGroup(org, project, group),
-                GroupPermissionAction.Create => MembershipOperations.AddProjectGroup(org, project, group, new MembershipRoleSelection(role: "no-access")),
+                GroupPermissionAction.Create => MembershipOperations.AddProjectGroupWithRoleSelection(org, project, group, new MembershipRoleSelection(role: "no-access")),
                 GroupPermissionAction.Delete => MembershipOperations.RemoveProjectGroup(org, project, group),
                 _ => throw new NativeCaseFailureException("observer-unavailable")
             };

@@ -1,8 +1,8 @@
-using SecretKit.Infisical.Dynamic;
 using System.Diagnostics.Tracing;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -1123,6 +1123,7 @@ internal static partial class InfisicalLifecycleFamilies
     {
         InfisicalDynamicClientEffects.Register(registry, env, expected);
         InfisicalPeriodicTokenSessionEffects.Register(registry, env, expected);
+        InfisicalSuppliedTokenEffects.Register(registry, env, expected);
         InfisicalRotationClientEffects.Register(registry, env, expected);
     }
 
@@ -1216,10 +1217,11 @@ internal sealed class LifecycleOwnedFolder : IAsyncDisposable
     private readonly LifecycleSandbox input;
     private readonly string scope;
     private readonly string name = "sk-life-" + Guid.NewGuid().ToString("N");
-    private readonly InfisicalClient setup;
-    private readonly InfisicalClient administrative;
-    private readonly InfisicalClient observer;
+    private readonly InfisicalConnection setup;
+    private readonly InfisicalConnection administrative;
+    private readonly InfisicalConnection observer;
     private bool attempted;
+    private bool retainForRecovery;
     private string? id;
     internal string Path => input.Parent.TrimEnd('/') + "/" + name;
     internal Guid FolderId => Guid.Parse(id!);
@@ -1239,11 +1241,11 @@ internal sealed class LifecycleOwnedFolder : IAsyncDisposable
         observer = env.CreateObserverClient();
     }
 
-    private SecretReference Target(InfisicalClient client) => new(client.Authority,
+    private SecretReference Target(InfisicalConnection client) => new(client.Authority,
         new InfisicalFolderAddress(input.ProjectId, input.Environment, input.EnvironmentId,
             input.Parent, id, name));
 
-    private InfisicalNativeAuthority Authority(InfisicalClient client, NativeIdentityRole role) =>
+    private InfisicalNativeAuthority Authority(InfisicalConnection client, NativeIdentityRole role) =>
         new(client.Authority, env.Tokens(role), input.ProjectId, input.Environment, input.Parent);
 
     internal async ValueTask InitializeAsync(CancellationToken token)
@@ -1251,29 +1253,31 @@ internal sealed class LifecycleOwnedFolder : IAsyncDisposable
         SecretReference target = Target(setup);
         var receipt = setup.CreateReceipt(target);
         attempted = true;
-        var created = await setup.CreateFolderAsync(target, Authority(setup, NativeIdentityRole.Setup),
+        var created = await new InfisicalPolicyClient(setup).CreateFolderAsync(target, Authority(setup, NativeIdentityRole.Setup),
             receipt, cancellationToken: token);
         probe.Contract(created.IsSuccess && receipt.Evidence == DispatchEvidence.Applied,
             NativeFailure.MissingPrerequisite);
         id = created.Value.Id;
-        var observed = await observer.GetFolderAsync(Target(observer), token);
+        var observed = await new InfisicalInventoryClient(observer).GetFolderAsync(Target(observer), token);
         probe.Contract(observed.IsSuccess && observed.Value.Id == id &&
             observed.Value.Path == Path, NativeFailure.ObserverUnavailable);
     }
 
+    internal void RetainForRecovery() => retainForRecovery = true;
+
     public async ValueTask DisposeAsync()
     {
-        bool clean = true;
+        bool clean = !retainForRecovery;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         try
         {
-            if (attempted)
+            if (attempted && !retainForRecovery)
             {
                 SecretReference target = Target(administrative);
-                var result = await administrative.DeleteFolderAsync(target,
+                var result = await new InfisicalPolicyClient(administrative).DeleteFolderAsync(target,
                     Authority(administrative, NativeIdentityRole.Administrative), administrative.CreateReceipt(target),
                     forceDelete: true, cancellationToken: deadline.Token);
-                var remaining = await observer.ListFoldersAsync(new(observer.Authority,
+                var remaining = await new InfisicalInventoryClient(observer).ListFoldersAsync(new(observer.Authority,
                     new InfisicalFolderAddress(input.ProjectId, input.Environment, input.EnvironmentId,
                         input.Parent)), cancellationToken: deadline.Token);
                 clean = (result.IsSuccess || AbsenceWitness.Concealed(result)) &&
@@ -1350,14 +1354,18 @@ internal sealed class LifecycleSessionBoundary : EventListener
     private readonly Uri? origin;
     private readonly CancellationTokenSource? cancellation;
     private readonly bool loseResponse;
+    private readonly Func<InfisicalTokenRenewal?>? captureReceipt;
     private readonly Action? stop;
     private bool selected;
-    internal TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    internal LifecycleSessionBoundary(Uri origin, CancellationTokenSource cancellation, bool loseResponse, Action? stop = null)
+    internal TaskCompletionSource<InfisicalTokenRenewal?> Reached { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal LifecycleSessionBoundary(Uri origin, CancellationTokenSource cancellation, bool loseResponse,
+        Func<InfisicalTokenRenewal?> captureReceipt, Action stop)
     {
         this.origin = origin;
         this.cancellation = cancellation;
         this.loseResponse = loseResponse;
+        this.captureReceipt = captureReceipt;
         this.stop = stop;
         previous = Current.Value;
         Current.Value = this;
@@ -1375,7 +1383,7 @@ internal sealed class LifecycleSessionBoundary : EventListener
             fields[2] is int port && port == origin.Port &&
             fields[3] is string path && path == "/api/v1/auth/token/renew") selected = true;
         if (selected && value.EventName == (loseResponse ? "ResponseHeadersStop" : "RequestHeadersStart") &&
-            Reached.TrySetResult())
+            Reached.TrySetResult(captureReceipt?.Invoke()))
         {
             cancellation.Cancel();
             stop?.Invoke();

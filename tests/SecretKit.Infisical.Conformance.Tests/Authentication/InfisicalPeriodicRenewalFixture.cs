@@ -287,10 +287,19 @@ internal sealed class InfisicalPeriodicRenewalFixture : IAsyncDisposable
                         {
                             secret = new
                             {
+                                id = key,
+                                _id = key,
+                                workspace = "project",
+                                environment = "env",
+                                secretPath = "/borrowed",
+                                type = "shared",
                                 secretKey = key,
                                 secretValue = "canary-value",
+                                secretComment = "",
                                 secretValueHidden = false,
-                                version = 1
+                                version = 1,
+                                createdAt = Epoch,
+                                updatedAt = Epoch
                             }
                         } : new { };
                     }

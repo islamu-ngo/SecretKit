@@ -112,10 +112,11 @@ public sealed class InfisicalRotationMutationTests
                 binding.IndependentJournals && binding.CompleteBackendInventory).IsTrue();
             var arm = await source.ArmAsync(binding, deadline.Token);
             using var http = new HttpClient(fixture.Transport, disposeHandler: false);
-            var authority = new SecretAuthority();
-            var client = new InfisicalRotationClient(environment.Origin, authority,
-                new(authority, environment.Tokens(NativeIdentityRole.Runtime), m.ProjectId),
-                new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+
+            var clientTokens = environment.Tokens(NativeIdentityRole.Runtime);
+            await using var clientConnection = new InfisicalConnection(environment.Origin, clientTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+            var authority = clientConnection.Authority;
+            var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, m.ProjectId));
             var target = new SecretReference(authority, new InfisicalRotationAddress(m.ProjectId,
                 m.Environment, m.Folder, profile, m.RotationId));
             var receipt = new InfisicalRotationReceipt(target, action);
@@ -281,6 +282,29 @@ public sealed class InfisicalRotationMutationTests
     }
 
     [Test]
+    [Arguments("enabled.false", 1, 7)]
+    [Arguments("enabled.false", 1, 8)]
+    [Arguments("enabled.true", 0, 6)]
+    public async Task ScheduledSettlementRejectsContradictoryGenerationAccounting(
+        string variant, int queuedDeliveries, int opportunityBaseline)
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.RedisCredentials);
+        fixture.Source.Change = (route, node) =>
+        {
+            if (route != "settle") return;
+            node["queuedBackendDeliveries"] = queuedDeliveries;
+            node["opportunityBaselineGeneration"] = opportunityBaseline;
+        };
+
+        var result = await Run(fixture, Row("SetAutomaticRotationAsync", variant, "independent-effect"));
+
+        await Assert.That(fixture.SchedulerJournal.Count).IsEqualTo(1);
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(fixture.Residual).IsEqualTo(0);
+    }
+
+    [Test]
     [Arguments("ignored-setting")]
     [Arguments("partial-setting")]
     [Arguments("no-opportunity")]
@@ -362,7 +386,8 @@ public sealed class InfisicalRotationMutationTests
     [Arguments("observed")]
     [Arguments("lost")]
     [Arguments("canceled")]
-    public async Task ExactCallerHeldReceiptCannotRedispatchAfterItsOriginalBoundary(string boundary)
+    [Arguments("before-send")]
+    public async Task OriginalReceiptDistinguishesBeforeSendCancellationFromPossibleCommit(string boundary)
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.OpenaiServiceAccount, "deferred-original");
         var input = fixture.Input();
@@ -383,28 +408,46 @@ public sealed class InfisicalRotationMutationTests
             var arm = await source.ArmAsync(binding, deadline.Token);
             using var transport = new RotationMutationEffects.BoundaryTransport(boundary == "canceled", boundary == "lost", fixture.Transport);
             using var http = new HttpClient(transport);
-            var authority = new SecretAuthority();
-            var client = new InfisicalRotationClient(environment.Origin, authority,
-                new(authority, environment.Tokens(NativeIdentityRole.Runtime), m.ProjectId),
-                new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+
+            var clientTokens = environment.Tokens(NativeIdentityRole.Runtime);
+            await using var clientConnection = new InfisicalConnection(environment.Origin, clientTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+            var authority = clientConnection.Authority;
+            var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, m.ProjectId));
             var target = new SecretReference(authority, new InfisicalRotationAddress(m.ProjectId, m.Environment, m.Folder, m.Profile, m.RotationId));
             var receipt = new InfisicalRotationReceipt(target, root.Action);
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+            bool beforeSend = boundary == "before-send";
+            if (beforeSend) cancellation.Cancel();
             Task? cancel = boundary == "canceled" ? transport.Reached.Task.ContinueWith(_ => cancellation.Cancel(),
                 CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default) : null;
             SecretStatus status = SecretStatus.Unknown;
+            bool canceled = false;
             try { status = (await client.RotateSecretsAsync(target, receipt, cancellationToken: cancellation.Token)).Status; }
-            catch (OperationCanceledException) when (boundary == "canceled" && transport.Reached.Task.IsCompletedSuccessfully) { }
+            catch (OperationCanceledException) when (beforeSend ||
+                boundary == "canceled" && transport.Reached.Task.IsCompletedSuccessfully)
+            { canceled = true; }
             if (cancel is not null) await cancel.WaitAsync(deadline.Token);
+            await Assert.That(canceled).IsEqualTo(beforeSend || boundary == "canceled");
             var original = RotationMutationReceipt.Capture(root, receipt, status);
             var settlement = await source.SettleAsync(arm, original, deadline.Token);
-            await Assert.That(settlement.Outcome).IsEqualTo(RotationMutationOutcome.Applied);
-            await Assert.That(settlement.OriginalBackendDeliveries).IsEqualTo(1);
-            await Assert.That(receipt.Dispatch).IsEqualTo(boundary == "observed" ?
-                InfisicalRotationDispatch.ResponseObserved : InfisicalRotationDispatch.ResponseUnknown);
-            var replay = await client.RotateSecretsAsync(target, receipt, cancellationToken: deadline.Token);
-            await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
-            await Assert.That(fixture.RequestJournal.Count).IsEqualTo(1);
+            int expectedRequests = beforeSend ? 0 : 1;
+            await Assert.That(settlement.Outcome).IsEqualTo(beforeSend ?
+                RotationMutationOutcome.NonApplied : RotationMutationOutcome.Applied);
+            await Assert.That(settlement.OriginalRequests).IsEqualTo(expectedRequests);
+            await Assert.That(settlement.OriginalBackendDeliveries).IsEqualTo(expectedRequests);
+            await Assert.That(settlement.OriginalTerminal && settlement.ExcludesLateWork).IsTrue();
+            await Assert.That(receipt.Dispatch).IsEqualTo(boundary switch
+            {
+                "before-send" => InfisicalRotationDispatch.NotDispatched,
+                "observed" => InfisicalRotationDispatch.ResponseObserved,
+                _ => InfisicalRotationDispatch.ResponseUnknown
+            });
+            if (!beforeSend)
+            {
+                var replay = await client.RotateSecretsAsync(target, receipt, cancellationToken: deadline.Token);
+                await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+            }
+            await Assert.That(fixture.RequestJournal.Count).IsEqualTo(expectedRequests);
             await Assert.That(RotationMutationReceipt.Capture(root, receipt, status)).IsEqualTo(original);
             await source.CloseAsync(root, deadline.Token);
             await Assert.That(RotationMutationReceipt.Capture(root, receipt, status)).IsEqualTo(original);

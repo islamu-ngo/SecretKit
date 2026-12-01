@@ -212,9 +212,18 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
                 {
                     secret = new
                     {
+                        id = key,
+                        _id = key,
+                        workspace = Query(uri, "projectId"),
+                        environment = Query(uri, "environment"),
+                        type = "shared",
                         secretKey = key,
                         secretValue = Fault == "wrong-material" ? "incorrect" : Encoding.UTF8.GetString(material),
+                        secretComment = "",
                         secretValueHidden = false,
+                        secretPath = folder,
+                        createdAt = "2026-10-12T00:00:00Z",
+                        updatedAt = "2026-10-12T00:00:00Z",
                         version = rows[key].Version
                     }
                 });

@@ -21,6 +21,7 @@ internal sealed class ProxyPatchTrial : IAsyncDisposable
     private bool observed;
     private bool unsettled;
     private bool closed;
+    private string? settledCreationId;
 
     private ProxyPatchTrial(IProxyPatchObserver source, ProxyPatchRootAttempt root, int seconds)
     {
@@ -30,6 +31,10 @@ internal sealed class ProxyPatchTrial : IAsyncDisposable
     }
     internal ProxyPatchBinding Binding { get; private set; } = null!;
     internal ProxyPatchFence? Fence { get; private set; }
+    internal bool UsesControlledInventory => Binding is { Attempt.Source: ProxyPatchSource.ControlledFixture };
+
+    internal bool CanDeleteAcknowledgedService(string id) =>
+        !closed && !unsettled && arm is null && settledCreationId == id && Fence?.ServiceId == id;
 
     internal static async ValueTask<ProxyPatchTrial> OpenAsync(ProjectFamilyContext c,
         string environment, string name, string renamed, IProxyPatchObserver? injected,
@@ -114,6 +119,8 @@ internal sealed class ProxyPatchTrial : IAsyncDisposable
             (receipt != DispatchEvidence.Applied || facts.Applied) &&
             (!facts.Applied || facts.OriginalReferencesValidated), "effect-mismatch");
         Require(facts.MatchedRequests == 0 ? facts.ProviderRequestId is null : Unique(requests, facts.ProviderRequestId));
+        if (original.Operation == "Create" && original.ServiceId is null && receipt == DispatchEvidence.Applied)
+            settledCreationId = facts.ServiceId;
         Fence = facts;
         unsettled = false;
     }

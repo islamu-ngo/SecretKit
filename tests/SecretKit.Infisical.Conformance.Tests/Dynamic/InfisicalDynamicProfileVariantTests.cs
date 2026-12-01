@@ -1,9 +1,9 @@
-using SecretKit.Infisical.Dynamic;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
@@ -501,9 +501,8 @@ public sealed class InfisicalDynamicProfileVariantTests
     private static async Task<JsonElement> Capture(InfisicalDynamicProfile profile)
     {
         using var transport = new CaptureTransport();
-        await using var client = new InfisicalDynamicClient(new("https://dynamic.test"), new Tokens(),
-            new("project", "environment", "/folder", CaptureTransport.FolderId),
-            new() { Transport = InfisicalTransportOptions.HostControlled(transport) });
+        await using var clientConnection = new InfisicalConnection(new("https://dynamic.test"), new Tokens(), new() { Transport = InfisicalTransportOptions.HostControlled(transport) });
+        await using var client = new InfisicalDynamicClient(clientConnection, new("project", "environment", "/folder", CaptureTransport.FolderId));
         var target = client.Definition("offline");
         var outcome = await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromSeconds(60)),
             new(TimeSpan.FromSeconds(120)), new(target, InfisicalDynamicOperation.CreateDefinition));

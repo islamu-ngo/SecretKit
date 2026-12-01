@@ -244,7 +244,7 @@ public sealed class InfisicalValidationRule
     public override string ToString() => "[InfisicalValidationRule]";
 }
 
-public sealed partial class InfisicalClient
+public sealed partial class InfisicalPolicyClient
 {
     /// <summary>Inspects one native validation rule without executing its constraints locally.</summary>
     public ValueTask<SecretOutcome<InfisicalValidationRule>> GetValidationRuleAsync(SecretReference target,
@@ -274,13 +274,13 @@ public sealed partial class InfisicalClient
         InfisicalValidationInput input, InfisicalNativeAuthority authority, MutationReceipt receipt, bool update,
         CancellationToken cancellationToken)
     {
-        ThrowIfDisposed(cancellationToken);
+        Connection.ThrowIfDisposed(cancellationToken);
         ArgumentNullException.ThrowIfNull(input);
         if (target.Address is not InfisicalValidationAddress address ||
             (update ? address.RuleId is null : address.RuleId is not null) ||
             (!update && (input.Name is null || address.Folder is null || input.ClearEnvironment ||
                 input.ClearKeyConstraints || input.ClearValueConstraints)) ||
-            !NativeTargetValid(target, authority, receipt) ||
+            !Connection.Dispatch.NativeTargetValid(target, authority, receipt) ||
             (input.Environment is not null && !authority.Matches(Authority,
                 new InfisicalValidationAddress(address.ProjectId, address.Kind, environment: input.Environment,
                     secretPath: input.SecretPath ?? address.Folder))) ||
@@ -353,163 +353,17 @@ public sealed partial class InfisicalClient
             (input.Providers?.All(provider => ValidationProviderValid(kind, provider)) ?? true);
     }
 
-    private async ValueTask<SecretOutcome<InfisicalValidationRule>> ValidationOperationAsync(SecretReference target,
-        HttpMethod method, Func<int, byte[]>? payload, InfisicalNativeAuthority? authority, MutationReceipt? receipt,
-        CancellationToken cancellationToken)
-    {
-        ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _shutdown.Token).ConfigureAwait(false);
-
-        async ValueTask<SecretOutcome<InfisicalValidationRule>> ExecuteAsync(CancellationToken operationToken)
-        {
-            if (target.Address is not InfisicalValidationAddress address ||
-                (method != HttpMethod.Post && address.RuleId is null))
-            {
-                return SecretOutcome<InfisicalValidationRule>.Failure(SecretStatus.Invalid);
-            }
-            SecretOutcome<JsonDocument> outcome = await NativeDocumentAsync(target, new(method), payload, authority, receipt, operationToken).ConfigureAwait(false);
-            if (!outcome.IsSuccess) { return outcome.ConvertFailure<InfisicalValidationRule>(); }
-            using JsonDocument document = outcome.Value;
-            if (!NativeObject(document.RootElement, "secretValidationRule", out JsonElement item) ||
-                ParseValidationRule(item, address.ProjectId, address.Kind) is not { } rule ||
-                (address.RuleId is not null && rule.Id != address.RuleId) ||
-                (method != HttpMethod.Patch && ((address.Environment is not null && rule.Environment != address.Environment) ||
-                    (address.Folder is not null && rule.SecretPath != address.Folder))))
-            {
-                return SecretOutcome<InfisicalValidationRule>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-            }
-            // Updated scope is checked against the explicit authority as well as the original target.
-            if (authority is not null && !authority.Matches(Authority, new InfisicalValidationAddress(
-                rule.ProjectId, rule.Kind, rule.Id, rule.Environment, rule.SecretPath)))
-            {
-                return SecretOutcome<InfisicalValidationRule>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-            }
-            if (receipt is not null) _receipts.Record(receipt, DispatchEvidence.Applied);
-            return SecretOutcome<InfisicalValidationRule>.Success(rule);
-        }
-    }
-
     /// <summary>Lists bounded project rules for the selected family, or all admitted families when explicitly requested.</summary>
     /// <remarks>Requires an unselected project-wide address; completeness is response coverage, not a transaction.</remarks>
-    public async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalValidationRule>>> ListValidationRulesAsync(
+    public ValueTask<SecretOutcome<InfisicalNativeList<InfisicalValidationRule>>> ListValidationRulesAsync(
         SecretReference target, int maximumItems = 1000, bool allKinds = false, CancellationToken cancellationToken = default)
     {
-        ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, shutdown: _shutdown.Token).ConfigureAwait(false);
-
-        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalValidationRule>>> ExecuteAsync(CancellationToken operationToken)
-        {
-            NativeCount(maximumItems);
-            if (target.Address is not InfisicalValidationAddress { RuleId: null, Environment: null, Folder: null } address)
-            {
-                return SecretOutcome<InfisicalNativeList<InfisicalValidationRule>>.Failure(SecretStatus.Invalid);
-            }
-            var operation = new InfisicalNativeOperation(HttpMethod.Get,
-                allKinds ? InfisicalNativeOperationKind.ListValidationRules : InfisicalNativeOperationKind.Standard);
-            SecretOutcome<JsonDocument> outcome = await NativeDocumentAsync(target, operation, null, null, null, operationToken).ConfigureAwait(false);
-            if (!outcome.IsSuccess) { return outcome.ConvertFailure<InfisicalNativeList<InfisicalValidationRule>>(); }
-            using JsonDocument document = outcome.Value;
-            if (!NativeArray(document.RootElement, "secretValidationRules", out JsonElement items))
-            {
-                return SecretOutcome<InfisicalNativeList<InfisicalValidationRule>>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-            }
-            var rules = new List<InfisicalValidationRule>();
-            foreach (JsonElement item in items.EnumerateArray().Take(maximumItems))
-            {
-                operationToken.ThrowIfCancellationRequested();
-                if (ParseValidationRule(item, address.ProjectId, allKinds ? null : address.Kind) is not { } rule)
-                {
-                    return SecretOutcome<InfisicalNativeList<InfisicalValidationRule>>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                }
-                rules.Add(rule);
-            }
-            return SecretOutcome<InfisicalNativeList<InfisicalValidationRule>>.Success(new(rules, items.GetArrayLength() <= maximumItems));
-        }
+        Connection.ThrowIfDisposed(cancellationToken);
+        return InfisicalOperationBudget.RunWithBudgetAsync(Connection.OperationTimeout, Connection.Time, InfisicalOperation.Native,
+            budget => ReadValidationListAsync(target, maximumItems, allKinds, budget),
+            shutdown: Connection.Shutdown, caller: cancellationToken);
     }
 
-    private static InfisicalValidationRule? ParseValidationRule(JsonElement item, string project, InfisicalValidationKind? expected)
-    {
-        InfisicalValidationKind? kind = NativeString(item, "type") switch
-        {
-            "static-secrets" => InfisicalValidationKind.StaticSecrets,
-            "dynamic-secrets" => InfisicalValidationKind.DynamicSecrets,
-            "secret-rotations" => InfisicalValidationKind.SecretRotations,
-            _ => null
-        };
-        if (kind is null || (expected is not null && kind != expected) ||
-            !NativeGuid(item, "id", out string id) || NativeString(item, "projectId") != project ||
-            NativeString(item, "name") is not { } name || NativeString(item, "secretPath") is not { } path ||
-            !NativeDates(item) || !item.TryGetProperty("environment", out JsonElement environment) ||
-            (environment.ValueKind != JsonValueKind.Null &&
-                (!NativeGuid(environment, "id", out _) || NativeString(environment, "name") is null ||
-                    NativeString(environment, "slug") is null)))
-        {
-            return null;
-        }
-        try
-        {
-            InfisicalNativeAddress.NativeFolder(path);
-            InfisicalTextConstraints? key = ParseConstraints(item, "keyConstraints");
-            InfisicalTextConstraints? value = ParseConstraints(item, "valueConstraints");
-            InfisicalTextConstraints? password = ParseConstraints(item, "passwordConstraints");
-            IReadOnlyList<InfisicalValidationProvider>? providers = null;
-            if (kind != InfisicalValidationKind.StaticSecrets)
-            {
-                if (password is null || !NativeArray(item, "providers", out JsonElement array) ||
-                    array.GetArrayLength() is < 1 or > 8) { return null; }
-                var parsed = new List<InfisicalValidationProvider>();
-                foreach (JsonElement provider in array.EnumerateArray())
-                {
-                    InfisicalValidationProvider? found = provider.ValueKind == JsonValueKind.String
-                        ? Enum.GetValues<InfisicalValidationProvider>().Cast<InfisicalValidationProvider?>()
-                            .FirstOrDefault(candidate => ValidationProviderWire(candidate!.Value) == provider.GetString())
-                        : null;
-                    if (found is null || !ValidationProviderValid(kind.Value, found.Value)) { return null; }
-                    parsed.Add(found.Value);
-                }
-                providers = Array.AsReadOnly(parsed.ToArray());
-            }
-            var input = new InfisicalValidationInput(keyConstraints: key, valueConstraints: value,
-                passwordConstraints: password, providers: providers);
-            if (!ValidationInputValid(input, kind.Value, true)) { return null; }
-            bool? active = NativeNullableBoolean(item, "isActive");
-            return new(id, project, kind.Value, name, NativeString(item, "description"),
-                NativeString(environment, "slug"), path, active, key, value, password, providers);
-        }
-        catch (ArgumentException) { return null; }
-        catch (InvalidOperationException) { return null; }
-    }
-
-    private static InfisicalTextConstraints? ParseConstraints(JsonElement item, string property)
-    {
-        if (!item.TryGetProperty(property, out JsonElement value)) { return null; }
-        if (value.ValueKind != JsonValueKind.Object) { throw new InvalidOperationException("Invalid constraint response."); }
-        return new(NativeNullableInteger(value, "minLength"), NativeNullableInteger(value, "maxLength"),
-            NativeOptionalString(value, "regexPattern"), NativeOptionalString(value, "requiredPrefix"),
-            NativeOptionalString(value, "requiredSuffix"), NativeNullableInteger(value, "uniqueAcrossLastVersions"),
-            NativeNullableBoolean(value, "uniqueWithinScope"));
-    }
-
-    private static string? NativeOptionalString(JsonElement item, string property)
-    {
-        if (!item.TryGetProperty(property, out JsonElement value) || value.ValueKind == JsonValueKind.Null) { return null; }
-        return value.ValueKind == JsonValueKind.String ? value.GetString() :
-            throw new InvalidOperationException("Invalid protected response field.");
-    }
-    private static int? NativeNullableInteger(JsonElement item, string property)
-    {
-        if (!item.TryGetProperty(property, out JsonElement value) || value.ValueKind == JsonValueKind.Null) { return null; }
-        return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number) ? number :
-            throw new InvalidOperationException("Invalid numeric response field.");
-    }
-    private static bool? NativeNullableBoolean(JsonElement item, string property)
-    {
-        if (!item.TryGetProperty(property, out JsonElement value) || value.ValueKind == JsonValueKind.Null) { return null; }
-        return value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() :
-            throw new InvalidOperationException("Invalid boolean response field.");
-    }
     private static string ValidationProviderWire(InfisicalValidationProvider provider) => provider switch
     {
         InfisicalValidationProvider.SqlDatabase => "sql-database",

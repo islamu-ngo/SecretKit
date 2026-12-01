@@ -1,4 +1,3 @@
-using SecretKit.Infisical.Dynamic;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -6,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
@@ -25,6 +25,7 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
     private readonly Dictionary<string, Issued> principals = [];
     private readonly Task accept;
     private readonly string mode;
+    private bool observingCleanup;
     private long sequence;
     internal Uri Origin { get; }
     internal NativeSqlEngine Engine { get; }
@@ -33,10 +34,25 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
     internal List<Session> Sessions { get; } = [];
     internal List<Issued> Issuances { get; } = [];
     internal List<Mutation> Mutations { get; } = [];
+    internal int FolderDeleteRequests { get; private set; }
+    internal int DefinitionDeleteRequests { get; private set; }
+    internal int LeaseDeleteRequests { get; private set; }
+    internal Guid? CleanupReplacementId { get; private set; }
+    internal Guid? CleanupReplacementLeaseId { get; private set; }
     internal bool BorrowedRootIntact { get; private set; } = true;
     internal int ResidualCount { get { lock (folders) return definitions.Count + folders.Count + leases.Count + principals.Count; } }
     internal int RuntimeMutations => Mutations.Count(m => m.Role == "runtime");
     internal string Mode => mode;
+    internal bool MutationSettlementEstablished
+    {
+        get
+        {
+            lock (folders)
+                return mode != "unsettled" &&
+                    !(mode == "lost-seed" && Mutations.Any(m => m.Applied)) &&
+                    !(mode == "unsettled-update" && Mutations.Any(m => m.Role == "runtime" && m.Applied));
+        }
+    }
     internal long Sequence { get { lock (folders) return sequence; } }
     internal long Tick() { lock (folders) return ++sequence; }
     internal int DefinitionCount { get { lock (folders) return definitions.Count; } }
@@ -116,6 +132,9 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
                 (int Status, object Payload) result;
                 lock (folders) result = Handle(request[0], new(Origin, request[1]), role, body);
                 Array.Clear(bytes);
+                if (mode == "lost-seed" && role == "setup" && request[0] == "POST" &&
+                    request[1] == "/api/v1/dynamic-secrets" && result.Status == 200)
+                    return;
                 byte[] response = JsonSerializer.SerializeToUtf8Bytes(result.Payload);
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(
                     $"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"),
@@ -146,17 +165,19 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
             return (200, new { secretValidationRules = Array.Empty<object>() });
         if (path.StartsWith("/api/v2/folders", StringComparison.Ordinal))
         {
+            if (method == "DELETE") FolderDeleteRequests++;
             if (method == "POST")
             {
                 string id = Guid.NewGuid().ToString();
                 folders.Add(id, (Text(body, "name"), Text(body, "path").TrimEnd('/') + "/" + Text(body, "name")));
-                return (200, new { folder = Folder(id) });
+                return (200, new { folder = Folder(id, "path") });
             }
-            if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(Folder).ToArray() });
+            if (path == "/api/v2/folders")
+                return (200, new { folders = folders.Keys.Select(id => Folder(id, "relativePath")).ToArray() });
             string selector = Uri.UnescapeDataString(path.Split('/').Last());
             string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
             if (found is null) return (404, new { });
-            object folder = Folder(found);
+            object folder = method == "DELETE" ? Folder(found) : Folder(found, "path", includeScope: true);
             if (method == "DELETE")
             {
                 folders.Remove(found);
@@ -205,9 +226,12 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
         if (segments[4] == "leases")
         {
             Guid id = Guid.Parse(segments[5]);
+            if (method == "DELETE") LeaseDeleteRequests++;
             if (!leases.TryGetValue(id, out var issued)) return (404, new { });
             if (method == "DELETE")
             {
+                if (mode == "cleanup-revoke-denied") return (403, new { });
+                if (mode == "cleanup-revoke-echo") return (200, new { lease = Lease(issued) });
                 var definition = definitions.Values.Single(d => d.Id == issued.Definition);
                 Capture(definition.Inputs, "revoke", definition.Id);
                 leases.Remove(id);
@@ -216,9 +240,31 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
             return (200, new { lease = Lease(issued) });
         }
         string selectedName = Uri.UnescapeDataString(segments[4]);
+        if (method == "DELETE") DefinitionDeleteRequests++;
         if (!definitions.TryGetValue(selectedName, out var selected)) return (404, new { });
         if (segments.Length > 5)
+        {
+            if (observingCleanup && role == "observer" && mode == "cleanup-inventory-mismatch")
+                return (200, new { leases = Array.Empty<object>() });
             return (200, new { leases = leases.Values.Where(l => l.Definition == selected.Id).Select(Lease).ToArray() });
+        }
+        if (method == "GET" && role == "administrative")
+        {
+            if (!observingCleanup && mode == "cleanup-replacement")
+            {
+                var existing = leases.Values.First(lease => lease.Definition == selected.Id);
+                var replacement = selected with { Id = Guid.NewGuid() };
+                var reassigned = existing with { Definition = replacement.Id };
+                definitions[selectedName] = selected = replacement;
+                leases[existing.Id] = reassigned;
+                principals[existing.User] = reassigned;
+                CleanupReplacementId = replacement.Id;
+                CleanupReplacementLeaseId = reassigned.Id;
+            }
+            observingCleanup = true;
+        }
+        if (method == "GET" && observingCleanup && role == "observer" && mode == "cleanup-definition-mismatch")
+            return (200, new { dynamicSecret = Projection(selected with { Id = Guid.NewGuid() }) });
         if (method == "PATCH")
         {
             var data = body["data"]!.AsObject();
@@ -276,12 +322,19 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
                 ["metadata"] = record.Metadata?.DeepClone(),
                 ["usernameTemplate"] = record.UsernameTemplate?.DeepClone(),
                 ["sessions"] = JsonSerializer.SerializeToNode(Sessions.Where(s => s.Definition == definition)),
-                ["settled"] = mode != "unsettled",
+                ["settled"] = MutationSettlementEstablished,
                 ["commitCount"] = Mutations.Count(m => m.Definition == definition.ToString() && m.Applied),
                 ["borrowedRootPreserved"] = BorrowedRootIntact,
                 ["principalCount"] = principals.Count
             };
         }
+    }
+
+    internal bool OwnsLease(Guid definition, Guid lease)
+    {
+        lock (folders)
+            return definitions.Values.Any(item => item.Id == definition) &&
+                leases.TryGetValue(lease, out var item) && item.Definition == definition;
     }
 
     internal bool AdminAccepted(DynamicSqlInput target, string password) =>
@@ -326,17 +379,24 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
         }
     }
 
-    private object Folder(string id) => new
+    private JsonObject Folder(string id, string? pathField = null, bool includeScope = false)
     {
-        id,
-        envId = EnvironmentId,
-        name = folders[id].Name,
-        path = folders[id].Path,
-        projectId = ProjectId,
-        environment = new { envSlug = "env" },
-        createdAt = Epoch,
-        updatedAt = Epoch
-    };
+        var folder = new JsonObject
+        {
+            ["id"] = id,
+            ["envId"] = EnvironmentId,
+            ["name"] = folders[id].Name,
+            ["createdAt"] = Epoch,
+            ["updatedAt"] = Epoch
+        };
+        if (pathField is not null) folder[pathField] = folders[id].Path;
+        if (includeScope)
+        {
+            folder["projectId"] = ProjectId;
+            folder["environment"] = new JsonObject { ["envId"] = EnvironmentId, ["envName"] = "env", ["envSlug"] = "env" };
+        }
+        return folder;
+    }
     private static object Projection(Definition definition) => new
     {
         id = definition.Id,

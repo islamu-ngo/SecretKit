@@ -106,6 +106,7 @@ public sealed class LocalProfileUpdateWitnessTests
                 object Secret(string key, string value, int version) => new
                 {
                     id = key,
+                    _id = key,
                     workspace = settings.ProjectId,
                     environment = settings.Environment,
                     secretPath = settings.Folder,
@@ -113,7 +114,10 @@ public sealed class LocalProfileUpdateWitnessTests
                     secretKey = key,
                     version,
                     secretValue = value,
-                    secretValueHidden = false
+                    secretValueHidden = false,
+                    secretComment = "",
+                    createdAt = "2026-01-01T00:00:00Z",
+                    updatedAt = "2026-01-01T00:00:01Z"
                 };
                 object response = denied ? new { } :
                     path == "/api/v4/secrets"
@@ -142,7 +146,8 @@ public sealed class LocalProfileFunctionalAdmissionTests
             new("SecretKit.Core", new string('d', 64)),
             new("SecretKit.Infisical", new string('e', 64)),
             new("SecretKit.Extensions.Configuration", new string('f', 64)),
-            new("SecretKit.Extensions.Hosting", new string('0', 64))
+            new("SecretKit.Extensions.Hosting", new string('0', 64)),
+            new("SecretKit.Extensions.Hosting.Infisical", new string('1', 64))
         ]);
 
     private static LocalNativeReport SuccessfulReport() =>
@@ -170,7 +175,11 @@ public sealed class LocalProfileFunctionalAdmissionTests
             new("actor-binding", "unavailable", "authoritative-proof-unavailable"),
             new("policy-binding", "unavailable", "authoritative-proof-unavailable")
         ])
-        { CreateEffect = DispatchEvidence.Applied };
+        {
+            CreateEffect = DispatchEvidence.Applied,
+            UpdateEffect = DispatchEvidence.Applied,
+            ExecutionCompleted = true
+        };
 
     [Test]
     public async Task FunctionalSuccessRetainsCompleteUnqualifiedReport()
@@ -272,8 +281,16 @@ public sealed class LocalProfileFunctionalAdmissionTests
             LocalNativeReport report = SuccessfulReport();
             int index = Array.FindIndex(report.Cases, c => c.Id == id);
             report.Cases[index] = report.Cases[index] with { Reason = reason };
-            LocalProfileConformance.ValidateReport(report, Expected);
-            await Assert.That(LocalProfileFunctionalAcceptance.Accepts(report, Expected)).IsFalse();
+            if (expectedReason == "authoritative-proof-unavailable")
+            {
+                await Assert.That(() => LocalProfileConformance.ValidateReport(report, Expected))
+                    .Throws<InvalidOperationException>().WithMessage("local-native-contract");
+            }
+            else
+            {
+                LocalProfileConformance.ValidateReport(report, Expected);
+                await Assert.That(LocalProfileFunctionalAcceptance.Accepts(report, Expected)).IsFalse();
+            }
         }
     }
 
@@ -310,6 +327,7 @@ public sealed class LocalProfileFunctionalAdmissionTests
     [Arguments("infisical")]
     [Arguments("configuration")]
     [Arguments("hosting")]
+    [Arguments("hosting-infisical")]
     [Arguments("missing-package")]
     [Arguments("duplicate-package")]
     [Arguments("foreign-package")]
@@ -329,6 +347,7 @@ public sealed class LocalProfileFunctionalAdmissionTests
     [Arguments("infisical")]
     [Arguments("configuration")]
     [Arguments("hosting")]
+    [Arguments("hosting-infisical")]
     public async Task DifferentIndependentExpectationRejectsOtherwiseSuccessfulReport(string fault)
     {
         await Assert.That(() => LocalProfileFunctionalAcceptance.Accepts(
@@ -336,7 +355,7 @@ public sealed class LocalProfileFunctionalAdmissionTests
     }
 
     [Test]
-    [Arguments("version")]
+    [Arguments("malformed-version")]
     [Arguments("missing-package")]
     [Arguments("duplicate-package")]
     [Arguments("foreign-package")]
@@ -400,6 +419,24 @@ public sealed class LocalProfileFunctionalAdmissionTests
     }
 
     [Test]
+    [Arguments(false, DispatchEvidence.Applied)]
+    [Arguments(true, DispatchEvidence.NotDispatched)]
+    [Arguments(true, DispatchEvidence.PossiblyDispatched)]
+    [Arguments(true, DispatchEvidence.Pending)]
+    [Arguments(true, DispatchEvidence.Rejected)]
+    [Arguments(true, DispatchEvidence.Conflict)]
+    public async Task PassedRowsCannotSubstituteForCompletionOrAppliedUpdate(
+        bool completed, DispatchEvidence updateEffect)
+    {
+        LocalNativeReport report = SuccessfulReport();
+        report.ExecutionCompleted = completed;
+        report.UpdateEffect = updateEffect;
+
+        LocalProfileConformance.ValidateReport(report, Expected);
+        await Assert.That(LocalProfileFunctionalAcceptance.Accepts(report, Expected)).IsFalse();
+    }
+
+    [Test]
     public async Task IncompleteReportRemainsValidEvidenceButNotFunctionalSuccess()
     {
         LocalNativeReport report = SuccessfulReport() with
@@ -407,16 +444,19 @@ public sealed class LocalProfileFunctionalAdmissionTests
             Cases = SuccessfulReport().Cases.Select(c => c with { Status = "unavailable" }).ToArray()
         };
         report.CreateEffect = DispatchEvidence.NotDispatched;
+        report.UpdateEffect = DispatchEvidence.NotDispatched;
+        report.ExecutionCompleted = false;
         LocalProfileConformance.ValidateReport(report, Expected);
         await Assert.That(LocalProfileFunctionalAcceptance.Accepts(report, Expected)).IsFalse();
     }
 
     private static LocalNativeBinding AlterBinding(LocalNativeBinding binding, string fault)
     {
-        string changed = new('1', 64);
+        string changed = new('2', 64);
         switch (fault)
         {
             case "version": return binding with { Version = "0.1.0-local.20261023.2" };
+            case "malformed-version": return binding with { Version = "00.1.0-local.20261023.2" };
             case "profile": return binding with { ProfileSha256 = changed };
             case "source": return binding with { SourceSha256 = changed };
             case "record": return binding with { RecordSha256 = changed };
@@ -434,6 +474,7 @@ public sealed class LocalProfileFunctionalAdmissionTests
                     "infisical" => 1,
                     "configuration" => 2,
                     "hosting" => 3,
+                    "hosting-infisical" => 4,
                     _ => throw new InvalidOperationException()
                 };
                 binding.Packages[index] = binding.Packages[index] with { Sha256 = changed };

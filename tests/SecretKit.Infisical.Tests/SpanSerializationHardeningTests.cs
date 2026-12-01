@@ -1,8 +1,11 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Net.Http.Json;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.Infisical.Dynamic;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Tests;
 
@@ -11,7 +14,7 @@ public sealed class SpanSerializationHardeningTests
     [Test]
     public async Task InfisicalAssemblyHasZeroRequiresUnreferencedCodeAndIsMarkedTrimmable()
     {
-        Assembly assembly = typeof(InfisicalClient).Assembly;
+        Assembly assembly = typeof(InfisicalConnection).Assembly;
 
         bool isTrimmable = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .Any(attribute => attribute.Key == "IsTrimmable" &&
@@ -32,9 +35,8 @@ public sealed class SpanSerializationHardeningTests
     public async Task DatabaseCredentialsUseAccessorsVerifySpanLifecycleDisposalAndConcurrency()
     {
         using var wire = new DynamicWireFixture();
-        await using var client = new InfisicalDynamicClient(new("https://dynamic.test"),
-            new FailureEvidenceTests.Tokens(), new(wire.Project, wire.Environment, wire.FolderPath, wire.FolderId),
-            new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) }, wire.Time);
+        await using var dynamicConnection = new InfisicalConnection(new("https://dynamic.test"), new FailureEvidenceTests.Tokens(), new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) }, wire.Time);
+        await using var client = new InfisicalDynamicClient(dynamicConnection, new(wire.Project, wire.Environment, wire.FolderPath, wire.FolderId));
         InfisicalDynamicDefinition definition = await wire.CreateDatabaseAsync(client);
         using InfisicalDatabaseLease lease = (await client.AcquireDatabaseAsync(definition,
             new InfisicalDynamicMutationReceipt(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -170,22 +172,19 @@ public sealed class SpanSerializationHardeningTests
     }
 
     [Test]
-    public async Task RotationSetAutomaticUsesSpanWriterAndLoginProofAvoidsLohBuffer()
+    public async Task RotationPatchPreservesBooleanAndLoginProofAvoidsLohBuffer()
     {
-        Assembly assembly = typeof(InfisicalClient).Assembly;
-        await Assert.That(assembly.GetType("SecretKit.Infisical.InfisicalRotationEnablementBody")).IsNull();
-        Type rotationApi = assembly.GetType("SecretKit.Infisical.IInfisicalRotationApi", throwOnError: true)!;
-        foreach (MethodInfo method in rotationApi.GetMethods())
+        foreach (bool enabled in new[] { true, false })
         {
-            foreach (ParameterInfo parameter in method.GetParameters())
-            {
-                bool hasBodyAttribute = parameter.GetCustomAttributes(inherit: false)
-                    .Any(attr => attr.GetType().FullName == "Refit.BodyAttribute");
-                if (hasBodyAttribute)
-                {
-                    await Assert.That(parameter.ParameterType == typeof(HttpContent)).IsTrue();
-                }
-            }
+            using var request = RuntimeWire.UpdatePostgreSQLCredentialsRotation(
+                "00000000-0000-0000-0000-000000000001",
+                JsonContent.Create(new UpdatePostgreSQLCredentialsRotationInput { IsAutoRotationEnabled = enabled },
+                    RotationWireContext.Default.UpdatePostgreSQLCredentialsRotationInput));
+            using var stream = new MemoryStream();
+            await request.Content!.CopyToAsync(stream);
+            using var body = JsonDocument.Parse(stream.ToArray());
+            await Assert.That(body.RootElement.EnumerateObject().Count()).IsEqualTo(1);
+            await Assert.That(body.RootElement.GetProperty("isAutoRotationEnabled").GetBoolean()).IsEqualTo(enabled);
         }
 
         using var secret = SecretMaterial.FromText("proof-canary");

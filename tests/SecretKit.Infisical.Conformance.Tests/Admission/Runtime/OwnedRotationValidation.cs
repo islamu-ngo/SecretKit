@@ -1,5 +1,5 @@
-using SecretKit.Infisical.Dynamic;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.Infisical.Management;
 using SecretKit.TestFixtures;
 
@@ -19,9 +19,10 @@ internal sealed class OwnedRotationValidation : IAsyncDisposable
     private readonly List<Pair> captured = [];
     private IInfisicalRotationValidationAccounts? accounts;
     private InfisicalRotationAddress? address;
+    private readonly InfisicalConnection rotationConnection;
     private readonly InfisicalRotationClient client;
     private bool accountsValidated;
-    private bool attempted;
+    private ManagementReceipt? seedReceipt;
     private bool uncertainRotation;
     private RotationIdentityCatalogFacts? identitySnapshot;
     private readonly Dictionary<string, byte[]> loginSids = new(StringComparer.Ordinal);
@@ -47,12 +48,12 @@ internal sealed class OwnedRotationValidation : IAsyncDisposable
         http = offlineTransport is null ? new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) :
             new(offlineTransport, disposeHandler: false);
         http.Timeout = Timeout.InfiniteTimeSpan;
-        var authority = new SecretAuthority();
+        var administration = env.Tokens(NativeIdentityRole.Administrative);
         // Only an injected offline handler accepts the scheme-adjusted loopback
         // URI. Native execution retains the configured trusted HTTPS origin.
         var origin = offlineTransport is null ? env.Origin : new UriBuilder(env.Origin) { Scheme = "https" }.Uri;
-        client = new(origin, authority, new(authority, env.Tokens(NativeIdentityRole.Administrative),
-            folder.Input.ProjectId), new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+        rotationConnection = new(origin, administration, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+        client = new(rotationConnection, new(rotationConnection.Authority, administration, folder.Input.ProjectId));
     }
 
     internal static async ValueTask AdmitAsync(NativeEnvironment env, ValidationPoliciesEffects.PolicyInput input,
@@ -87,7 +88,7 @@ internal sealed class OwnedRotationValidation : IAsyncDisposable
             probe.Effect(NativeObservation.Unavailable);
         probe.Contract(input.Entitled, NativeFailure.MissingPrerequisite);
         await using var observer = env.CreateObserverClient();
-        var rules = await observer.ListValidationRulesAsync(new(observer.Authority,
+        var rules = await new InfisicalPolicyClient(observer).ListValidationRulesAsync(new(observer.Authority,
             new InfisicalValidationAddress(input.Fixture.ProjectId, InfisicalValidationKind.SecretRotations)),
             cancellationToken: token);
         probe.Contract(rules.IsSuccess && rules.Value.IsComplete, NativeFailure.ObserverUnavailable);
@@ -135,7 +136,6 @@ internal sealed class OwnedRotationValidation : IAsyncDisposable
             if (observed.Mssql is { } mssql)
                 foreach (var login in mssql.ServerPrincipals) loginSids.Add(login.Name, login.Sid.ToArray());
         }
-        attempted = true;
         var value = await CreateAsync(token);
         probe.Contract(value is not null, NativeFailure.MissingPrerequisite);
         address = new(folder.Input.ProjectId, folder.Input.Environment, folder.Folder,
@@ -163,6 +163,7 @@ internal sealed class OwnedRotationValidation : IAsyncDisposable
     {
         var authority = env.CreateManagementAuthority(management, role, input.OrganizationId, folder.Input.ProjectId);
         var receipt = mutation ? management.CreateReceipt(request) : null;
+        if (mutation && role == NativeIdentityRole.Setup) seedReceipt = receipt;
         var result = await management.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, request.Target), receipt, token);
         // Concealed is not absence; callers that claim absence also require RotationOmittedAsync.
@@ -263,29 +264,35 @@ internal sealed class OwnedRotationValidation : IAsyncDisposable
         int prior = await InspectAsync(token);
         var target = new SecretReference(client.Authority, address!);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
-        uncertainRotation = true;
-        var rotated = await client.RotateSecretsAsync(target, receipt, cancellationToken: token);
-        if (receipt.Dispatch is InfisicalRotationDispatch.NotDispatched or InfisicalRotationDispatch.Rejected)
-            uncertainRotation = false;
+        SecretOutcome<InfisicalRotationProgress> rotated;
+        try
+        {
+            rotated = await client.RotateSecretsAsync(target, receipt, cancellationToken: token);
+        }
+        finally
+        {
+            uncertainRotation = receipt.Dispatch is not (InfisicalRotationDispatch.NotDispatched or InfisicalRotationDispatch.Rejected);
+        }
         probe.Contract(rotated.IsSuccess && receipt.Dispatch == InfisicalRotationDispatch.ResponseObserved &&
             receipt.Effect == InfisicalRotationEffect.AcceptedPending, NativeFailure.ObserverUnavailable);
         int active = 1 - prior;
         // Both reads are performed even if one fails; dispose every successful
         // result before reporting failure instead of abandoning the first material.
-        var user = await folder.Runtime.ReadAsync(folder.Secret(folder.Runtime, UserKey), token);
+        var user = await new InfisicalSecretClient(folder.Runtime).ReadAsync(folder.Secret(folder.Runtime, UserKey), token);
         using var ownedUser = user.IsSuccess ? user.Value : null;
-        var password = await folder.Runtime.ReadAsync(folder.Secret(folder.Runtime, PasswordKey), token);
+        var password = await new InfisicalSecretClient(folder.Runtime).ReadAsync(folder.Secret(folder.Runtime, PasswordKey), token);
         using var ownedPassword = password.IsSuccess ? password.Value : null;
         probe.Contract(user.IsSuccess && password.IsSuccess, NativeFailure.ObserverUnavailable);
         var pair = new Pair(ownedUser!.Material.Copy(), ownedPassword!.Material.Copy());
         captured.Add(pair);
-        uncertainRotation = false;
         probe.Contract(await InspectAsync(token) == active, NativeFailure.EffectMismatch);
         probe.Contract(pair.User.Reveal() == (active == 0 ? accounts!.Username1 : accounts!.Username2) &&
             captured.Count(p => p.User.Reveal() == pair.User.Reveal()) == 1, NativeFailure.EffectMismatch);
+        await AcceptedAsync(pair, token);
+        uncertainRotation = false;
+        // A policy mismatch is a failed trial, not an unsettled rotation.
         string secret = pair.Password.Reveal();
         probe.Contract(ValidationPoliciesEffects.GeneratedPasswordMatches(secret, constraints), NativeFailure.EffectMismatch);
-        await AcceptedAsync(pair, token);
         using var wrong = SecretMaterial.FromText(secret + "wrong");
         var rejected = await backend.MeasureCredentialsAsync(accounts!.Coordinate, pair.User, wrong, token);
         if (rejected.Authentication == BackendAuthentication.Unavailable) probe.Effect(NativeObservation.Unavailable);
@@ -325,28 +332,32 @@ internal sealed class OwnedRotationValidation : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        bool clean = !uncertainRotation;
+        bool unsettledSeed = address is null && seedReceipt?.Evidence is { } evidence &&
+            evidence is not (DispatchEvidence.NotDispatched or DispatchEvidence.Rejected);
+        bool clean = !uncertainRotation && !unsettledSeed;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         try
         {
-            if (attempted)
+            // An empty snapshot cannot settle an unacknowledged seed or pending trigger.
+            if (seedReceipt is not null && clean)
             {
                 var current = await ReadAsync(NativeIdentityRole.Administrative, deadline.Token, byName: true);
                 if (current is not null)
                 {
-                    if (address is not null && current.Id != address.RotationId) clean = false;
+                    if (address is null || current.Id != address.RotationId) clean = false;
                     else
                     {
-                        address ??= new(folder.Input.ProjectId, folder.Input.Environment, folder.Folder,
-                            input.Profile, current.Id);
                         await ReadAsync(NativeIdentityRole.Administrative, deadline.Token, delete: true);
                         clean &= await ReadAsync(NativeIdentityRole.Observer, deadline.Token) is null &&
                             await RotationOmittedAsync(deadline.Token);
                     }
                 }
+                else
+                    clean &= await ReadAsync(NativeIdentityRole.Observer, deadline.Token, byName: address is null) is null &&
+                        await RotationOmittedAsync(deadline.Token);
                 foreach (string key in new[] { UserKey, PasswordKey })
                 {
-                    var gone = await folder.Observer.ReadAsync(folder.Secret(folder.Observer, key), deadline.Token);
+                    var gone = await new InfisicalSecretClient(folder.Observer).ReadAsync(folder.Secret(folder.Observer, key), deadline.Token);
                     if (gone.IsSuccess) gone.Value.Dispose();
                     clean &= await AbsenceWitness.SecretAbsentAsync(folder.Observer, gone,
                         (InfisicalSecretAddress)folder.Secret(folder.Observer, key).Address, deadline.Token);
@@ -402,7 +413,15 @@ internal sealed class OwnedRotationValidation : IAsyncDisposable
             pair.User.Dispose();
             pair.Password.Dispose();
         }
+        try { await client.DisposeAsync(); }
+        catch (Exception) { clean = false; }
+        try { await rotationConnection.DisposeAsync(); }
+        catch (Exception) { clean = false; }
         http.Dispose();
-        if (!clean) probe.Contract(false, NativeFailure.CleanupIncomplete);
+        if (!clean)
+        {
+            folder.RetainForRecovery();
+            probe.Contract(false, NativeFailure.CleanupIncomplete);
+        }
     }
 }

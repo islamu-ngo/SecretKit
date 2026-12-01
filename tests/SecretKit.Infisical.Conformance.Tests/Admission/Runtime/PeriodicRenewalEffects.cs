@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.TestFixtures;
@@ -134,7 +136,14 @@ internal static class PeriodicRenewalEffects
                 if (actual is not null)
                 {
                     using var independent = (await session.GetTokenAsync(token)).Value;
-                    probe.Contract(independent.Material.Reveal() == actual.Material.Reveal(), NativeFailure.ContractMismatch);
+                    char[] expected = actual.Material.ExportCharacters();
+                    try
+                    {
+                        probe.Contract(independent.Material.Use(expected, static (value, reference) =>
+                            CryptographicOperations.FixedTimeEquals(MemoryMarshal.AsBytes(value),
+                                MemoryMarshal.AsBytes(reference.AsSpan()))), NativeFailure.ContractMismatch);
+                    }
+                    finally { Array.Clear(expected); }
                 }
             }
             await session.StopAsync();
@@ -180,14 +189,16 @@ internal static class PeriodicRenewalEffects
         async ValueTask<SecretStatus> ReadAsync(SecretMaterial material, string key)
         {
             using var tokens = new PeriodicRenewalConsumerTokens(material);
-            await using var client = new InfisicalClient(env.Origin, tokens,
+            await using var client = new InfisicalConnection(env.Origin, tokens,
                 new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
-            var result = await client.ReadAsync(new(client.Authority, new InfisicalSecretAddress(
+            var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress(
                 input.Sandbox.ProjectId, input.Sandbox.Environment, input.Sandbox.Parent, key)), token);
             if (result.IsSuccess)
             {
                 using var delivered = result.Value;
-                PeriodicRenewalTrial.Require(delivered.Material.Reveal() == input.ProtectedValue, "effect-mismatch");
+                PeriodicRenewalTrial.Require(delivered.Material.Use(input.ProtectedValue, static (value, expected) =>
+                    CryptographicOperations.FixedTimeEquals(MemoryMarshal.AsBytes(value),
+                        MemoryMarshal.AsBytes(expected.AsSpan()))), "effect-mismatch");
             }
             return result.Status;
         }

@@ -19,7 +19,7 @@ public sealed class UniversalAuthenticationTests
         var evidence = login.BindLifetimeEvidence(PeriodicEvidence(login));
         clock.Now = requestStarted.AddSeconds(115);
 
-        await using var session = new InfisicalPeriodicTokenSession(login, evidence,
+        await using var session = InfisicalPeriodicTokenSession.FromLogin(login, evidence,
             TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5));
         login.Dispose();
         secret.Dispose();
@@ -47,10 +47,10 @@ public sealed class UniversalAuthenticationTests
         using var second = (await client.LoginAsync("client-canary", secret, client.CreateReceipt())).Value;
         var bound = first.BindLifetimeEvidence(PeriodicEvidence(first));
 
-        await Assert.That(() => new InfisicalPeriodicTokenSession(second, bound,
+        await Assert.That(() => InfisicalPeriodicTokenSession.FromLogin(second, bound,
             TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5))).Throws<ArgumentException>();
         await Assert.That(() => second.BindLifetimeEvidence(bound)).Throws<ArgumentException>();
-        await Assert.That(() => new InfisicalPeriodicTokenSession(first, PeriodicEvidence(first),
+        await Assert.That(() => InfisicalPeriodicTokenSession.FromLogin(first, PeriodicEvidence(first),
             TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5))).Throws<ArgumentException>();
         using var foreign = SecretMaterial.FromText("other-token");
         await Assert.That(() => new InfisicalPeriodicTokenSession(new("https://auth.test"), foreign, bound,
@@ -97,7 +97,7 @@ public sealed class UniversalAuthenticationTests
             Lifetime = lifetime,
             ReportedMaximumTtl = login.AccessTokenMaxTtl
         });
-        await using var session = new InfisicalPeriodicTokenSession(login, evidence,
+        await using var session = InfisicalPeriodicTokenSession.FromLogin(login, evidence,
             TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5));
 
         await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Status)

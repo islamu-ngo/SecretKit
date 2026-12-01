@@ -36,9 +36,9 @@ internal static class MembershipsEffects
         MembershipSummary? before = null;
         if (!add)
             before = await c.NeedAsync(() => group ?
-                MembershipOperations.AddProjectGroup(org, project, principal,
+                MembershipOperations.AddProjectGroupWithRoleSelection(org, project, principal,
                     new MembershipRoleSelection(roles: [new(initialRole)])) :
-                MembershipOperations.AddProjectIdentity(org, project, principal,
+                MembershipOperations.AddProjectIdentityWithRoleSelection(org, project, principal,
                     new MembershipRoleSelection(roles: [new(initialRole)])), NativeIdentityRole.Setup, token);
         var canary = await ProjectCanary.CreateAsync(c, project, "witness", token);
         c.Probe.Contract(await canary.ReadAsync(NativeIdentityRole.Runtime, !add && !update, token) &&
@@ -108,9 +108,9 @@ internal static class MembershipsEffects
             Func<ManagementRequest<MembershipSummary>> request = c.Operation switch
             {
                 "AddProjectGroup" when listOverload => () => MembershipOperations.AddProjectGroup(org, project, principal, roles),
-                "AddProjectGroup" => () => MembershipOperations.AddProjectGroup(org, project, principal, selection),
+                "AddProjectGroup" => () => MembershipOperations.AddProjectGroupWithRoleSelection(org, project, principal, selection),
                 "AddProjectIdentity" when listOverload => () => MembershipOperations.AddProjectIdentity(org, project, principal, roles),
-                "AddProjectIdentity" => () => MembershipOperations.AddProjectIdentity(org, project, principal, selection),
+                "AddProjectIdentity" => () => MembershipOperations.AddProjectIdentityWithRoleSelection(org, project, principal, selection),
                 "GetProjectGroup" => () => MembershipOperations.GetProjectGroup(org, project, principal),
                 "RemoveProjectGroup" => () => MembershipOperations.RemoveProjectGroup(org, project, principal),
                 "RemoveProjectIdentity" => () => MembershipOperations.RemoveProjectIdentity(org, project, principal),

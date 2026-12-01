@@ -1,6 +1,4 @@
 using System.Collections.Concurrent;
-using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -20,10 +18,7 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
         "20000000-0000-0000-0000-000000000003", "20000000-0000-0000-0000-000000000004",
         "20000000-0000-0000-0000-000000000005");
     private readonly object gate = new();
-    private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-    private readonly CancellationTokenSource shutdown = new();
-    private readonly ConcurrentBag<Task> connections = [];
-    private readonly Task accept;
+    private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<MemberPermissionJournal, InfisicalMemberPermissionWriter> writers = [];
     private readonly Dictionary<string, string> hostTokens = new()
     {
@@ -52,7 +47,7 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
     private int stage, attempt;
     private bool closed, closing, armed, settled, assigned, copied;
     internal string Fault { get; }
-    internal Uri Origin { get; }
+    internal Uri Origin => server.Origin;
     internal MemberPermissionProfile Profile { get; }
     internal InfisicalMemberPermissionFixtureSource Source { get; }
     internal ConcurrentBag<byte[]> Copies { get; } = [];
@@ -71,10 +66,11 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
         foreach (var journal in Enum.GetValues<MemberPermissionJournal>()) writers.Add(journal, new(journal));
         Profile = new("controlled-member", "controlled-epoch", "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
         borrowed = Borrowed();
-        listener.Start();
-        Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
         Source = new(this);
-        accept = AcceptAsync();
+        server = new((method, uri, bearer, json, bytes) =>
+        {
+            lock (gate) return Handle(method, uri, bearer, json, bytes);
+        }, Copies.Add);
     }
     internal MemberPermissionInput Input(string operation, MemberPermissionAction action) =>
         new(new(new("https://member-source.invalid/"), "coordinator-token", "member-coordinator", 30), "member-capability",
@@ -308,6 +304,23 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
         if (opened && Fault == "missing-inventory") inventory = inventory.Skip(1).ToArray();
         var policies = new[] { policy, copiedPolicy }.OfType<MemberPermissionPolicy>().OrderBy(p => p.Resource).ToArray();
         var committed = observe || step == MemberPermissionStep.Settle ? commits.ToArray() : [];
+        var access = observe ? decisions.ToArray() : [];
+        var storageChanges = observe ? changes.ToArray() : [];
+        if ((step == MemberPermissionStep.ObserveBefore && Fault == "reuse-read-ingress-before") ||
+            (step == MemberPermissionStep.ObserveAfter && Fault == "reuse-read-ingress-after"))
+        {
+            // Organization list reads for the actor and credential controls share an endpoint
+            // and an actor. Keep the real ingress entries; reuse only the signed attribution.
+            string observedWindow = step == MemberPermissionStep.ObserveBefore ? "before" : copied ? "copy" : "after";
+            var reads = issued!.Rows.Where(row => row.Window == observedWindow && row.Action == MemberPermissionAction.Read);
+            string actorMembership = reads.Single(row => row.Control == "actor").Membership;
+            string credentialMembership = reads.Single(row => row.Control == "credential").Membership;
+            string actorRequest = storageChanges.Single(change => change.Membership == actorMembership).Request;
+            var credentialChange = storageChanges.Single(change => change.Membership == credentialMembership);
+            int decisionIndex = Array.FindIndex(access, decision => decision.Request == credentialChange.Request);
+            access[decisionIndex] = access[decisionIndex] with { Request = actorRequest };
+            storageChanges[Array.IndexOf(storageChanges, credentialChange)] = credentialChange with { Request = actorRequest };
+        }
         if (step == MemberPermissionStep.Settle && Fault == "wrong-policy-target" && committed.Length == 1)
         {
             var unrelated = committed[0].Policy with { Resource = Id() };
@@ -320,10 +333,10 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
                 opened ? issued : null, enrolled.ToArray(), resources.Values.ToArray(), Borrowed())),
             Sign(step, MemberPermissionJournal.Ingress, observe || step == MemberPermissionStep.Settle ? ingress.ToArray() : []),
             Sign(step, MemberPermissionJournal.Policy, new MemberPermissionPolicies(policies, committed)),
-            Sign(step, MemberPermissionJournal.Storage, new MemberPermissionStorage(inventory, observe ? changes.ToArray() : [])),
+            Sign(step, MemberPermissionJournal.Storage, new MemberPermissionStorage(inventory, storageChanges)),
             Sign(step, MemberPermissionJournal.Issuer, issuer),
             Sign(step, MemberPermissionJournal.Membership, membership),
-            Sign(step, MemberPermissionJournal.Access, observe ? decisions.ToArray() : []), []);
+            Sign(step, MemberPermissionJournal.Access, access), []);
         var seals = new List<MemberPermissionSigned<MemberPermissionSeal>>();
         Add(MemberPermissionJournal.Ownership, packet.Owner.Payload);
         Add(MemberPermissionJournal.Ingress, packet.Ingress.Payload);
@@ -335,52 +348,6 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
         return packet with { Seals = Fault == "missing-seal" && opened ? seals.Skip(1).ToArray() : seals.ToArray() };
         void Add<T>(MemberPermissionJournal journal, T payload) => seals.Add(Sign(step, journal,
             new MemberPermissionSeal(MemberPermissionContract.Hash(payload), !(Fault == "nonterminal" && opened), 0, 1)));
-    }
-    private async Task AcceptAsync()
-    {
-        try
-        {
-            while (!shutdown.IsCancellationRequested)
-                connections.Add(ServeAsync(await listener.AcceptTcpClientAsync(shutdown.Token)));
-        }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-    }
-    private async Task ServeAsync(TcpClient socket)
-    {
-        using (socket)
-        {
-            byte[] header = new byte[32768], body = [], response = [];
-            Copies.Add(header);
-            try
-            {
-                var stream = socket.GetStream(); int count = 0;
-                while (count < header.Length)
-                {
-                    if (await stream.ReadAsync(header.AsMemory(count, 1), shutdown.Token) == 0) return;
-                    count++;
-                    if (count >= 4 && header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
-                }
-                string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
-                string[] request = lines[0].Split(' ');
-                int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(':')[1].Trim() ?? "0");
-                MemberPermissionContract.Require(length is >= 0 and <= 131072);
-                body = new byte[length]; Copies.Add(body); await stream.ReadExactlyAsync(body, shutdown.Token);
-                string bearer = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?.Split(' ').Last() ?? "";
-                using var document = JsonDocument.Parse(length == 0 ? "{}"u8.ToArray() : body);
-                (int Status, object Body) result;
-                lock (gate) result = Handle(request[0], new Uri(Origin, request[1]), bearer, document.RootElement, body);
-                response = JsonSerializer.SerializeToUtf8Bytes(result.Body); Copies.Add(response);
-                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"), shutdown.Token);
-                await stream.WriteAsync(response, shutdown.Token);
-            }
-            catch (IOException) { }
-            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(header); CryptographicOperations.ZeroMemory(body); CryptographicOperations.ZeroMemory(response);
-            }
-        }
     }
     private MemberPermissionCredential Authenticate(string bearer)
     {
@@ -657,18 +624,18 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
     internal async Task SealAndDrainAsync()
     {
         lock (gate) { closing = true; settled = true; armed = false; }
-        await Task.WhenAll(connections);
+        await server.DrainAsync();
     }
-    internal Task DrainAsync() => Task.WhenAll(connections);
+    internal Task DrainAsync() => server.DrainAsync();
     public async ValueTask DisposeAsync()
     {
         OpenRelease.TrySetResult();
-        shutdown.Cancel(); listener.Stop();
-        try { await accept; } catch (SocketException) when (shutdown.IsCancellationRequested) { }
-        await Task.WhenAll(connections);
-        foreach (var bytes in privateCredentials) CryptographicOperations.ZeroMemory(bytes);
-        Source.Dispose();
-        foreach (var writer in writers.Values) writer.Dispose();
-        shutdown.Dispose();
+        try { await server.DisposeAsync(); }
+        finally
+        {
+            foreach (var bytes in privateCredentials) CryptographicOperations.ZeroMemory(bytes);
+            Source.Dispose();
+            foreach (var writer in writers.Values) writer.Dispose();
+        }
     }
 }

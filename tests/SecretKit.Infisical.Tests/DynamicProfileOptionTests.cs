@@ -283,7 +283,8 @@ public sealed class DynamicProfileOptionTests
     public async Task UnsupportedVariantsAndInvalidBoundsFailWithoutDispatch(string kind)
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var receipt = new InfisicalDynamicMutationReceipt(client.Definition("invalid"), InfisicalDynamicOperation.CreateDefinition);
         using var session = new NativeAwsIamOptions(sessionPolicyDocument: "");
         using var audience = new NativeTailscaleOptions(audience: "");
@@ -386,7 +387,8 @@ public sealed class DynamicProfileOptionTests
     public async Task TypedOptionsUseSameDefinitionUpdateSeamAndDisposedProfilesDoNotDispatch()
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         using var first = new NativeMongoDefinitionProfile("db", "u", "p", "db", ["role"], port: 27017, ca: "ca");
         var target = client.Definition("mongo-options");
         var create = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
@@ -408,7 +410,8 @@ public sealed class DynamicProfileOptionTests
     private static async Task<JsonElement> Create(InfisicalDynamicProfile profile)
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         InfisicalDynamicTarget target = client.Definition("profile-options");
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
         await Assert.That((await client.CreateDefinitionAsync(target, profile,
@@ -467,7 +470,8 @@ public sealed class DynamicProfileOptionTests
     public async Task KubernetesPublicOptionalUrlAndTokenCanBeOmitted(bool staticAccount)
     {
         using var wire = new DynamicWireFixture();
-        await using InfisicalDynamicClient client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         using NativeKubernetesDefinitionProfile profile = staticAccount
             ? NativeKubernetesDefinitionProfile.ForStaticAccount("namespace", "account", [], null!, null!)
             : new("namespace", "role", true, [], null!, null!);

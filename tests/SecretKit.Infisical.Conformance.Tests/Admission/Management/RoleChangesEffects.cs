@@ -57,7 +57,7 @@ internal sealed class PermissionRoleScenario
         };
         OrganizationRolePermission[] permissions = c.Variant == "permissions.empty" ? [] :
             [c.Variant == "permissions.action.array" ?
-                new(OrganizationRoleSubject.Groups, new[] { OrganizationRoleAction.Read }) :
+                OrganizationRolePermission.WithActions(OrganizationRoleSubject.Groups, new[] { OrganizationRoleAction.Read }) :
                 new(OrganizationRoleSubject.Groups, OrganizationRoleAction.Read)];
         OrganizationChange = new(Name, Slug, description, permissions);
         ProjectChange = new(Name, Slug, description, PermissionWitness.Policy(c.Variant));
@@ -70,7 +70,7 @@ internal sealed class PermissionRoleScenario
         if (!organization)
         {
             await c.EnsureProjectAsync(token);
-            await c.NeedAsync(() => MembershipOperations.AddProjectIdentity(c.OrganizationId, c.ProjectId,
+            await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId, c.ProjectId,
                 c.Required("runtimeIdentityId"), new MembershipRoleSelection(roles: [new("no-access")])),
                 NativeIdentityRole.Setup, token);
             witness = await PermissionWitness.CreateAsync(c, token);
@@ -181,7 +181,6 @@ internal sealed class PermissionRoleScenario
             denied.Status == SecretStatus.Denied;
         if (matched && access)
         {
-            context.Environment.ConfirmPrerequisite(context.Definition.Key.Scope, "selected-runtime-identity", NativeObservation.Matched);
             context.Environment.ConfirmPrerequisite(context.Definition.Key.Scope,
                 "intended-principal-permission-observer", NativeObservation.Matched);
             context.Environment.ConfirmPrerequisite(context.Definition.Key.Scope, "permission-policy-entitlement", NativeObservation.Matched);

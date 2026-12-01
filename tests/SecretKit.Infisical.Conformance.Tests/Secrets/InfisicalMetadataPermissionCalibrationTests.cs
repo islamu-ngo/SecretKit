@@ -147,9 +147,8 @@ public sealed class InfisicalMetadataPermissionCalibrationTests
                     {
                         bool allowed = role == NativeIdentityRole.Observer || role == NativeIdentityRole.Runtime &&
                             applied && row.Name == "same-entry";
-                        await using var client = new InfisicalDynamicClient(env.Origin, env.Tokens(role),
-                            new(row.ProjectSlug, row.Environment, row.Path, row.Folder),
-                            new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+                        await using var clientConnection = new InfisicalConnection(env.Origin, env.Tokens(role), new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+                        await using var client = new InfisicalDynamicClient(clientConnection, new(row.ProjectSlug, row.Environment, row.Path, row.Folder));
                         var target = client.Definition(row.Name);
                         var definition = await client.InspectDefinitionAsync(target, timeout.Token);
                         await Assert.That(definition.IsSuccess && definition.Value.Id == row.Definition).IsTrue();

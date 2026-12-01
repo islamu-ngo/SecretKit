@@ -8,7 +8,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 internal sealed partial class OwnedSandbox : IDisposable
 {
     // Docker Hub linux/amd64 image manifest, not the multi-platform index.
-    internal const string AppDigest = "sha256:44cf26b0b556bc340fd6f86c17404a2ae9ed73e783d3dcd3a53977c54c9c5e83";
+    internal const string AppDigest = "sha256:9f764645381e531586e6a1a1d70baa11957c788ac14ad677e5410d782ac8d204";
     private readonly SecretMaterial _setupToken;
 
     internal OwnedSandbox(Uri origin, string owner, string organizationId, SecretMaterial setupToken)
@@ -40,22 +40,31 @@ internal sealed partial class OwnedSandbox : IDisposable
         Verified = false;
         nativeInspection = null;
         var pod = await OwnedProcess.RunAsync("podman",
-            ["pod", "inspect", Owner, "--format", "{{json .Labels}}"], workingDirectory, cancellationToken: cancellationToken);
-        var image = await OwnedProcess.RunAsync("podman", ["container", "inspect", Owner + "-app", "--format", "{{.ImageDigest}}"],
+            ["--remote=false", "pod", "inspect", Owner, "--format", "{{json .Labels}}"], workingDirectory, cancellationToken: cancellationToken);
+        var image = await OwnedProcess.RunAsync("podman", ["--remote=false", "container", "inspect", Owner + "-app", "--format", "{{.ImageDigest}}"],
             workingDirectory, cancellationToken: cancellationToken);
-        var ports = await OwnedProcess.RunAsync("podman", ["port", Owner + "-app"],
+        var ports = await OwnedProcess.RunAsync("podman", ["--remote=false", "port", Owner + "-app"],
             workingDirectory, cancellationToken: cancellationToken);
-        if (pod.ExitCode != 0 || image.ExitCode != 0 || ports.ExitCode != 0)
+        var mounts = await OwnedProcess.RunAsync("podman",
+            ["--remote=false", "container", "inspect", Owner + "-app", Owner + "-postgres", Owner + "-redis",
+                "--format", "{{json .Mounts}}"], workingDirectory, cancellationToken: cancellationToken);
+        var volumes = await OwnedProcess.RunAsync("podman",
+            ["--remote=false", "volume", "inspect", Owner + "-postgres-data", Owner + "-redis-data", "--format",
+                """{"Name":{{json .Name}},"Driver":{{json .Driver}},"Labels":{{json .Labels}},"Options":{{json .Options}}}"""],
+            workingDirectory, cancellationToken: cancellationToken);
+        if (pod.ExitCode != 0 || image.ExitCode != 0 || ports.ExitCode != 0 ||
+            mounts.ExitCode != 0 || volumes.ExitCode != 0)
             throw new InvalidOperationException("The pinned sandbox image or loopback ingress did not match.");
-        ObserveInspection(pod.Output, image.Output, ports.Output);
-        RecordNativeInspection(pod.Output, image.Output, ports.Output);
+        ObserveInspection(pod.Output, image.Output, ports.Output, mounts.Output, volumes.Output);
+        RecordNativeInspection(pod.Output, image.Output, ports.Output, mounts.Output, volumes.Output);
     }
 
-    internal void ObserveInspection(string podLabels, string digest, string ingress)
+    internal void ObserveInspection(string podLabels, string digest, string ingress, string mounts, string volumes)
     {
         Verified = false;
         if (!HasOwnershipLabel(podLabels) ||
-            digest.Trim() != AppDigest || ingress.Trim() != $"8080/tcp -> 127.0.0.1:{Origin.Port}")
+            digest.Trim() != AppDigest || ingress.Trim() != $"8080/tcp -> 127.0.0.1:{Origin.Port}" ||
+            !HasOwnedStorage(mounts, volumes))
         {
             nativeInspection = null;
             throw new InvalidOperationException("Sandbox ownership was not established.");
@@ -63,11 +72,56 @@ internal sealed partial class OwnedSandbox : IDisposable
         Verified = true;
     }
 
+    private bool HasOwnedStorage(string mounts, string volumes)
+    {
+        string[] mounted = mounts.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        string[] stored = volumes.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (mounted.Length != 3 || stored.Length != 2) return false;
+        try
+        {
+            using var app = ParseInspection(mounted[0]);
+            if (app.RootElement.ValueKind != JsonValueKind.Array || app.RootElement.GetArrayLength() != 0) return false;
+            string[] components = ["postgres", "redis"];
+            string[] destinations = ["/var/lib/postgresql/data", "/data"];
+            for (int index = 0; index < components.Length; index++)
+            {
+                string name = Owner + "-" + components[index] + "-data";
+                using var mountedDocument = ParseInspection(mounted[index + 1]);
+                if (mountedDocument.RootElement.ValueKind != JsonValueKind.Array ||
+                    mountedDocument.RootElement.GetArrayLength() != 1) return false;
+                JsonElement mount = mountedDocument.RootElement[0];
+                if (!StringProperty(mount, "Type", "volume") || !StringProperty(mount, "Name", name) ||
+                    !StringProperty(mount, "Driver", "local") ||
+                    !StringProperty(mount, "Destination", destinations[index]) ||
+                    !mount.TryGetProperty("RW", out JsonElement writable) || writable.ValueKind != JsonValueKind.True)
+                    return false;
+                using var volumeDocument = ParseInspection(stored[index]);
+                JsonElement volume = volumeDocument.RootElement;
+                if (!StringProperty(volume, "Name", name) || !StringProperty(volume, "Driver", "local") ||
+                    !volume.TryGetProperty("Labels", out JsonElement labels) ||
+                    !StringProperty(labels, "secretkit-sdk-owner", Owner) ||
+                    !volume.TryGetProperty("Options", out JsonElement options) ||
+                    (options.ValueKind != JsonValueKind.Null &&
+                        (options.ValueKind != JsonValueKind.Object || options.EnumerateObject().Any())))
+                    return false;
+            }
+            return true;
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private static bool StringProperty(JsonElement value, string name, string expected) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out JsonElement property) &&
+        property.ValueKind == JsonValueKind.String && property.ValueEquals(expected);
+
+    private static JsonDocument ParseInspection(string value) =>
+        JsonDocument.Parse(value, new JsonDocumentOptions { AllowDuplicateProperties = false });
+
     private static bool HasOwnershipLabel(string podLabels)
     {
         try
         {
-            using var labels = JsonDocument.Parse(podLabels);
+            using var labels = ParseInspection(podLabels);
             if (labels.RootElement.ValueKind != JsonValueKind.Object)
                 return false;
 

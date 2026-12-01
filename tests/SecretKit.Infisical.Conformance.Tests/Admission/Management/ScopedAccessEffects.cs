@@ -136,14 +136,14 @@ internal static class ScopedAccessEffects
             }
             if (!projectAssigned)
             {
-                await c.NeedAsync(() => MembershipOperations.AddProjectGroup(org, c.ProjectId, id,
+                await c.NeedAsync(() => MembershipOperations.AddProjectGroupWithRoleSelection(org, c.ProjectId, id,
                     new MembershipRoleSelection(roles: [new("viewer")])), NativeIdentityRole.Setup, ct);
                 projectAssigned = true;
             }
         }
         if (!create)
         {
-            await c.NeedAsync(() => MembershipOperations.AddProjectGroup(org, c.ProjectId, id,
+            await c.NeedAsync(() => MembershipOperations.AddProjectGroupWithRoleSelection(org, c.ProjectId, id,
                 new MembershipRoleSelection(roles: [new("viewer")])), NativeIdentityRole.Setup, token);
             projectAssigned = true;
             if (!add) await AttachAsync(token);
@@ -343,7 +343,7 @@ internal static class ScopedAccessEffects
                 c.OwnProject(contrastSlug);
                 ProjectSummary contrastProject = await c.NeedAsync(() => ProjectOperations.CreateProject(org,
                     contrastSlug, contrastSlug, createDefaultEnvironments: false), NativeIdentityRole.Setup, token);
-                await c.NeedAsync(() => MembershipOperations.AddProjectGroup(org, contrastProject.Id, id,
+                await c.NeedAsync(() => MembershipOperations.AddProjectGroupWithRoleSelection(org, contrastProject.Id, id,
                     new MembershipRoleSelection(roles: [new("viewer")])), NativeIdentityRole.Setup, token);
                 GroupProjectSelection selection = c.Variant switch
                 {

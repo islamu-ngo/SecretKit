@@ -3,6 +3,8 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
+using SecretKit.Internal;
 
 namespace SecretKit.Infisical;
 
@@ -26,16 +28,18 @@ public sealed partial class InfisicalProofAuthentication
         _lease.BeginOperation(this, cancellationToken);
         try
         {
-            return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time,
-                cancellationToken, InfisicalOperation.Revocation, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched).ConfigureAwait(false);
+            return await InfisicalOperationBudget.RunWithBudgetAsync(_operationTimeout, _time,
+                InfisicalOperation.Revocation, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+                caller: cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _lease.EndOperation();
         }
 
-        async ValueTask<SecretOutcome<InfisicalTokenRevocationReceipt>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalTokenRevocationReceipt>> ExecuteAsync(OperationBudget budget)
         {
+            CancellationToken operationToken = budget.Token;
             ArgumentNullException.ThrowIfNull(token);
             ArgumentNullException.ThrowIfNull(receipt);
             operationToken.ThrowIfCancellationRequested();
@@ -50,14 +54,12 @@ public sealed partial class InfisicalProofAuthentication
                     return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
                 using var content = new ByteArrayContent(payload);
                 content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                using var request = await _wire.RevokeTokenAsync(content, operationToken).ConfigureAwait(false);
-                if (request.RequestUri is { IsAbsoluteUri: false } relative) request.RequestUri = new(_origin, relative);
-                if (request.Method != HttpMethod.Post || request.RequestUri != new Uri(_origin, "/api/v1/auth/token/revoke"))
-                    return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(SecretStatus.Invalid);
-                operationToken.ThrowIfCancellationRequested();
+                using var request = RuntimeWire.RevokeIdentityAccessToken(content);
+                _binding.BindRequest(request);
+                budget.Check();
+                request.Options.Set(SecretKitRequestOptions.NonIdempotentKey, true);
                 if (!receipt.TryBeginDispatch()) return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(SecretStatus.Invalid);
-                using var response = await _transport.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
-                    operationToken).ConfigureAwait(false);
+                using var response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
                     SecretStatus status = response.StatusCode switch
@@ -73,14 +75,11 @@ public sealed partial class InfisicalProofAuthentication
                     return await InfisicalFailureResponse.ReadAsync<InfisicalTokenRevocationReceipt>(response,
                         _responseLimit, _time, status, resource: false, cancellationToken: operationToken).ConfigureAwait(false);
                 }
-                using var document = await InfisicalOperationBudget.ReadJsonAsync(
-                    response, _responseLimit, 8, allowDuplicateProperties: false, cancellationToken: operationToken).ConfigureAwait(false);
-                if (document is null)
+                using var custody = new WireMaterialScope(8);
+                var dto = await WireMaterialScope.ReadAsync(response, _responseLimit,
+                    custody.Context.RevokeIdentityAccessTokenResult, operationToken).ConfigureAwait(false);
+                if (dto is null)
                     return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.ResponseTooLarge);
-                JsonElement root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 1 ||
-                    !root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.String)
-                    return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
                 receipt.Record(DispatchEvidence.Applied);
                 operationToken.ThrowIfCancellationRequested();
                 return SecretOutcome<InfisicalTokenRevocationReceipt>.Success(receipt);

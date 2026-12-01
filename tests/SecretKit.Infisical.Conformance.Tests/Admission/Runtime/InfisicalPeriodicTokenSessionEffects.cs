@@ -110,38 +110,44 @@ internal static class InfisicalPeriodicTokenSessionEffects
             return;
         }
         using var waiter = CancellationTokenSource.CreateLinkedTokenSource(token);
-        Task? stop = null;
         using var boundary = cancelled || lost ? new LifecycleSessionBoundary(env.Origin, waiter, lost,
-            () => stop = session.StopAsync()) : null;
-        Task? reached = boundary?.Reached.Task; // subscribed before SDK renewal
+            () => session.LastRenewal, () => _ = session.StopAsync()) : null;
+        var reached = boundary?.Reached.Task; // subscribed before SDK renewal
         SecretStatus status = SecretStatus.Unknown;
         Task<SecretOutcome<InfisicalTokenRenewal>> execution = session.RenewAsync(waiter.Token).AsTask();
         try { status = (await execution).Status; }
         catch (OperationCanceledException) when (waiter.IsCancellationRequested && !token.IsCancellationRequested) { }
-        InfisicalTokenRenewal? receipt = session.LastRenewal;
         if (cancelled || lost)
         {
-            if (stop is not null) await stop;
-            probe.Contract(reached!.IsCompletedSuccessfully && receipt is not null,
+            var originalReceipt = reached is { IsCompletedSuccessfully: true } ? await reached : null;
+            probe.Contract(originalReceipt is not null,
                 NativeFailure.ContractMismatch);
+            await session.StopAsync();
             if (lost)
             {
                 // Waiter cancellation does not cancel the shared renewal. Stop cancels/drains it
                 // and retains the same uncertain receipt; no second renewal or login is attempted.
-                await session.StopAsync();
-                probe.Contract(ReferenceEquals(receipt, session.LastRenewal) &&
-                    receipt!.Evidence == InfisicalRenewalEvidence.PossiblyDispatched &&
+                probe.Contract(ReferenceEquals(originalReceipt, session.LastRenewal) &&
+                    originalReceipt!.Evidence == InfisicalRenewalEvidence.PossiblyDispatched &&
                     session.State == InfisicalTokenSessionState.Stopped, NativeFailure.ContractMismatch);
             }
             else
             {
                 // The receipt is caller-owned before send. The independently selected observer
                 // must establish whether the shared renewal applied despite waiter cancellation.
-                await session.StopAsync();
-                probe.Contract(ReferenceEquals(receipt, session.LastRenewal) &&
-                    receipt!.Evidence is InfisicalRenewalEvidence.PossiblyDispatched or
-                        InfisicalRenewalEvidence.Applied or InfisicalRenewalEvidence.Rejected,
+                probe.Contract(ReferenceEquals(originalReceipt, session.LastRenewal) &&
+                    originalReceipt!.Evidence is (InfisicalRenewalEvidence.PossiblyDispatched or
+                        InfisicalRenewalEvidence.Applied or InfisicalRenewalEvidence.Rejected) &&
+                    session.State == InfisicalTokenSessionState.Stopped,
                     NativeFailure.ContractMismatch);
+                bool stopped = false;
+                try
+                {
+                    var late = await session.GetTokenAsync(token);
+                    if (late.IsSuccess) late.Value.Dispose();
+                }
+                catch (ObjectDisposedException) { stopped = true; }
+                probe.Contract(stopped, NativeFailure.ContractMismatch);
             }
             // A snapshot cannot attribute renewal or fence a later commit after
             // local Stop. Only a prearmed original-attempt source may qualify
@@ -149,6 +155,7 @@ internal static class InfisicalPeriodicTokenSessionEffects
             probe.Effect(NativeObservation.Unavailable);
             return;
         }
+        InfisicalTokenRenewal? receipt = session.LastRenewal;
         probe.Contract(status == (denied ? SecretStatus.Denied : SecretStatus.Success) &&
             receipt?.Evidence == (denied ? InfisicalRenewalEvidence.Rejected : InfisicalRenewalEvidence.Applied),
             NativeFailure.ContractMismatch);
@@ -199,14 +206,14 @@ internal static class InfisicalPeriodicTokenSessionEffects
         var setupTarget = new SecretReference(setup.Authority, new InfisicalSecretAddress(input.Sandbox.ProjectId,
             input.Sandbox.Environment, folder.Path, key));
         var receipt = setup.CreateReceipt(setupTarget);
-        var seeded = await setup.CreateAsync(setupTarget, value, receipt, token);
+        var seeded = await new InfisicalSecretClient(setup).CreateAsync(setupTarget, value, receipt, token);
         probe.Contract(seeded.IsSuccess && seeded.Value.Disposition == InfisicalChangeDisposition.Applied &&
             receipt.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
         using var supplied = new SessionConsumerTokens(issued.Material);
-        await using var consumer = new InfisicalClient(env.Origin, supplied,
+        await using var consumer = new InfisicalConnection(env.Origin, supplied,
             new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
-        var intended = await consumer.ReadAsync(new(consumer.Authority, setupTarget.Address), token);
-        var observed = await observer.ReadAsync(new(observer.Authority, setupTarget.Address), token);
+        var intended = await new InfisicalSecretClient(consumer).ReadAsync(new(consumer.Authority, setupTarget.Address), token);
+        var observed = await new InfisicalSecretClient(observer).ReadAsync(new(observer.Authority, setupTarget.Address), token);
         if (intended.IsSuccess)
         {
             using var delivered = intended.Value;
@@ -223,7 +230,7 @@ internal static class InfisicalPeriodicTokenSessionEffects
         {
             // A fresh protected request under the explicitly denied role supplies the counterexample.
             await using var deniedClient = env.CreateDeniedClient();
-            var rejected = await deniedClient.ReadAsync(new(deniedClient.Authority, setupTarget.Address), token);
+            var rejected = await new InfisicalSecretClient(deniedClient).ReadAsync(new(deniedClient.Authority, setupTarget.Address), token);
             if (rejected.IsSuccess) rejected.Value.Dispose();
             probe.Contract(rejected.Status == SecretStatus.Denied, NativeFailure.EffectMismatch);
         }

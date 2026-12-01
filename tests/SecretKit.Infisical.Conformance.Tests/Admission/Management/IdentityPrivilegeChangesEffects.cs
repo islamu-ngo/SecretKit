@@ -63,7 +63,7 @@ internal sealed class PermissionPrivilegeScenario
     {
         await c.EnsureProjectAsync(token);
         string principal = c.Required("runtimeIdentityId");
-        MembershipSummary membership = await c.NeedAsync(() => MembershipOperations.AddProjectIdentity(
+        MembershipSummary membership = await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(
             c.OrganizationId, c.ProjectId, principal, new MembershipRoleSelection(roles: [new("no-access")])),
             NativeIdentityRole.Setup, token);
         ProjectIdentityMembershipSummary selected = await c.NeedAsync(() =>

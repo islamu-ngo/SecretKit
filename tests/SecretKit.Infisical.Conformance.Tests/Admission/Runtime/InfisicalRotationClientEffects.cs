@@ -12,11 +12,11 @@ internal static class InfisicalRotationClientEffects
     internal static void Register(NativeCaseRegistry registry, NativeEnvironment env,
         IReadOnlyList<NativeCaseDefinition> expected, IInfisicalRotationFixtureFactory? factory = null,
         IInfisicalRotationBackendObserver? backend = null, HttpMessageHandler? offlineTransport = null,
-        Func<NativeEnvironment, InfisicalClient>? offlineConsumerFactory = null,
+        Func<NativeEnvironment, InfisicalConnection>? offlineConsumerFactory = null,
         IInfisicalRotationMaterialSource? rotationMaterials = null,
-        Func<NativeIdentityRole, InfisicalClient>? rotationMaterialConsumers = null,
+        Func<NativeIdentityRole, InfisicalConnection>? rotationMaterialConsumers = null,
         IInfisicalRotationMutationSource? rotationMutations = null,
-        Func<NativeIdentityRole, InfisicalClient>? rotationMutationConsumers = null)
+        Func<NativeIdentityRole, InfisicalConnection>? rotationMutationConsumers = null)
     {
         foreach (var row in expected.Where(d => d.Key.Provider == "Infisical" &&
             d.Key.Operation.StartsWith(Prefix, StringComparison.Ordinal)))
@@ -27,11 +27,11 @@ internal static class InfisicalRotationClientEffects
 
     private static async ValueTask ExecuteAsync(NativeEnvironment env, NativeCaseDefinition row, NativeCaseProbe probe,
         IInfisicalRotationFixtureFactory? factory, IInfisicalRotationBackendObserver? backend,
-        HttpMessageHandler? offlineTransport, Func<NativeEnvironment, InfisicalClient>? offlineConsumerFactory,
+        HttpMessageHandler? offlineTransport, Func<NativeEnvironment, InfisicalConnection>? offlineConsumerFactory,
         IInfisicalRotationMaterialSource? rotationMaterials,
-        Func<NativeIdentityRole, InfisicalClient>? rotationMaterialConsumers,
+        Func<NativeIdentityRole, InfisicalConnection>? rotationMaterialConsumers,
         IInfisicalRotationMutationSource? rotationMutations,
-        Func<NativeIdentityRole, InfisicalClient>? rotationMutationConsumers,
+        Func<NativeIdentityRole, InfisicalConnection>? rotationMutationConsumers,
         CancellationToken token)
     {
         InfisicalLifecycleFamilies.Admission(row, probe);
@@ -57,10 +57,9 @@ internal static class InfisicalRotationClientEffects
             input.AllowedActions is { Length: > 0 } && input.DeniedActions is { Length: > 0 } &&
             (!variant.StartsWith("profile.", StringComparison.Ordinal) || variant == "profile." + input.Profile),
             NativeFailure.MissingInput);
-        // A native send-boundary cancellation leaves server completion uncertain.
-        // A current snapshot cannot rule out a later mutation. Controlled offline
-        // transports prove their own pre-send behavior, not this native contract.
-        if (row.Key.Case == "cancellation-boundary" && offlineTransport is null &&
+        // Without the original-attempt witness, a native snapshot cannot rule
+        // out a later commit after cancellation or response loss.
+        if (offlineTransport is null && row.Key.Case is "cancellation-boundary" or "lost-response-no-replay" &&
             method is "RotateSecretsAsync" or "SetAutomaticRotationAsync" &&
             variant is not ("precondition.RequireCompareAndSwap.rejected" or "precondition.RequireIdempotency.rejected"))
             probe.Effect(NativeObservation.Unavailable);
@@ -90,11 +89,12 @@ internal static class InfisicalRotationClientEffects
             };
             using var transport = new LifecycleTransport(row.Key.Case, offlineTransport);
             using var http = new HttpClient(transport) { Timeout = Timeout.InfiniteTimeSpan };
-            var authority = new SecretAuthority();
+
             var role = denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime;
-            var client = new InfisicalRotationClient(env.Origin, authority,
-                new(authority, env.Tokens(role), address.ProjectId),
-                new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+            var clientTokens = env.Tokens(role);
+            await using var clientConnection = new InfisicalConnection(env.Origin, clientTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+            var authority = clientConnection.Authority;
+            var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, address.ProjectId));
             var target = new SecretReference(authority, address);
             InfisicalRotationReceipt? receipt = mutation ? new(target, method == "RotateSecretsAsync" ?
                 InfisicalRotationAction.RotateSecrets : enabled ? InfisicalRotationAction.EnableAutomaticRotation :
@@ -102,10 +102,11 @@ internal static class InfisicalRotationClientEffects
 
             using var observerHttp = new HttpClient(new LifecycleTransport(transport: offlineTransport))
             { Timeout = Timeout.InfiniteTimeSpan };
-            var observerAuthority = new SecretAuthority();
-            var observer = new InfisicalRotationClient(env.Origin, observerAuthority,
-                new(observerAuthority, env.Tokens(NativeIdentityRole.Observer), address.ProjectId),
-                new() { Transport = InfisicalTransportOptions.HostControlled(observerHttp) });
+
+            var observerTokens = env.Tokens(NativeIdentityRole.Observer);
+            await using var observerConnection = new InfisicalConnection(env.Origin, observerTokens, new() { Transport = InfisicalTransportOptions.HostControlled(observerHttp) });
+            var observerAuthority = observerConnection.Authority;
+            var observer = new InfisicalRotationClient(observerConnection, new(observerAuthority, observerTokens, address.ProjectId));
             var observerTarget = new SecretReference(observerAuthority, address);
             var before = await observer.GetAsync(observerTarget, token);
             probe.Contract(before.IsSuccess, NativeFailure.ObserverUnavailable);
@@ -132,8 +133,7 @@ internal static class InfisicalRotationClientEffects
                     case "GetAsync":
                         var got = await client.GetAsync(target, cancellation.Token);
                         status = got.Status;
-                        if (got.IsSuccess) probe.Contract(SameAddress(got.Value.Address, address) &&
-                            !got.Value.ConsumerDeliveryVerified && !got.Value.FleetConvergenceVerified,
+                        if (got.IsSuccess) probe.Contract(SameAddress(got.Value.Address, address),
                             NativeFailure.ContractMismatch);
                         break;
                     case "ListAsync":
@@ -203,10 +203,10 @@ internal static class InfisicalRotationClientEffects
             // The selected intended consumer exports the two generated credential fields and
             // asks the backend to actually authenticate them; provider success is not delivery.
             await using var consumer = offlineConsumerFactory is null ? env.CreateRuntimeClient() : offlineConsumerFactory(env);
-            var user = await consumer.ReadAsync(new(consumer.Authority, new InfisicalSecretAddress(address.ProjectId,
+            var user = await new InfisicalSecretClient(consumer).ReadAsync(new(consumer.Authority, new InfisicalSecretAddress(address.ProjectId,
                 address.Environment!, address.Folder!, fixture.UsernameKey)), token);
             using var ownedUser = user.IsSuccess ? user.Value : null;
-            var password = await consumer.ReadAsync(new(consumer.Authority, new InfisicalSecretAddress(address.ProjectId,
+            var password = await new InfisicalSecretClient(consumer).ReadAsync(new(consumer.Authority, new InfisicalSecretAddress(address.ProjectId,
                 address.Environment!, address.Folder!, fixture.PasswordKey)), token);
             using var ownedPassword = password.IsSuccess ? password.Value : null;
             if (!user.IsSuccess || !password.IsSuccess)

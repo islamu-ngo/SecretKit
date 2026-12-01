@@ -32,6 +32,8 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
         finally { Array.Clear(bytes); }
         if (request.Headers.Authorization?.Parameter != "private-source-token")
             return new(HttpStatusCode.Forbidden);
+        if (fixture.Mode == "arm-refused" && request.RequestUri!.AbsolutePath.EndsWith("/arm", StringComparison.Ordinal))
+            return new(HttpStatusCode.Forbidden);
         if (request.RequestUri!.AbsolutePath.EndsWith("/observe", StringComparison.Ordinal))
         {
             var fence = Read<ProxyPatchFence>(command, "fence");

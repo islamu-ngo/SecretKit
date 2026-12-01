@@ -112,7 +112,7 @@ internal static class TemplatePrincipalEffects
         {
             var reference = new SecretReference(setup.Authority, new InfisicalSecretAddress(project, environment, "/", i.Key));
             var receipt = setup.CreateReceipt(reference);
-            var created = await setup.CreateAsync(reference, value, receipt, token);
+            var created = await new InfisicalSecretClient(setup).CreateAsync(reference, value, receipt, token);
             TemplatePrincipalContract.Require(created.IsSuccess && receipt.Evidence == DispatchEvidence.Applied, "effect-mismatch");
         }
     }
@@ -213,10 +213,10 @@ internal static class TemplatePrincipalEffects
             string environment, bool allowed)
         {
             // Fresh PUBLIC SDK client for each positive, control and recheck.
-            await using var client = new InfisicalClient(env.Origin, tokens,
+            await using var client = new InfisicalConnection(env.Origin, tokens,
                 new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
             var reference = new SecretReference(client.Authority, new InfisicalSecretAddress(project, environment, "/", i.Key));
-            var result = await client.ReadAsync(reference, token);
+            var result = await new InfisicalSecretClient(client).ReadAsync(reference, token);
             string? valueHash = null;
             if (result.IsSuccess)
             {

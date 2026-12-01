@@ -8,6 +8,108 @@ namespace SecretKit.Infisical.Tests;
 public sealed class AuthenticationEnvelopeTests
 {
     [Test]
+    [Arguments("login", false)]
+    [Arguments("login", true)]
+    [Arguments("renew", false)]
+    public async Task LargeCredentialsSerializeThroughTheirProtectedUtf8Transfer(string operation, bool unicode)
+    {
+        using var material = SecretMaterial.FromText(unicode
+            ? string.Concat(Enumerable.Repeat("\U0001F600", 512)) : new string('a', 1024));
+        using var wire = new FailureEvidenceTests.Wire(_ => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"accessToken":"issued","expiresIn":120,"accessTokenMaxTTL":0,"tokenType":"Bearer"}""")
+        });
+        var network = new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) };
+        var clock = new InfisicalTransportOwnershipTests.ShutdownClock();
+        var origin = new Uri("https://auth.test");
+        if (operation == "login")
+        {
+            using var client = new InfisicalUniversalAuthentication(origin, network, clock);
+            using var result = (await client.LoginAsync("client", material, client.CreateReceipt())).Value;
+        }
+        else
+        {
+            await using var session = new InfisicalPeriodicTokenSession(origin, material,
+                new InfisicalTokenLifetimeEvidence
+                {
+                    OriginalIssuedAt = clock.GetUtcNow(),
+                    ExpiresAt = clock.GetUtcNow().AddMinutes(2),
+                    Lifetime = InfisicalTokenLifetime.Periodic,
+                    Period = TimeSpan.FromMinutes(2),
+                    ReportedMaximumTtl = TimeSpan.Zero
+                }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), network, clock);
+            await Assert.That((await session.RenewAsync()).IsSuccess).IsTrue();
+        }
+        await Assert.That(wire.Requests).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("\u0085")]
+    [Arguments("\u0000")]
+    [Arguments("oversized")]
+    public async Task InvalidCredentialsRemainRejectedBeforeDispatch(string fault)
+    {
+        using var material = SecretMaterial.FromText(fault == "oversized" ? new string('a', 16385) : fault);
+        using var wire = new FailureEvidenceTests.Wire(_ => throw new InvalidOperationException("Unexpected dispatch."));
+        using var client = new InfisicalUniversalAuthentication(new("https://auth.test"),
+            new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
+        var receipt = client.CreateReceipt();
+        await Assert.That(async () => await client.LoginAsync("client", material, receipt)).Throws<ArgumentException>();
+        await Assert.That(wire.Requests).IsEqualTo(0);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
+    }
+
+    [Test]
+    [Arguments("read")]
+    [Arguments("login")]
+    [Arguments("renew")]
+    public async Task HeaderFirstRejectsAdvertisedOverflowWithoutReadingBody(string operation)
+    {
+        using var wire = new FailureEvidenceTests.Wire(_ => new(HttpStatusCode.OK) { Content = new ForbiddenBody() });
+        var network = new InfisicalNetworkOptions
+        { Transport = InfisicalTransportOptions.HostControlled(wire), MaximumResponseBytes = 1024 };
+        using var material = SecretMaterial.FromText("test-token");
+        var clock = new InfisicalTransportOwnershipTests.ShutdownClock();
+        var origin = new Uri("https://header-first.test");
+        SecretFailureReason reason;
+        if (operation == "read")
+        {
+            await using var client = new InfisicalConnection(origin, new FailureEvidenceTests.Tokens(), network, clock);
+            reason = (await new InfisicalSecretClient(client).ReadAsync(FailureEvidenceTests.Reference(client))).Reason;
+        }
+        else if (operation == "login")
+        {
+            using var client = new InfisicalUniversalAuthentication(origin, network, clock);
+            var receipt = client.CreateReceipt();
+            reason = (await client.LoginAsync("client", material, receipt)).Reason;
+            await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+        }
+        else
+        {
+            await using var session = new InfisicalPeriodicTokenSession(origin, material,
+                new InfisicalTokenLifetimeEvidence
+                {
+                    OriginalIssuedAt = clock.GetUtcNow(),
+                    ExpiresAt = clock.GetUtcNow().AddMinutes(2),
+                    Lifetime = InfisicalTokenLifetime.Periodic,
+                    Period = TimeSpan.FromMinutes(2),
+                    ReportedMaximumTtl = TimeSpan.Zero
+                }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), network, clock);
+            reason = (await session.RenewAsync()).Reason;
+            await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
+        }
+        await Assert.That(reason).IsEqualTo(SecretFailureReason.ResponseTooLarge);
+    }
+
+    private sealed class ForbiddenBody : HttpContent
+    {
+        protected override bool TryComputeLength(out long length) { length = 1025; return true; }
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            throw new InvalidOperationException("Default completion tried to buffer a prohibited body.");
+    }
+
+    [Test]
     [Arguments("universal")]
     [Arguments("proof")]
     [Arguments("renewal")]

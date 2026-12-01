@@ -25,8 +25,6 @@ internal sealed class FolderPermissionTokens(IInfisicalTokenSource source) : IIn
 }
 internal static class FolderPermissionClient
 {
-    internal static FolderPermissionValue Value(InfisicalFolder folder) =>
-        new(Guid.Parse(folder.Id), Guid.Parse(folder.EnvironmentId), folder.Name, folder.Description, folder.Path!);
     internal static async ValueTask<FolderPermissionAttempt> ExecuteAsync(NativeEnvironment env,
         FolderPermissionRoot root, FolderPermissionTrial trial, FolderPermissionRow row, bool after,
         CancellationToken token)
@@ -38,8 +36,10 @@ internal static class FolderPermissionClient
             row.Principal == root.Authorities.Observer ? NativeIdentityRole.Observer :
             throw new NativeCaseFailureException("missing-input");
         var tokens = new FolderPermissionTokens(env.Tokens(role));
-        await using var client = new InfisicalClient(env.Origin, tokens,
+        await using var client = new InfisicalConnection(env.Origin, tokens,
             network: new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        var clientInventory = new InfisicalInventoryClient(client);
+        var clientPolicy = new InfisicalPolicyClient(client);
         var address = new InfisicalFolderAddress(row.Project, row.Environment, row.EnvironmentId.ToString(),
             row.Path, row.Action == FolderPermissionAction.Create || row.List ? null : row.Id.ToString(),
             row.List ? null : row.Name);
@@ -48,25 +48,25 @@ internal static class FolderPermissionClient
         var mutationTokens = new FolderPermissionTokens(env.Tokens(role));
         var authority = new InfisicalNativeAuthority(client.Authority, mutationTokens, row.Project, row.Environment, row.Path);
         MutationReceipt? receipt = row.Action == FolderPermissionAction.Read ? null : client.CreateReceipt(target);
-        SecretStatus status; FolderPermissionValue[] values = []; bool complete = true;
+        SecretStatus status; FolderPermissionResponse[] values = []; bool complete = true;
         if (row.List)
         {
-            var result = await client.ListFoldersAsync(target, maximumItems: 1000, cancellationToken: token);
+            var result = await clientInventory.ListFoldersAsync(target, maximumItems: 1000, cancellationToken: token);
             status = result.Status;
-            if (result.IsSuccess) { values = result.Value.Items.Select(Value).ToArray(); complete = result.Value.IsComplete; }
+            if (result.IsSuccess) { values = result.Value.Items.Select(FolderPermissionResponse.From).ToArray(); complete = result.Value.IsComplete; }
         }
         else
         {
             var result = row.Action switch
             {
-                FolderPermissionAction.Read => await client.GetFolderAsync(target, token),
-                FolderPermissionAction.Create => await client.CreateFolderAsync(target, authority, receipt!, "changed", token),
-                FolderPermissionAction.Edit => await client.UpdateFolderAsync(target, authority, receipt!, "changed", cancellationToken: token),
-                FolderPermissionAction.Delete => await client.DeleteFolderAsync(target, authority, receipt!, cancellationToken: token),
+                FolderPermissionAction.Read => await clientInventory.GetFolderAsync(target, token),
+                FolderPermissionAction.Create => await clientPolicy.CreateFolderAsync(target, authority, receipt!, "changed", token),
+                FolderPermissionAction.Edit => await clientPolicy.UpdateFolderAsync(target, authority, receipt!, "changed", cancellationToken: token),
+                FolderPermissionAction.Delete => await clientPolicy.DeleteFolderAsync(target, authority, receipt!, cancellationToken: token),
                 _ => throw new NativeCaseFailureException("contract-mismatch")
             };
             status = result.Status;
-            if (result.IsSuccess) values = [Value(result.Value)];
+            if (result.IsSuccess) values = [FolderPermissionResponse.From(result.Value)];
         }
         return new(row, row.Action == FolderPermissionAction.Read ? tokens.Hash : mutationTokens.Hash, null,
             status, receipt?.Evidence, values, complete);

@@ -37,6 +37,19 @@ public sealed class InfisicalGroupPermissionEffectTests
         else await Clean(provider);
     }
     [Test]
+    public async Task DeniedOrganizationGroupCreatesCannotReuseAnIngressRequest()
+    {
+        await using var provider = new InfisicalGroupPermissionFixture("reuse-create-ingress");
+        var result = await RunAsync(provider, "i.management.RoleChangeOperations.UpdateOrganizationRole",
+            GroupPermissionContract.Variant(GroupPermissionAction.Create), "independent-effect");
+
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(provider.Originals).IsEqualTo(0);
+        await Assert.That(provider.Closes).IsEqualTo(1);
+        await Clean(provider);
+    }
+
+    [Test]
     [Arguments("i.management.ProjectTemplateOperations.CreateProjectTemplate", "template-echo")]
     [Arguments("i.management.ProjectTemplateOperations.UpdateProjectTemplate", "template-echo")]
     [Arguments("i.management.RoleChangeOperations.CreateProjectRole", "assignment-echo")]

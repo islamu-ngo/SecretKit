@@ -16,6 +16,7 @@ public sealed class InfisicalGatewayInvocationTests
     private const string Organization = "00000000-0000-0000-0000-000000000001";
     private const string Gateway = "00000000-0000-0000-0000-000000000002";
     private const string Identity = "00000000-0000-0000-0000-000000000003";
+    private const string ReplacementGateway = "00000000-0000-0000-0000-000000000004";
     private static readonly DateTimeOffset Baseline = DateTimeOffset.Parse(
         "2026-10-12T00:00:00Z", CultureInfo.InvariantCulture);
 
@@ -26,6 +27,9 @@ public sealed class InfisicalGatewayInvocationTests
     [Arguments("Create", "advance", "observed")]
     [Arguments("Get", "advance", "observed")]
     [Arguments("Update", "advance", "observed")]
+    [Arguments("Create", "replacement-id", "effect-mismatch")]
+    [Arguments("Get", "replacement-id", "effect-mismatch")]
+    [Arguments("Update", "replacement-id", "effect-mismatch")]
     [Arguments("Create", "absent-to-present", "observed")]
     [Arguments("Create", "backwards", "effect-mismatch")]
     [Arguments("Create", "missing-heartbeat", "effect-mismatch")]
@@ -67,6 +71,12 @@ public sealed class InfisicalGatewayInvocationTests
         NativeCaseResult result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None))[0];
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.Passed).IsEqualTo(reason == "observed");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        if (mode == "replacement-id")
+        {
+            await Assert.That(backend.ReplacementReported).IsTrue();
+            await Assert.That(backend.AuthenticationCalls).IsEqualTo(0);
+        }
         await Assert.That(backend.Exists).IsFalse();
     }
 
@@ -86,6 +96,8 @@ public sealed class InfisicalGatewayInvocationTests
         public Uri Origin { get; }
         public ManagementClient Client { get; set; } = null!;
         public bool Exists { get { lock (gate) return gateway is not null; } }
+        public bool ReplacementReported { get; private set; }
+        public int AuthenticationCalls { get; private set; }
 
         public Backend(string mode)
         {
@@ -168,10 +180,19 @@ public sealed class InfisicalGatewayInvocationTests
         public async ValueTask<SecretOutcome<GatewaySummary>> FindOwnedAsync(string organizationId, string name,
             IInfisicalTokenSource observer, CancellationToken token)
         {
+            string id;
             lock (gate)
+            {
                 if (gateway is null || gateway["name"]!.GetValue<string>() != name)
                     return SecretOutcome<GatewaySummary>.Failure(SecretStatus.Absent);
-            using ManagementRequest<GatewaySummary> request = GatewayAdministrationOperations.Get(organizationId, Gateway);
+                if (mode == "replacement-id")
+                {
+                    gateway["id"] = ReplacementGateway;
+                    ReplacementReported = true;
+                }
+                id = gateway["id"]!.GetValue<string>();
+            }
+            using ManagementRequest<GatewaySummary> request = GatewayAdministrationOperations.Get(organizationId, id);
             var authority = new ManagementAuthority(Client.Authority, observer, organizationId);
             return await Client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                 cancellationToken: token);
@@ -183,13 +204,15 @@ public sealed class InfisicalGatewayInvocationTests
             token.ThrowIfCancellationRequested();
             if (mode == "unavailable") throw new NativeCaseFailureException("observer-unavailable");
             DateTimeOffset heartbeat = mode == "backwards" ? Baseline.AddSeconds(-1) :
-                mode is "advance" or "absent-to-present" or "omitted-baseline" ? Baseline.AddSeconds(1) : Baseline;
+                mode is "advance" or "absent-to-present" or "omitted-baseline" or "replacement-id" ?
+                    Baseline.AddSeconds(1) : Baseline;
             lock (gate)
             {
+                AuthenticationCalls++;
                 gateway!["heartbeat"] = mode == "missing-heartbeat" ? null : heartbeat.ToString("O");
                 if (mode == "omitted-heartbeat") gateway.Remove("heartbeat");
             }
-            return ValueTask.FromResult(new GatewayAgentFacts(Gateway, Identity, selected.Authentication.Method, heartbeat, 1));
+            return ValueTask.FromResult(new GatewayAgentFacts(selected.Id, Identity, selected.Authentication.Method, heartbeat, 1));
         }
 
         public ValueTask<GatewayAgentFacts> EnrollAsync(string organizationId, GatewaySummary selected,

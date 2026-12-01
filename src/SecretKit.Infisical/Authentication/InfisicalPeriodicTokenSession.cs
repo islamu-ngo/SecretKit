@@ -3,8 +3,8 @@ using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Refit;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
 [assembly: InternalsVisibleTo("SecretKit.Hosting.Tests")]
@@ -97,7 +97,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
 {
     private readonly Lock _gate = new();
     private readonly HttpClient _transport;
-    private readonly IInfisicalTokenRenewalWire _wire;
+    private readonly RuntimeWire _wire;
     private readonly TimeProvider _time;
     private readonly InfisicalTokenLifetimeEvidence _lifetime;
     private readonly TimeSpan _renewBefore;
@@ -113,19 +113,19 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
     private Task<SecretOutcome<InfisicalTokenRenewal>>? _renewalTask;
     private InfisicalTokenRenewal? _lastRenewal;
     private Task? _stopTask;
+    private readonly TaskCompletionSource<Exception?> _retired = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal Task<Exception?> Retirement => _retired.Task;
 
     /// <summary>
     /// Copies this login's token using evidence bound by BindLifetimeEvidence. The login
     /// and session own independent material; disposing the login does not stop the session.
     /// </summary>
-    public InfisicalPeriodicTokenSession(InfisicalUniversalLogin login,
+    public static InfisicalPeriodicTokenSession FromLogin(InfisicalUniversalLogin login,
         InfisicalTokenLifetimeEvidence verifiedEvidence, TimeSpan renewBefore,
-        TimeSpan requestTimeout, InfisicalNetworkOptions? network = null, TimeProvider? timeProvider = null)
-        : this((login ?? throw new ArgumentNullException(nameof(login))).Origin,
+        TimeSpan requestTimeout, InfisicalNetworkOptions? network = null, TimeProvider? timeProvider = null) =>
+        new((login ?? throw new ArgumentNullException(nameof(login))).Origin,
             login.Token.Material, ValidateLoginEvidence(login, verifiedEvidence),
-            renewBefore, requestTimeout, network ?? new(), timeProvider ?? login.TimeProvider, null, true)
-    {
-    }
+            renewBefore, requestTimeout, network ?? new(), timeProvider ?? login.TimeProvider, null, true);
 
     private static InfisicalTokenLifetimeEvidence ValidateLoginEvidence(InfisicalUniversalLogin login,
         InfisicalTokenLifetimeEvidence evidence)
@@ -181,7 +181,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
             if (_state == InfisicalTokenSessionState.Ready)
                 _token = existingToken!.Copy();
             _transport = _binding.Client;
-            _wire = RestService.ForGenerated<IInfisicalTokenRenewalWire>(_binding.Requests);
+            _wire = new(_transport);
         }
         catch
         {
@@ -226,6 +226,11 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
 
     /// <summary>The clock governing expiry, renewal and the original shutdown deadline.</summary>
     public TimeProvider TimeProvider => _time;
+
+    /// <summary>The reported maximum TTL bound to this session's original lifetime evidence.</summary>
+    /// <remarks>This is not a remote expiry observation. A zero maximum does not establish periodic policy.</remarks>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TimeSpan ReportedMaximumTtl => _lifetime.ReportedMaximumTtl;
 
     /// <summary>Current expiry minus the configured renewal margin; reading does not schedule work.</summary>
     public DateTimeOffset RenewalDueAt
@@ -365,7 +370,9 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
             InfisicalRenewalEvidence.PossiblyDispatched => DispatchEvidence.PossiblyDispatched,
             _ => DispatchEvidence.NotDispatched
         }, termination);
-        OperationDiagnosticInterval? interval = InfisicalDiagnostics.Complete(started, _time);
+        OperationDiagnosticInterval? interval = InfisicalDiagnostics.Complete(started, _time, out var timingFailure);
+        if (timingFailure is not null && (fault is null || SessionRetirement.Fatal(fault) is null))
+            fault = timingFailure;
         // Leave any synchronous cancellation-notification stack before export.
         // StopAsync drains that notification as well as this shared completion.
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
@@ -391,22 +398,28 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         byte[]? payloadBytes = null;
         try
         {
-            payloadBytes = InfisicalOperationBudget.SerializeAccessToken(ownedToken, _requestLimit);
+            using var custody = new WireMaterialScope(8, credentialWrites: true);
+            var input = new RenewIdentityAccessTokenInput { AccessToken = ownedToken };
             try
             {
-                if (payloadBytes is null)
-                    return FailRecovery(SecretStatus.Invalid, SecretFailureReason.CredentialUnavailable);
+                payloadBytes = BoundedJson.Serialize(writer => JsonSerializer.Serialize(writer, input, custody.Context.RenewIdentityAccessTokenInput), _requestLimit);
+            }
+            catch (ArgumentException)
+            {
+                return FailRecovery(SecretStatus.Invalid, SecretFailureReason.CredentialUnavailable);
+            }
+            try
+            {
                 if (payloadBytes.Length == 0)
                     return FailRecovery(SecretStatus.Unknown, SecretFailureReason.InvalidResponse);
                 using var content = new ByteArrayContent(payloadBytes);
                 content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                using HttpRequestMessage request = await _wire.BuildRenewalAsync(content, linked.Token)
-                    .ConfigureAwait(false);
+                using HttpRequestMessage request = RuntimeWire.RenewIdentityAccessToken(content);
+                request.Options.Set(SecretKitRequestOptions.NonIdempotentKey, true);
                 _binding.BindRequest(request);
                 linked.Check();
                 receipt.Record(InfisicalRenewalEvidence.PossiblyDispatched);
-                using HttpResponseMessage response = await _transport
-                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
+                using HttpResponseMessage response = await _wire.SendAsync(request, linked.Token).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
                     // The response does not prove this mutation is safely repeatable.
@@ -428,32 +441,25 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
                     if (linked.Expired) observation.ObserveCancellation(OperationTermination.DeadlineExceeded);
                     return failure;
                 }
-                using JsonDocument? document = await InfisicalOperationBudget.ReadJsonAsync(
-                    response, _responseLimit, 8, allowDuplicateProperties: false, cancellationToken: linked.Token).ConfigureAwait(false);
-                if (document is null) return FailRecovery(SecretStatus.Unknown, SecretFailureReason.ResponseTooLarge);
-                JsonElement json = document.RootElement;
-                if (json.ValueKind != JsonValueKind.Object ||
-                    !json.TryGetProperty("accessToken", out var token) || token.ValueKind != JsonValueKind.String ||
-                    !json.TryGetProperty("tokenType", out var type) || type.ValueKind != JsonValueKind.String ||
-                    type.GetString() != "Bearer" ||
-                    !json.TryGetProperty("expiresIn", out var expiry) || expiry.ValueKind != JsonValueKind.Number || !expiry.TryGetDouble(out double seconds) ||
+                var dto = await WireMaterialScope.ReadAsync(response, _responseLimit, custody.Context.RenewIdentityAccessTokenResult, linked.Token).ConfigureAwait(false);
+                if (dto is null) return FailRecovery(SecretStatus.Unknown, SecretFailureReason.ResponseTooLarge);
+                double seconds = dto.ExpiresIn, maximumSeconds = dto.AccessTokenMaxTTL;
+                if (dto.TokenType != "Bearer" ||
                     !double.IsFinite(seconds) || seconds <= _renewBefore.TotalSeconds || seconds > 3153600000 ||
-                    !json.TryGetProperty("accessTokenMaxTTL", out var maximum) || maximum.ValueKind != JsonValueKind.Number ||
-                    !maximum.TryGetDouble(out double maximumSeconds) ||
                     !double.IsFinite(maximumSeconds) || maximumSeconds < 0 ||
                     Math.Abs(maximumSeconds - _lifetime.ReportedMaximumTtl.TotalSeconds) > 1e-6 ||
                     (_lifetime.Lifetime == InfisicalTokenLifetime.Periodic && seconds > _lifetime.Period!.Value.TotalSeconds))
                     return FailRecovery();
-                string text = token.GetString()!;
-                if (text.Length is < 1 or > 16384 ||
-                    text.AsSpan().ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters))
+                if (!dto.AccessToken.Use(static text => text.Length is >= 1 and <= 16384 &&
+                    !text.ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters)))
                     return FailRecovery();
                 DateTimeOffset expires = sentAt.AddSeconds(seconds);
                 if (LifetimeLimit is { } limit && expires > limit)
                     expires = limit;
                 if (expires - _time.GetUtcNow() <= _renewBefore)
                     return FailRecovery();
-                candidate = SecretMaterial.FromText(text);
+                candidate = dto.AccessToken;
+                custody.Transfer();
                 DateTimeOffset observedAt = _time.GetUtcNow();
                 linked.Check();
                 lock (_gate)
@@ -537,7 +543,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
             _token = null;
         }
         detached?.Dispose();
-        _ = SessionRetirement.CompleteAsync(completion, () => DrainAsync(pending), _shutdownTimeout, _time);
+        _ = SessionRetirement.CompleteAsync(completion, () => DrainAsync(pending), _shutdownTimeout, _time, _retired);
         return completion.Task;
     }
 
@@ -551,7 +557,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
             var failure = await SessionRetirement.JoinAsync(cancellation).ConfigureAwait(false);
             failure = await SessionRetirement.JoinAsync(pending, failure, allowCancellation: true).ConfigureAwait(false);
             try { _binding.Dispose(); }
-            catch (Exception error) { failure = SessionRetirement.Fatal(error) ?? failure ?? SessionRetirement.Failure(error); }
+            catch (Exception error) { failure = SessionRetirement.Combine(failure, error); }
             return failure;
         }
         finally { _shutdown.Dispose(); }
@@ -559,12 +565,4 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
 
     /// <summary>Returns local state without token or deployment details.</summary>
     public override string ToString() => $"[InfisicalPeriodicTokenSession:{State}]";
-}
-
-// Refit binds the handwritten native route/body. The controlled HttpClient owns
-// dispatch so the receipt and raw streaming budget remain at the actual send boundary.
-internal interface IInfisicalTokenRenewalWire
-{
-    [Post("/api/v1/auth/token/renew")]
-    Task<HttpRequestMessage> BuildRenewalAsync([Body] HttpContent payload, CancellationToken cancellationToken);
 }

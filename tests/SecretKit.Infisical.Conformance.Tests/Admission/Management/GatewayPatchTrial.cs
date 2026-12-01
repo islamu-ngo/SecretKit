@@ -82,13 +82,17 @@ internal sealed class GatewayPatchTrial(IGatewayPatchObserver source, GatewayPat
             (original.GatewayId is null || facts.GatewayId == original.GatewayId) &&
             Unique(events, facts.EventId) && Next(facts.Sequence, facts.SettledAt) &&
             facts.OriginalAttemptSettled && facts.ExcludesLateApplication);
-        CleanupSafe = facts.ValidationActionsTerminal && facts.NoReplay;
         bool any = facts.AuthenticationApplied || facts.NameApplied;
         Require(Enum.IsDefined(receipt) && facts.NoReplay && facts.ValidationActionsTerminal &&
             (receipt == DispatchEvidence.PossiblyDispatched ?
                 facts.MatchedRequests is >= 0 and <= 1 && (!any || facts.MatchedRequests == 1) :
                 facts.MatchedRequests == (receipt == DispatchEvidence.NotDispatched ? 0 : 1)) &&
-            !(receipt == DispatchEvidence.NotDispatched && any) &&
+            !(receipt == DispatchEvidence.NotDispatched && any),
+            "effect-mismatch");
+        Require(facts.MatchedRequests == 0 ? facts.ProviderRequestId is null : Unique(requests, facts.ProviderRequestId));
+        // Exact settlement permits cleanup even if the business effect mismatches.
+        CleanupSafe = true;
+        Require(
             // Native auth precedes rename. Rejected can contain the auth half.
             !(receipt == DispatchEvidence.Rejected && facts.NameApplied) &&
             (receipt != DispatchEvidence.Applied ||
@@ -96,7 +100,6 @@ internal sealed class GatewayPatchTrial(IGatewayPatchObserver source, GatewayPat
                     !GatewayPatchEffects.RetainsAuthentication(original.Variant)) &&
                 facts.NameApplied == (original.Operation == "Create" || GatewayPatchEffects.Renames(original.Variant)))),
             "effect-mismatch");
-        Require(facts.MatchedRequests == 0 ? facts.ProviderRequestId is null : Unique(requests, facts.ProviderRequestId));
         Fence = facts;
         busy = false;
     }

@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -19,6 +17,29 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
     private const string Date = "2026-10-12T00:00:00.000Z";
 
     [Test]
+    public async Task SetupStoresTheIdentityNameFromAnExactUtf8Frame()
+    {
+        await using var backend = new Backend("good");
+        using var client = new TcpClient();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await client.ConnectAsync(backend.Origin.Host, backend.Origin.Port, deadline.Token);
+        var stream = client.GetStream();
+        byte[] body = "{\"name\":\"caf\u00E9\"}"u8.ToArray();
+        string headers = $"POST /api/v1/identities HTTP/1.1\r\nHost: {backend.Origin.Authority}\r\n" +
+            $"Authorization: Bearer setup\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(headers), deadline.Token);
+        await stream.WriteAsync(body, deadline.Token);
+        // FIN makes a character-count reader return short instead of waiting for one more character.
+        client.Client.Shutdown(SocketShutdown.Send);
+        await stream.CopyToAsync(Stream.Null, deadline.Token);
+
+        await Assert.That(backend.SetupNames.Single()).IsEqualTo("caf\u00E9");
+    }
+
+    [Test]
+    [Arguments("IdentityAuthenticationOperations.UpdateTokenAuth", "TokenAuthConfigurationInput.accessTokenTTL.value", "accessTokenTTL")]
+    [Arguments("IdentityAuthenticationOperations.UpdateTokenAuth", "TokenAuthConfigurationInput.accessTokenMaxTTL.value", "accessTokenMaxTTL")]
+    [Arguments("IdentityAuthenticationOperations.UpdateTokenAuth", "TokenAuthConfigurationInput.accessTokenNumUsesLimit.value", "accessTokenNumUsesLimit")]
     [Arguments("IdentityAuthenticationOperations.UpdateUniversalAuth", "UniversalAuthConfigurationInput.lockoutThreshold.value", "lockoutThreshold")]
     [Arguments("IdentityAuthenticationOperations.UpdateUniversalAuth", "UniversalAuthConfigurationInput.lockoutDurationSeconds.value", "lockoutDurationSeconds")]
     [Arguments("IdentityAuthenticationOperations.UpdateUniversalAuth", "UniversalAuthConfigurationInput.lockoutCounterResetSeconds.value", "lockoutCounterResetSeconds")]
@@ -89,10 +110,72 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
                 bool expected = mode == "good" || !applied;
                 if (result.Passed != expected) throw new InvalidOperationException(
                     operation + "|" + variant + "|" + caseName + "|" + mode + ":" + result.ReasonCode);
+                if (operation == "IdentityAuthenticationOperations.UpdateTokenAuth" && !expected)
+                    await Assert.That(result.ReasonCode).IsEqualTo(caseName == "lost-response-no-replay" ?
+                        "effect-mismatch" : "contract-mismatch");
                 await Assert.That(backend.AdministrativeConfigurations).IsEqualTo(applied ? 1 : 0);
                 await Assert.That(backend.IdentityCount).IsEqualTo(0);
                 await Assert.That(backend.ProjectCount).IsEqualTo(0);
             }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task OmittedLdapLockoutRequiresPreservationOfEnabledBaseline(bool resetLockout)
+    {
+        const string variant = "LdapAuthSettings.lockoutEnabled.omitted";
+        await using var backend = new Backend(resetLockout ? "reset-omitted-ldap-lockout" : "good");
+        using NativeEnvironment environment = Environment(backend.Origin, TransitionScope(variant));
+
+        NativeCaseResult result = await RunAsync(environment, Definition(
+            "ExternalIdentityAuthenticationOperations.UpdateLdapAuth", variant, "independent-effect"));
+
+        await Assert.That(result.ReasonCode).IsEqualTo(resetLockout ? "effect-mismatch" : "observed");
+        await Assert.That(backend.AdministrativeConfigurations).IsEqualTo(1);
+        await Assert.That(backend.IdentityCount).IsEqualTo(0);
+        await Assert.That(backend.ProjectCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("lockoutThreshold", 5, false)]
+    [Arguments("lockoutThreshold", 5, true)]
+    [Arguments("lockoutDurationSeconds", 86400, false)]
+    [Arguments("lockoutDurationSeconds", 86400, true)]
+    [Arguments("lockoutCounterResetSeconds", 3600, false)]
+    [Arguments("lockoutCounterResetSeconds", 3600, true)]
+    public async Task OmittedLdapLockoutNumberRequiresPreservationOfSeed(string field, int resetValue, bool reset)
+    {
+        string variant = $"LdapAuthSettings.{field}.omitted";
+        await using var backend = new Backend(reset ? "reset-omitted-ldap-lockout-number" : "good", field,
+            ldapLockoutResetValue: resetValue);
+        using NativeEnvironment environment = Environment(backend.Origin, TransitionScope(variant));
+
+        NativeCaseResult result = await RunAsync(environment, Definition(
+            "ExternalIdentityAuthenticationOperations.UpdateLdapAuth", variant, "independent-effect"));
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reset ? "effect-mismatch" : "observed");
+        await Assert.That(backend.AdministrativeConfigurations).IsEqualTo(1);
+        await Assert.That(backend.IdentityCount).IsEqualTo(0);
+        await Assert.That(backend.ProjectCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task OmittedLdapTokenPolicyRequiresPreservationOfSeed(bool reset)
+    {
+        const string variant = "LdapAuthSettings.policy.omitted";
+        await using var backend = new Backend(reset ? "reset-omitted-ldap-policy" : "good");
+        using NativeEnvironment environment = Environment(backend.Origin, TransitionScope(variant));
+
+        NativeCaseResult result = await RunAsync(environment, Definition(
+            "ExternalIdentityAuthenticationOperations.UpdateLdapAuth", variant, "independent-effect"));
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reset ? "effect-mismatch" : "observed");
+        await Assert.That(backend.AdministrativeConfigurations).IsEqualTo(1);
+        await Assert.That(backend.IdentityCount).IsEqualTo(0);
+        await Assert.That(backend.ProjectCount).IsEqualTo(0);
     }
 
     [Test]
@@ -327,13 +410,11 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
     // fixture or evidence about a live provider. Values never leave loopback.
     private sealed class Backend : IAsyncDisposable
     {
-        private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-        private readonly CancellationTokenSource shutdown = new();
-        private readonly ConcurrentBag<Task> connections = [];
-        private readonly Task accepting;
+        private readonly PermissionFixtureHttpServer server;
         private readonly string mode;
         private readonly string selectedField;
         private readonly bool authenticationTransition;
+        private readonly int ldapLockoutResetValue;
         private JsonNode? baselineSelected;
         private readonly Dictionary<string, JsonObject> identities = [];
         private readonly Dictionary<string, JsonObject> projects = [];
@@ -343,10 +424,10 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
         private readonly Dictionary<string, JsonObject> tokens = [];
         private readonly Dictionary<string, string> materials = [];
         private readonly Dictionary<(string Project, string Principal), string> members = [];
-        private readonly Dictionary<(string Project, string Key), string> secrets = [];
+        private readonly Dictionary<(string Project, string Key), JsonObject> secrets = [];
         private readonly HashSet<(string Identity, string Strategy)> lockouts = [];
         private int requests, administrativeConfigurations;
-        internal Uri Origin { get; }
+        internal Uri Origin => server.Origin;
         internal int RequestCount => requests;
         internal int AdministrativeConfigurations => administrativeConfigurations;
         internal int IdentityCount => identities.Count;
@@ -354,67 +435,27 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
         internal List<string> SetupNames { get; } = [];
         internal List<string> Events { get; } = [];
 
-        internal Backend(string mode, string selectedField = "", bool authenticationTransition = false)
+        internal Backend(string mode, string selectedField = "", bool authenticationTransition = false,
+            int ldapLockoutResetValue = 0)
         {
             this.mode = mode;
             this.selectedField = selectedField;
             this.authenticationTransition = authenticationTransition;
-            listener.Start();
-            Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
-            accepting = AcceptAsync();
+            this.ldapLockoutResetValue = ldapLockoutResetValue;
+            server = new(Dispatch, static _ => { });
         }
 
-        private async Task AcceptAsync()
+        private (int Status, object Body) Dispatch(string method, Uri uri, string bearer, JsonElement json, byte[] _)
         {
-            try
+            // The server lends the document only for this call; configuration state may outlive it.
+            JsonObject body = JsonObject.Create(json.Clone())!;
+            lock (identities)
             {
-                while (!shutdown.IsCancellationRequested)
-                {
-                    TcpClient client = await listener.AcceptTcpClientAsync(shutdown.Token);
-                    connections.Add(HandleAsync(client));
-                }
-            }
-            catch (OperationCanceledException) { }
-        }
-
-        private async Task HandleAsync(TcpClient client)
-        {
-            using (client)
-            {
-                try
-                {
-                    using NetworkStream stream = client.GetStream();
-                    using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
-                    string? first = await reader.ReadLineAsync(shutdown.Token);
-                    if (first is null) return;
-                    var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    string? line;
-                    while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync(shutdown.Token)))
-                    {
-                        int split = line.IndexOf(':');
-                        headers[line[..split]] = line[(split + 1)..].Trim();
-                    }
-                    int length = headers.TryGetValue("Content-Length", out string? value) ? int.Parse(value) : 0;
-                    char[] buffer = new char[length];
-                    if (length > 0) await reader.ReadBlockAsync(buffer, shutdown.Token);
-                    var body = length == 0 ? new JsonObject() : JsonNode.Parse(new string(buffer))!.AsObject();
-                    Array.Clear(buffer);
-                    string[] request = first.Split(' ');
-                    string bearer = headers.GetValueOrDefault("Authorization", "").Replace("Bearer ", "", StringComparison.Ordinal);
-                    (int status, JsonNode response) result;
-                    lock (identities)
-                    {
-                        requests++;
-                        result = Respond(request[0], new(Origin, request[1]), body, bearer);
-                        string[] path = new Uri(Origin, request[1]).AbsolutePath.Trim('/').Split('/');
-                        Events.Add(request[0] + ":" + path[2] + ":" + path.Length + ":" + result.status);
-                    }
-                    byte[] bytes = Encoding.UTF8.GetBytes(result.response.ToJsonString());
-                    byte[] head = Encoding.ASCII.GetBytes($"HTTP/1.1 {result.status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n");
-                    await stream.WriteAsync(head, shutdown.Token);
-                    await stream.WriteAsync(bytes, shutdown.Token);
-                }
-                catch (Exception error) when (error is OperationCanceledException or IOException or SocketException) { }
+                requests++;
+                (int status, JsonNode response) = Respond(method, uri, body, bearer);
+                string[] path = uri.AbsolutePath.Trim('/').Split('/');
+                Events.Add(method + ":" + path[2] + ":" + path.Length + ":" + status);
+                return (status, response);
             }
         }
 
@@ -498,6 +539,13 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
             }
             if (path[2] == "projects")
             {
+                if (method == "GET" && path.Length == 3)
+                {
+                    string type = query("type");
+                    JsonNode[] rows = projects.Values.Where(p => type.Length == 0 || Text(p, "type") == type)
+                        .Select(p => p.DeepClone()).ToArray();
+                    return (200, new JsonObject { ["projects"] = new JsonArray(rows), ["totalCount"] = rows.Length });
+                }
                 if (method == "POST" && path.Length == 3)
                 {
                     string id = Guid.NewGuid().ToString();
@@ -515,6 +563,16 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
                 string projectId = Text(found, "id");
                 if (path.Length > 4 && path[4] == "roles")
                 {
+                    if (method == "GET" && path.Length == 5)
+                    {
+                        JsonObject[] rows = roles.Where(r => r.Key.Project == projectId).Select(r =>
+                        {
+                            JsonObject row = r.Value.DeepClone().AsObject();
+                            row.Remove("permissions");
+                            return row;
+                        }).ToArray();
+                        return (200, new JsonObject { ["roles"] = new JsonArray(rows) });
+                    }
                     if (method == "POST")
                     {
                         JsonObject role = Base(Guid.NewGuid().ToString());
@@ -574,24 +632,24 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
                     issued && tokens[materials[bearer]]["isAccessTokenRevoked"]!.GetValue<bool>() == false &&
                     (AllowedByRole() || mode == "overgrant");
                 if (!allowed) return (403, new JsonObject());
-                if (method == "POST") secrets[(project, secretKey)] = Text(body, "secretValue");
-                if (!secrets.TryGetValue((project, secretKey), out string? secret)) return (404, new JsonObject());
-                return (200, new JsonObject
+                if (method == "POST")
                 {
-                    ["secret"] = new JsonObject
-                    {
-                        ["id"] = Guid.NewGuid().ToString(),
-                        ["secretKey"] = secretKey,
-                        ["secretValue"] = secret,
-                        ["secretValueHidden"] = false,
-                        ["version"] = 1,
-                        ["type"] = "shared",
-                        ["projectId"] = project,
-                        ["workspace"] = project,
-                        ["environment"] = "witness",
-                        ["secretPath"] = "/"
-                    }
-                });
+                    string id = Guid.NewGuid().ToString();
+                    JsonObject created = Base(id);
+                    created["_id"] = id;
+                    created["secretKey"] = secretKey;
+                    created["secretValue"] = Text(body, "secretValue");
+                    created["secretComment"] = body["secretComment"]?.DeepClone() ?? JsonValue.Create("");
+                    created["secretValueHidden"] = false;
+                    created["version"] = 1;
+                    created["type"] = "shared";
+                    created["workspace"] = project;
+                    created["environment"] = Text(body, "environment");
+                    created["secretPath"] = Text(body, "secretPath");
+                    secrets[(project, secretKey)] = created;
+                }
+                return secrets.TryGetValue((project, secretKey), out JsonObject? secret)
+                    ? (200, Wrap("secret", secret)) : (404, new JsonObject());
             }
             return (404, new JsonObject());
         }
@@ -708,7 +766,8 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
                 configurations[(selected, strategy)] = config;
                 baselineSelected = Selected(config)?.DeepClone();
             }
-            if (!configurations.TryGetValue((selected, strategy), out JsonObject? configuration)) return (404, new JsonObject());
+            if (!configurations.TryGetValue((selected, strategy), out JsonObject? configuration))
+                return (method == "GET" && identities.ContainsKey(selected) ? 400 : 404, new JsonObject());
             if (method == "PATCH") foreach (var field in body)
             {
                 if (mode == "ignore-selected" && field.Key == selectedField) continue;
@@ -720,6 +779,21 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
             }
             if (bearer == "administrative" && method != "GET") administrativeConfigurations++;
             JsonObject response = (JsonObject)configuration.DeepClone();
+            if (strategy == "ldap" && method == "PATCH" && bearer == "administrative" &&
+                mode == "reset-omitted-ldap-lockout" && !body.ContainsKey("lockoutEnabled"))
+                configuration["lockoutEnabled"] = false;
+            if (strategy == "ldap" && method == "PATCH" && bearer == "administrative" &&
+                mode == "reset-omitted-ldap-lockout-number" && !body.ContainsKey(selectedField))
+                configuration[selectedField] = ldapLockoutResetValue;
+            if (strategy == "ldap" && method == "PATCH" && bearer == "administrative" &&
+                mode == "reset-omitted-ldap-policy" && !body.ContainsKey("accessTokenTTL") &&
+                !body.ContainsKey("accessTokenMaxTTL") && !body.ContainsKey("accessTokenNumUsesLimit") &&
+                !body.ContainsKey("accessTokenTrustedIps"))
+            {
+                configuration["accessTokenTTL"] = 300;
+                configuration["accessTokenMaxTTL"] = 1200;
+                configuration["accessTokenNumUsesLimit"] = 1000;
+            }
             if (strategy == "ldap" && method != "GET") { response.Remove("bindDN"); response.Remove("ldapCaCertificate"); }
             if (strategy == "ldap" && method == "GET") response["bindDN"] = "owned-bind";
             if (mode == "wrong-coordinate" && bearer == "administrative") response["identityId"] = Admin;
@@ -782,13 +856,6 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
             return path.Length == 1 ? configuration[path[0]] : configuration[path[0]]?[path[1]];
         }
         private static JsonObject Wrap(string name, JsonObject value) => new() { [name] = value.DeepClone() };
-        public async ValueTask DisposeAsync()
-        {
-            shutdown.Cancel();
-            try { await accepting; }
-            finally { listener.Stop(); }
-            await Task.WhenAll(connections);
-            shutdown.Dispose();
-        }
+        public ValueTask DisposeAsync() => server.DisposeAsync();
     }
 }

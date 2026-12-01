@@ -1,6 +1,4 @@
 using System.Collections.Concurrent;
-using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -17,10 +15,7 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
     internal const string Organization = "10000000-0000-0000-0000-000000000001";
     internal static MemberPermissionAuthorities Authorities => InfisicalMemberPermissionFixture.Authorities;
     private readonly object gate = new();
-    private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-    private readonly CancellationTokenSource shutdown = new();
-    private readonly ConcurrentBag<Task> connections = [];
-    private readonly Task accept;
+    private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<ProjectTemplatePermissionJournal, InfisicalProjectTemplatePermissionWriter> writers = [];
     private readonly Dictionary<string, string> hostTokens = new()
     {
@@ -59,7 +54,7 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
     private bool closed, closing, armed, settled, assigned;
     private Task? delayed;
     internal string Fault { get; }
-    internal Uri Origin { get; }
+    internal Uri Origin => server.Origin;
     internal ProjectTemplatePermissionProfile Profile { get; }
     internal InfisicalProjectTemplatePermissionFixtureSource Source { get; }
     internal ConcurrentBag<byte[]> Copies { get; } = [];
@@ -80,8 +75,12 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
         Fault = fault;
         foreach (var journal in Enum.GetValues<ProjectTemplatePermissionJournal>()) writers.Add(journal, new(journal));
         Profile = new("controlled-project-templates", "controlled-epoch", "controlled-v1", writers.Values.Select(w => w.Pin).ToArray());
-        borrowed = Borrowed(); listener.Start();
-        Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"); Source = new(this); accept = AcceptAsync();
+        borrowed = Borrowed();
+        Source = new(this);
+        server = new((method, uri, bearer, json, bytes) =>
+        {
+            lock (gate) return Handle(method, uri, bearer, json, bytes);
+        }, Copies.Add);
     }
     internal ProjectTemplatePermissionInput Input(string operation, ProjectTemplatePermissionAction action) =>
         new(new(new("https://project-template-source.invalid/"), "coordinator-token", "project-template-coordinator", 30), "project-template-capability", Profile,
@@ -197,7 +196,7 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
     }
     private async Task IssueDelayedAsync()
     {
-        IssuerEntered.TrySetResult(); await IssuerRelease.Task.WaitAsync(shutdown.Token);
+        IssuerEntered.TrySetResult(); await IssuerRelease.Task.WaitAsync(server.Stopping);
         lock (gate) CommitCreation(ProjectTemplatePermissionPlan.Deferred, admitted: true);
     }
     internal ProjectTemplatePermissionPacket Step(ProjectTemplatePermissionRoot selected, ProjectTemplatePermissionStep step, string? capability)
@@ -299,52 +298,6 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
         return packet with { Seals = open && Fault == "missing-seal" ? seals.Skip(1).ToArray() : seals.ToArray() };
         void Add<T>(ProjectTemplatePermissionJournal journal, T payload) => seals.Add(Sign(step, journal,
             new MemberPermissionSeal(ProjectTemplatePermissionContract.Hash(payload), !(open && Fault == "nonterminal"), 0, 1)));
-    }
-    private async Task AcceptAsync()
-    {
-        try
-        {
-            while (!shutdown.IsCancellationRequested)
-                connections.Add(ServeAsync(await listener.AcceptTcpClientAsync(shutdown.Token)));
-        }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-    }
-    private async Task ServeAsync(TcpClient socket)
-    {
-        using (socket)
-        {
-            byte[] header = new byte[32768], body = [], response = [];
-            Copies.Add(header);
-            try
-            {
-                var stream = socket.GetStream(); int count = 0;
-                while (count < header.Length)
-                {
-                    if (await stream.ReadAsync(header.AsMemory(count, 1), shutdown.Token) == 0) return;
-                    count++;
-                    if (count >= 4 && header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
-                }
-                string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
-                string[] request = lines[0].Split(' ');
-                int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(':')[1].Trim() ?? "0");
-                ProjectTemplatePermissionContract.Require(length is >= 0 and <= 131072);
-                body = new byte[length]; Copies.Add(body); await stream.ReadExactlyAsync(body, shutdown.Token);
-                string bearer = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?.Split(' ').Last() ?? "";
-                using var document = JsonDocument.Parse(length == 0 ? "{}"u8.ToArray() : body);
-                (int Status, object Body) result;
-                lock (gate) result = Handle(request[0], new Uri(Origin, request[1]), bearer, document.RootElement, body);
-                response = JsonSerializer.SerializeToUtf8Bytes(result.Body); Copies.Add(response);
-                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"), shutdown.Token);
-                await stream.WriteAsync(response, shutdown.Token);
-            }
-            catch (IOException) { }
-            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(header); CryptographicOperations.ZeroMemory(body); CryptographicOperations.ZeroMemory(response);
-            }
-        }
     }
     private ProjectTemplatePermissionCredential Authenticate(string bearer)
     {
@@ -492,17 +445,24 @@ internal sealed class InfisicalProjectTemplatePermissionFixture : IAsyncDisposab
     {
         lock (gate) { closing = true; settled = true; armed = false; CloseEntered.TrySetResult(); }
         if (delayed is not null) await delayed;
-        await Task.WhenAll(connections);
+        await server.DrainAsync();
     }
-    internal Task DrainAsync() => Task.WhenAll(connections);
+    internal Task DrainAsync() => server.DrainAsync();
     public async ValueTask DisposeAsync()
     {
         OpenRelease.TrySetResult(); IssuerRelease.TrySetResult();
-        if (delayed is not null) await delayed;
-        shutdown.Cancel(); listener.Stop();
-        try { await accept; } catch (SocketException) when (shutdown.IsCancellationRequested) { }
-        await Task.WhenAll(connections);
-        foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
-        ownedKey?.Dispose(); Source.Dispose(); foreach (var writer in writers.Values) writer.Dispose(); shutdown.Dispose();
+        try
+        {
+            try
+            {
+                if (delayed is not null) await delayed;
+            }
+            finally { await server.DisposeAsync(); }
+        }
+        finally
+        {
+            foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
+            ownedKey?.Dispose(); Source.Dispose(); foreach (var writer in writers.Values) writer.Dispose();
+        }
     }
 }

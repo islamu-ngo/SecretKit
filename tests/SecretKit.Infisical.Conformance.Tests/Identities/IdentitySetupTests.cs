@@ -53,23 +53,25 @@ public sealed class IdentitySetupTests
         using var denied = await Actor("denied", "no-access", admin);
 
         var network = new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true };
-        await using var writer = new InfisicalClient(sandbox.Origin, admin, network);
-        await using var reader = new InfisicalClient(sandbox.Origin, runtime, network);
-        await using var deniedReader = new InfisicalClient(sandbox.Origin, denied, network);
+        await using var writer = new InfisicalConnection(sandbox.Origin, admin, network);
+        var writerSecrets = new InfisicalSecretClient(writer);
+        await using var reader = new InfisicalConnection(sandbox.Origin, runtime, network);
+        var readerSecrets = new InfisicalSecretClient(reader);
+        await using var deniedReader = new InfisicalConnection(sandbox.Origin, denied, network);
         const string key = "SDK_CONFORMANCE_VALUE";
         using var material = SecretMaterial.FromText(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         using var otherMaterial = SecretMaterial.FromText(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         var writeTarget = new SecretReference(writer.Authority, new InfisicalSecretAddress(project.Id, "dev", "/", key));
         var writeReceipt = writer.CreateReceipt(writeTarget);
-        var written = await writer.CreateAsync(writeTarget, material, writeReceipt, deadline.Token);
+        var written = await writerSecrets.CreateAsync(writeTarget, material, writeReceipt, deadline.Token);
         Require(written.Status, "machine-secret-create", writeReceipt.Evidence);
         var otherWriteTarget = new SecretReference(writer.Authority,
             new InfisicalSecretAddress(otherProject.Id, "dev", "/", key));
         var otherWriteReceipt = writer.CreateReceipt(otherWriteTarget);
-        var otherWritten = await writer.CreateAsync(otherWriteTarget, otherMaterial, otherWriteReceipt, deadline.Token);
+        var otherWritten = await writerSecrets.CreateAsync(otherWriteTarget, otherMaterial, otherWriteReceipt, deadline.Token);
         Require(otherWritten.Status, "isolation-secret-create", otherWriteReceipt.Evidence);
         var runtimeTarget = new SecretReference(reader.Authority, new InfisicalSecretAddress(project.Id, "dev", "/", key));
-        var read = await reader.ReadAsync(runtimeTarget, deadline.Token);
+        var read = await readerSecrets.ReadAsync(runtimeTarget, deadline.Token);
         Require(read.Status, "restricted-runtime-read", DispatchEvidence.NotDispatched);
         using var observed = read.Value;
         if (observed.Material.Reveal() != material.Reveal())
@@ -77,16 +79,16 @@ public sealed class IdentitySetupTests
         var selectedDeniedWrite = new SecretReference(reader.Authority,
             new InfisicalSecretAddress(project.Id, "dev", "/", "SDK_DENIED_WRITE"));
         var actualDeniedReceipt = reader.CreateReceipt(selectedDeniedWrite);
-        var actualDenied = await reader.CreateAsync(selectedDeniedWrite, material, actualDeniedReceipt, deadline.Token);
+        var actualDenied = await readerSecrets.CreateAsync(selectedDeniedWrite, material, actualDeniedReceipt, deadline.Token);
         await Assert.That(actualDenied.Status).IsEqualTo(SecretStatus.Denied);
         await Assert.That(actualDeniedReceipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
-        var deniedRead = await deniedReader.ReadAsync(new SecretReference(deniedReader.Authority,
+        var deniedRead = await new InfisicalSecretClient(deniedReader).ReadAsync(new SecretReference(deniedReader.Authority,
             new InfisicalSecretAddress(project.Id, "dev", "/", key)), deadline.Token);
         await Assert.That(deniedRead.Status).IsEqualTo(SecretStatus.Denied);
-        var wrongProjectRead = await reader.ReadAsync(new SecretReference(reader.Authority,
+        var wrongProjectRead = await readerSecrets.ReadAsync(new SecretReference(reader.Authority,
             new InfisicalSecretAddress(otherProject.Id, "dev", "/", key)), deadline.Token);
         await Assert.That(wrongProjectRead.Status).IsEqualTo(SecretStatus.Denied);
-        await Assert.That((await reader.ReadAsync(new SecretReference(writer.Authority,
+        await Assert.That((await readerSecrets.ReadAsync(new SecretReference(writer.Authority,
             new InfisicalSecretAddress(project.Id, "dev", "/", key)), deadline.Token)).Status)
             .IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipts.All(receipt => receipt.Evidence == DispatchEvidence.Applied)).IsTrue();

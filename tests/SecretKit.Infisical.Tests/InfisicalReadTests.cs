@@ -19,6 +19,10 @@ public sealed class InfisicalReadTests
         var secret = new Dictionary<string, object>
         {
             ["id"] = "resource-one",
+            ["_id"] = "resource",
+            ["secretComment"] = "",
+            ["createdAt"] = "2026-01-01T00:00:00Z",
+            ["updatedAt"] = "2026-01-01T00:00:00Z",
             ["workspace"] = "project",
             ["environment"] = "test",
             ["secretPath"] = "/",
@@ -29,10 +33,10 @@ public sealed class InfisicalReadTests
             ["secretValueHidden"] = false
         };
         secret[field] = foreign;
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             Task.FromResult(Json(new { secret }))));
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
         using SecretRead? read = outcome.IsSuccess ? outcome.Value : null;
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
@@ -42,7 +46,7 @@ public sealed class InfisicalReadTests
     [Test]
     public async Task DuplicateInventoryRowsCannotBecomeCompleteFolderEvidence()
     {
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             Task.FromResult(Json(new
             {
                 secrets = new[]
@@ -52,7 +56,7 @@ public sealed class InfisicalReadTests
                 }
             }))));
 
-        SecretOutcome<SecretInventory> outcome = await client.InspectAsync(
+        SecretOutcome<SecretInventory> outcome = await new InfisicalInventoryClient(client).InspectAsync(
             new InfisicalInventoryScope(client.Authority, "project", "test", "/"));
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
@@ -77,9 +81,9 @@ public sealed class InfisicalReadTests
             ["secretValue"] = "inventory-material-canary"
         };
         row[field] = foreign;
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             Task.FromResult(Json(new { secrets = new[] { row } }))));
-        var result = await client.InspectAsync(new InfisicalInventoryScope(client.Authority, "project", "test", "/"));
+        var result = await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, "project", "test", "/"));
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(() => result.Value).Throws<InvalidOperationException>();
         await Assert.That(JsonSerializer.Serialize(result).Contains("canary", StringComparison.Ordinal)).IsFalse();
@@ -90,14 +94,14 @@ public sealed class InfisicalReadTests
     {
         string value = NewMaterial() + "\r\n \n";
         Uri? observed = null;
-        await using InfisicalClient client = Client(new WireHandler((request, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((request, _) =>
         {
             observed = request.RequestUri;
-            return Task.FromResult(Json(new { secret = new { secretKey = "test-key", secretValue = value, secretValueHidden = false, version = 7 } }));
+            return Task.FromResult(Json(new { secret = new { id = "resource", workspace = "project", environment = "test", secretPath = "/", type = "shared", _id = "resource", secretComment = "", createdAt = "2026-01-01T00:00:00Z", updatedAt = "2026-01-01T00:00:00Z", secretKey = "test-key", secretValue = value, secretValueHidden = false, version = 7 } }));
         }));
         var reference = Reference(client, version: 7);
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(reference);
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(reference);
 
         using SecretRead read = outcome.Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo(value);
@@ -110,10 +114,10 @@ public sealed class InfisicalReadTests
     [Test]
     public async Task RequestedVersionCannotBeSilentlySubstituted()
     {
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
-            Task.FromResult(Json(new { secret = new { secretKey = "test-key", secretValue = NewMaterial(), secretValueHidden = false, version = 3 } }))));
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
+            Task.FromResult(Json(new { secret = new { id = "resource", workspace = "project", environment = "test", secretPath = "/", type = "shared", _id = "resource", secretComment = "", createdAt = "2026-01-01T00:00:00Z", updatedAt = "2026-01-01T00:00:00Z", secretKey = "test-key", secretValue = NewMaterial(), secretValueHidden = false, version = 3 } }))));
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client, version: 7));
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client, version: 7));
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
@@ -138,6 +142,15 @@ public sealed class InfisicalReadTests
             {
                 secret = new
                 {
+                    id = "resource",
+                    workspace = "project",
+                    environment = "test",
+                    secretPath = "/",
+                    type = "shared",
+                    _id = "resource",
+                    secretComment = "",
+                    createdAt = "2026-01-01T00:00:00Z",
+                    updatedAt = "2026-01-01T00:00:00Z",
                     secretKey = "test-key",
                     secretValue = bearer == firstToken ? firstValue :
                         bearer == secondToken ? secondValue :
@@ -149,10 +162,10 @@ public sealed class InfisicalReadTests
         });
         TokenSource Source(string token) => new(_ => ValueTask.FromResult(
             SecretOutcome<InfisicalAccessToken>.Success(new InfisicalAccessToken(SecretMaterial.FromText(token)))));
-        await using InfisicalClient first = Client(Transport(firstEntered), Source(firstToken));
-        await using InfisicalClient second = Client(Transport(secondEntered), Source(secondToken));
-        Task<SecretOutcome<SecretRead>> firstPending = first.ReadAsync(Reference(first)).AsTask();
-        Task<SecretOutcome<SecretRead>> secondPending = second.ReadAsync(Reference(second)).AsTask();
+        await using InfisicalConnection first = Client(Transport(firstEntered), Source(firstToken));
+        await using InfisicalConnection second = Client(Transport(secondEntered), Source(secondToken));
+        Task<SecretOutcome<SecretRead>> firstPending = new InfisicalSecretClient(first).ReadAsync(Reference(first)).AsTask();
+        Task<SecretOutcome<SecretRead>> secondPending = new InfisicalSecretClient(second).ReadAsync(Reference(second)).AsTask();
         await Task.WhenAll(firstEntered.Task, secondEntered.Task).WaitAsync(TimeSpan.FromSeconds(5));
 
         release.SetResult();
@@ -172,10 +185,10 @@ public sealed class InfisicalReadTests
         string canary = NewMaterial() + "\r\ninjected-header";
         var source = new TokenSource(_ => ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Success(
             new InfisicalAccessToken(SecretMaterial.FromText(canary)))));
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             throw new InvalidOperationException("Invalid token dispatched.")), source);
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(JsonSerializer.Serialize(outcome).Contains(canary, StringComparison.Ordinal)).IsFalse();
@@ -187,10 +200,10 @@ public sealed class InfisicalReadTests
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         var source = new TokenSource(_ => throw new InvalidOperationException("Cancelled credential acquisition."));
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             throw new InvalidOperationException("Cancelled network dispatch.")), source);
 
-        await Assert.That(async () => await client.ReadAsync(Reference(client), cancelled.Token))
+        await Assert.That(async () => await new InfisicalSecretClient(client).ReadAsync(Reference(client), cancelled.Token))
             .Throws<OperationCanceledException>();
     }
 
@@ -199,18 +212,18 @@ public sealed class InfisicalReadTests
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var response = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        InfisicalClient client = Client(new WireHandler(async (_, token) =>
+        InfisicalConnection client = Client(new WireHandler(async (_, token) =>
         {
             entered.SetResult();
             return await response.Task.WaitAsync(token);
         }));
-        Task<SecretOutcome<SecretRead>> pending = client.ReadAsync(Reference(client)).AsTask();
+        Task<SecretOutcome<SecretRead>> pending = new InfisicalSecretClient(client).ReadAsync(Reference(client)).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         await client.DisposeAsync();
 
         await Assert.That(async () => await pending).Throws<OperationCanceledException>();
-        await Assert.That(async () => await client.ReadAsync(Reference(client))).Throws<ObjectDisposedException>();
+        await Assert.That(async () => await new InfisicalSecretClient(client).ReadAsync(Reference(client))).Throws<ObjectDisposedException>();
         await client.DisposeAsync();
     }
 
@@ -220,10 +233,19 @@ public sealed class InfisicalReadTests
     [Arguments("\"false\"", SecretStatus.Unknown)]
     public async Task WithheldOrUnverifiedMaterialIsNeverDeliveryEvidence(string visibility, SecretStatus expected)
     {
-        await using InfisicalClient client = Client(new WireHandler((_, _) => Task.FromResult(Json(new
+        await using InfisicalConnection client = Client(new WireHandler((_, _) => Task.FromResult(Json(new
         {
             secret = new
             {
+                id = "resource",
+                workspace = "project",
+                environment = "test",
+                secretPath = "/",
+                type = "shared",
+                _id = "resource",
+                secretComment = "",
+                createdAt = "2026-01-01T00:00:00Z",
+                updatedAt = "2026-01-01T00:00:00Z",
                 secretKey = "test-key",
                 secretValue = NewMaterial(),
                 secretValueHidden = JsonSerializer.Deserialize<JsonElement>(visibility),
@@ -231,7 +253,7 @@ public sealed class InfisicalReadTests
             }
         }))));
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
         await Assert.That(outcome.Status).IsEqualTo(expected);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
@@ -240,10 +262,10 @@ public sealed class InfisicalReadTests
     [Test]
     public async Task MissingVisibilityEvidenceFailsClosed()
     {
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
-            Task.FromResult(Json(new { secret = new { secretKey = "test-key", secretValue = NewMaterial(), version = 1 } }))));
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
+            Task.FromResult(Json(new { secret = new { id = "resource", workspace = "project", environment = "test", secretPath = "/", type = "shared", _id = "resource", secretComment = "", createdAt = "2026-01-01T00:00:00Z", updatedAt = "2026-01-01T00:00:00Z", secretKey = "test-key", secretValue = NewMaterial(), version = 1 } }))));
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
     }
@@ -253,10 +275,10 @@ public sealed class InfisicalReadTests
     {
         string canary = NewMaterial();
         var source = new TokenSource(_ => throw new HttpRequestException(canary));
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             throw new InvalidOperationException("Unauthenticated request dispatched.")), source);
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unavailable);
         await Assert.That(JsonSerializer.Serialize(outcome).Contains(canary, StringComparison.Ordinal)).IsFalse();
@@ -265,10 +287,19 @@ public sealed class InfisicalReadTests
     [Test]
     public async Task ReturnedKeyCannotReplaceTheSelectedReference()
     {
-        await using InfisicalClient client = Client(new WireHandler((_, _) => Task.FromResult(Json(new
+        await using InfisicalConnection client = Client(new WireHandler((_, _) => Task.FromResult(Json(new
         {
             secret = new
             {
+                id = "resource",
+                workspace = "project",
+                environment = "test",
+                secretPath = "/",
+                type = "shared",
+                _id = "resource",
+                secretComment = "",
+                createdAt = "2026-01-01T00:00:00Z",
+                updatedAt = "2026-01-01T00:00:00Z",
                 secretKey = "other-key",
                 secretValue = NewMaterial(),
                 secretValueHidden = false,
@@ -276,7 +307,7 @@ public sealed class InfisicalReadTests
             }
         }))));
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
     }
@@ -286,7 +317,7 @@ public sealed class InfisicalReadTests
     {
         DateTimeOffset retryAt = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var clock = new AdvancingTime(retryAt.AddTicks(-5));
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
         {
             HttpResponseMessage response = Json(new { });
             response.StatusCode = HttpStatusCode.TooManyRequests;
@@ -294,7 +325,7 @@ public sealed class InfisicalReadTests
             return Task.FromResult(response);
         }), time: clock);
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Throttled);
         await Assert.That(outcome.RetryAfter!.Value >= TimeSpan.Zero).IsTrue();
@@ -304,12 +335,12 @@ public sealed class InfisicalReadTests
     public async Task ForeignAuthorityIsRejectedBeforeTransportOrCredentials()
     {
         var source = new TokenSource(_ => throw new InvalidOperationException("Unexpected credential acquisition."));
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             throw new InvalidOperationException("Unexpected network dispatch.")), source);
         var reference = new SecretReference(new SecretAuthority(),
             new InfisicalSecretAddress("project", "test", "/", "test-key"));
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(reference);
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(reference);
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
     }
@@ -324,10 +355,10 @@ public sealed class InfisicalReadTests
     public async Task ExpectedFailuresNeverBecomeAbsenceOrExposeBodies(int code, SecretStatus status)
     {
         string canary = NewMaterial();
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             Task.FromResult(new HttpResponseMessage((HttpStatusCode)code) { Content = new StringContent(canary) })));
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
         await Assert.That(outcome.Status).IsEqualTo(status);
         await Assert.That(JsonSerializer.Serialize(outcome).Contains(canary, StringComparison.Ordinal)).IsFalse();
@@ -337,7 +368,7 @@ public sealed class InfisicalReadTests
     [Test]
     public async Task ConcealedResourceCannotBecomeOptionalSecretOrMissingMetadata()
     {
-        await using InfisicalClient client = Client(new WireHandler((_, _) => Task.FromResult(
+        await using InfisicalConnection client = Client(new WireHandler((_, _) => Task.FromResult(
             new HttpResponseMessage(HttpStatusCode.NotFound)
             {
                 Content = new StringContent("""{"statusCode":404,"error":"NotFound","message":"concealed"}""")
@@ -346,14 +377,14 @@ public sealed class InfisicalReadTests
 
         await Assert.That(async () => await scope.TryGetSecretAsync("test-key"))
             .Throws<SecretUnavailableException>();
-        await Assert.That((await client.ReadNativeAsync(Reference(client))).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client))).Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That((await scope.InspectAsync("test-key")).Status).IsEqualTo(SecretStatus.Unknown);
     }
 
     [Test]
     public async Task LocallyCompleteVisibleInventoryDoesNotProveMissingResource()
     {
-        await using InfisicalClient client = Client(new WireHandler((_, _) => Task.FromResult(
+        await using InfisicalConnection client = Client(new WireHandler((_, _) => Task.FromResult(
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"secrets":[]}""") })));
 
         var result = await client.CreateScope("project", "test").InspectAsync("test-key");
@@ -364,10 +395,10 @@ public sealed class InfisicalReadTests
     [Test]
     public async Task InvalidJsonShapeProducesBoundedOutcome()
     {
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[]") })));
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
     }
@@ -383,13 +414,13 @@ public sealed class InfisicalReadTests
         string body = $$$"""
             {"secret":{"secretValue":"{{{canary}}}",{{{conflictingFields}}}}}
             """;
-        await using InfisicalClient client = Client(new WireHandler((_, _) => Task.FromResult(
+        await using InfisicalConnection client = Client(new WireHandler((_, _) => Task.FromResult(
             new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
             })));
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client, version: 7));
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client, version: 7));
         using SecretRead? read = outcome.IsSuccess ? outcome.Value : null;
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
@@ -407,10 +438,10 @@ public sealed class InfisicalReadTests
             cancellation.Cancel();
             return ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Success(new InfisicalAccessToken(copy)));
         });
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             throw new InvalidOperationException("Cancelled read dispatched.")), source);
 
-        await Assert.That(async () => await client.ReadAsync(Reference(client), cancellation.Token))
+        await Assert.That(async () => await new InfisicalSecretClient(client).ReadAsync(Reference(client), cancellation.Token))
             .Throws<OperationCanceledException>();
 
         await Assert.That(() => copy.Reveal()).Throws<ObjectDisposedException>();
@@ -423,7 +454,7 @@ public sealed class InfisicalReadTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var response = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using InfisicalClient client = Client(new WireHandler(async (_, token) =>
+        await using InfisicalConnection client = Client(new WireHandler(async (_, token) =>
         {
             entered.SetResult();
             try
@@ -436,7 +467,7 @@ public sealed class InfisicalReadTests
                 throw;
             }
         }));
-        Task<SecretOutcome<SecretRead>> pending = client.ReadAsync(Reference(client), cancellation.Token).AsTask();
+        Task<SecretOutcome<SecretRead>> pending = new InfisicalSecretClient(client).ReadAsync(Reference(client), cancellation.Token).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         cancellation.Cancel();
@@ -450,7 +481,7 @@ public sealed class InfisicalReadTests
     {
         string canary = NewMaterial();
         string? query = null;
-        await using InfisicalClient client = Client(new WireHandler((request, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((request, _) =>
         {
             query = request.RequestUri!.Query;
             return Task.FromResult(Json(new
@@ -463,7 +494,7 @@ public sealed class InfisicalReadTests
             }));
         }));
 
-        SecretOutcome<SecretInventory> outcome = await client.InspectAsync(
+        SecretOutcome<SecretInventory> outcome = await new InfisicalInventoryClient(client).InspectAsync(
             new InfisicalInventoryScope(client.Authority, "project", "test", "/", maximumItems: 1));
 
         await Assert.That(outcome.Value.Items.Count).IsEqualTo(1);
@@ -475,11 +506,11 @@ public sealed class InfisicalReadTests
     [Test]
     public async Task ResponseBudgetFailsClosedBeforePublishingMaterial()
     {
-        await using InfisicalClient client = Client(new WireHandler((_, _) =>
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             Task.FromResult(Json(new { secret = new { secretValue = new string('x', 2048), version = 1 } }))),
             maximumResponseBytes: 1024);
 
-        SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
+        SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
     }
@@ -498,7 +529,7 @@ public sealed class InfisicalReadTests
 
     private static string NewMaterial() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
-    private static SecretReference Reference(InfisicalClient client, int? version = null) =>
+    private static SecretReference Reference(InfisicalConnection client, int? version = null) =>
         new(client.Authority, new InfisicalSecretAddress("project", "test", "/", "test-key", version));
 
     private static HttpResponseMessage Json<T>(T response) => new(HttpStatusCode.OK)
@@ -506,7 +537,7 @@ public sealed class InfisicalReadTests
         Content = new StringContent(JsonSerializer.Serialize(response), Encoding.UTF8, "application/json")
     };
 
-    private static InfisicalClient Client(WireHandler transport, IInfisicalTokenSource? tokens = null,
+    private static InfisicalConnection Client(WireHandler transport, IInfisicalTokenSource? tokens = null,
         int maximumResponseBytes = 1024 * 1024, TimeProvider? time = null) =>
         new(new Uri("https://infisical.test"), tokens ?? new TokenSource(_ =>
             ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Success(

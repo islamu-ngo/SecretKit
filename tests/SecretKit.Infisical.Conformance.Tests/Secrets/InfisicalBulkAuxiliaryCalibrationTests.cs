@@ -77,7 +77,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             bool cancelled = false;
             try
             {
-                await client.CreateSecretsAsync(target, items,
+                await new InfisicalSecretClient(client).CreateSecretsAsync(target, items,
                     new(client.Authority, env.Tokens(NativeIdentityRole.Runtime),
                         root.ProjectId, root.Environment, root.Folder), receipt, cancel.Token);
             }
@@ -137,6 +137,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             var trial = await BulkAuxiliaryTrial.OpenAsync(provider.Source.CreateObserver(), root, input.Baseline,
                 15, t => retained = t, CancellationToken.None);
             await using var client = env.CreateClient(root.Role);
+            var clientSecrets = new InfisicalSecretClient(client);
             var target = new SecretReference(client.Authority, new InfisicalBulkAddress(root.ProjectId,
                 root.Environment, root.Folder, root.FolderId));
             var authority = new InfisicalNativeAuthority(client.Authority, env.Tokens(root.Role),
@@ -167,9 +168,9 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             {
                 SecretOutcome<InfisicalBulkObservation> result = root.Method switch
                 {
-                    "POST" => await client.CreateSecretsAsync(target, items, authority, receipt, cancel.Token),
-                    "PATCH" => await client.UpdateSecretsAsync(target, items, authority, receipt, input.Bulk.Mode, cancel.Token),
-                    _ => await client.DeleteSecretsAsync(target, items, authority, receipt, cancel.Token)
+                    "POST" => await clientSecrets.CreateSecretsAsync(target, items, authority, receipt, cancel.Token),
+                    "PATCH" => await clientSecrets.UpdateSecretsAsync(target, items, authority, receipt, input.Bulk.Mode, cancel.Token),
+                    _ => await clientSecrets.DeleteSecretsAsync(target, items, authority, receipt, cancel.Token)
                 };
                 await Assert.That(result.Status == input.Bulk.ExpectedStatus).IsTrue();
                 if (result.IsSuccess)
@@ -195,7 +196,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
     {
         await using var runtime = env.CreateRuntimeClient();
         await using var denied = env.CreateDeniedClient();
-        var inventory = await runtime.InspectAsync(new InfisicalInventoryScope(runtime.Authority,
+        var inventory = await new InfisicalInventoryClient(runtime).InspectAsync(new InfisicalInventoryScope(runtime.Authority,
             root.ProjectId, root.Environment, root.Folder));
         await Assert.That(inventory.IsSuccess && inventory.Value.IsComplete &&
             inventory.Value.Items.Select(r => ((InfisicalSecretAddress)r.Reference.Address).Key)
@@ -203,7 +204,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
         foreach (string key in input.Baseline.Select(r => r.Key).Concat(input.Bulk.Items.Select(i => i.NewName ?? i.Key)).Distinct())
         {
             var expected = input.Expected.SingleOrDefault(r => r.Key == key);
-            var read = await runtime.ReadAsync(new(runtime.Authority,
+            var read = await new InfisicalSecretClient(runtime).ReadAsync(new(runtime.Authority,
                 new InfisicalSecretAddress(root.ProjectId, root.Environment, root.Folder, key)));
             if (read.IsSuccess)
             {
@@ -212,8 +213,9 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
                 try { await Assert.That(expected is not null && bytes.AsSpan().SequenceEqual(expected.Material)).IsTrue(); }
                 finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
             }
-            else await Assert.That(expected is null && read.Status == SecretStatus.Absent).IsTrue();
-            var rejected = await denied.ReadAsync(new(denied.Authority,
+            // The complete exact inventory above corroborates concealment; a 404 alone is not absence.
+            else await Assert.That(expected is null && AbsenceWitness.Concealed(read)).IsTrue();
+            var rejected = await new InfisicalSecretClient(denied).ReadAsync(new(denied.Authority,
                 new InfisicalSecretAddress(root.ProjectId, root.Environment, root.Folder, key)));
             if (rejected.IsSuccess) rejected.Value.Dispose();
             await Assert.That(rejected.Status == SecretStatus.Denied).IsTrue();
@@ -269,7 +271,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
         bool denied = boundary == "denied-authority";
         bool interrupted = boundary is "cancellation-boundary" or "lost-response-no-replay";
         bool missingFailure = variant == "mode.FailOnNotFound";
-        var status = denied ? SecretStatus.Denied : missingFailure ? SecretStatus.Absent : SecretStatus.Success;
+        var status = denied ? SecretStatus.Denied : missingFailure ? SecretStatus.Unknown : SecretStatus.Success;
         var receipt = interrupted ? DispatchEvidence.PossiblyDispatched : denied || missingFailure ?
             DispatchEvidence.Rejected : variant == "mode.Ignore" ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied;
         var expectedItems = items.Select((_, n) => variant == "mode.Ignore" && n == 1 ?

@@ -57,6 +57,10 @@ internal static class AbsenceWitness
         AbsenceTarget<TItem> target) where TRead : notnull where TItem : notnull =>
         Concealed(exact) && Omits(inventory, target);
 
+    internal static bool HoldsForEmptyInventory<T>(SecretOutcome<T> exact, SecretOutcome<InfisicalNativeList<T>> inventory)
+        where T : notnull =>
+        Concealed(exact) && inventory.IsSuccess && inventory.Value.IsComplete && inventory.Value.Items.Count == 0;
+
     // The proxy endpoint returns an unpaged, bounded services array under its native project slug.
     // Its closed response contract rejects unadvertised paging fields; the selected slug must also match.
     internal static bool Holds(SecretOutcome<ProxiedServiceSummary> exact, SecretOutcome<ProxiedServiceList> inventory,
@@ -66,11 +70,11 @@ internal static class AbsenceWitness
 
     // A secret is absent only when the observer's exact read is concealed and the observer's complete
     // native inventory of the exact folder (with imports when the read includes them) lists no such key.
-    internal static async ValueTask<bool> SecretAbsentAsync(InfisicalClient observer, SecretOutcome<SecretRead> exact,
+    internal static async ValueTask<bool> SecretAbsentAsync(InfisicalConnection observer, SecretOutcome<SecretRead> exact,
         InfisicalSecretAddress address, CancellationToken token)
     {
         if (!Concealed(exact)) return false;
-        SecretOutcome<InfisicalInventory> inventory = await observer.InspectNativeAsync(new InfisicalInventorySelection(
+        SecretOutcome<InfisicalInventory> inventory = await new InfisicalInventoryClient(observer).InspectNativeAsync(new InfisicalInventorySelection(
             observer.Authority, address.ProjectId, address.Environment, address.Folder,
             includeImports: address.IncludeImports), token);
         return inventory.IsSuccess && Omits(inventory.Value.IsComplete, inventory.Value.Entries,

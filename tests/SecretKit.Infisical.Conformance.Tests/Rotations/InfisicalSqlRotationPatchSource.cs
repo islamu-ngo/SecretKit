@@ -95,7 +95,7 @@ internal sealed class InfisicalSqlRotationPatchSource(InfisicalSqlRotationPatchF
         string rotationId, CancellationToken token)
     {
         Bound(binding);
-        using var http = new HttpClient();
+        using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "administrative");
         string type = Store.Configurations[rotationId]["type"]!.GetValue<string>();
         List<SqlRotationPatchControl> rows = [];

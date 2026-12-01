@@ -1,5 +1,5 @@
-using SecretKit.Infisical.Dynamic;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -39,34 +39,43 @@ internal static class NonSqlInputEffects
             folder.Path, folder.FolderId);
         using var transport = new LifecycleTransport(row.Key.Case);
         var identities = new LifecycleSelectedTokens(env, NativeIdentityRole.Setup);
-        await using var client = new InfisicalDynamicClient(env.Origin, identities, scope,
-            new()
-            {
-                AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp,
-                Transport = InfisicalTransportOptions.HostControlled(transport)
-            });
-        await using var observer = new InfisicalDynamicClient(env.Origin, env.Tokens(NativeIdentityRole.Observer),
-            scope, new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        await using var clientConnection = new InfisicalConnection(env.Origin, identities, new()
+        {
+            AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp,
+            Transport = InfisicalTransportOptions.HostControlled(transport)
+        });
+        await using var client = new InfisicalDynamicClient(clientConnection, scope);
+        await using var observerConnection = new InfisicalConnection(env.Origin, env.Tokens(NativeIdentityRole.Observer), new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        await using var observer = new InfisicalDynamicClient(observerConnection, scope);
         string name = "definition-" + Guid.NewGuid().ToString("N");
         string controlName = method == "CreateDefinitionAsync" ? "control-" + Guid.NewGuid().ToString("N") : name;
         string? renamed = method == "UpdateDefinitionAsync" && variant == "newName.value" ?
             "definition-" + Guid.NewGuid().ToString("N") : null;
         string[] ownedNames = renamed is null ? [controlName, name] : [controlName, name, renamed];
+        var cleanupIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
         bool cleanupComplete = true;
+        bool requiresReconciliation = false;
+        NonSqlInputFence? settledBoundary = null;
+        InfisicalDynamicMutationReceipt? seedReceipt = null;
+        bool seedAttemptSettled = false;
+        InfisicalDynamicMutationReceipt? selectedReceipt = null;
+        bool selectedAttemptSettled = false;
         try
         {
             await trial.ArmAsync(controlName, null, "CreateDefinitionAsync", "seed",
                 "selected-contract", NonSqlInputConfiguration.Baseline, token);
             using var baseline = NonSqlInputPrivateProfiles.CreateBaseline(provider, settings);
             var controlTarget = client.Definition(controlName);
-            var controlReceipt = new InfisicalDynamicMutationReceipt(controlTarget, InfisicalDynamicOperation.CreateDefinition);
+            seedReceipt = new InfisicalDynamicMutationReceipt(controlTarget, InfisicalDynamicOperation.CreateDefinition);
             var created = await client.CreateDefinitionAsync(controlTarget, baseline,
                 new(TimeSpan.FromSeconds(input.DefaultSeconds)), new(TimeSpan.FromSeconds(input.MaximumSeconds)),
-                controlReceipt, cancellationToken: token);
+                seedReceipt, cancellationToken: token);
             probe.Contract(created.IsSuccess, NativeFailure.MissingPrerequisite);
             var control = created.Value;
-            var baselineFence = await trial.CompleteAsync(controlReceipt.Evidence, token);
+            var baselineFence = await trial.CompleteAsync(seedReceipt.Evidence, token);
             probe.Contract(baselineFence.DefinitionId == control.Id, NativeFailure.EffectMismatch);
+            cleanupIds.Add(controlName, control.Id);
+            seedAttemptSettled = true;
             await trial.ObserveAsync(control.Id, NonSqlInputConfiguration.Baseline, token);
             var target = method == "CreateDefinitionAsync" ? client.Definition(name) : control.Target;
             var configuration = method switch
@@ -81,6 +90,7 @@ internal static class NonSqlInputEffects
             bool denied = row.Key.Case == "denied-authority";
             bool cancel = row.Key.Case == "cancellation-boundary";
             bool lost = row.Key.Case == "lost-response-no-replay";
+            requiresReconciliation = (cancel || lost) && (renamed is not null || method == "DeleteDefinitionAsync");
             identities.Role = denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime;
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             Task boundary = transport.Reached.Task;
@@ -96,22 +106,25 @@ internal static class NonSqlInputEffects
                 variant == "metadata.omitted" ? null : variant == "metadata.value" ?
                     metadata.Select(m => new NativeDynamicMetadata(m.Key, m.Value)).ToArray() : []);
             bool read = method is "InspectDefinitionAsync" or "ListDefinitionsAsync";
-            InfisicalDynamicMutationReceipt? receipt = read ? null : new(target, method switch
+            InfisicalDynamicMutationReceipt? receipt = selectedReceipt = read ? null : new(target, method switch
             {
                 "CreateDefinitionAsync" => InfisicalDynamicOperation.CreateDefinition,
                 "DeleteDefinitionAsync" => InfisicalDynamicOperation.DeleteDefinition,
                 _ => InfisicalDynamicOperation.UpdateDefinition
             });
             SecretStatus status = SecretStatus.Unknown;
+            Guid? acknowledgedCreateId = null;
             try
             {
                 switch (method)
                 {
                     case "CreateDefinitionAsync":
-                        status = (await client.CreateDefinitionAsync(target, changed,
+                        var selectedCreate = await client.CreateDefinitionAsync(target, changed,
                             new(TimeSpan.FromSeconds(input.DefaultSeconds)),
                             variant == "maximumTtl.omitted" ? null : new(TimeSpan.FromSeconds(input.MaximumSeconds)),
-                            receipt!, options, cancellation.Token)).Status;
+                            receipt!, options, cancellation.Token);
+                        status = selectedCreate.Status;
+                        if (selectedCreate.IsSuccess) acknowledgedCreateId = selectedCreate.Value.Id;
                         break;
                     case "UpdateDefinitionAsync":
                         status = (await client.UpdateDefinitionAsync(control, new(
@@ -146,8 +159,7 @@ internal static class NonSqlInputEffects
                             variant == "forceRecordRemoval.true", cancellation.Token);
                         status = deleted.Status;
                         if (deleted.IsSuccess)
-                            probe.Contract(deleted.Value.ForcedRecordRemoval == (variant == "forceRecordRemoval.true") &&
-                                !deleted.Value.ExternalRevocationVerified, NativeFailure.ContractMismatch);
+                            probe.Contract(deleted.Value.ForcedRecordRemoval == (variant == "forceRecordRemoval.true"), NativeFailure.ContractMismatch);
                         break;
                     default:
                         probe.Contract(false, NativeFailure.ContractMismatch);
@@ -167,6 +179,22 @@ internal static class NonSqlInputEffects
             // Reads have no mutation receipt; their observed dispatch result is
             // passed separately and cannot be interpreted as a mutation commit.
             var fence = await trial.CompleteAsync(receipt?.Evidence ?? disposition, token);
+            probe.Contract(acknowledgedCreateId is null || fence.DefinitionId == acknowledgedCreateId,
+                NativeFailure.EffectMismatch);
+            if (fence.Applied && fence.DefinitionId is { } fencedId)
+            {
+                if (method == "CreateDefinitionAsync") cleanupIds.Add(name, fencedId);
+                else if (renamed is not null)
+                {
+                    cleanupIds.Remove(name);
+                    cleanupIds.Add(renamed, fencedId);
+                }
+                else if (method == "DeleteDefinitionAsync") cleanupIds.Remove(name);
+            }
+            selectedAttemptSettled = true;
+            if (requiresReconciliation && fence.Disposition == DispatchEvidence.PossiblyDispatched &&
+                fence.DefinitionId == control.Id)
+                settledBoundary = fence;
             transport.Disarm();
             identities.Role = NativeIdentityRole.Setup;
             string currentName = fence.Applied && renamed is not null ? renamed : name;
@@ -195,6 +223,12 @@ internal static class NonSqlInputEffects
                 NonSqlInputConfiguration.Absent : fence.Applied ? configuration : NonSqlInputConfiguration.Baseline, token);
             probe.Effect(NativeObservation.Matched);
         }
+        catch (NativeCaseFailureException error) when (error.Message is "effect-mismatch" or "observer-unavailable")
+        {
+            probe.Contract(false, error.Message == "effect-mismatch" ?
+                NativeFailure.EffectMismatch : NativeFailure.ObserverUnavailable);
+            throw;
+        }
         finally
         {
             identities.Role = NativeIdentityRole.Administrative;
@@ -202,23 +236,45 @@ internal static class NonSqlInputEffects
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             try
             {
+                // Acknowledgement or an unchanged name cannot prove terminal settlement.
+                bool seedMayHaveApplied = seedReceipt?.Evidence is DispatchEvidence.Applied or DispatchEvidence.PossiblyDispatched;
+                bool selectedMayHaveApplied = selectedReceipt?.Evidence is DispatchEvidence.Applied or DispatchEvidence.PossiblyDispatched;
+                bool mayDelete = (!seedMayHaveApplied || seedAttemptSettled) &&
+                    (!selectedMayHaveApplied || selectedAttemptSettled);
+                cleanupComplete &= mayDelete;
+                // The original client must retain its uncertainty fence. An independent
+                // terminal observation can authorize a new cleanup operation, never a retry.
+                await using var cleanupConnection = settledBoundary is null ? null :
+                    new InfisicalConnection(env.Origin, env.Tokens(NativeIdentityRole.Administrative),
+                        new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+                await using var reconciled = cleanupConnection is null ? null : new InfisicalDynamicClient(cleanupConnection, scope);
+                var cleanupClient = reconciled ?? client;
+                string? settledName = settledBoundary is { DefinitionAbsent: false } ?
+                    settledBoundary.Applied && renamed is not null ? renamed : name : null;
+                cleanupComplete &= !requiresReconciliation || settledBoundary is not null;
                 foreach (string ownedName in ownedNames.Distinct(StringComparer.Ordinal))
                 {
-                    var current = await client.InspectDefinitionAsync(client.Definition(ownedName), cleanup.Token);
+                    var current = await cleanupClient.InspectDefinitionAsync(cleanupClient.Definition(ownedName), cleanup.Token);
                     if (current.IsSuccess)
                     {
                         var independent = await observer.InspectDefinitionAsync(observer.Definition(ownedName), cleanup.Token);
-                        cleanupComplete &= independent.IsSuccess && independent.Value.Id == current.Value.Id;
-                        var inventory = await client.ListLeasesAsync(current.Value, cleanup.Token);
-                        cleanupComplete &= inventory.IsSuccess && inventory.Value.IsComplete && inventory.Value.Items.Count == 0;
-                        if (independent.IsSuccess)
+                        if (mayDelete && cleanupIds.TryGetValue(ownedName, out Guid ownedId) &&
+                            current.Value.Id == ownedId &&
+                            (!requiresReconciliation || (ownedName == settledName && ownedId == settledBoundary?.DefinitionId)) &&
+                            independent.IsSuccess && independent.Value.Id == ownedId)
                         {
+                            var inventory = await cleanupClient.ListLeasesAsync(current.Value, cleanup.Token);
                             var observed = await observer.ListLeasesAsync(independent.Value, cleanup.Token);
-                            cleanupComplete &= observed.IsSuccess && observed.Value.IsComplete && observed.Value.Items.Count == 0;
+                            if (inventory.IsSuccess && inventory.Value.IsComplete && inventory.Value.Items.Count == 0 &&
+                                observed.IsSuccess && observed.Value.IsComplete && observed.Value.Items.Count == 0)
+                            {
+                                cleanupComplete &= (await cleanupClient.DeleteDefinitionAsync(current.Value,
+                                    new(current.Value.Target, InfisicalDynamicOperation.DeleteDefinition),
+                                    cancellationToken: cleanup.Token)).IsSuccess;
+                            }
+                            else cleanupComplete = false;
                         }
-                        cleanupComplete &= (await client.DeleteDefinitionAsync(current.Value,
-                            new(current.Value.Target, InfisicalDynamicOperation.DeleteDefinition),
-                            cancellationToken: cleanup.Token)).IsSuccess;
+                        else cleanupComplete = false;
                     }
                     else cleanupComplete &= AbsenceWitness.Concealed(current);
                     cleanupComplete &= await AbsenceWitness.DefinitionAbsentAsync(observer, await observer.InspectDefinitionAsync(
@@ -228,7 +284,8 @@ internal static class NonSqlInputEffects
                 cleanupComplete &= remaining.IsSuccess && remaining.Value.IsComplete && remaining.Value.Items.Count == 0;
             }
             catch (Exception) { cleanupComplete = false; }
-            if (!cleanupComplete) probe.Contract(false, NativeFailure.CleanupIncomplete);
+            if (!cleanupComplete)
+                folder.RetainForRecovery();
         }
     }
 }

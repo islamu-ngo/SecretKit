@@ -73,12 +73,12 @@ internal sealed class NativeEnvironment : IDisposable
     public JsonElement RequireFamilyInput(string family) =>
         TryGetFamilyInput(family, out JsonElement input) ? input : throw new NativeCaseFailureException("missing-input");
     public IInfisicalTokenSource Tokens(NativeIdentityRole role) => tokens[(int)role];
-    public InfisicalClient CreateClient(NativeIdentityRole role) => CreateClient(Tokens(role));
-    internal InfisicalClient CreateClient(IInfisicalTokenSource identity) =>
+    public InfisicalConnection CreateClient(NativeIdentityRole role) => CreateClient(Tokens(role));
+    internal InfisicalConnection CreateClient(IInfisicalTokenSource identity) =>
         new(requestOrigin, identity, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = AllowLoopbackDevelopmentHttp });
-    public InfisicalClient CreateRuntimeClient() => CreateClient(NativeIdentityRole.Runtime);
-    public InfisicalClient CreateDeniedClient() => CreateClient(NativeIdentityRole.Denied);
-    public InfisicalClient CreateObserverClient() => CreateClient(NativeIdentityRole.Observer);
+    public InfisicalConnection CreateRuntimeClient() => CreateClient(NativeIdentityRole.Runtime);
+    public InfisicalConnection CreateDeniedClient() => CreateClient(NativeIdentityRole.Denied);
+    public InfisicalConnection CreateObserverClient() => CreateClient(NativeIdentityRole.Observer);
     public ManagementClient CreateManagementClient() => new(managementTransport);
     public ManagementAuthority CreateManagementAuthority(ManagementClient client, NativeIdentityRole role,
         string organizationId, string? projectId = null) =>

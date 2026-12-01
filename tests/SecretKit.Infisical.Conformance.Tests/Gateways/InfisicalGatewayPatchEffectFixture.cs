@@ -270,7 +270,7 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
     private (int, JsonObject) Respond(string method, Uri uri, string actor, JsonObject body)
     {
         string[] path = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (!path.Contains("gateways")) return ProjectResponse(method, path, body);
+        if (!path.Contains("gateways")) return ProjectResponse(method, uri, path, body);
         if (method == "GET")
         {
             string id = path[^1];
@@ -312,8 +312,16 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
         return (status, status == 200 ? Public(gateways.GetValueOrDefault(gatewayId) ?? before!) : new());
     }
 
-    private (int, JsonObject) ProjectResponse(string method, string[] path, JsonObject body)
+    private (int, JsonObject) ProjectResponse(string method, Uri uri, string[] path, JsonObject body)
     {
+        if (method == "GET" && uri.AbsolutePath == "/api/v1/projects")
+        {
+            string? type = uri.Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2))
+                .Where(p => p.Length == 2 && p[0] == "type").Select(p => Uri.UnescapeDataString(p[1])).SingleOrDefault();
+            var rows = projects.Values.Where(p => type is null || Text(p, "type") == type)
+                .Select(p => p.DeepClone()).ToArray();
+            return (200, new() { ["projects"] = new JsonArray(rows), ["totalCount"] = rows.Length });
+        }
         if (path[2] == "projects" && path.Length == 3 && method == "POST")
         {
             string id = Guid.NewGuid().ToString("D");

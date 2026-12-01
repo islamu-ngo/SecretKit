@@ -5,12 +5,10 @@ namespace SecretKit.Infisical;
 
 /// <summary>Whether an independent native observation established the selected effect.</summary>
 public enum InfisicalEffectEvidence { /** <summary>No effect was established.</summary> */ Unknown, /** <summary>The selected effect was observed.</summary> */ Observed }
-/// <summary>Destination application evidence, kept separate from import configuration.</summary>
-public enum InfisicalDestinationEvidence { /** <summary>Destination state is not established.</summary> */ Unknown, /** <summary>Approval is pending, not applied.</summary> */ ApprovalPending, /** <summary>Application has been established.</summary> */ Applied }
 
 /// <summary>
 /// Import configuration, replication report and fresh delivery are independent evidence.
-/// The published v2 status string has no established approval vocabulary.
+/// The v2 contract does not establish destination approval or application, even after a successful read.
 /// </summary>
 public sealed class InfisicalImportEffectObservation
 {
@@ -33,9 +31,6 @@ public sealed class InfisicalImportEffectObservation
     public bool? ReplicationRequested => Import?.IsReplication;
     /// <summary>Provider-reported replication success, not intended-reader delivery proof.</summary>
     public bool? ReplicationReportedSuccessful => Import?.ReplicationReportedSuccessful;
-    /// <summary>No published v2 field establishes destination approval/application state.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "The absence of destination evidence belongs to this instance's result contract.")]
-    public InfisicalDestinationEvidence Destination => InfisicalDestinationEvidence.Unknown;
     /// <summary>Whether the fresh intended-client read succeeded; administrative visibility cannot substitute for it.</summary>
     public bool FreshIntendedReadSucceeded => DeliveryStatus == SecretStatus.Success;
     /// <summary>The observed import, or null when inspection did not succeed.</summary>
@@ -51,24 +46,30 @@ public sealed class InfisicalImportEffectObservation
     public override string ToString() => "[InfisicalImportEffectObservation]";
 }
 
-public sealed partial class InfisicalClient
+public sealed partial class InfisicalImportClient
 {
     /// <summary>
     /// Performs a new native observation and a new read through the explicitly supplied intended client.
+    /// Both connections must select the same fixed origin.
     /// Neither an administrative token nor successful configuration is substituted for intended delivery.
     /// </summary>
     public async ValueTask<SecretOutcome<InfisicalImportEffectObservation>> ObserveImportEffectsAsync(
-        SecretReference target, InfisicalClient intendedReader, SecretReference intendedSecret,
+        SecretReference target, InfisicalSecretClient intendedReader, SecretReference intendedSecret,
         CancellationToken cancellationToken = default)
     {
-        ThrowIfDisposed(cancellationToken);
+        Connection.ThrowIfDisposed(cancellationToken);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(intendedReader);
         ArgumentNullException.ThrowIfNull(intendedSecret);
-        if (!NativeTargetValid(target, null) || target.Address is not InfisicalImportAddress { ImportId: not null } address ||
+        Uri observationOrigin = Connection.Origin;
+        Uri deliveryOrigin = intendedReader.Connection.Origin;
+        // Origins are already validated. DnsSafeHost retains IPv6 scope IDs.
+        if (!Connection.Dispatch.NativeTargetValid(target, null) || target.Address is not InfisicalImportAddress { ImportId: not null } address ||
             !intendedSecret.BelongsTo(intendedReader.Authority) || intendedSecret.Address is not InfisicalSecretAddress secret ||
             secret.ProjectId != address.ProjectId || secret.Environment != address.Environment ||
-            secret.Folder != address.Folder || secret.Version is not null)
+            secret.Folder != address.Folder || secret.Version is not null ||
+            observationOrigin.Scheme != deliveryOrigin.Scheme || observationOrigin.Port != deliveryOrigin.Port ||
+            observationOrigin.DnsSafeHost != deliveryOrigin.DnsSafeHost)
         {
             return SecretOutcome<InfisicalImportEffectObservation>.Failure(SecretStatus.Invalid);
         }

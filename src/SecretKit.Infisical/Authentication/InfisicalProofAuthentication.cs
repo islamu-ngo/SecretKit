@@ -5,8 +5,8 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Refit;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
 namespace SecretKit.Infisical;
@@ -194,10 +194,8 @@ public sealed class InfisicalLoginProof : IDisposable
 /// <summary>One explicit host-proof exchange. No principal acquisition, background login or replay.</summary>
 public sealed partial class InfisicalProofAuthentication : IDisposable
 {
-    private readonly HttpClient _transport;
     private readonly InfisicalTransportBinding _binding;
-    private readonly IInfisicalProofAuthenticationWire _wire;
-    private readonly Uri _origin;
+    private readonly RuntimeWire _wire;
     private readonly TimeProvider _time;
     private readonly int _responseLimit;
     private readonly int _requestLimit;
@@ -219,20 +217,13 @@ public sealed partial class InfisicalProofAuthentication : IDisposable
         InfisicalTransportBinding.ValidateOrigin(origin, network);
         if (!TransferLimits.IsValidByteBudget(network.MaximumResponseBytes))
             throw new ArgumentException("Invalid authentication response budget.");
-        _origin = origin;
         _time = timeProvider ?? TimeProvider.System;
         _responseLimit = network.MaximumResponseBytes;
         _requestLimit = network.MaximumRequestBytes;
         _operationTimeout = network.OperationTimeout;
         _binding = new(origin, network, handler, ownsHandler);
         _lease = new(_binding);
-        _transport = _binding.Client;
-        _wire = RestService.ForGenerated<IInfisicalProofAuthenticationWire>(_binding.Requests, new RefitSettings
-        {
-            CaptureRequestContent = false,
-            CaptureMethodArguments = false,
-            ExceptionFactory = _ => ValueTask.FromResult<Exception?>(null)
-        });
+        _wire = new(_binding.Client);
     }
 
     /// <summary>Creates caller-retainable dispatch evidence bound to this authentication client.</summary>
@@ -251,16 +242,18 @@ public sealed partial class InfisicalProofAuthentication : IDisposable
         _lease.BeginOperation(this, cancellationToken);
         try
         {
-            return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-                InfisicalOperation.ProofLogin, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched).ConfigureAwait(false);
+            return await InfisicalOperationBudget.RunWithBudgetAsync(_operationTimeout, _time,
+                InfisicalOperation.ProofLogin, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+                caller: cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _lease.EndOperation();
         }
 
-        async ValueTask<SecretOutcome<InfisicalProofLogin>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalProofLogin>> ExecuteAsync(OperationBudget budget)
         {
+            CancellationToken operationToken = budget.Token;
             ArgumentNullException.ThrowIfNull(proof);
             ArgumentNullException.ThrowIfNull(receipt);
             operationToken.ThrowIfCancellationRequested();
@@ -273,16 +266,13 @@ public sealed partial class InfisicalProofAuthentication : IDisposable
                     return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
                 using var content = new ByteArrayContent(payload);
                 content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                using HttpRequestMessage request = await BuildRequestAsync(proof.Strategy, content, operationToken).ConfigureAwait(false);
-                Uri destination = new(_origin, $"/api/v1/auth/{proof.Strategy}-auth/login");
-                if (request.RequestUri is { IsAbsoluteUri: false } relative) request.RequestUri = new(_origin, relative);
-                if (request.Method != HttpMethod.Post || request.RequestUri != destination)
-                    return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Invalid);
-                operationToken.ThrowIfCancellationRequested();
+                using HttpRequestMessage request = BuildRequest(proof.Strategy, content);
+                _binding.BindRequest(request);
                 DateTimeOffset sentAt = _time.GetUtcNow();
+                budget.Check();
+                request.Options.Set(SecretKitRequestOptions.NonIdempotentKey, true);
                 if (!receipt.TryBeginDispatch()) return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Invalid);
-                using HttpResponseMessage response = await _transport.SendAsync(request,
-                    HttpCompletionOption.ResponseHeadersRead, operationToken).ConfigureAwait(false);
+                using HttpResponseMessage response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
                     SecretStatus status = response.StatusCode switch
@@ -298,31 +288,27 @@ public sealed partial class InfisicalProofAuthentication : IDisposable
                     return await InfisicalFailureResponse.ReadAsync<InfisicalProofLogin>(response,
                         _responseLimit, _time, status, resource: false, cancellationToken: operationToken).ConfigureAwait(false);
                 }
-                using var document = await InfisicalOperationBudget.ReadJsonAsync(
-                    response, _responseLimit, 8, allowDuplicateProperties: false, cancellationToken: operationToken).ConfigureAwait(false);
-                if (document is null)
+                using var custody = new WireMaterialScope(8);
+                var dto = await WireMaterialScope.ReadAsync(response, _responseLimit,
+                    custody.Context.LoginWithUniversalAuthResult, operationToken).ConfigureAwait(false);
+                if (dto is null)
                     return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.ResponseTooLarge);
-                JsonElement root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object ||
-                    !root.TryGetProperty("accessToken", out var token) || token.ValueKind != JsonValueKind.String ||
-                    !root.TryGetProperty("tokenType", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != "Bearer" ||
-                    !root.TryGetProperty("expiresIn", out var expires) || expires.ValueKind != JsonValueKind.Number ||
-                    !expires.TryGetDouble(out double seconds) || !double.IsFinite(seconds) || seconds < 0.0000001 || seconds > 315360000 ||
-                    !root.TryGetProperty("accessTokenMaxTTL", out var maximum) || maximum.ValueKind != JsonValueKind.Number ||
-                    !maximum.TryGetDouble(out double max) || !double.IsFinite(max) || max < 0 || max > 315360000)
-                    return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                string text = token.GetString()!;
-                if (text.Length is < 1 or > 16384 ||
-                    text.AsSpan().ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters))
+                double seconds = dto.ExpiresIn, max = dto.AccessTokenMaxTTL;
+                if (dto.TokenType != "Bearer" ||
+                    !double.IsFinite(seconds) || seconds < 0.0000001 || seconds > 315360000 ||
+                    !double.IsFinite(max) || max < 0 || max > 315360000 ||
+                    !dto.AccessToken.Use(static text => text.Length is >= 1 and <= 16384 &&
+                        !text.ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters)))
                     return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
                 DateTimeOffset expiresAt = sentAt.AddSeconds(seconds);
-                var result = new InfisicalProofLogin(new(SecretMaterial.FromText(text), expiresAt), seconds, max);
+                var result = new InfisicalProofLogin(new(dto.AccessToken, expiresAt), seconds, max);
                 receipt.Record(DispatchEvidence.Applied);
                 if (operationToken.IsCancellationRequested)
                 {
                     result.Dispose();
                     operationToken.ThrowIfCancellationRequested();
                 }
+                custody.Transfer();
                 return SecretOutcome<InfisicalProofLogin>.Success(result);
             }
             catch (OperationCanceledException) { throw new OperationCanceledException("Proof login canceled.", operationToken); }
@@ -339,22 +325,21 @@ public sealed partial class InfisicalProofAuthentication : IDisposable
         }
     }
 
-    private Task<HttpRequestMessage> BuildRequestAsync(string strategy, HttpContent content,
-        CancellationToken cancellationToken) => strategy switch
-        {
-            "alicloud" => _wire.AliCloudAsync(content, cancellationToken),
-            "aws" => _wire.AwsAsync(content, cancellationToken),
-            "azure" => _wire.AzureAsync(content, cancellationToken),
-            "gcp" => _wire.GcpAsync(content, cancellationToken),
-            "jwt" => _wire.JwtAsync(content, cancellationToken),
-            "kubernetes" => _wire.KubernetesAsync(content, cancellationToken),
-            "ldap" => _wire.LdapAsync(content, cancellationToken),
-            "oci" => _wire.OciAsync(content, cancellationToken),
-            "oidc" => _wire.OidcAsync(content, cancellationToken),
-            "spiffe" => _wire.SpiffeAsync(content, cancellationToken),
-            "tls-cert" => _wire.TlsCertificateAsync(content, cancellationToken),
-            _ => throw new InvalidOperationException("Invalid proof login binding.")
-        };
+    private static HttpRequestMessage BuildRequest(string strategy, HttpContent content) => strategy switch
+    {
+        "alicloud" => RuntimeWire.LoginWithAlicloudAuth(content),
+        "aws" => RuntimeWire.LoginWithAwsAuth(content),
+        "azure" => RuntimeWire.LoginWithAzureAuth(content),
+        "gcp" => RuntimeWire.LoginWithGcpAuth(content),
+        "jwt" => RuntimeWire.LoginWithJwtAuth(content),
+        "kubernetes" => RuntimeWire.LoginWithKubernetesAuth(content),
+        "ldap" => RuntimeWire.LoginWithLdapAuth(content),
+        "oci" => RuntimeWire.LoginWithOciAuth(content),
+        "oidc" => RuntimeWire.LoginWithOidcAuth(content),
+        "spiffe" => RuntimeWire.LoginWithSpiffeAuth(content),
+        "tls-cert" => RuntimeWire.LoginWithTlsCertAuth(content),
+        _ => throw new InvalidOperationException("Invalid proof login binding.")
+    };
 
     /// <summary>Releases owned transport resources without disposing borrowed pipelines or revoking logins.</summary>
     public void Dispose() => _lease.Dispose();

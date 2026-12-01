@@ -1,11 +1,8 @@
-using SecretKit.Infisical.Dynamic;
 using System.Collections.Concurrent;
-using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -21,10 +18,7 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
             "20000000-0000-0000-0000-000000000003", "20000000-0000-0000-0000-000000000004",
             "20000000-0000-0000-0000-000000000005");
     private readonly object gate = new();
-    private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-    private readonly CancellationTokenSource shutdown = new();
-    private readonly ConcurrentBag<Task> connections = [];
-    private readonly Task accept;
+    private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<DynamicPermissionJournal, DynamicPermissionWriter> writers = [];
     private readonly InfisicalDynamicPermissionSqlBackend backend;
     private readonly Dictionary<string, string> hostTokens = new()
@@ -55,7 +49,7 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
     private int stage;
     private bool closed, closing, armed, sealedDispatch, assigned, copied;
     internal string Fault { get; }
-    internal Uri Origin { get; }
+    internal Uri Origin => server.Origin;
     internal DynamicPermissionProfile Profile { get; }
     internal InfisicalDynamicPermissionFixtureSource Source { get; }
     internal ConcurrentBag<byte[]> Copies { get; } = [];
@@ -79,9 +73,11 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
             writers.Add(journal, new(journal, journal + "-writer"));
         Profile = new("controlled-dynamic", "controlled-epoch", "controlled-v1",
             writers.Values.Select(w => w.Pin).Append(backend.Pin).ToArray());
-        listener.Start();
-        Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
-        Source = new(this); accept = AcceptAsync();
+        Source = new(this);
+        server = new((method, uri, bearer, json, bytes) =>
+        {
+            lock (gate) return Handle(method, uri, bearer, json, bytes);
+        }, Copies.Add);
     }
     internal DynamicPermissionInput Input(DynamicPermissionAction action) =>
         new(new(new("https://dynamic-source.invalid/"), "coordinator-token", "dynamic-coordinator", 30),
@@ -280,53 +276,6 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
     {
         lock (gate) { closing = true; sealedDispatch = true; armed = false; }
         await DrainAsync();
-    }
-    private async Task AcceptAsync()
-    {
-        try
-        {
-            while (!shutdown.IsCancellationRequested) connections.Add(ServeAsync(await listener.AcceptTcpClientAsync(shutdown.Token)));
-        }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-    }
-    private async Task ServeAsync(TcpClient socket)
-    {
-        using (socket)
-        {
-            byte[] header = new byte[32768], body = [], response = [];
-            Copies.Add(header);
-            try
-            {
-                var stream = socket.GetStream(); int count = 0;
-                while (count < header.Length)
-                {
-                    if (await stream.ReadAsync(header.AsMemory(count, 1), shutdown.Token) == 0) return;
-                    count++;
-                    if (count >= 4 && header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
-                }
-                string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
-                string[] request = lines[0].Split(' ');
-                int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(':')[1].Trim() ?? "0");
-                DynamicPermissionContract.Require(length is >= 0 and <= 131072);
-                body = new byte[length]; Copies.Add(body); await stream.ReadExactlyAsync(body, shutdown.Token);
-                string bearer = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(' ').Last() ?? "";
-                using var json = JsonDocument.Parse(length == 0 ? "{}"u8.ToArray() : body);
-                (int Status, object Body) result;
-                lock (gate) result = Handle(request[0], new Uri(Origin, request[1]), bearer, json.RootElement, body);
-                response = JsonSerializer.SerializeToUtf8Bytes(result.Body); Copies.Add(response);
-                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"), shutdown.Token);
-                await stream.WriteAsync(response, shutdown.Token);
-            }
-            catch (IOException) { }
-            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(header); CryptographicOperations.ZeroMemory(body);
-                CryptographicOperations.ZeroMemory(response);
-            }
-        }
     }
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
@@ -613,13 +562,13 @@ internal sealed class InfisicalDynamicPermissionFixture : IAsyncDisposable
         createdAt = "2026-01-01T00:00:00Z",
         updatedAt = "2026-01-01T00:00:00Z"
     };
-    internal Task DrainAsync() => Task.WhenAll(connections);
+    internal Task DrainAsync() => server.DrainAsync();
     public async ValueTask DisposeAsync()
     {
-        shutdown.Cancel(); listener.Stop();
-        try { await accept; } catch (SocketException) when (shutdown.IsCancellationRequested) { }
-        await Task.WhenAll(connections);
-        Source.Dispose(); backend.Dispose(); foreach (var writer in writers.Values) writer.Dispose();
-        shutdown.Dispose();
+        try { await server.DisposeAsync(); }
+        finally
+        {
+            Source.Dispose(); backend.Dispose(); foreach (var writer in writers.Values) writer.Dispose();
+        }
     }
 }

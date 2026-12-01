@@ -98,7 +98,7 @@ internal static class IdentityPermissionClient
         {
             using var request = row.Action switch
             {
-                IdentityPermissionAction.Create => MembershipOperations.AddProjectIdentity(org, project, identity, new MembershipRoleSelection(role: "no-access")),
+                IdentityPermissionAction.Create => MembershipOperations.AddProjectIdentityWithRoleSelection(org, project, identity, new MembershipRoleSelection(role: "no-access")),
                 IdentityPermissionAction.AssignRole => MembershipOperations.UpdateProjectIdentityRoles(org, project, identity, [new(role)]),
                 IdentityPermissionAction.Delete => MembershipOperations.RemoveProjectIdentity(org, project, identity),
                 _ => throw new NativeCaseFailureException("observer-unavailable")

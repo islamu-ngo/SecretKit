@@ -7,7 +7,7 @@ for implemented subsets and live-verification limits.
 
 ## Read one key
 
-Integration fragment: `client` is your authorized `InfisicalClient`; all coordinates
+Integration fragment: `client` is your authorized `InfisicalSecretClient`; all coordinates
 and cancellation come from your host.
 
 ```csharp
@@ -35,7 +35,8 @@ caller-owned bootstrap material and a caller-created single-use
 `InfisicalRuntimeOpenAttempt`. Retain the attempt: its actual `LoginReceipt`
 survives failure or cancellation and never grants automatic retry authority.
 Opening binds independent finite/periodic lifetime policy to the returned login;
-zero maximum TTL alone is not evidence of periodic renewal.
+`TokenSession.ReportedMaximumTtl` exposes the bound report for comparison with
+independent evidence. It does not prove remote expiry or periodic renewal.
 
 `CreateFromToken` copies caller-held token material using independently admitted
 lifetime evidence, with no authentication dispatch or bootstrap `ClientId`.
@@ -72,13 +73,12 @@ values or value hashes, and cannot be replayed after admission. See
 [bulk evidence](../../docs/internal/NATIVE_VALIDATION_BULK.md).
 
 This is an implemented, offline-exercised subset, not full Infisical support
-or remote conformance. Handwritten internal Refit 16.3.0 interfaces build native
-requests with explicit cancellation. The existing `InfisicalClient` managed
-transport controls the actual send, dispatch receipt and bounded response parser.
-Refit does not deserialize responses or construct error-body exceptions on this
-request-builder path; request-content and method-argument capture are disabled.
-Common reads, selected shared-secret writes and the host-owned token session keep
-their existing behavior.
+or remote conformance. All 163 selected Runtime operations use internal generated
+request factories and source-generated response metadata. The managed transport
+retains authority, dispatch receipts, cancellation and bounded response ownership.
+Runtime depends on Core without an external request-builder or serialization
+package. Metadata observations distinguish missing evidence from contradictory
+scope; mutation acknowledgements distinguish applied effects from approval.
 
 [Current support](../../docs/public/provider-support.md) separates current
 offline evidence from the dated native narratives and historical counts below.
@@ -87,8 +87,8 @@ offline evidence from the dated native narratives and historical counts below.
 
 Universal login exposes `RequestStartedAt` as a conservative caller-observed
 bound, not a server issuance timestamp. `BindLifetimeEvidence` binds independently
-verified host policy to the exact login. The login-based token-session
-constructor rejects cross-wired evidence, retains expiry/original timing and
+verified host policy to the exact login. `InfisicalPeriodicTokenSession.FromLogin`
+rejects cross-wired evidence, retains expiry/original timing and
 owns an independent material copy. Disposing the login cannot invalidate the
 session; handoff and renewal never reset a finite lifetime ceiling.
 See the RuntimeConfiguration authentication example for explicit same-principal
@@ -201,14 +201,14 @@ changing the handler's default no-revocation-lookup policy. An explicit
 Select `HostControlled(httpClient)` or `HostControlled(handler)` to deliberately
 use a host pipeline, including HTTP, custom TLS, redirects, retries, cookies or
 instrumentation. These networking decisions are not SDK-enforced in that mode.
-Supplied resources stay host-owned and unmodified; dispose the SDK client to
-release only its created wrappers. `InfisicalRotationClient` is now disposable
-because it can own a safe transport. Typed authority, response budgets and
+Supplied resources stay host-owned and unmodified; dispose `InfisicalConnection`
+to release only its created wrappers. Dynamic and rotation clients borrow that
+connection and have independently disposable operation scopes. Typed authority, response budgets and
 receipts remain enforced in both modes. The old public injection overloads are
 removed rather than retained as aliases.
 Rotation disposal atomically closes admission with dispatch reservation.
-`Dispose()` schedules eventual owned cleanup without blocking on host callbacks;
-`DisposeAsync()` awaits it within `ShutdownTimeout`. A timeout ends the wait,
+`DisposeAsync()` closes the view and awaits its work within `ShutdownTimeout`;
+it never closes a sibling view or the borrowed connection. A timeout ends the wait,
 while cleanup still waits for active work. New uncancelled calls throw
 `ObjectDisposedException`; already-cancelled callers retain cancellation
 precedence. Earlier calls losing reservation return `Invalid` before dispatch.
@@ -267,7 +267,7 @@ guarantee for host-controlled networking.
 
 Bind every native address to the client's `SecretAuthority` through a
 `SecretReference`. Native mutations also require an independently supplied
-`InfisicalNativeAuthority` and a receipt from `client.CreateReceipt(target)`. The authority
+`InfisicalNativeAuthority` and a receipt from `connection.CreateReceipt(target)`. The authority
 selects host-owned administrative credentials and a project, optionally restricted
 to one environment and folder. It does not grant server permissions. Native writes
 never substitute the client's runtime token source. Reads use that explicitly
@@ -387,19 +387,19 @@ destination rows applied, pending approval or uncertain. These observations are
 not automatically correlated to an import or promoted into downstream completeness.
 
 `ObserveImportEffectsAsync` performs a new import observation and a new read using
-the explicitly supplied intended `InfisicalClient` and matching destination
-reference. Inspection visibility and delivery have independent statuses.
+the explicitly supplied intended `InfisicalSecretClient` and matching destination
+reference. Both clients must select the same fixed origin. Inspection visibility
+and delivery have independent statuses.
 Administrative success cannot replace an intended identity's denial or absence.
 An intended successful read proves only that selected value/version was returned,
 not that every import, replica, application or policy has converged.
 
-The published v2 import response does not establish a destination approval handle
-or a status-string vocabulary. `InfisicalImportEffectObservation.Destination`
-therefore remains `Unknown`, including when `isReplicationSuccess=true`; it never
-guesses pending/applied from status prose. Pending/applied destination observations
-are exposed where the native bulk response actually supplies approval or matching
-secret rows. Import-specific approval merge/application evidence is unavailable
-until an admitted observable contract and live destination-policy checks exist.
+The v2 import observation does not expose a destination approval or application
+status. `ReplicationReportedSuccessful` reports only what the provider said
+about replication; neither that flag nor successful delivery proves that a
+destination approval was required, merged, or applied. Native bulk responses
+can supply separate approval or matching secret-row evidence, but that evidence
+is not automatically correlated to an import.
 
 References are resolved by the provider's v4 API only, through the existing
 explicit `InfisicalResolution`/`IncludeImports` selection. Local secrets override
@@ -424,9 +424,8 @@ build exited 0. Exact TUnit class filters with positive minimum counts passed
 (33/33 total). Scoped source/test whitespace verification exited 0.
 The integrated native suite subsequently passed all 128 tests after the rotation
 request-builder and zero-body fixture corrections. This includes the organization,
-import and reference tests; it remains offline subset evidence. The handwritten
-Refit declarations match all 44 admitted Phase 5 method/path pairs with no missing
-or additional routes.
+import and reference tests; it remains historical offline subset evidence. That
+44-method route audit preceded the complete generated Runtime rollout.
 
 No live provider origin, disposable project/environment coordinates, intended/admin
 credentials or edition entitlements were supplied. Exact permissions, cross-project
@@ -443,18 +442,39 @@ Official factual sources consulted in addition to the independently authored reg
 - [Folder creation fields](https://infisical.com/docs/api-reference/endpoints/folders/create)
 - [Folder identity observation](https://infisical.com/docs/api-reference/endpoints/folders/get-by-id)
 
-Refit request construction follows its
-[documented typed request-builder contract](https://reactiveui.github.io/refit/#obtaining-the-built-request-without-sending).
-The parent owns the central version/package reference, lock restore, provenance and
-original common-read/session transport migration. Native wire declarations live
-beside authentication, secrets, imports and organization capabilities.
-`Internal/NativeWireBindings.cs` and the private parser hooks in
-`Secrets/InfisicalClient.cs` retain the controlled dispatch boundary; public
+Generated request construction follows the
+[checked contract selection and generator workflow](../../eng/openapi/README.md).
+The owning generator preserves declared source schemas while operation-local
+projections retain the evidence contracts described here.
+`Internal/NativeWireBindings.cs`, `Internal/InfisicalDispatch.cs` and
+`InfisicalConnection.cs` retain the controlled dispatch and lifetime boundary; public
 modules keep their protected inputs and response observations. Dynamic profile
 implementations are grouped under `Dynamic/Profiles/` by responsibility.
 
-Request construction uses Refit's generated-only binding. Static mutation, bulk,
-import, organization and validation request bodies serialize directly through
+Named-secret reads, authentication, organization, imports, validation, static and
+bulk writes, dynamic definitions and leases, and rotations use internal generated
+request builders and typed JSON metadata. Named reads require a complete
+success envelope; an incomplete one does not release material. The documented
+bounded-additions policy for authentication still applies. The credential,
+transport, deadline and dispatch receipt remain with their existing owners.
+These success paths deserialize incrementally under the response byte
+limit. Structural validation includes skipped authentication metadata and
+escaped-equivalent duplicate names. An early typed failure still settles the
+bounded response before classification; malformed structure and overflow cannot
+be hidden by that earlier failure. Converted material stays owned by the parse
+scope until publication, and every retained value is disposed on failure.
+Custom converters can read ahead through a wrapped value within the response cap;
+this is not a constant-memory guarantee. Completed mutation acknowledgements may
+refine receipt evidence before publication cancellation is rethrown. Bulk parsing
+validates the enclosing response before preserving a valid prefix of row evidence;
+a later invalid row never authorizes that row or erases earlier supported evidence.
+SDK-safe transport supplies a streaming response. An explicitly host-controlled
+pipeline may buffer inside its handler or custom content before exposing a
+stream; the SDK's byte limit cannot bound those host allocations.
+Neither schema validation nor an installed offline test establishes native
+identity, import precedence or a folder watermark.
+
+Static mutation, bulk, dynamic, import, organization and validation request bodies serialize directly through
 `Utf8JsonWriter` and `SecretMaterial.Use` without reflection serialization or
 `RequiresUnreferencedCode` / `RequiresDynamicCode` annotations. The package builds
 with `IsAotCompatible` enabled; analyzer-clean builds do not substitute for testing a

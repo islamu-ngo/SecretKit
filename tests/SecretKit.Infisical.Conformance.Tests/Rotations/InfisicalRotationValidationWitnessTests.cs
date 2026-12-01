@@ -1,4 +1,3 @@
-using SecretKit.Infisical.Dynamic;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -6,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.Infisical.Management;
 using SecretKit.TestFixtures;
 
@@ -180,7 +180,14 @@ public sealed class InfisicalRotationValidationWitnessTests
         await Assert.That(wire.OwnerDisposals).IsEqualTo(1);
         await Assert.That(wire.RotationCreates).IsEqualTo(1);
         await Assert.That(wire.RotationUpdates).IsEqualTo(0);
-        await Assert.That(wire.CredentialsRejectedBeforeOwnerDisposal).IsTrue();
+        // Policy and old-pair lifetime faults leave an authenticated new active pair.
+        bool settled = mode is "ignored-rule" or "wrong-length" or "wrong-alphabet" or "previous-invalidated";
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!settled);
+        await Assert.That(wire.CredentialsRejectedBeforeOwnerDisposal).IsEqualTo(settled);
+        await Assert.That(wire.BothCleanupFlags).IsEqualTo(settled);
+        await Assert.That(wire.RotationCount).IsEqualTo(settled ? 0 : 1);
+        await Assert.That(wire.MappedSecretCount).IsEqualTo(settled ? 0 : 2);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(settled ? 1 : 0);
         await Assert.That(wire.FinalInventoryExactCompleteAndBound).IsTrue();
         await Assert.That(wire.BorrowedConnectionRetained && wire.UnownedRoleRetained).IsTrue();
     }
@@ -206,10 +213,10 @@ public sealed class InfisicalRotationValidationWitnessTests
         var captured = wire.Issued.ToArray();
         // This injected factory already claimed the pair. Persistent unbound or
         // incomplete final evidence cannot certify compensation after admission fails.
-        string reason = mode is "catalog-incomplete" or "catalog-unbound" or "catalog-server-incomplete" or
-            "catalog-database-incomplete" or "catalog-other-host" or "policy-incomplete" or "policy-incompatible" ?
-            "cleanup-incomplete" : "observer-unavailable";
-        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        bool incompleteCleanup = mode is "catalog-incomplete" or "catalog-unbound" or "catalog-server-incomplete" or
+            "catalog-database-incomplete" or "catalog-other-host" or "policy-incomplete" or "policy-incompatible";
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        if (incompleteCleanup) await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(wire.CatalogReads).IsGreaterThan(0);
         await Assert.That(wire.RotationCreates + wire.ManualRotations + wire.RuntimeMutations).IsEqualTo(0);
@@ -220,8 +227,8 @@ public sealed class InfisicalRotationValidationWitnessTests
 
     [Test]
     [Arguments("good", "observed")]
-    [Arguments("catalog-other-host", "cleanup-incomplete")]
-    [Arguments("policy-incompatible", "cleanup-incomplete")]
+    [Arguments("catalog-other-host", "observer-unavailable")]
+    [Arguments("policy-incompatible", "observer-unavailable")]
     public async Task NativeMysqlCatalogParticipatesInOriginalRotationWitness(string mode, string reason)
     {
         await using var wire = new RotationValidationWire(mode, InfisicalRotationProfile.MysqlCredentials)
@@ -233,6 +240,7 @@ public sealed class InfisicalRotationValidationWitnessTests
             input: Input("CreateValidationRuleAsync", profile: InfisicalRotationProfile.MysqlCredentials));
 
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        if (mode != "good") await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(wire.CatalogReads).IsGreaterThan(0);
         await Assert.That(wire.OwnerCreates).IsEqualTo(wire.OwnerDisposals);
         await Assert.That(wire.BorrowedConnectionRetained && wire.UnownedRoleRetained).IsTrue();
@@ -310,7 +318,8 @@ public sealed class InfisicalRotationValidationWitnessTests
         await using var wire = new RotationValidationWire(mode, profile);
         var result = await RunAsync(wire, "UpdateValidationRuleAsync", input: Input("UpdateValidationRuleAsync", profile: profile));
         var captured = wire.Issued.ToArray();
-        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.ReasonCode).IsEqualTo(mode == "password-ignored" ? "effect-mismatch" : "cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(captured.Length).IsEqualTo(2);
         await Assert.That(wire.ManualRotations).IsEqualTo(2);
@@ -354,10 +363,14 @@ public sealed class InfisicalRotationValidationWitnessTests
         var input = Input(method, applied, transition, profile);
         // When the public rule operation is bracketed by exactly one manual rotation on each side.
         var result = await RunAsync(wire, method, variant, boundary, input);
+        bool retain = method == "CreateValidationRuleAsync" && boundary is ("cancellation-boundary" or "lost-response-no-replay");
         var captured = wire.Issued.ToArray();
         // Then rule metadata alone cannot certify the resulting database passwords.
-        await Assert.That(result.ReasonCode).IsEqualTo("observed");
-        await Assert.That(result.Passed).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo(retain ? "cleanup-incomplete" : "observed");
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(result.Passed).IsEqualTo(!retain);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retain ? 0 : 1);
         bool mutation = method is "CreateValidationRuleAsync" or "UpdateValidationRuleAsync" or "DeleteValidationRuleAsync";
         await Assert.That(wire.RuntimeMutations).IsEqualTo(mutation && applied ? 1 : 0);
         await Assert.That(wire.OwnerCreates).IsEqualTo(1);
@@ -394,7 +407,7 @@ public sealed class InfisicalRotationValidationWitnessTests
         await Assert.That(wire.CredentialsRejectedBeforeOwnerDisposal).IsTrue();
         await Assert.That(wire.FinalInventoryExactCompleteAndBound).IsTrue();
         await Assert.That(wire.BorrowedConnectionRetained && wire.UnownedRoleRetained).IsTrue();
-        await Assert.That(wire.RecordCount).IsEqualTo(0);
+        await Assert.That(wire.RecordCount).IsEqualTo(retain ? applied ? 2 : 1 : 0);
         await Assert.That(wire.OwnedRoleCount).IsEqualTo(0);
     }
 
@@ -432,9 +445,13 @@ public sealed class InfisicalRotationValidationWitnessTests
         await using var wire = new RotationValidationWire(profile: profile);
         bool applied = boundary is not "denied-authority" and not "cancellation-boundary";
         var result = await RunAsync(wire, method, variant, boundary, ShapedInput(method, shape, applied, transition, profile));
+        bool retain = method == "CreateValidationRuleAsync" && boundary is ("cancellation-boundary" or "lost-response-no-replay");
         var captured = wire.Issued.ToArray();
-        await Assert.That(result.ReasonCode).IsEqualTo("observed");
-        await Assert.That(result.Passed).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo(retain ? "cleanup-incomplete" : "observed");
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(result.Passed).IsEqualTo(!retain);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retain ? 0 : 1);
         await Assert.That(wire.ManualRotations).IsEqualTo(2);
         await Assert.That(captured.Length).IsEqualTo(2);
         bool baselineActive = method != "CreateValidationRuleAsync" && transition != "activate";
@@ -467,7 +484,8 @@ public sealed class InfisicalRotationValidationWitnessTests
         await Assert.That(wire.FinalInventoryExactCompleteAndBound).IsTrue();
         await Assert.That(wire.ProjectInventoryBeforeOwnership && wire.ProjectInventoriesOnly).IsTrue();
         await Assert.That(wire.BorrowedConnectionRetained && wire.UnownedRoleRetained).IsTrue();
-        await Assert.That(wire.RecordCount + wire.OwnedRoleCount).IsEqualTo(0);
+        await Assert.That(wire.RecordCount).IsEqualTo(retain ? applied ? 2 : 1 : 0);
+        await Assert.That(wire.OwnedRoleCount).IsEqualTo(0);
     }
 
     [Test]
@@ -537,7 +555,7 @@ public sealed class InfisicalRotationValidationWitnessTests
     [Arguments("wrong-alphabet", "effect-mismatch")]
     [Arguments("wrong-credentials", "effect-mismatch")]
     // A password-ignoring route also prevents proving revocation before role removal.
-    [Arguments("password-ignored", "cleanup-incomplete")]
+    [Arguments("password-ignored", "effect-mismatch")]
     [Arguments("wrong-authenticated-user", "effect-mismatch")]
     [Arguments("wrong-coordinate", "effect-mismatch")]
     [Arguments("wrong-actions", "effect-mismatch")]
@@ -545,7 +563,6 @@ public sealed class InfisicalRotationValidationWitnessTests
     [Arguments("config-changed", "effect-mismatch")]
     [Arguments("config-enabled", "effect-mismatch")]
     [Arguments("unavailable", "observer-unavailable")]
-    [Arguments("retain-config", "cleanup-incomplete")]
     [Arguments("retain-secrets", "cleanup-incomplete")]
     [Arguments("retain-credentials", "cleanup-incomplete")]
     [Arguments("retain-roles", "cleanup-incomplete")]
@@ -558,6 +575,7 @@ public sealed class InfisicalRotationValidationWitnessTests
         var result = await RunAsync(wire, "UpdateValidationRuleAsync");
         // Then measured credentials, unchanged configuration and independently observed absence decide.
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        if (mode == "password-ignored") await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(wire.OwnerCreates).IsEqualTo(1);
         await Assert.That(wire.RotationCreates).IsEqualTo(1);
@@ -566,8 +584,70 @@ public sealed class InfisicalRotationValidationWitnessTests
         else await Assert.That(wire.OwnedRoleCount).IsEqualTo(0);
         if (mode == "retain-credentials")
             await Assert.That(wire.CredentialsRejectedBeforeOwnerDisposal).IsFalse();
-        if (mode == "retain-config") await Assert.That(wire.RotationCount).IsEqualTo(1);
         if (mode == "retain-secrets") await Assert.That(wire.MappedSecretCount).IsEqualTo(2);
+    }
+
+    [Test]
+    [Arguments("good", false)]
+    [Arguments("retain-config", true)]
+    public async Task RotationValidationRetainsFolderWhenRotationRemovalIsUnconfirmed(string mode, bool retain)
+    {
+        await using var wire = new RotationValidationWire(mode);
+        var result = await RunAsync(wire, "UpdateValidationRuleAsync");
+
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retain ? 0 : 1);
+        await Assert.That(result.ReasonCode).IsEqualTo(retain ? "cleanup-incomplete" : "observed");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
+        await Assert.That(result.Passed).IsEqualTo(!retain);
+        await Assert.That(wire.RotationCreates).IsEqualTo(1);
+        await Assert.That(wire.RotationCount).IsEqualTo(retain ? 1 : 0);
+        await Assert.That(wire.MappedSecretCount).IsEqualTo(0);
+        await Assert.That(wire.OwnerCreates).IsEqualTo(1);
+        await Assert.That(wire.OwnerDisposals).IsEqualTo(1);
+        await Assert.That(wire.OwnedRoleCount).IsEqualTo(0);
+        await Assert.That(wire.BorrowedConnectionRetained && wire.UnownedRoleRetained).IsTrue();
+        await Assert.That(wire.RecordCount).IsEqualTo(retain ? 2 : 0); // Folder and rotation.
+    }
+
+    [Test]
+    [Arguments("rotation-seed-hidden", true)]
+    [Arguments("rotation-seed-rejected", false)]
+    [Arguments("rotation-seed-rejected-but-listed", true)]
+    public async Task RotationValidationRetainsFolderAfterUnacknowledgedSeed(string mode, bool retain)
+    {
+        await using var wire = new RotationValidationWire(mode);
+        var result = await RunAsync(wire, "UpdateValidationRuleAsync");
+
+        await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
+        await Assert.That(wire.RotationCreates).IsEqualTo(1);
+        await Assert.That(wire.ManualRotationRequests).IsEqualTo(0);
+        await Assert.That(wire.BothCleanupFlags).IsFalse();
+        await Assert.That(wire.RotationCount).IsEqualTo(mode == "rotation-seed-rejected-but-listed" ? 1 : 0);
+        await Assert.That(wire.MappedSecretCount).IsEqualTo(0);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retain ? 0 : 1);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
+    }
+
+    [Test]
+    [Arguments("manual-pending-unchanged", true)]
+    [Arguments("manual-response-unavailable", true)]
+    [Arguments("manual-dispatch-rejected", false)]
+    public async Task RotationValidationRetainsProviderRecordsAfterIndeterminateManualDispatch(string mode, bool retain)
+    {
+        await using var wire = new RotationValidationWire(mode);
+        var result = await RunAsync(wire, "UpdateValidationRuleAsync");
+
+        await Assert.That(result.ReasonCode).IsEqualTo(mode == "manual-pending-unchanged" ? "effect-mismatch" : "observer-unavailable");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(wire.RotationCreates).IsEqualTo(1);
+        await Assert.That(wire.ManualRotationRequests).IsEqualTo(1);
+        await Assert.That(wire.ManualRotations).IsEqualTo(mode == "manual-response-unavailable" ? 1 : 0);
+        await Assert.That(wire.BothCleanupFlags).IsEqualTo(!retain);
+        await Assert.That(wire.RotationCount).IsEqualTo(retain ? 1 : 0);
+        await Assert.That(wire.MappedSecretCount).IsEqualTo(retain ? 2 : 0);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retain ? 0 : 1);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
     }
 
     [Test]
@@ -683,10 +763,11 @@ public sealed class InfisicalRotationValidationWitnessTests
             var a0 = wire.Active;
             await using var runtime = env.CreateRuntimeClient();
             using var http = new HttpClient(wire, disposeHandler: false);
-            var authority = new SecretAuthority();
-            var client = new InfisicalRotationClient(new UriBuilder(wire.Origin) { Scheme = "https" }.Uri,
-                authority, new(authority, env.Tokens(NativeIdentityRole.Administrative), "project"),
-                new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+
+            var clientTokens = env.Tokens(NativeIdentityRole.Administrative);
+            await using var clientConnection = new InfisicalConnection(new UriBuilder(wire.Origin) { Scheme = "https" }.Uri, clientTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+            var authority = clientConnection.Authority;
+            var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, "project"));
             var target = new SecretReference(authority, address);
             var first = await client.RotateSecretsAsync(target, new(target, InfisicalRotationAction.RotateSecrets));
             await Assert.That(first.IsSuccess).IsTrue();
@@ -696,7 +777,7 @@ public sealed class InfisicalRotationValidationWitnessTests
             var ruleTarget = new SecretReference(folder.Setup.Authority,
                 new InfisicalValidationAddress("project", InfisicalValidationKind.SecretRotations,
                     environment: "env", secretPath: folder.Folder));
-            var seeded = await folder.Setup.CreateValidationRuleAsync(ruleTarget,
+            var seeded = await new InfisicalPolicyClient(folder.Setup).CreateValidationRuleAsync(ruleTarget,
                 input.Change.Build("fixture-rule", folder, true),
                 new(folder.Setup.Authority, env.Tokens(NativeIdentityRole.Setup), "project"),
                 folder.Setup.CreateReceipt(ruleTarget));
@@ -746,14 +827,18 @@ public sealed class InfisicalRotationValidationWitnessTests
                 await Assert.That(rejection.AuthenticatedUsername is null && rejection.Identity is null).IsTrue();
             }
             foreach (string key in new[] { "fixture-user", "fixture-password" })
-                await Assert.That((await runtime.ReadAsync(new(runtime.Authority,
-                    new InfisicalSecretAddress("project", "env", folder.Folder, key)))).Status).IsEqualTo(SecretStatus.Absent);
+            {
+                var selected = new InfisicalSecretAddress("project", "env", folder.Folder, key);
+                var exact = await new InfisicalSecretClient(folder.Observer).ReadAsync(new(folder.Observer.Authority, selected));
+                await Assert.That(await AbsenceWitness.SecretAbsentAsync(
+                    folder.Observer, exact, selected, CancellationToken.None)).IsTrue();
+            }
             await Assert.That(wire.OwnedRoleCount).IsEqualTo(2);
             await Assert.That(wire.RotationCount + wire.MappedSecretCount).IsEqualTo(0);
             var ownedRule = new SecretReference(folder.Administrative.Authority,
                 new InfisicalValidationAddress("project", InfisicalValidationKind.SecretRotations, seeded.Value.Id,
                     "env", folder.Folder));
-            var deletedRule = await folder.Administrative.DeleteValidationRuleAsync(ownedRule,
+            var deletedRule = await new InfisicalPolicyClient(folder.Administrative).DeleteValidationRuleAsync(ownedRule,
                 new(folder.Administrative.Authority, env.Tokens(NativeIdentityRole.Administrative), "project"), folder.Administrative.CreateReceipt(ownedRule));
             await Assert.That(deletedRule.IsSuccess).IsTrue();
         }
@@ -838,7 +923,7 @@ public sealed class InfisicalRotationValidationWitnessTests
             await Assert.That(result.IsSuccess).IsTrue();
             result.Value.Dispose();
             using var get = MySqlSecretRotationOperations.Get("organization", address);
-            await Assert.That((await ExecuteAsync(env, management, get, NativeIdentityRole.Observer, false)).Status).IsEqualTo(SecretStatus.Absent);
+            await VerifyAbsenceAsync(get);
         }
         else if (address.Profile == InfisicalRotationProfile.MssqlCredentials)
         {
@@ -847,7 +932,7 @@ public sealed class InfisicalRotationValidationWitnessTests
             await Assert.That(result.IsSuccess).IsTrue();
             result.Value.Dispose();
             using var get = MsSqlSecretRotationOperations.Get("organization", address);
-            await Assert.That((await ExecuteAsync(env, management, get, NativeIdentityRole.Observer, false)).Status).IsEqualTo(SecretStatus.Absent);
+            await VerifyAbsenceAsync(get);
         }
         else
         {
@@ -856,7 +941,16 @@ public sealed class InfisicalRotationValidationWitnessTests
             await Assert.That(result.IsSuccess).IsTrue();
             result.Value.Dispose();
             using var get = PostgresSecretRotationOperations.Get("organization", address);
-            await Assert.That((await ExecuteAsync(env, management, get, NativeIdentityRole.Observer, false)).Status).IsEqualTo(SecretStatus.Absent);
+            await VerifyAbsenceAsync(get);
+        }
+
+        async Task VerifyAbsenceAsync<T>(ManagementRequest<T> get) where T : notnull
+        {
+            var exact = await ExecuteAsync(env, management, get, NativeIdentityRole.Observer, false);
+            using var list = AbsenceWitness.RotationInventory(address.Profile, "organization", address.ProjectId);
+            var inventory = await ExecuteAsync(env, management, list, NativeIdentityRole.Observer, false);
+            await Assert.That(AbsenceWitness.Holds(exact, inventory,
+                AbsenceWitness.Rotation(address.RotationId, "fixture"))).IsTrue();
         }
     }
 
@@ -868,10 +962,10 @@ public sealed class InfisicalRotationValidationWitnessTests
             mutation ? client.CreateReceipt(request) : null);
     }
 
-    private static async Task<Pair> ReadPairAsync(InfisicalClient client, string folder, string usernameKey, string passwordKey)
+    private static async Task<Pair> ReadPairAsync(InfisicalConnection client, string folder, string usernameKey, string passwordKey)
     {
-        var user = await client.ReadAsync(new(client.Authority, new InfisicalSecretAddress("project", "env", folder, usernameKey)));
-        var password = await client.ReadAsync(new(client.Authority, new InfisicalSecretAddress("project", "env", folder, passwordKey)));
+        var user = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress("project", "env", folder, usernameKey)));
+        var password = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress("project", "env", folder, passwordKey)));
         using var u = user.Value;
         using var p = password.Value;
         return new(u.Material.Reveal(), p.Material.Reveal());
@@ -913,13 +1007,13 @@ public sealed class InfisicalRotationValidationWitnessTests
         string member = method switch
         {
             "CreateValidationRuleAsync" or "UpdateValidationRuleAsync" =>
-                $"SecretKit.Infisical.InfisicalClient.{method}(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalValidationInput,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+                $"SecretKit.Infisical.InfisicalPolicyClient.{method}(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalValidationInput,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             "DeleteValidationRuleAsync" =>
-                $"SecretKit.Infisical.InfisicalClient.{method}(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+                $"SecretKit.Infisical.InfisicalPolicyClient.{method}(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             "GetValidationRuleAsync" =>
-                $"SecretKit.Infisical.InfisicalClient.{method}(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
+                $"SecretKit.Infisical.InfisicalPolicyClient.{method}(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
             "ListValidationRulesAsync" =>
-                $"SecretKit.Infisical.InfisicalClient.{method}(SecretKit.Core.SecretReference,System.Int32,System.Boolean,System.Threading.CancellationToken)",
+                $"SecretKit.Infisical.InfisicalPolicyClient.{method}(SecretKit.Core.SecretReference,System.Int32,System.Boolean,System.Threading.CancellationToken)",
             _ => throw new ArgumentOutOfRangeException(nameof(method))
         };
         return new(new("Infisical", "i.runtime.InfisicalClient." + method, variant, "offline", boundary), member);
@@ -1013,7 +1107,7 @@ public sealed class InfisicalRotationValidationWitnessTests
         private readonly Dictionary<string, (string Name, string Path)> folders = [];
         private readonly Dictionary<string, JsonObject> rules = [];
         private readonly Dictionary<string, JsonObject> rotations = [];
-        private readonly Dictionary<(string Folder, string Key), string> secrets = [];
+        private readonly Dictionary<(string Folder, string Key), (string Id, string Value)> secrets = [];
         private readonly Dictionary<string, string> roles = new() { ["borrowed-unrelated-role"] = "unrelated-password" };
         private readonly Dictionary<(string User, string Host), string> mysqlAccounts = [];
         private readonly Dictionary<string, MssqlRotationLoginFacts> serverLogins = [];
@@ -1049,6 +1143,8 @@ public sealed class InfisicalRotationValidationWitnessTests
         internal int OwnerDisposals { get; private set; }
         internal int RotationCreates { get; private set; }
         internal int RotationUpdates { get; private set; }
+        internal int FolderDeletes { get; private set; }
+        internal int ManualRotationRequests { get; private set; }
         internal int ManualRotations { get; private set; }
         internal int RuntimeMappedReads { get; private set; }
         internal int CatalogReads { get; private set; }
@@ -1150,16 +1246,39 @@ public sealed class InfisicalRotationValidationWitnessTests
                 {
                     string id = Guid.NewGuid().ToString("D");
                     folders[id] = (Text(body, "name"), Text(body, "path").TrimEnd('/') + "/" + Text(body, "name"));
-                    return (200, new { folder = Folder(id) });
+                    return (200, new { folder = Folder(id, "change") });
                 }
-                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(Folder).ToArray() });
+                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(id => Folder(id, "list")).ToArray() });
                 string selector = Uri.UnescapeDataString(path.Split('/').Last());
                 string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
                 if (found is null) return (404, new { });
-                object folder = Folder(found);
+                object folder = Folder(found, method == "DELETE" ? "metadata" : "get");
                 // Folder deletion never erases SQL roles, rotations or orphaned mapped secrets.
-                if (method == "DELETE") folders.Remove(found);
+                if (method == "DELETE")
+                {
+                    FolderDeletes++;
+                    folders.Remove(found);
+                }
                 return (200, new { folder });
+            }
+            if (method == "GET" && path == "/api/v4/secrets")
+            {
+                if (Query(uri, "projectId") != "project" || Query(uri, "environment") != "env")
+                    return (404, new { });
+                string folder = Query(uri, "secretPath");
+                return (200, new
+                {
+                    secrets = secrets.Where(item => item.Key.Folder == folder).Select(item => new
+                    {
+                        id = item.Value.Id,
+                        secretKey = item.Key.Key,
+                        workspace = "project",
+                        environment = "env",
+                        secretPath = folder,
+                        type = "shared",
+                        version = generation + 1
+                    }).ToArray()
+                });
             }
             if (path.StartsWith("/api/v4/secrets/", StringComparison.Ordinal))
             {
@@ -1167,12 +1286,30 @@ public sealed class InfisicalRotationValidationWitnessTests
                 string folder = method == "GET" ? Query(uri, "secretPath") : Text(body, "secretPath");
                 if (method == "POST")
                 {
-                    secrets[(folder, key)] = Text(body, "secretValue");
+                    SetSecret(folder, key, Text(body, "secretValue"));
                     return (200, new { secret = new { secretKey = key, workspace = "project", environment = "env", type = "shared", version = 1 } });
                 }
                 if (principal == "runtime" && secrets.ContainsKey((folder, key))) RuntimeMappedReads++;
-                return secrets.TryGetValue((folder, key), out string? value) ?
-                    (200, new { secret = new { secretKey = key, secretValue = value, secretValueHidden = false, version = generation + 1 } }) :
+                return secrets.TryGetValue((folder, key), out var value) ?
+                    (200, new
+                    {
+                        secret = new
+                        {
+                            id = value.Id,
+                            _id = value.Id,
+                            secretKey = key,
+                            secretValue = value.Value,
+                            secretComment = "",
+                            secretValueHidden = false,
+                            version = generation + 1,
+                            workspace = "project",
+                            environment = "env",
+                            secretPath = folder,
+                            type = "shared",
+                            createdAt = Epoch,
+                            updatedAt = Epoch
+                        }
+                    }) :
                     (404, new { });
             }
             if (path.StartsWith("/api/v2/secret-rotations", StringComparison.Ordinal))
@@ -1223,7 +1360,7 @@ public sealed class InfisicalRotationValidationWitnessTests
                 };
                 ReplaceRule(rule, body);
                 rules.Add(id, rule);
-                return (200, Response("secretValidationRule", rule));
+                return (201, Response("secretValidationRule", rule));
             }
             string selector = uri.AbsolutePath.Split('/').Last();
             if (!rules.TryGetValue(selector, out var found)) return (404, new { });
@@ -1257,17 +1394,25 @@ public sealed class InfisicalRotationValidationWitnessTests
             ["updatedAt"] = Epoch
         };
 
-        private object Folder(string id) => new
+        private JsonObject Folder(string id, string shape)
         {
-            id,
-            envId = EnvironmentId,
-            name = folders[id].Name,
-            path = folders[id].Path,
-            projectId = "project",
-            environment = new { envSlug = "env" },
-            createdAt = Epoch,
-            updatedAt = Epoch
-        };
+            var result = new JsonObject
+            {
+                ["id"] = id,
+                ["envId"] = EnvironmentId,
+                ["name"] = folders[id].Name,
+                ["createdAt"] = JsonValue.Create(Epoch),
+                ["updatedAt"] = JsonValue.Create(Epoch)
+            };
+            if (shape == "list") result["relativePath"] = folders[id].Path;
+            else if (shape != "metadata") result["path"] = folders[id].Path;
+            if (shape == "get")
+            {
+                result["projectId"] = "project";
+                result["environment"] = new JsonObject { ["envId"] = EnvironmentId, ["envName"] = "Env", ["envSlug"] = "env" };
+            }
+            return result;
+        }
 
         private (int, object) RotationState(string method, Uri uri, string principal, JsonObject body)
         {
@@ -1276,6 +1421,9 @@ public sealed class InfisicalRotationValidationWitnessTests
                 return (200, new JsonObject { ["secretRotations"] = new JsonArray(rotations.Values.Select(r => r.DeepClone()).ToArray()) });
             if (method == "POST" && uri.AbsolutePath == collection)
             {
+                RotationCreates++;
+                if (mode == "rotation-seed-hidden") return (503, new { });
+                if (mode == "rotation-seed-rejected") return (403, new { });
                 if (Text(body, "projectId") != "project" || Text(body, "environment") != "env" ||
                     Text(body, "connectionId") != ConnectionId || body["isAutoRotationEnabled"]?.GetValue<bool>() != false ||
                     body["rotationInterval"]?.GetValue<double>() != 1 || Text(body, "name").Length == 0 ||
@@ -1312,11 +1460,12 @@ public sealed class InfisicalRotationValidationWitnessTests
                 rotation["rotateAtUtc"] ??= new JsonObject { ["hours"] = 0, ["minutes"] = 0 };
                 rotation["activeIndex"] = 0;
                 rotations.Add(Text(rotation, "id"), rotation);
+                if (mode == "rotation-seed-rejected-but-listed") return (403, new { });
                 SetMappedPair(rotation, active);
-                RotationCreates++;
                 return (200, Response("secretRotation", rotation));
             }
             string selector = Uri.UnescapeDataString(uri.AbsolutePath.Split('/').Last());
+            if (method == "GET" && mode == "rotation-seed-rejected-but-listed") return (404, new { });
             var found = uri.AbsolutePath.Contains("/rotation-name/", StringComparison.Ordinal) ?
                 rotations.Values.SingleOrDefault(r => Text(r, "name") == selector) : rotations.GetValueOrDefault(selector);
             if (found is null) return (404, new { });
@@ -1348,8 +1497,14 @@ public sealed class InfisicalRotationValidationWitnessTests
         {
             string path = Text(rotation["folder"]!.AsObject(), "path");
             var mapping = rotation["secretsMapping"]!.AsObject();
-            secrets[(path, Text(mapping, "username"))] = pair.User;
-            secrets[(path, Text(mapping, "password"))] = pair.Password;
+            SetSecret(path, Text(mapping, "username"), pair.User);
+            SetSecret(path, Text(mapping, "password"), pair.Password);
+        }
+
+        private void SetSecret(string path, string key, string value)
+        {
+            string id = secrets.TryGetValue((path, key), out var prior) ? prior.Id : Guid.NewGuid().ToString("D");
+            secrets[(path, key)] = (id, value);
         }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -1368,6 +1523,17 @@ public sealed class InfisicalRotationValidationWitnessTests
                 {
                     AdminManualRotationsOnly &= request.Headers.Authorization?.Parameter == "administrative";
                     if (!AdminManualRotationsOnly) throw new InvalidOperationException("fixture-manual-authority");
+                    ManualRotationRequests++;
+                    if (mode == "manual-dispatch-rejected")
+                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
+                        {
+                            Content = new StringContent("{}")
+                        });
+                    if (mode == "manual-pending-unchanged")
+                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StringContent(JsonSerializer.Serialize(Response("secretRotation", rotation)))
+                        });
                     var before = active;
                     string next = active.User == OwnedNames[0] ? OwnedNames[1] : OwnedNames[0];
                     var rule = rules.Values.SingleOrDefault(r => Text(r, "projectId") == "project" &&
@@ -1406,6 +1572,11 @@ public sealed class InfisicalRotationValidationWitnessTests
                     rotation["activeIndex"] = next == OwnedNames[0] ? 0 : 1;
                     if (ManualRotations > 1 && mode == "config-changed") rotation["parameters"]!["passwordRequirements"]!["length"] = 24;
                     if (ManualRotations > 1 && mode == "config-enabled") rotation["isAutoRotationEnabled"] = true;
+                    if (mode == "manual-response-unavailable")
+                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                        {
+                            Content = new StringContent("{}")
+                        });
                 }
                 else if (request.Method != HttpMethod.Get || uri.AbsolutePath !=
                     "/api/v2/secret-rotations/" + ProfilePath + "/" + id)

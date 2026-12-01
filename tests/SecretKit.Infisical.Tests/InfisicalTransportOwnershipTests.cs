@@ -33,18 +33,18 @@ public sealed class InfisicalTransportOwnershipTests
         Func<Task<SecretStatus>> begin;
         if (dynamic)
         {
-            var native = new InfisicalDynamicClient(origin, tokens,
-                new("project", "test", "/", Guid.NewGuid()), network, clock);
-            client = native;
+            var dynamicConnection = new InfisicalConnection(origin, tokens, network, clock);
+            var native = new InfisicalDynamicClient(dynamicConnection, new("project", "test", "/", Guid.NewGuid()));
+            client = dynamicConnection;
             begin = async () => (await native.ListDefinitionsAsync(caller.Token)).Status;
         }
         else
         {
             var authority = new SecretAuthority();
-            var rotation = new InfisicalRotationClient(origin, authority,
-                new(authority, tokens, "project"), network, clock);
-            var scope = new SecretReference(authority, new InfisicalRotationScope("project"));
-            client = rotation;
+            var rotationConnection = new InfisicalConnection(origin, tokens, network, clock);
+            var rotation = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "project"));
+            var scope = new SecretReference(rotationConnection.Authority, new InfisicalRotationScope("project"));
+            client = rotationConnection;
             begin = async () => (await rotation.ListAsync(scope, cancellationToken: caller.Token)).Status;
         }
 
@@ -107,15 +107,13 @@ public sealed class InfisicalTransportOwnershipTests
         using var tokens = new CallbackTokens();
         using var wire = new CleanupWire();
         var clock = new ShutdownTimerClock(throwOnShutdown: false);
-        var authority = new SecretAuthority();
-        await using var client = new InfisicalRotationClient(new("https://selected.test"), authority,
-            new(authority, tokens, "project"),
-            new()
-            {
-                Transport = InfisicalTransportOptions.HostControlled(wire),
-                ShutdownTimeout = TimeSpan.FromSeconds(5)
-            }, clock);
-        var scope = new SecretReference(authority, new InfisicalRotationScope("project"));
+        await using var rotationConnection = new InfisicalConnection(new("https://selected.test"), tokens, new()
+        {
+            Transport = InfisicalTransportOptions.HostControlled(wire),
+            ShutdownTimeout = TimeSpan.FromSeconds(5)
+        }, clock);
+        await using var client = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "project"));
+        var scope = new SecretReference(rotationConnection.Authority, new InfisicalRotationScope("project"));
         Task<SecretOutcome<InfisicalNativeList<InfisicalRotationProgress>>> pending =
             client.ListAsync(scope, cancellationToken: caller.Token).AsTask();
         Task? drain = null;
@@ -158,9 +156,9 @@ public sealed class InfisicalTransportOwnershipTests
         var clock = new ShutdownClock();
         using var tokens = new CallbackTokens();
         using var wire = new CleanupWire { HoldCleanup = true };
-        var client = new InfisicalClient(new("https://selected.test"), tokens,
+        var client = new InfisicalConnection(new("https://selected.test"), tokens,
             new() { ShutdownTimeout = TimeSpan.FromSeconds(5) }, clock, wire);
-        Task pending = client.ReadAsync(Reference(client)).AsTask();
+        Task pending = new InfisicalSecretClient(client).ReadAsync(Reference(client)).AsTask();
         Task? stop = null;
         try
         {
@@ -207,22 +205,21 @@ public sealed class InfisicalTransportOwnershipTests
         Func<Task> begin;
         if (dynamic)
         {
-            var native = new InfisicalDynamicClient(new("https://selected.test"), tokens,
-                new("project", "test", "/", Guid.NewGuid()),
-                new()
-                {
-                    Transport = InfisicalTransportOptions.HostControlled(wire),
-                    ShutdownTimeout = TimeSpan.FromSeconds(5)
-                }, clock);
-            client = native;
+            var dynamicConnection = new InfisicalConnection(new("https://selected.test"), tokens, new()
+            {
+                Transport = InfisicalTransportOptions.HostControlled(wire),
+                ShutdownTimeout = TimeSpan.FromSeconds(5)
+            }, clock);
+            var native = new InfisicalDynamicClient(dynamicConnection, new("project", "test", "/", Guid.NewGuid()));
+            client = dynamicConnection;
             begin = async () => { await native.ListDefinitionsAsync(); };
         }
         else
         {
-            var read = new InfisicalClient(new("https://selected.test"), tokens,
+            var read = new InfisicalConnection(new("https://selected.test"), tokens,
                 new() { ShutdownTimeout = TimeSpan.FromSeconds(5) }, clock, wire);
             client = read;
-            begin = async () => { using var result = (await read.ReadAsync(Reference(read))).Value; };
+            begin = async () => { using var result = (await new InfisicalSecretClient(read).ReadAsync(Reference(read))).Value; };
         }
         Task pending = begin();
         Task? stop = null;
@@ -263,10 +260,10 @@ public sealed class InfisicalTransportOwnershipTests
         var clock = new ShutdownClock();
         using var tokens = new CallbackTokens { ThrowOnCancel = true };
         using var wire = new CleanupWire();
-        var client = new InfisicalClient(new("https://selected.test"), tokens, new(), clock, wire);
+        var client = new InfisicalConnection(new("https://selected.test"), tokens, new(), clock, wire);
         Task? reentrant = null;
         tokens.OnCancel = () => reentrant = client.DisposeAsync().AsTask();
-        Task pending = client.ReadAsync(Reference(client)).AsTask();
+        Task pending = new InfisicalSecretClient(client).ReadAsync(Reference(client)).AsTask();
         Task? stop = null;
         try
         {
@@ -335,6 +332,10 @@ public sealed class InfisicalTransportOwnershipTests
             secret = new
             {
                 id = canary,
+                _id = "resource",
+                secretComment = "",
+                createdAt = "2026-01-01T00:00:00Z",
+                updatedAt = "2026-01-01T00:00:00Z",
                 workspace = canary,
                 environment = canary,
                 secretPath = "/" + canary,
@@ -346,9 +347,9 @@ public sealed class InfisicalTransportOwnershipTests
             }
         }) : JsonSerializer.Serialize(new { message = canary });
         Task<bool> response = RespondAsync(listener, $"{code} Result", body, deadline.Token);
-        await using var client = new InfisicalClient(origin, new DiagnosticTokens(canary),
+        await using var client = new InfisicalConnection(origin, new DiagnosticTokens(canary),
             new() { AllowLoopbackDevelopmentHttp = true });
-        var result = await client.ReadAsync(new(client.Authority,
+        var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
             new InfisicalSecretAddress(canary, canary, "/" + canary, canary)), deadline.Token);
         if (result.IsSuccess) result.Value.Dispose();
         await response;
@@ -466,7 +467,7 @@ public sealed class InfisicalTransportOwnershipTests
                 break;
         }
 
-        await using var client = new InfisicalClient(new("https://selected.test"), new ForbiddenTokens(),
+        await using var client = new InfisicalConnection(new("https://selected.test"), new ForbiddenTokens(),
             new() { Transport = InfisicalTransportOptions.HostControlled(handler) });
         await Assert.That(client.Authority).IsNotNull();
     }
@@ -479,10 +480,10 @@ public sealed class InfisicalTransportOwnershipTests
         listener.Start();
         var origin = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
         using var handler = SafeHandler();
-        var client = new InfisicalClient(origin, new Tokens(),
+        var client = new InfisicalConnection(origin, new Tokens(),
             new() { Transport = InfisicalTransportOptions.HostControlled(handler) });
         Task<bool> firstServer = RespondAsync(listener, "200 OK", NativeBody, deadline.Token);
-        using InfisicalSecretRead read = (await client.ReadNativeAsync(Reference(client), deadline.Token)).Value;
+        using InfisicalSecretRead read = (await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client), deadline.Token)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
         await Assert.That(await firstServer).IsTrue();
         await client.DisposeAsync();
@@ -507,11 +508,11 @@ public sealed class InfisicalTransportOwnershipTests
         using var foreignStop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
         Task<TcpClient> foreignConnection = foreign.AcceptTcpClientAsync(foreignStop.Token).AsTask();
         Task<bool> server = RespondAsync(listener, "302 Found", "", deadline.Token, location);
-        await using var client = new InfisicalClient(
+        await using var client = new InfisicalConnection(
             new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"), new Tokens(),
             new() { AllowLoopbackDevelopmentHttp = true });
 
-        var result = await client.ReadAsync(Reference(client), deadline.Token);
+        var result = await new InfisicalSecretClient(client).ReadAsync(Reference(client), deadline.Token);
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(await server).IsTrue();
         await Assert.That(foreignConnection.IsCompleted).IsFalse();
@@ -524,9 +525,9 @@ public sealed class InfisicalTransportOwnershipTests
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var caller = new CancellationTokenSource();
-        await using var client = new InfisicalClient(new("https://selected.test"), new StalledTokens(entered),
+        await using var client = new InfisicalConnection(new("https://selected.test"), new StalledTokens(entered),
             new(), null, new ForbiddenWire());
-        Task<SecretOutcome<SecretRead>> pending = client.ReadAsync(Reference(client), caller.Token).AsTask();
+        Task<SecretOutcome<SecretRead>> pending = new InfisicalSecretClient(client).ReadAsync(Reference(client), caller.Token).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         caller.Cancel();
         await Assert.That(async () => await pending.WaitAsync(TimeSpan.FromSeconds(5)))
@@ -540,10 +541,10 @@ public sealed class InfisicalTransportOwnershipTests
     {
         using var caller = new CancellationTokenSource();
         var body = new StalledBody();
-        var client = new InfisicalClient(new("https://selected.test"), new Tokens(), new(), null, new BodyWire(body));
+        var client = new InfisicalConnection(new("https://selected.test"), new Tokens(), new(), null, new BodyWire(body));
         try
         {
-            Task<SecretOutcome<InfisicalSecretRead>> pending = client.ReadNativeAsync(Reference(client), caller.Token).AsTask();
+            Task<SecretOutcome<InfisicalSecretRead>> pending = new InfisicalSecretClient(client).ReadNativeAsync(Reference(client), caller.Token).AsTask();
             await body.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             if (shutdown) await client.DisposeAsync();
             else caller.Cancel();
@@ -566,10 +567,10 @@ public sealed class InfisicalTransportOwnershipTests
     };
 
     private const string NativeBody = """
-        {"secret":{"id":"resource","workspace":"project","environment":"test","secretPath":"/","type":"shared","secretKey":"key","version":1,"secretValue":"material-canary","secretValueHidden":false}}
+        {"secret":{"_id":"resource","secretComment":"","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","id":"resource","workspace":"project","environment":"test","secretPath":"/","type":"shared","secretKey":"key","version":1,"secretValue":"material-canary","secretValueHidden":false}}
         """;
 
-    private static SecretReference Reference(InfisicalClient client) =>
+    private static SecretReference Reference(InfisicalConnection client) =>
         new(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key"));
 
     private static async Task<bool> RespondAsync(TcpListener listener, string status, string body,
@@ -665,6 +666,8 @@ public sealed class InfisicalTransportOwnershipTests
         internal TaskCompletionSource FactoryEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource FactoryRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override DateTimeOffset GetUtcNow() => _clock.GetUtcNow();
+        public override long TimestampFrequency => _clock.TimestampFrequency;
+        public override long GetTimestamp() => _clock.GetTimestamp();
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             if (dueTime == TimeSpan.FromSeconds(5))
@@ -682,9 +685,12 @@ public sealed class InfisicalTransportOwnershipTests
         private readonly object _gate = new();
         private readonly List<Timer> _timers = [];
         private DateTimeOffset _now = DateTimeOffset.UtcNow;
+        private long _timestamp;
         internal TaskCompletionSource Armed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource ShutdownArmed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override DateTimeOffset GetUtcNow() { lock (_gate) return _now; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() { lock (_gate) return _timestamp; }
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             var timer = new Timer(this, callback, state);
@@ -700,6 +706,7 @@ public sealed class InfisicalTransportOwnershipTests
             lock (_gate)
             {
                 _now += amount;
+                _timestamp += amount.Ticks;
                 due = _timers.Where(timer => timer.Due <= _now).ToList();
                 foreach (var timer in due) timer.Due = DateTimeOffset.MaxValue;
             }

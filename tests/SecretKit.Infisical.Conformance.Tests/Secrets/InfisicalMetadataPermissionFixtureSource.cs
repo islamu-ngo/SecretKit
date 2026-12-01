@@ -34,7 +34,8 @@ internal sealed class InfisicalMetadataPermissionFixtureSource(InfisicalMetadata
             if (request.RequestUri!.AbsolutePath == "/metadata-permission/step")
             {
                 var step = (MetadataPermissionStep)body.GetProperty("step").GetInt32();
-                var packet = provider.Step(root, step, body.TryGetProperty("capability", out var cap) ? cap.GetString() : null);
+                var packet = await provider.StepAsync(root, step,
+                    body.TryGetProperty("capability", out var cap) ? cap.GetString() : null, token);
                 if (provider.Fault == "coordinator-forged-attestation" && step == MetadataPermissionStep.ObserveBefore &&
                     packet.Decisions.Length != 0)
                 {

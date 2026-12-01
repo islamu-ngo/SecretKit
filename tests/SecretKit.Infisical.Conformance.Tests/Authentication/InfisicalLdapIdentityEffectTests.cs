@@ -248,7 +248,8 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
                 consumers[identity] = (template, Mode == "fresh-consumer-wrong" ? WrongService : templatePasswords[template]);
                 backend.identities[identity]["authMethods"] = new JsonArray("ldap-auth");
             }
-            if (!consumers.TryGetValue(identity, out var consumer)) return (404, new JsonObject());
+            if (!consumers.TryGetValue(identity, out var consumer))
+                return (backend.identities.ContainsKey(identity) ? 400 : 404, new JsonObject());
             var config = templates[consumer.Template]["templateFields"]!.DeepClone().AsObject();
             config.Remove("hasBindPass");
             config["id"] = identity; config["identityId"] = identity; config["templateId"] = consumer.Template;
@@ -262,7 +263,11 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
                 config.Remove("bindDN");
                 config.Remove("ldapCaCertificate");
             }
-            if (method == "DELETE") consumers.Remove(identity);
+            if (method == "DELETE")
+            {
+                consumers.Remove(identity);
+                backend.identities[identity]["authMethods"] = new JsonArray();
+            }
             return (200, new JsonObject { ["identityLdapAuth"] = config });
         }
         if (path[2] == "secrets" && (path.Length == 4 && path[1] == "v4" ||
@@ -282,17 +287,21 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
             if (method == "POST") secrets[(project, key)] = Text(body, "secretValue");
             if (method == "DELETE") { secrets.Remove((project, key)); return (200, new JsonObject { ["message"] = "deleted" }); }
             if (!secrets.TryGetValue((project, key), out string? value)) return (404, new JsonObject());
+            string resource = Guid.NewGuid().ToString();
             return (200, new JsonObject
             {
                 ["secret"] = new JsonObject
                 {
-                    ["id"] = Guid.NewGuid().ToString(),
+                    ["id"] = resource,
+                    ["_id"] = resource,
                     ["secretKey"] = key,
                     ["secretValue"] = value,
+                    ["secretComment"] = "",
+                    ["createdAt"] = Date,
+                    ["updatedAt"] = Date,
                     ["secretValueHidden"] = false,
                     ["version"] = 1,
                     ["type"] = "shared",
-                    ["projectId"] = project,
                     ["workspace"] = project,
                     ["environment"] = "witness",
                     ["secretPath"] = "/"
@@ -302,6 +311,8 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
         if (path[2] == "projects" && path.Length > 4 && path[4] == "environments")
             return (200, new JsonObject
             {
+                ["message"] = "Environment created",
+                ["projectId"] = path[3],
                 ["environment"] = new JsonObject
                 {
                     ["id"] = Guid.NewGuid().ToString(),
@@ -403,13 +414,14 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
             await Assert.That(outcome.Status).IsEqualTo(password == User ? SecretStatus.Success : SecretStatus.Denied);
             if (!outcome.IsSuccess) continue;
             using var login = outcome.Value;
-            await using var client = new InfisicalClient(Origin, new AuthenticationTokenSource(login.Token.Material),
+            await using var client = new InfisicalConnection(Origin, new AuthenticationTokenSource(login.Token.Material),
                 new() { AllowLoopbackDevelopmentHttp = true });
-            var allowed = await client.ReadAsync(new(client.Authority, new InfisicalSecretAddress(project, "witness", "/", "canary")));
+            var clientSecrets = new InfisicalSecretClient(client);
+            var allowed = await clientSecrets.ReadAsync(new(client.Authority, new InfisicalSecretAddress(project, "witness", "/", "canary")));
             await Assert.That(allowed.Status).IsEqualTo(SecretStatus.Success);
             using var read = allowed.Value;
             await Assert.That(read.Material.Reveal()).IsEqualTo("owned-canary");
-            var denied = await client.ReadAsync(new(client.Authority, new InfisicalSecretAddress(outside, "witness", "/", "canary")));
+            var denied = await clientSecrets.ReadAsync(new(client.Authority, new InfisicalSecretAddress(outside, "witness", "/", "canary")));
             await Assert.That(denied.Status).IsEqualTo(SecretStatus.Denied);
         }
         ServicePassword = Rotated;

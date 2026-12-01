@@ -53,6 +53,41 @@ public sealed class InfisicalAuditPermissionEffectTests
         select (operation, fault);
 
     [Test]
+    [Arguments("before", 0)]
+    [Arguments("after", 1)]
+    public async Task UnclaimedSignedReadIngressCannotCertifyAuditPermission(string window, int originals)
+    {
+        await using var provider = new InfisicalAuditPermissionFixture("unclaimed-read-ingress-" + window);
+        var result = await RunAsync(provider, AuditPermissionContract.Operations.First(),
+            "permission.AuditLogs.read", "independent-effect");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(provider.Originals).IsEqualTo(originals);
+        await Assert.That(provider.Closes).IsEqualTo(1);
+        await Clean(provider);
+    }
+
+    [Test]
+    [Arguments("", "observed", 1)]
+    [Arguments("omit-prior-access", "effect-mismatch", 0)]
+    [Arguments("rewrite-prior-access", "effect-mismatch", 1)]
+    [Arguments("reject-new-access", "effect-mismatch", 1)]
+    [Arguments("unobserved-close-access", "cleanup-incomplete", 1)]
+    [Arguments("unobserved-close-ingress", "cleanup-incomplete", 1)]
+    public async Task SignedAccessSnapshotsMustPreservePriorDecisions(string fault, string reason, int originals)
+    {
+        await using var provider = new InfisicalAuditPermissionFixture(fault);
+        var result = await RunAsync(provider, AuditPermissionContract.Operations.First(),
+            "permission.AuditLogs.read", "independent-effect");
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(reason == "cleanup-incomplete");
+        await Assert.That(provider.Originals).IsEqualTo(originals);
+        await Assert.That(provider.Closes).IsEqualTo(1);
+        await Clean(provider);
+    }
+
+    [Test]
     [MethodDataSource(nameof(Faults))]
     public async Task IncompleteOrSubstitutedEvidenceCannotCertifyPermission(string operation, string fault)
     {
@@ -106,6 +141,7 @@ public sealed class InfisicalAuditPermissionEffectTests
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await Assert.That(provider.Originals).IsEqualTo(1);
         await Clean(provider);
+        await Assert.That(provider.OriginalAttempts).IsEqualTo(1);
     }
 
     internal static async Task<NativeCaseResult> RunAsync(InfisicalAuditPermissionFixture provider, string operation,

@@ -1,9 +1,9 @@
-using SecretKit.Infisical.Dynamic;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
@@ -92,10 +92,11 @@ internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixtu
         Guid? definition = actual.LastOrDefault(m => m.Applied) is { } applied ?
             Guid.Parse(applied.Definition) : received.Attempt.DefinitionId;
         bool absent = definition is null || fixture.DefinitionCount == 0;
+        bool settled = fixture.MutationSettlementEstablished;
         fence = new(received, receipt, Guid.NewGuid().ToString(),
             actual.Length == 0 ? null : "native-request-" + actual[0].Sequence, Tick(), Time(),
             actual.Length, committed, committed > 0, definition, true, absent,
-            fixture.Mode != "unsettled", fixture.Mode != "unsettled", actual.Length <= 1);
+            settled, settled, actual.Length <= 1);
         arm = null;
         return fence;
     }
@@ -159,9 +160,10 @@ internal sealed class InfisicalSqlInputEffectSource(InfisicalSqlInputEffectFixtu
         profiles?.Clear();
         profiles = null;
         Closes++;
+        bool settled = fixture.MutationSettlementEstablished;
         return new(original, true, !ownedRoot, fixture.BorrowedRootIntact,
             fixture.DefinitionCount == 0, fixture.LeaseCount == 0, fixture.PrincipalCount == 0,
-            profiles is null, fixture.Mode != "unsettled", fixture.Mode != "unsettled",
+            profiles is null, settled, settled,
             arm is null ? 0 : 1, 0);
     }
 

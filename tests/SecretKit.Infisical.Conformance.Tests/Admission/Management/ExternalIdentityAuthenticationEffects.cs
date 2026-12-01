@@ -42,9 +42,11 @@ internal static class ExternalIdentityAuthenticationEffects
         await c.EnsureIdentityAsync(token);
         bool seed = !c.Operation.StartsWith("Attach", StringComparison.Ordinal);
         string org = c.OrganizationId, id = c.IdentityId, v = c.Variant;
-        WorkloadAuthTokenPolicy baseline = c.Policy(true), selected = c.Policy();
+        bool preserveLdapPolicy = c.Operation == "UpdateLdapAuth" && v == "LdapAuthSettings.policy.omitted";
+        WorkloadAuthTokenPolicy baseline = preserveLdapPolicy ? new(450, 1500, 1500) : c.Policy(true);
+        WorkloadAuthTokenPolicy selected = c.Policy();
         bool Policy(WorkloadAuthConfiguration config, bool changed) =>
-            c.PolicyMatches(config, changed ? selected : seed ? baseline : selected);
+            c.PolicyMatches(config, seed && (!changed || preserveLdapPolicy) ? baseline : selected);
         if (mechanism == "oci")
         {
             WorkloadAuthNullableText? Usernames(bool before) => !before && v == "allowedUsernames.null" ?
@@ -69,17 +71,21 @@ internal static class ExternalIdentityAuthenticationEffects
         else if (mechanism == "ldap")
         {
             bool clear = c.Operation == "ClearLdapAuthLockouts";
-            bool Contrast(string field, bool before) => before && c.Operation.StartsWith("Update", StringComparison.Ordinal) &&
-                v.EndsWith(field + ".value", StringComparison.Ordinal);
+            bool updating = c.Operation.StartsWith("Update", StringComparison.Ordinal);
+            bool omitLockoutEnabled = v.EndsWith("lockoutEnabled.omitted", StringComparison.Ordinal);
+            bool Contrast(string field, bool before) => before && updating &&
+                (v.EndsWith(field + ".value", StringComparison.Ordinal) ||
+                    v.EndsWith(field + ".omitted", StringComparison.Ordinal));
             bool Enabled(bool before)
             {
+                if (before && omitLockoutEnabled) return true;
                 bool enabled = v.EndsWith("lockoutEnabled.true", StringComparison.Ordinal);
-                return before && c.Operation.StartsWith("Update", StringComparison.Ordinal) &&
+                return before && updating &&
                     (v.EndsWith("lockoutEnabled.true", StringComparison.Ordinal) ||
                         v.EndsWith("lockoutEnabled.false", StringComparison.Ordinal)) ? !enabled : enabled;
             }
             LdapAuthSettings Settings(bool before) => new(c.TextInput("searchFilter", before),
-                lockoutEnabled: clear ? true : !before && v.EndsWith("lockoutEnabled.omitted", StringComparison.Ordinal) ? null :
+                lockoutEnabled: clear ? true : !before && omitLockoutEnabled ? null :
                     Enabled(before),
                 lockoutThreshold: clear ? 1 : !before && v.EndsWith("lockoutThreshold.omitted", StringComparison.Ordinal) ? null :
                     Contrast("lockoutThreshold", before) ? 4 : 5,
@@ -114,18 +120,17 @@ internal static class ExternalIdentityAuthenticationEffects
             bool Fields(LdapAuthConfiguration config, bool changed)
             {
                 LdapAuthSettings input = changed ? update.Settings : initial.Settings;
-                decimal Expected(string field, double? supplied, decimal before) => supplied is { } number
+                decimal Expected(string field, double? supplied, double? original) => (supplied ?? original) is { } number
                     ? decimal.Parse(number.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
                         System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture)
-                    : c.Operation.StartsWith("Update", StringComparison.Ordinal) ? before :
-                        decimal.Parse(c.Setting("default-" + field), System.Globalization.CultureInfo.InvariantCulture);
+                    : decimal.Parse(c.Setting("default-" + field), System.Globalization.CultureInfo.InvariantCulture);
                 return Policy(config, changed) && config.SearchFilter == c.ExpectedText("searchFilter", input.SearchFilter) &&
                     (!template ? config.Url == c.Setting("url") && config.SearchBase == c.Setting("searchBase") :
                         config.TemplateId.IsPresent && !config.TemplateId.IsNull && config.TemplateId.Value == c.Setting("templateId")) &&
-                    config.LockoutEnabled == (input.LockoutEnabled ?? false) &&
-                    config.LockoutThreshold?.GetDecimal() == Expected("lockoutThreshold", input.LockoutThreshold, 5) &&
-                    config.LockoutDurationSeconds?.GetDecimal() == Expected("lockoutDurationSeconds", input.LockoutDurationSeconds, 86400) &&
-                    config.LockoutCounterResetSeconds?.GetDecimal() == Expected("lockoutCounterResetSeconds", input.LockoutCounterResetSeconds, 3600);
+                    config.LockoutEnabled == (input.LockoutEnabled ?? initial.Settings.LockoutEnabled ?? false) &&
+                    config.LockoutThreshold?.GetDecimal() == Expected("lockoutThreshold", input.LockoutThreshold, initial.Settings.LockoutThreshold) &&
+                    config.LockoutDurationSeconds?.GetDecimal() == Expected("lockoutDurationSeconds", input.LockoutDurationSeconds, initial.Settings.LockoutDurationSeconds) &&
+                    config.LockoutCounterResetSeconds?.GetDecimal() == Expected("lockoutCounterResetSeconds", input.LockoutCounterResetSeconds, initial.Settings.LockoutCounterResetSeconds);
             }
             await c.ConfigurationAsync(
                 () => ExternalIdentityAuthenticationOperations.AttachLdapAuth(org, id, initial),

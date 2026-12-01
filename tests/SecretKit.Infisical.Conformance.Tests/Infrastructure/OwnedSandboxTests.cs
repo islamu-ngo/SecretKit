@@ -5,18 +5,27 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 public sealed class OwnedSandboxTests
 {
-    // Docker Hub's linux/amd64 manifest for infisical/infisical:v0.167.12.
-    private const string PinnedManifest = "sha256:44cf26b0b556bc340fd6f86c17404a2ae9ed73e783d3dcd3a53977c54c9c5e83";
-    private const string OldManifest = "sha256:c063089e4525b033fe6ab9e6858c3afb395ad38d363dcbfa6cbb6122a99a4eea";
+    // Docker Hub's linux/amd64 manifest for infisical/infisical:v0.167.14.
+    private const string PinnedManifest = "sha256:9f764645381e531586e6a1a1d70baa11957c788ac14ad677e5410d782ac8d204";
+    private const string OldManifest = "sha256:44cf26b0b556bc340fd6f86c17404a2ae9ed73e783d3dcd3a53977c54c9c5e83";
     private const string OwnedLabels = """{"secretkit-sdk-owned":"true"}""";
     private const string LoopbackIngress = "8080/tcp -> 127.0.0.1:12345";
+    internal const string OwnedMounts = """
+        []
+        [{"Type":"volume","Name":"secretkit-sdk-12345678-postgres-data","Driver":"local","Destination":"/var/lib/postgresql/data","RW":true}]
+        [{"Type":"volume","Name":"secretkit-sdk-12345678-redis-data","Driver":"local","Destination":"/data","RW":true}]
+        """;
+    internal const string OwnedVolumes = """
+        {"Name":"secretkit-sdk-12345678-postgres-data","Driver":"local","Labels":{"secretkit-sdk-owner":"secretkit-sdk-12345678"},"Options":{}}
+        {"Name":"secretkit-sdk-12345678-redis-data","Driver":"local","Labels":{"secretkit-sdk-owner":"secretkit-sdk-12345678"},"Options":{}}
+        """;
 
     [Test]
     public async Task PinnedReleaseEstablishesVerifiedOwnership()
     {
         using var sandbox = CreateSandbox();
 
-        sandbox.ObserveInspection(OwnedLabels, PinnedManifest, LoopbackIngress);
+        sandbox.ObserveInspection(OwnedLabels, PinnedManifest, LoopbackIngress, OwnedMounts, OwnedVolumes);
 
         await Assert.That(sandbox.Verified).IsTrue();
     }
@@ -35,7 +44,8 @@ public sealed class OwnedSandboxTests
     {
         using var sandbox = CreateSandbox();
 
-        await Assert.That(() => sandbox.ObserveInspection(labels, digest, ingress)).Throws<InvalidOperationException>();
+        await Assert.That(() => sandbox.ObserveInspection(labels, digest, ingress, OwnedMounts, OwnedVolumes))
+            .Throws<InvalidOperationException>();
         await Assert.That(sandbox.Verified).IsFalse();
     }
 
@@ -43,9 +53,38 @@ public sealed class OwnedSandboxTests
     public async Task FailedReinspectionRevokesPreviouslyVerifiedOwnership()
     {
         using var sandbox = CreateSandbox();
-        sandbox.ObserveInspection(OwnedLabels, OwnedSandbox.AppDigest, LoopbackIngress);
+        sandbox.ObserveInspection(OwnedLabels, OwnedSandbox.AppDigest, LoopbackIngress, OwnedMounts, OwnedVolumes);
 
-        await Assert.That(() => sandbox.ObserveInspection("{}", OwnedSandbox.AppDigest, LoopbackIngress))
+        await Assert.That(() => sandbox.ObserveInspection("{}", OwnedSandbox.AppDigest, LoopbackIngress, OwnedMounts, OwnedVolumes))
+            .Throws<InvalidOperationException>();
+        await Assert.That(sandbox.Verified).IsFalse();
+    }
+
+    [Test]
+    [Arguments("shared-name")]
+    [Arguments("foreign-owner")]
+    [Arguments("bind-mount")]
+    [Arguments("foreign-driver")]
+    [Arguments("bind-options")]
+    [Arguments("app-mount")]
+    [Arguments("duplicate-key")]
+    public async Task UnownedStorageRevokesVerifiedOwnership(string fault)
+    {
+        using var sandbox = CreateSandbox();
+        sandbox.ObserveInspection(OwnedLabels, PinnedManifest, LoopbackIngress, OwnedMounts, OwnedVolumes);
+        string mounts = OwnedMounts, volumes = OwnedVolumes;
+        switch (fault)
+        {
+            case "shared-name": mounts = mounts.Replace("secretkit-sdk-12345678-postgres-data", "postgres-data", StringComparison.Ordinal); break;
+            case "foreign-owner": volumes = volumes.Replace("secretkit-sdk-owner\":\"secretkit-sdk-12345678", "secretkit-sdk-owner\":\"secretkit-sdk-87654321", StringComparison.Ordinal); break;
+            case "bind-mount": mounts = mounts.Replace("\"Type\":\"volume\"", "\"Type\":\"bind\"", StringComparison.Ordinal); break;
+            case "foreign-driver": volumes = volumes.Replace("\"Driver\":\"local\"", "\"Driver\":\"other\"", StringComparison.Ordinal); break;
+            case "bind-options": volumes = volumes.Replace("\"Options\":{}", "\"Options\":{\"type\":\"none\",\"device\":\"/foreign\",\"o\":\"bind\"}", StringComparison.Ordinal); break;
+            case "app-mount": mounts = mounts.Replace("[]", "[{}]", StringComparison.Ordinal); break;
+            case "duplicate-key": volumes = volumes.Replace("\"Driver\":\"local\"", "\"Driver\":\"other\",\"Driver\":\"local\"", StringComparison.Ordinal); break;
+            default: throw new ArgumentOutOfRangeException(nameof(fault));
+        }
+        await Assert.That(() => sandbox.ObserveInspection(OwnedLabels, PinnedManifest, LoopbackIngress, mounts, volumes))
             .Throws<InvalidOperationException>();
         await Assert.That(sandbox.Verified).IsFalse();
     }

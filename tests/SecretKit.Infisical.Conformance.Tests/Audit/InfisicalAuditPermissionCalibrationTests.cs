@@ -228,7 +228,6 @@ public sealed class InfisicalAuditPermissionCalibrationTests
                     foreach (var item in result.Value.Items)
                     {
                         await Assert.That(item.Outcome.IsSuccess).IsTrue(); var v = item.Outcome.Value;
-                        await Assert.That(v.IncludesActorMetadata || v.IncludesEventMetadata).IsFalse();
                         var canonical = expected.Single(s => s.Id == v.Id);
                         await Assert.That(v.ProjectId ?? "").IsEqualTo(canonical.Project);
                         await Assert.That(v.EventClass).IsEqualTo(AuditEventClass.Management);

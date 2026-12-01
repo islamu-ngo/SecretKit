@@ -37,6 +37,23 @@ internal sealed partial class InfisicalAuditPermissionFixture
         var credentialRows = credentials.ToArray(); var joins = Joins(); var inventory = states.ToArray();
         var history = credentialHistory.ToArray(); var events = publications.ToArray(); var requests = ingress.ToArray();
         var seeds = seedCommits.ToArray();
+        var access = decisions.ToArray();
+        if (step == AuditPermissionStep.Close && Fault == "unobserved-close-access")
+            access = [.. access, access[^1] with { Request = Id("unobserved-close-access") }];
+        if (step == AuditPermissionStep.Close && Fault == "unobserved-close-ingress")
+        {
+            var read = requests.Last(row => row.Phase == "read");
+            requests = [.. requests, read with { Request = Id("unobserved-close-ingress") }];
+        }
+        if (step == AuditPermissionStep.Arm && Fault == "omit-prior-access")
+            access = access.Skip(1).ToArray();
+        if (step == AuditPermissionStep.ObserveAfter && Fault == "rewrite-prior-access")
+            access[0] = access[0] with { Allowed = !access[0].Allowed };
+        if (step == AuditPermissionStep.ObserveAfter && Fault == "reject-new-access")
+        {
+            int firstNew = Array.FindIndex(access, row => row.Revision == revision);
+            access[firstNew] = access[firstNew] with { Allowed = !access[firstNew].Allowed };
+        }
         if (open && Fault == "actor-kind") { credentialRows[0] = credentialRows[0] with { Kind = MemberPermissionActorKind.User }; history[0] = credentialRows[0]; }
         if (open && Fault == "credential-wrong-actor") { credentialRows[^1] = credentialRows[^1] with { Principal = Authorities.Observer }; history[^1] = credentialRows[^1]; }
         if (open && Fault == "membership-wrong-member") joins[0] = joins[0] with { Principal = Authorities.Observer };
@@ -77,7 +94,7 @@ internal sealed partial class InfisicalAuditPermissionFixture
             Sign(step, AuditPermissionJournal.Policy, new AuditPermissionPolicies(allPolicies, committed)),
             Sign(step, AuditPermissionJournal.Storage, new AuditPermissionStorage(storage, inventory, seeds, AuditPermissionContract.Hash(inventory))),
             Sign(step, AuditPermissionJournal.Issuer, new AuditPermissionIssuance(issue, credentialRows, history)),
-            Sign(step, AuditPermissionJournal.Membership, joins), Sign(step, AuditPermissionJournal.Access, decisions.ToArray()),
+            Sign(step, AuditPermissionJournal.Membership, joins), Sign(step, AuditPermissionJournal.Access, access),
             Sign(step, AuditPermissionJournal.Publisher, new AuditPermissionPublication(events, producerFence, publicationFence && !(published && Fault == "unsealed-publication"),
                 0, outbox.Count + (published && Fault == "pending-publication" ? 1 : 0), events.Length, events.Length, AuditPermissionContract.Hash(events))), []);
         var seals = new List<AuditPermissionSigned<MemberPermissionSeal>>();

@@ -27,8 +27,10 @@ adds an owner-local S24 join to the existing causal installed producer. With
 separately authorized native inputs, explicitly select
 `SECRETKIT_ENTERPRISE_HARDENING_COHORT` as the absolute prepared cohort path.
 The existing `InstalledOwnedLocalProfileHasEveryNativeObservation` parent still
-requires its complete historical report and successful cleanup. Only its real
-installed launch and verified sandbox can enroll a native certificate.
+requires its complete historical report and successful cleanup. Installed
+launch and verified sandbox inspection establish local provenance only. Native
+qualification remains unavailable without provider-backed bearer, principal,
+API revision, and independently verified rights evidence.
 Controlled `LocalNativeProofTests` exercise the causal chain but remain
 non-native; the standalone JSON content checker cannot import that authority.
 This scoped loopback HTTP result does not qualify other enterprise scenarios

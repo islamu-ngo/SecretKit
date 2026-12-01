@@ -95,12 +95,11 @@ internal static class RotationPermissionDirectClient
             // fabricated management trigger. Runtime receipts remain native.
             RotationPermissionContract.Require(runtime is not null &&
                 (root.Kind == RotationPermissionSourceKind.ControlledFixture || runtime.Origin == env.Origin), "missing-prerequisite");
-            await using var client = new InfisicalClient(env.Origin, tokens,
-                new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+            await using var client = new InfisicalConnection(runtime!.Origin, tokens,
+                new() { Transport = InfisicalTransportOptions.HostControlled(runtime.Transport) });
             var target = new SecretReference(client.Authority, row.Address);
             var authority = new InfisicalNativeAuthority(client.Authority, tokens, row.Project);
-            var native = new InfisicalRotationClient(runtime!.Origin, client.Authority, authority,
-                new() { Transport = InfisicalTransportOptions.HostControlled(runtime.Transport) });
+            await using var native = new InfisicalRotationClient(client, authority);
             var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
             var result = await native.RotateSecretsAsync(target, receipt, cancellationToken: token);
             return new(row, tokens.Hash, result.Status, null, receipt.Dispatch, [], true, []);

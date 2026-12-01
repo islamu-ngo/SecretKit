@@ -140,16 +140,17 @@ internal static class InfisicalDatabaseFamilies
                 fixture = await fixtures!.CreateAsync(environment, d, context.ProjectId, context.Input, name, deadline.Token);
                 if (UnavailableReason(d) is not null && fixture.SqlRotationPatch is null)
                     probe.Effect(NativeObservation.Unavailable);
-                InfisicalRotationProfile profile = family switch
+                SqlRotationDialect dialect = family switch
                 {
-                    "PostgresSecretRotations" => InfisicalRotationProfile.PostgresCredentials,
-                    "MySqlSecretRotations" => InfisicalRotationProfile.MysqlCredentials,
-                    _ => InfisicalRotationProfile.MssqlCredentials
+                    "PostgresSecretRotations" => SqlRotationDialect.Postgres,
+                    "MySqlSecretRotations" => SqlRotationDialect.MySql,
+                    "MsSqlSecretRotations" => SqlRotationDialect.MsSql,
+                    _ => throw new NativeCaseFailureException("contract-mismatch")
                 };
                 probe.Contract(fixture.Name == name && fixture.SourcePath == "/" + name &&
                     fixture.DestinationPath == "/" + name + "-moved" && fixture.Username1 != fixture.Username2 &&
                     fixture.UsernameKey != fixture.PasswordKey && fixture.AllowedActions.Length > 0 &&
-                    fixture.DeniedActions.Length > 0 && fixture.BackendCoordinate.Profile == profile &&
+                    fixture.DeniedActions.Length > 0 && fixture.BackendCoordinate.Profile == dialect.Profile &&
                     fixture.BackendCoordinate.ConnectionId == fixture.ConnectionId &&
                     !string.IsNullOrWhiteSpace(fixture.BackendCoordinate.Host) &&
                     !string.IsNullOrWhiteSpace(fixture.BackendCoordinate.Database) &&
@@ -157,12 +158,7 @@ internal static class InfisicalDatabaseFamilies
                 if (string.IsNullOrWhiteSpace(fixture.PrimaryShapeRevision) || fixture.Backend is null ||
                     context.Operation == "Update" && fixture.ExpectedPatchConfiguration is null && fixture.SqlRotationPatch is null)
                     probe.Effect(NativeObservation.Unavailable);
-                switch (family)
-                {
-                    case "PostgresSecretRotations": await PostgresSecretRotationsEffects.ExecuteAsync(context, fixture, deadline.Token); break;
-                    case "MySqlSecretRotations": await MySqlSecretRotationsEffects.ExecuteAsync(context, fixture, deadline.Token); break;
-                    default: await MsSqlSecretRotationsEffects.ExecuteAsync(context, fixture, deadline.Token); break;
-                }
+                await new SqlSecretRotationEffects(dialect).ExecuteAsync(context, fixture, deadline.Token);
             }
         }
         catch (NativeCaseFailureException error)
@@ -301,13 +297,13 @@ internal static class InfisicalDatabaseFamilies
     {
         await using var consumer = c.Environment.CreateRuntimeClient();
         await using var observer = c.Environment.CreateObserverClient();
-        foreach (InfisicalClient client in new[] { consumer, observer })
+        foreach (InfisicalConnection client in new[] { consumer, observer })
         {
             var userAddress = new InfisicalSecretAddress(c.ProjectId, environment, path, usernameKey ?? f.UsernameKey);
             var passAddress = new InfisicalSecretAddress(c.ProjectId, environment, path, passwordKey ?? f.PasswordKey);
-            var user = await client.ReadAsync(new(client.Authority, userAddress), token);
+            var user = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, userAddress), token);
             using SecretRead? ownedUser = user.IsSuccess ? user.Value : null;
-            var pass = await client.ReadAsync(new(client.Authority, passAddress), token);
+            var pass = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, passAddress), token);
             bool absent = !present && (ReferenceEquals(client, observer)
                 ? await AbsenceWitness.SecretAbsentAsync(observer, user, userAddress, token) &&
                     await AbsenceWitness.SecretAbsentAsync(observer, pass, passAddress, token)

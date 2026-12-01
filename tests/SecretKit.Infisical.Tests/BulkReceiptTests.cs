@@ -23,7 +23,7 @@ public sealed class BulkReceiptTests
             : [new("key", first), new("KEY", second)];
         var receipt = new InfisicalBulkReceipt(client, target, inputs, InfisicalBulkOperation.Update);
 
-        var result = await client.UpdateSecretsAsync(target, inputs, Phase5TestSupport.Admin(client), receipt);
+        var result = await new InfisicalSecretClient(client).UpdateSecretsAsync(target, inputs, Phase5TestSupport.Admin(client), receipt);
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -51,13 +51,13 @@ public sealed class BulkReceiptTests
             _ => """{"secretKey":"foreign","type":"shared","workspace":"project","environment":"dev","version":1}"""
         };
         using var wire = new BulkWire("{\"secrets\":[" + first + "," + later + "]}");
-        await using InfisicalClient client = Phase5TestSupport.Client(wire);
+        await using InfisicalConnection client = Phase5TestSupport.Client(wire);
         var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
         using var material = SecretMaterial.FromText("bulk-material");
         InfisicalBulkSecret[] inputs = [new("first", material), new("second", material)];
         var receipt = new InfisicalBulkReceipt(client, target, inputs, InfisicalBulkOperation.Create);
         IReadOnlyList<InfisicalBulkItemObservation> before = receipt.Items;
-        var result = await client.CreateSecretsAsync(target, inputs, Phase5TestSupport.Admin(client), receipt);
+        var result = await new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs, Phase5TestSupport.Admin(client), receipt);
         await Assert.That(wire.Committed).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
@@ -69,24 +69,84 @@ public sealed class BulkReceiptTests
         await Assert.That(wire.Values["second"]).IsEqualTo("bulk-material");
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
-        await Assert.That(async () => await client.CreateSecretsAsync(target, inputs,
+        await Assert.That(async () => await new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs,
             Phase5TestSupport.Admin(client), receipt, canceled.Token)).Throws<OperationCanceledException>();
         await Assert.That(receipt.Items[0].Version).IsEqualTo("1");
         await Assert.That(receipt.Items[1].Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
     [Test]
+    [Arguments("duplicate-root")]
+    [Arguments("duplicate-outside-rows")]
+    [Arguments("malformed-tail")]
+    public async Task InvalidEnvelopeCannotPublishAnyAppliedRow(string fault)
+    {
+        const string first = """{"secretKey":"first","type":"shared","workspace":"project","environment":"dev","version":1}""";
+        string body = fault switch
+        {
+            "duplicate-root" => "{\"secrets\":[" + first + "],\"secrets\":[]}",
+            "duplicate-outside-rows" => "{\"secrets\":[" + first + "],\"extra\":{\"x\":0,\"x\":1}}",
+            _ => "{\"secrets\":[" + first + "]} trailing"
+        };
+        using var wire = new BulkWire(body);
+        await using var client = Phase5TestSupport.Client(wire);
+        var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        using var material = SecretMaterial.FromText("bulk-material");
+        InfisicalBulkSecret[] inputs = [new("first", material)];
+        var receipt = new InfisicalBulkReceipt(client, target, inputs, InfisicalBulkOperation.Create);
+
+        var result = await new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs, Phase5TestSupport.Admin(client), receipt);
+
+        await Assert.That(wire.Committed).IsTrue();
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+        await Assert.That(receipt.Items.Single().Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+        await Assert.That(receipt.Items.Single().Version).IsNull();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ValidatedBulkRowsSurviveCancellationAtResponseEof(bool invalidLaterRow)
+    {
+        const string first = """{"secretKey":"first","type":"shared","workspace":"project","environment":"dev","version":1}""";
+        const string second = """{"secretKey":"second","type":"shared","workspace":"project","environment":"dev","version":2}""";
+        using var cancellation = new CancellationTokenSource();
+        using var wire = new BulkWire("{\"secrets\":[" + first + "," + (invalidLaterRow ? "null" : second) + "]}")
+        {
+            CancelAtEof = cancellation
+        };
+        await using var client = Phase5TestSupport.Client(wire);
+        var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
+        using var material = SecretMaterial.FromText("bulk-material");
+        InfisicalBulkSecret[] inputs = [new("first", material), new("second", material)];
+        var receipt = new InfisicalBulkReceipt(client, target, inputs, InfisicalBulkOperation.Create);
+
+        await Assert.That(async () => await new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs,
+            Phase5TestSupport.Admin(client), receipt, cancellation.Token)).Throws<OperationCanceledException>();
+
+        await Assert.That(wire.Committed).IsTrue();
+        await Assert.That(receipt.Items[0].Evidence).IsEqualTo(DispatchEvidence.Applied);
+        await Assert.That(receipt.Items[0].Version).IsEqualTo("1");
+        await Assert.That(receipt.Items[1].Evidence).IsEqualTo(
+            invalidLaterRow ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied);
+        await Assert.That(receipt.Items[1].Version).IsEqualTo(invalidLaterRow ? null : "2");
+        await Assert.That(receipt.Evidence).IsEqualTo(
+            invalidLaterRow ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied);
+    }
+
+    [Test]
     public async Task PostDispatchCancellationRetainsItemSnapshotsAndCommittedBackendState()
     {
         using var wire = new BulkWire("{}") { Hold = true };
-        await using InfisicalClient client = Phase5TestSupport.Client(wire);
+        await using InfisicalConnection client = Phase5TestSupport.Client(wire);
         var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
         using var material = SecretMaterial.FromText("canceled-bulk");
         InfisicalBulkSecret[] inputs = [new("first", material), new("second", material)];
         var receipt = new InfisicalBulkReceipt(client, target, inputs, InfisicalBulkOperation.Create);
         using var canceled = new CancellationTokenSource();
         Task observed = wire.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Task<SecretOutcome<InfisicalBulkObservation>> operation = client.CreateSecretsAsync(target, inputs,
+        Task<SecretOutcome<InfisicalBulkObservation>> operation = new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs,
             Phase5TestSupport.Admin(client), receipt, canceled.Token).AsTask();
         try
         {
@@ -108,18 +168,18 @@ public sealed class BulkReceiptTests
     public async Task LostResponseRetainsUncertainItemsWithoutEnablingReplay()
     {
         using var wire = new BulkWire("{}") { LoseResponse = true };
-        await using InfisicalClient client = Phase5TestSupport.Client(wire);
+        await using InfisicalConnection client = Phase5TestSupport.Client(wire);
         var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
         using var material = SecretMaterial.FromText("lost-bulk");
         InfisicalBulkSecret[] inputs = [new("first", material)];
         var receipt = new InfisicalBulkReceipt(client, target, inputs, InfisicalBulkOperation.Create);
-        var result = await client.CreateSecretsAsync(target, inputs, Phase5TestSupport.Admin(client), receipt);
+        var result = await new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs, Phase5TestSupport.Admin(client), receipt);
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(receipt.Items.Single().Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.Values["first"]).IsEqualTo("lost-bulk");
         var forbidden = new InfisicalNativeAuthority(client.Authority,
             new Phase5TestSupport.Tokens("unused", true), "project");
-        await Assert.That((await client.CreateSecretsAsync(target, inputs, forbidden, receipt)).Status)
+        await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs, forbidden, receipt)).Status)
             .IsEqualTo(SecretStatus.Invalid);
     }
 
@@ -132,23 +192,23 @@ public sealed class BulkReceiptTests
     public async Task ForeignOrChangedIntentIsRejectedBeforeCredentialAcquisition(string mismatch)
     {
         using var wire = new BulkWire("{}");
-        await using InfisicalClient owner = Phase5TestSupport.Client(wire);
-        await using InfisicalClient other = Phase5TestSupport.Client(new BulkWire("{}"));
+        await using InfisicalConnection owner = Phase5TestSupport.Client(wire);
+        await using InfisicalConnection other = Phase5TestSupport.Client(new BulkWire("{}"));
         var original = new SecretReference(owner.Authority, new InfisicalBulkAddress("project", "dev", "/"));
         using var material = SecretMaterial.FromText("not-dispatched");
         InfisicalBulkSecret[] inputs = [new("first", material), new("second", material)];
         var receipt = new InfisicalBulkReceipt(owner, original, inputs,
             mismatch == "mode" ? InfisicalBulkOperation.Update : InfisicalBulkOperation.Create,
             mismatch == "mode" ? InfisicalBulkUpdateMode.Upsert : InfisicalBulkUpdateMode.FailOnNotFound);
-        InfisicalClient selected = mismatch == "client" ? other : owner;
+        InfisicalConnection selected = mismatch == "client" ? other : owner;
         SecretReference target = mismatch is "client" or "target"
             ? new(selected.Authority, new InfisicalBulkAddress("project", "dev", "/")) : original;
         InfisicalBulkSecret[] submitted = mismatch == "order" ? inputs.Reverse().ToArray() : inputs;
         var forbidden = new InfisicalNativeAuthority(selected.Authority,
             new Phase5TestSupport.Tokens("unused", true), "project");
         var result = mismatch is "operation" or "mode"
-            ? await selected.UpdateSecretsAsync(target, submitted, forbidden, receipt)
-            : await selected.CreateSecretsAsync(target, submitted, forbidden, receipt);
+            ? await new InfisicalSecretClient(selected).UpdateSecretsAsync(target, submitted, forbidden, receipt)
+            : await new InfisicalSecretClient(selected).CreateSecretsAsync(target, submitted, forbidden, receipt);
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(receipt.Items.All(item => item.Evidence == DispatchEvidence.NotDispatched)).IsTrue();
@@ -159,12 +219,12 @@ public sealed class BulkReceiptTests
     public async Task EmptyBatchDoesNotAcquireAndEmptyObservationCannotMeanAllApplied()
     {
         using var wire = new BulkWire("{}");
-        await using InfisicalClient client = Phase5TestSupport.Client(wire);
+        await using InfisicalConnection client = Phase5TestSupport.Client(wire);
         var target = new SecretReference(client.Authority, new InfisicalBulkAddress("project", "dev", "/"));
         var receipt = new InfisicalBulkReceipt(client, target, [], InfisicalBulkOperation.Create);
         var forbidden = new InfisicalNativeAuthority(client.Authority,
             new Phase5TestSupport.Tokens("unused", true), "project");
-        await Assert.That((await client.CreateSecretsAsync(target, [], forbidden, receipt)).Status)
+        await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, [], forbidden, receipt)).Status)
             .IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(new InfisicalBulkObservation([], null).AllApplied).IsFalse();
@@ -176,6 +236,7 @@ public sealed class BulkReceiptTests
         internal bool Committed { get; private set; }
         internal bool Hold { get; init; }
         internal bool LoseResponse { get; init; }
+        internal CancellationTokenSource? CancelAtEof { get; init; }
         internal Dictionary<string, string?> Values { get; } = new(StringComparer.Ordinal);
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -189,12 +250,27 @@ public sealed class BulkReceiptTests
             Entered.TrySetResult();
             if (Hold) await Release.Task.WaitAsync(cancellationToken);
             if (LoseResponse) throw new HttpRequestException("Fixture lost its response after commit.");
-            return new(HttpStatusCode.OK) { Content = new StringContent(response, Encoding.UTF8, "application/json") };
+            return new(HttpStatusCode.OK)
+            {
+                Content = CancelAtEof is { } cancellation
+                    ? new StreamContent(new CancelOnEof(Encoding.UTF8.GetBytes(response), cancellation))
+                    : new StringContent(response, Encoding.UTF8, "application/json")
+            };
         }
         protected override void Dispose(bool disposing)
         {
             Release.TrySetResult();
             base.Dispose(disposing);
+        }
+    }
+
+    private sealed class CancelOnEof(byte[] bytes, CancellationTokenSource cancellation) : MemoryStream(bytes)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            int read = await base.ReadAsync(buffer, token);
+            if (read == 0) cancellation.Cancel();
+            return read;
         }
     }
 }

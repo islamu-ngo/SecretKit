@@ -94,8 +94,13 @@ internal sealed record TagPermissionReceipt(ManagementReceipt Native, SecretStat
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[TagPermissionReceipt]";
 }
+internal sealed record TagPermissionResponse(Guid Id, string Project, string? Name, string Slug, string? Color)
+{
+    internal static TagPermissionResponse From(InfisicalTag tag) =>
+        new(Guid.Parse(tag.Id), tag.ProjectId, tag.Name, tag.Slug, tag.Color);
+}
 internal sealed record TagPermissionAttempt(TagPermissionRow Row, string TokenHash, string? SetupHash,
-    SecretStatus Status, DispatchEvidence? Evidence, TagPermissionValue[] Values, bool Complete);
+    SecretStatus Status, DispatchEvidence? Evidence, TagPermissionResponse[] Values, bool Complete);
 internal interface ITagPermissionSource
 {
     string Identity { get; }

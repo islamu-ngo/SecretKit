@@ -1,5 +1,5 @@
-using SecretKit.Infisical.Dynamic;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -8,14 +8,17 @@ internal sealed class OwnedDynamicValidation : IAsyncDisposable
 {
     private readonly ValidationPoliciesEffects.DynamicValidationInput input;
     private readonly NativeCaseProbe probe;
+    private readonly StaticOwnedFixture fixture;
     private readonly IInfisicalDynamicBackendObserver backend;
     private readonly IInfisicalDynamicUsernameObserver usernames;
+    private readonly InfisicalConnection clientConnection;
+    private readonly InfisicalConnection observerConnection;
     private readonly InfisicalDynamicClient client;
     private readonly InfisicalDynamicClient observer;
     private readonly string name = "validation-" + Guid.NewGuid().ToString("N");
     private readonly List<Captured> captured = [];
     private InfisicalDynamicDefinition? definition;
-    private bool attempted;
+    private InfisicalDynamicMutationReceipt? seedReceipt;
     private bool uncertainIssuance;
 
     private sealed record Captured(DynamicBackendCoordinate Coordinate, SecretMaterial User,
@@ -29,14 +32,15 @@ internal sealed class OwnedDynamicValidation : IAsyncDisposable
     {
         this.input = input;
         this.probe = probe;
+        this.fixture = fixture;
         this.backend = backend;
         usernames = (IInfisicalDynamicUsernameObserver)backend;
         var scope = new InfisicalDynamicScope(input.ProjectSlug!, fixture.Input.Environment,
             fixture.Folder, Guid.Parse(fixture.FolderId));
-        client = new(env.Origin, env.Tokens(NativeIdentityRole.Administrative), scope,
-            new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
-        observer = new(env.Origin, env.Tokens(NativeIdentityRole.Observer), scope,
-            new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        clientConnection = new(env.Origin, env.Tokens(NativeIdentityRole.Administrative), new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        client = new(clientConnection, scope);
+        observerConnection = new(env.Origin, env.Tokens(NativeIdentityRole.Observer), new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        observer = new(observerConnection, scope);
     }
 
     internal static async ValueTask AdmitAsync(NativeEnvironment env, ValidationPoliciesEffects.PolicyInput input,
@@ -58,7 +62,7 @@ internal sealed class OwnedDynamicValidation : IAsyncDisposable
         if (backend is not IInfisicalDynamicUsernameObserver) probe.Effect(NativeObservation.Unavailable);
         probe.Contract(input.Entitled, NativeFailure.MissingPrerequisite);
         await using var reader = env.CreateObserverClient();
-        var rules = await reader.ListValidationRulesAsync(new(reader.Authority,
+        var rules = await new InfisicalPolicyClient(reader).ListValidationRulesAsync(new(reader.Authority,
             new InfisicalValidationAddress(input.Fixture.ProjectId, InfisicalValidationKind.DynamicSecrets)),
             cancellationToken: token);
         probe.Contract(rules.IsSuccess && rules.Value.IsComplete, NativeFailure.ObserverUnavailable);
@@ -80,12 +84,13 @@ internal sealed class OwnedDynamicValidation : IAsyncDisposable
     internal async ValueTask InitializeAsync(CancellationToken token)
     {
         var target = client.Definition(name);
-        attempted = true;
         using var profile = InfisicalDynamicClientEffects.Profile(input.Profile, "passwordRequirements.value");
+        var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
+        seedReceipt = receipt;
         var created = await client.CreateDefinitionAsync(target, profile,
             new(TimeSpan.FromSeconds(input.DefaultSeconds)), new(TimeSpan.FromSeconds(input.MaximumSeconds)),
-            new(target, InfisicalDynamicOperation.CreateDefinition), cancellationToken: token);
-        probe.Contract(created.IsSuccess, NativeFailure.MissingPrerequisite);
+            receipt, cancellationToken: token);
+        probe.Contract(created.IsSuccess && receipt.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
         definition = created.Value;
         await DefinitionAsync(token);
     }
@@ -163,35 +168,28 @@ internal sealed class OwnedDynamicValidation : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        // Listing/revocation can reconcile provider records after an uncertain
-        // issuance, but missing material prevents independent rejection measurement.
+        // A snapshot cannot exclude late issuance. Revoke corroborated leases,
+        // but retain their definition when the issuer's outcome is uncertain.
         bool clean = !uncertainIssuance;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         try
         {
-            if (attempted)
+            if (seedReceipt is { } receipt)
             {
-                var current = await client.InspectDefinitionAsync(client.Definition(name), deadline.Token);
-                if (current.IsSuccess)
+                if (definition is null && receipt.Evidence is not (DispatchEvidence.NotDispatched or DispatchEvidence.Rejected))
                 {
-                    var leases = await client.ListLeasesAsync(current.Value, deadline.Token);
-                    clean &= leases.IsSuccess && leases.Value.IsComplete;
-                    if (leases.IsSuccess)
-                        foreach (var lease in leases.Value.Items)
-                        {
-                            var removed = await client.RevokeLeaseAsync(lease.Reference,
-                                new(lease.Reference, InfisicalDynamicOperation.Revoke), cancellationToken: deadline.Token);
-                            clean &= removed.IsSuccess;
-                        }
-                    var remaining = await client.ListLeasesAsync(current.Value, deadline.Token);
-                    clean &= remaining.IsSuccess && remaining.Value.IsComplete && remaining.Value.Items.Count == 0;
-                    var deleted = await client.DeleteDefinitionAsync(current.Value,
-                        new(current.Value.Target, InfisicalDynamicOperation.DeleteDefinition), cancellationToken: deadline.Token);
-                    clean &= deleted.IsSuccess;
+                    // An unacknowledged seed may still appear after an empty read.
+                    clean = false;
                 }
-                else clean &= AbsenceWitness.Concealed(current);
-                var absence = await observer.InspectDefinitionAsync(observer.Definition(name), deadline.Token);
-                clean &= await AbsenceWitness.DefinitionAbsentAsync(observer, absence, name, null, deadline.Token);
+                else
+                {
+                    var current = await client.InspectDefinitionAsync(client.Definition(name), deadline.Token);
+                    if (current.IsSuccess)
+                        clean &= await RemoveDefinitionAsync(current.Value, deadline.Token);
+                    else clean &= AbsenceWitness.Concealed(current);
+                    var absence = await observer.InspectDefinitionAsync(observer.Definition(name), deadline.Token);
+                    clean &= await AbsenceWitness.DefinitionAbsentAsync(observer, absence, name, definition?.Id, deadline.Token);
+                }
             }
         }
         catch (Exception) { clean = false; }
@@ -227,6 +225,46 @@ internal sealed class OwnedDynamicValidation : IAsyncDisposable
         catch (Exception) { clean = false; }
         try { await observer.DisposeAsync(); }
         catch (Exception) { clean = false; }
-        if (!clean) probe.Contract(false, NativeFailure.CleanupIncomplete);
+        try { await clientConnection.DisposeAsync(); }
+        catch (Exception) { clean = false; }
+        try { await observerConnection.DisposeAsync(); }
+        catch (Exception) { clean = false; }
+        if (!clean)
+        {
+            fixture.RetainForRecovery();
+            probe.Contract(false, NativeFailure.CleanupIncomplete);
+        }
+    }
+
+    private async ValueTask<bool> RemoveDefinitionAsync(InfisicalDynamicDefinition current, CancellationToken token)
+    {
+        if (definition is null || current.Id != definition.Id) return false;
+        var observed = await observer.InspectDefinitionAsync(observer.Definition(name), token);
+        if (!observed.IsSuccess || observed.Value.Id != definition.Id) return false;
+
+        var inventory = await client.ListLeasesAsync(current, token);
+        if (!inventory.IsSuccess || !inventory.Value.IsComplete) return false;
+        var independent = await observer.ListLeasesAsync(observed.Value, token);
+        if (!independent.IsSuccess || !independent.Value.IsComplete ||
+            !inventory.Value.Items.Select(l => l.Reference.Id).Order()
+                .SequenceEqual(independent.Value.Items.Select(l => l.Reference.Id).Order())) return false;
+
+        bool revoked = true;
+        foreach (var lease in inventory.Value.Items)
+        {
+            var removed = await client.RevokeLeaseAsync(lease.Reference,
+                new(lease.Reference, InfisicalDynamicOperation.Revoke), cancellationToken: token);
+            revoked &= removed.IsSuccess;
+        }
+        if (!revoked || uncertainIssuance) return false;
+
+        var remaining = await client.ListLeasesAsync(current, token);
+        if (!remaining.IsSuccess || !remaining.Value.IsComplete || remaining.Value.Items.Count != 0) return false;
+        var remainingObserved = await observer.ListLeasesAsync(observed.Value, token);
+        if (!remainingObserved.IsSuccess || !remainingObserved.Value.IsComplete || remainingObserved.Value.Items.Count != 0) return false;
+
+        var deleted = await client.DeleteDefinitionAsync(current,
+            new(current.Target, InfisicalDynamicOperation.DeleteDefinition), cancellationToken: token);
+        return deleted.IsSuccess;
     }
 }

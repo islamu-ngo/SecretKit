@@ -58,6 +58,29 @@ public sealed class RuntimeSessionTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task DisposingOpenedConnectionJoinsAggregateRetirement(bool login)
+    {
+        var clock = new Clock();
+        using var wire = new Wire();
+        using var supplied = SecretMaterial.FromText("fixture");
+        var options = Options(wire, clock);
+        var opened = login
+            ? await InfisicalRuntimeSession.OpenUniversalAsync(options, supplied, new InfisicalRuntimeOpenAttempt())
+            : InfisicalRuntimeSession.CreateFromToken(options, supplied, Evidence(clock, InfisicalTokenLifetime.Finite, 3600));
+        await using var runtime = opened.GetValueOrThrow();
+        var session = runtime.TokenSession;
+        Task retirement = runtime.Connection.DisposeAsync().AsTask();
+        await retirement.WaitAsync(Bound);
+        await Assert.That(runtime.IsAuthenticated).IsFalse();
+        await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.Stopped);
+        await Assert.That(runtime.StopAsync()).IsSameReferenceAs(retirement);
+        await Assert.That(supplied.Reveal()).IsEqualTo("fixture");
+        await Assert.That(wire.Disposed).IsFalse();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task MissingOrExpiredTokenTimingRequiresRecoveryWithoutDispatch(bool expired)
     {
         var clock = new Clock();
@@ -251,7 +274,7 @@ public sealed class RuntimeSessionTests
         using var supplied = SecretMaterial.FromText("supplied-token");
         var runtime = InfisicalRuntimeSession.CreateFromToken(
             Options(wire, clock), supplied, Evidence(clock, InfisicalTokenLifetime.Finite, 3600)).Value;
-        Task read = runtime.Client.ReadAsync(Reference(runtime.Client)).AsTask();
+        Task read = new InfisicalSecretClient(runtime.Connection).ReadAsync(Reference(runtime.Connection)).AsTask();
         await wire.ReadEntered.Task.WaitAsync(Bound);
         Task deadlineArmed = clock.WatchTimer(TimeSpan.FromSeconds(3));
         Task stop = runtime.StopAsync();
@@ -261,7 +284,7 @@ public sealed class RuntimeSessionTests
         await Assert.That(runtime.TokenSession.State).IsEqualTo(InfisicalTokenSessionState.Stopped);
         await Assert.That(async () => await runtime.TokenSession.GetTokenAsync(default))
             .Throws<ObjectDisposedException>();
-        await Assert.That(async () => await runtime.Client.ReadAsync(Reference(runtime.Client)))
+        await Assert.That(async () => await new InfisicalSecretClient(runtime.Connection).ReadAsync(Reference(runtime.Connection)))
             .Throws<ObjectDisposedException>();
         clock.Advance(TimeSpan.FromSeconds(3));
         await Assert.That(async () => await stop.WaitAsync(Bound)).Throws<TimeoutException>();
@@ -282,7 +305,7 @@ public sealed class RuntimeSessionTests
             Options(wire, clock), supplied, Evidence(clock, InfisicalTokenLifetime.Finite, 3600)).Value;
         Task? reentrant = null;
         wire.OnCancel = () => reentrant = runtime.StopAsync();
-        Task read = runtime.Client.ReadAsync(Reference(runtime.Client)).AsTask();
+        Task read = new InfisicalSecretClient(runtime.Connection).ReadAsync(Reference(runtime.Connection)).AsTask();
         await wire.ReadEntered.Task.WaitAsync(Bound);
         Task stop = runtime.StopAsync();
         await wire.CancelEntered.Task.WaitAsync(Bound);
@@ -315,7 +338,7 @@ public sealed class RuntimeSessionTests
             Options(wire, clock), supplied, Evidence(clock, InfisicalTokenLifetime.Finite, 3600)).Value;
         Task renewal = runtime.TokenSession.RenewAsync().AsTask();
         await wire.RenewalEntered.Task.WaitAsync(Bound);
-        Task read = runtime.Client.ReadAsync(Reference(runtime.Client)).AsTask();
+        Task read = new InfisicalSecretClient(runtime.Connection).ReadAsync(Reference(runtime.Connection)).AsTask();
         await wire.ReadEntered.Task.WaitAsync(Bound);
         Task armed = clock.WatchTimer(TimeSpan.FromSeconds(3));
         Task stop = runtime.StopAsync();
@@ -490,7 +513,7 @@ public sealed class RuntimeSessionTests
             clock.Advance(TimeSpan.FromSeconds(3));
             await Assert.That(async () => await stop.WaitAsync(Bound)).Throws<TimeoutException>();
             var foreign = new SecretReference(new SecretAuthority(), new InfisicalSecretAddress("project", "test", "/", "key"));
-            await Assert.That(async () => await runtime.Client.ReadAsync(foreign)).Throws<ObjectDisposedException>();
+            await Assert.That(async () => await new InfisicalSecretClient(runtime.Connection).ReadAsync(foreign)).Throws<ObjectDisposedException>();
             await Assert.That(wire.Paths.IsEmpty).IsTrue();
         }
         finally
@@ -581,7 +604,7 @@ public sealed class RuntimeSessionTests
             Period = lifetime == InfisicalTokenLifetime.Periodic ? TimeSpan.FromMinutes(10) : null
         };
 
-    private static SecretReference Reference(InfisicalClient client) =>
+    private static SecretReference Reference(InfisicalConnection client) =>
         new(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key"));
 
     private sealed class Wire : HttpMessageHandler

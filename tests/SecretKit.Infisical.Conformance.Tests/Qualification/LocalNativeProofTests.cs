@@ -21,6 +21,9 @@ public sealed class LocalNativeProofTests
         await Assert.That(observation.NativeQualified).IsFalse();
         await Assert.That(observation.Evidence.ScenarioIds).IsEquivalentTo(["S24"]);
         await Assert.That(observation.Evidence.Binding.RunId).IsEqualTo(fixture.Owner.RunId);
+        await Assert.That(fixture.FinalReport.Cases.Single(row => row.Id == "deployment-binding"))
+            .IsEqualTo(new LocalNativeCase("deployment-binding", "unavailable", "authoritative-proof-unavailable"));
+        await Assert.That(observation.Evidence.Binding.DeploymentSha256).IsNull();
         await Assert.That(fixture.Backend.OwnedResourcesRemain).IsFalse();
         await Assert.That(() => fixture.Sandbox.RequireNativeInspection()).Throws<InvalidOperationException>();
     }
@@ -113,8 +116,30 @@ public sealed class LocalNativeProofTests
     }
 
     [Test]
+    public async Task EnterpriseChildEvidenceRemainsBoundAfterParentCleanup()
+    {
+        await using var fixture = await EnterpriseFixture.Run();
+        var report = fixture.FinalReport;
+        var proof = fixture.Owner.EnterpriseProof;
+
+        await Assert.That(report.Cases.Single(row => row.Id == "cleanup").Status).IsEqualTo("passed");
+        await Assert.That(EnterpriseHardeningNativeProof.ReportHash(report))
+            .IsEqualTo(proof.Expectation.Binding.EvidenceSha256);
+
+        var changed = report with
+        {
+            Cases = report.Cases.Select(row => row.Id == "read-native"
+                ? row with { Status = "failed" }
+                : row).ToArray()
+        };
+        await Assert.That(EnterpriseHardeningNativeProof.ReportHash(changed))
+            .IsNotEqualTo(proof.Expectation.Binding.EvidenceSha256);
+    }
+
+    [Test]
     [Arguments("create")]
     [Arguments("update")]
+    [Arguments("update-denied")]
     [Arguments("incomplete")]
     [Arguments("policy")]
     public async Task EnterpriseSelectionCannotIssueAProofWithoutRequiredCausalEvidence(string fault)
@@ -127,6 +152,12 @@ public sealed class LocalNativeProofTests
             LocalProfileAdmissionTests.Binding, timeProvider: clock);
         owner.SelectEnterprise(EnterpriseSelection());
         var input = owner.AdmitProduced(await owner.ProduceAsync(default));
+        if (fault == "update-denied")
+        {
+            LocalNativeSettings settings = input.Settings;
+            backend.DeniedUpdate = (settings.Writer.Id, settings.ProjectId, settings.Environment,
+                settings.Folder, settings.WriteKey);
+        }
         var report = NativeWorkflow.EmptyReport(input);
         owner.BeginChild();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -136,7 +167,19 @@ public sealed class LocalNativeProofTests
         if (fault == "update") report.UpdateEffect = DispatchEvidence.NotDispatched;
         if (fault == "incomplete") report.ExecutionCompleted = false;
 
-        owner.ObserveChildReport(report);
+        if (fault is "create" or "update")
+            await Assert.That(() => owner.ObserveChildReport(report)).Throws<InvalidOperationException>();
+        else
+        {
+            if (fault == "update-denied")
+            {
+                await Assert.That(report.ExecutionCompleted).IsTrue();
+                await Assert.That(report.CreateEffect).IsEqualTo(DispatchEvidence.Applied);
+                await Assert.That(report.UpdateEffect).IsEqualTo(DispatchEvidence.Rejected);
+                await Assert.That(report.Cases.Single(row => row.Id == "update-value").Status).IsEqualTo("failed");
+            }
+            owner.ObserveChildReport(report);
+        }
         await Assert.That(() => owner.EnterpriseProof).Throws<InvalidOperationException>();
     }
 
@@ -196,6 +239,10 @@ public sealed class LocalNativeProofTests
                         secret = new
                         {
                             id = "existing",
+                            _id = "existing",
+                            secretComment = "",
+                            createdAt = "2026-01-01T00:00:00Z",
+                            updatedAt = "2026-01-01T00:00:00Z",
                             workspace = query["projectId"],
                             environment = query["environment"],
                             secretPath = query["secretPath"],
@@ -260,6 +307,7 @@ public sealed class LocalNativeProofTests
         internal readonly ProofServer Server;
         internal readonly OwnedSandbox Sandbox;
         internal readonly LocalNativeProof Owner;
+        internal LocalNativeReport FinalReport { get; private set; } = null!;
         private EnterpriseFixture()
         {
             Backend = new(Clock);
@@ -284,6 +332,7 @@ public sealed class LocalNativeProofTests
                     input.Settings.ProjectId, input.Settings.Environment, input.Settings.Folder, input.Settings.WriteKey,
                     deadline.Token), () => Task.CompletedTask);
                 if (completeCleanup) report.ProducerCleanup = await fixture.Owner.CleanupAsync(deadline.Token);
+                fixture.FinalReport = report;
                 return fixture;
             }
             catch { await fixture.DisposeAsync(); throw; }
@@ -552,6 +601,113 @@ public sealed class LocalNativeProofTests
     }
 
     [Test]
+    [Arguments("settled", true, true)]
+    [Arguments("same-actor-active", true, false)]
+    [Arguments("same-actor-unknown", true, false)]
+    [Arguments("other-actor-active", true, true)]
+    [Arguments("same-actor-unknown", false, true)]
+    public async Task LifetimeReportAdmissionPreservesActorIsolationAndIncompleteRecovery(
+        string renewal, bool passing, bool accepted)
+    {
+        var clock = new ProofTime();
+        var backend = new CausalBackend(clock);
+        await using var server = new ProofServer(backend.Handle);
+        using var sandbox = Sandbox(server.Origin);
+        await using var proof = new LocalNativeProof(sandbox, Selection(server.Origin),
+            LocalProfileAdmissionTests.Binding, timeProvider: clock);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        byte[] produced = await proof.ProduceAsync(deadline.Token);
+        LocalNativeInput input;
+        try { input = proof.AdmitProduced(produced); }
+        finally { Array.Clear(produced); }
+        proof.BeginChild();
+        LocalNativeTrial trial = (await proof.ExchangeAsync("Q01", "start", deadline.Token)).Issued!;
+        using var handler = Handler();
+        LocalNativeCase observed = await NativeLifetimeTrials.RunAsync(trial, input.Settings, handler, clock,
+            (operation, ct) => proof.ExchangeAsync(trial.Id, operation, ct),
+            (value, effect, ct) => proof.AcknowledgeRenewalAsync(trial.Id, value, effect, ct),
+            deadline.Token, clock.Probe);
+        await Assert.That(observed.Status).IsEqualTo("passed");
+        if (renewal != "settled")
+        {
+            string actorTrial = trial.Id;
+            if (renewal == "other-actor-active")
+                actorTrial = (await proof.ExchangeAsync("Q02", "start", deadline.Token)).Issued!.Id;
+            await proof.AcknowledgeRenewalAsync(actorTrial, null, DispatchEvidence.PossiblyDispatched, deadline.Token);
+            if (renewal == "same-actor-unknown")
+                await proof.AcknowledgeRenewalAsync(actorTrial, null, DispatchEvidence.PossiblyDispatched, deadline.Token);
+        }
+
+        LocalNativeReport report = NativeWorkflow.EmptyReport(input);
+        if (passing)
+            report.SupplementalCases[Array.IndexOf(NativeLifetimeTrials.Ids, trial.Id)] = observed;
+        LocalNativeReport? adopted = null;
+        void Observe() => proof.ObserveChildReport(report, validated => adopted = validated);
+        if (accepted)
+            Observe();
+        else
+            await Assert.That(Observe).Throws<InvalidOperationException>();
+        await Assert.That(adopted is not null).IsEqualTo(accepted);
+        if (!passing && adopted is { } incomplete)
+        {
+            await Assert.That(incomplete.ExecutionCompleted).IsFalse();
+            await Assert.That(incomplete.SupplementalCases.Single(row => row.Id == trial.Id))
+                .IsEqualTo(new LocalNativeCase(trial.Id, "unavailable", "not-observed"));
+            LocalProducerCleanup cleanup = await proof.CleanupAsync(deadline.Token);
+            await Assert.That(cleanup.Uncertain).IsEqualTo(3); // The two prearmed child writes and the original renewal.
+            await Assert.That(backend.HasConfiguration(trial.ActorId)).IsTrue();
+        }
+    }
+
+    [Test]
+    [Arguments(DispatchEvidence.Rejected, false)]
+    [Arguments(DispatchEvidence.Rejected, true)]
+    [Arguments(DispatchEvidence.PossiblyDispatched, true)]
+    public async Task ContradictoryRenewalValuePreservesOriginalRecovery(DispatchEvidence effect, bool contradictory)
+    {
+        var clock = new ProofTime();
+        var backend = new CausalBackend(clock);
+        await using var server = new ProofServer(backend.Handle);
+        using var sandbox = Sandbox(server.Origin);
+        var directory = Directory.CreateTempSubdirectory("secretkit-renewal-recovery-");
+        string ledgerPath = Path.Combine(directory.FullName, "ledger.jsonl");
+        try
+        {
+            await using var proof = new LocalNativeProof(sandbox, Selection(server.Origin),
+                LocalProfileAdmissionTests.Binding, ledgerPath, clock);
+            byte[] produced = await proof.ProduceAsync(CancellationToken.None);
+            try { _ = proof.AdmitProduced(produced); }
+            finally { Array.Clear(produced); }
+            LocalNativeTrial trial = (await proof.ExchangeAsync("Q01", "start", CancellationToken.None)).Issued!;
+            string configuration = "configuration:" + trial.ActorId;
+            await proof.AcknowledgeRenewalAsync("Q01", null, DispatchEvidence.PossiblyDispatched, CancellationToken.None);
+
+            Func<Task> acknowledge = () => proof.AcknowledgeRenewalAsync("Q01",
+                contradictory ? "synthetic-replacement" : null, effect, CancellationToken.None);
+            if (contradictory)
+                await Assert.That(acknowledge).Throws<InvalidOperationException>();
+            else
+                await acknowledge();
+
+            LocalProducerCleanup cleanup = await proof.CleanupAsync(CancellationToken.None);
+            string[] records = await File.ReadAllLinesAsync(ledgerPath);
+            using var final = JsonDocument.Parse(records[^1]);
+            var renewal = final.RootElement.GetProperty("operations").EnumerateArray()
+                .Single(row => row.GetProperty("kind").GetString() == "renewal");
+            var resource = final.RootElement.GetProperty("resources").EnumerateArray()
+                .Single(row => row.GetProperty("handle").GetString() == configuration);
+            await Assert.That(renewal.GetProperty("parents").EnumerateArray().Single().GetString()).IsEqualTo(configuration);
+            await Assert.That(renewal.GetProperty("effect").GetInt32())
+                .IsEqualTo((int)(contradictory ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Rejected));
+            await Assert.That(renewal.GetProperty("acknowledged").GetBoolean()).IsFalse();
+            await Assert.That(cleanup.Uncertain).IsEqualTo(contradictory ? 1 : 0);
+            await Assert.That(resource.GetProperty("removed").GetBoolean()).IsEqualTo(!contradictory);
+            await Assert.That(backend.HasConfiguration(trial.ActorId)).IsEqualTo(contradictory);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Test]
     [Arguments("handoff-time")]
     [Arguments("run")]
     [Arguments("candidate")]
@@ -584,23 +740,259 @@ public sealed class LocalNativeProofTests
     }
 
     [Test]
-    public async Task AReportCannotPromoteBindingLabelsWithoutTheirNativeChallenges()
+    [Arguments("none")]
+    [Arguments("foreign-access")]
+    [Arguments("selected-revision")]
+    [Arguments("foreign-revision")]
+    [Arguments("actor-binding-reason")]
+    [Arguments("policy-binding-reason")]
+    public async Task AReportCannotPromoteBindingLabelsWithoutTheirNativeChallenges(string fault)
     {
         var clock = new ProofTime();
-        var backend = new CausalBackend(clock) { PermitForeignRuntime = true };
+        var backend = new CausalBackend(clock)
+        {
+            PermitForeignRuntime = fault == "foreign-access",
+            ChallengeRevisionFault = fault,
+            PrimarySeedVersion = 7,
+            ForeignSeedVersion = 11
+        };
         await using var server = new ProofServer(backend.Handle);
         using var sandbox = Sandbox(server.Origin);
         await using var proof = new LocalNativeProof(sandbox, Selection(server.Origin),
             LocalProfileAdmissionTests.Binding, timeProvider: clock);
         var input = proof.AdmitProduced(await proof.ProduceAsync(CancellationToken.None));
+        await Assert.That(input.Settings.SelectedVersion).IsEqualTo(7);
+        proof.BeginChild();
         var report = NativeWorkflow.EmptyReport(input);
         foreach (string id in new[] { "actor-binding", "policy-binding", "read", "read-native", "denied-read", "runtime-write-denied" })
         {
             int index = Array.IndexOf(NativeWorkflow.CaseIds, id);
-            report.Cases[index] = new(id, "passed", "observed");
+            string reason = id is "actor-binding" or "policy-binding"
+                ? (fault == id + "-reason" ? "authoritative-proof-unavailable" : "owned-causal-observation")
+                : "observed";
+            report.Cases[index] = new(id, "passed", reason);
         }
-        await Assert.That(() => LocalProfileConformance.ValidateReport(report, report.Binding, proof))
-            .Throws<InvalidOperationException>();
+        LocalNativeReport? adopted = null;
+        if (fault == "none")
+        {
+            proof.ObserveChildReport(report, observed => adopted = observed);
+            await Assert.That(ReferenceEquals(adopted, report)).IsTrue();
+        }
+        else
+        {
+            await Assert.That(() => proof.ObserveChildReport(report, observed => adopted = observed))
+                .Throws<InvalidOperationException>();
+            await Assert.That(adopted).IsNull();
+        }
+    }
+
+    [Test]
+    [Arguments("complete", 0, 0)]
+    [Arguments("incomplete", 1, 1)]
+    [Arguments("unavailable", 0, 1)]
+    public async Task ChildReportCannotSupplyProducerCleanup(string status, int outstanding, int uncertain)
+    {
+        var clock = new ProofTime();
+        await using var server = new ProofServer(new CausalBackend(clock).Handle);
+        using var sandbox = Sandbox(server.Origin);
+        await using var proof = new LocalNativeProof(sandbox, Selection(server.Origin),
+            LocalProfileAdmissionTests.Binding, timeProvider: clock);
+        var input = proof.AdmitProduced(await proof.ProduceAsync(CancellationToken.None));
+        proof.BeginChild();
+        var report = NativeWorkflow.EmptyReport(input);
+        report.ProducerCleanup = new(status, outstanding, uncertain);
+
+        await Assert.That(() => proof.ObserveChildReport(report)).Throws<InvalidOperationException>();
+        report.ProducerCleanup = new("unavailable", 0, 0);
+        proof.ObserveChildReport(report);
+    }
+
+    [Test]
+    [Arguments("passed", "owned-resource-cleanup")]
+    [Arguments("failed", "owned-resource-cleanup")]
+    [Arguments("unavailable", "cleanup-unconfirmed")]
+    public async Task ChildCannotClaimTheHostCleanupCase(string status, string reason)
+    {
+        var clock = new ProofTime();
+        await using var server = new ProofServer(new CausalBackend(clock).Handle);
+        using var sandbox = Sandbox(server.Origin);
+        await using var proof = new LocalNativeProof(sandbox, Selection(server.Origin),
+            LocalProfileAdmissionTests.Binding, timeProvider: clock);
+        var input = proof.AdmitProduced(await proof.ProduceAsync(CancellationToken.None));
+        proof.BeginChild();
+        var report = NativeWorkflow.EmptyReport(input);
+        int cleanup = Array.IndexOf(NativeWorkflow.CaseIds, "cleanup");
+        var initial = report.Cases[cleanup];
+        report.Cases[cleanup] = new("cleanup", status, reason);
+
+        await Assert.That(() => proof.ObserveChildReport(report)).Throws<InvalidOperationException>();
+        report.Cases[cleanup] = initial;
+        NativeWorkflow.MarkExecutionIncomplete(report);
+        proof.ObserveChildReport(report);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task CausalChildReportCannotClaimAnApprovalThatWasNotSelected(bool reportEffect)
+    {
+        var clock = new ProofTime();
+        await using var server = new ProofServer(new CausalBackend(clock).Handle);
+        using var sandbox = Sandbox(server.Origin);
+        await using var proof = new LocalNativeProof(sandbox, Selection(server.Origin) with { ApprovalKey = null },
+            LocalProfileAdmissionTests.Binding, timeProvider: clock);
+        var input = proof.AdmitProduced(await proof.ProduceAsync(CancellationToken.None));
+        proof.BeginChild();
+        var report = NativeWorkflow.EmptyReport(input);
+        int approval = Array.IndexOf(NativeWorkflow.CaseIds, "pending-approval");
+        if (reportEffect) report.ApprovalEffect = DispatchEvidence.Pending;
+        else report.Cases[approval] = new("pending-approval", "passed", "observed");
+
+        await Assert.That(() => proof.ObserveChildReport(report)).Throws<InvalidOperationException>();
+
+        var interrupted = NativeWorkflow.EmptyReport(input);
+        NativeWorkflow.MarkExecutionIncomplete(interrupted);
+        proof.ObserveChildReport(interrupted);
+    }
+
+    [Test]
+    [Arguments(false, "cleanup")]
+    [Arguments(true, "cleanup")]
+    [Arguments(false, "server-version-substitution")]
+    [Arguments(false, "edition-substitution")]
+    [Arguments(false, "deployment-claim")]
+    [Arguments(true, "approval-claim")]
+    public async Task RejectedChildReportRetainsOriginalRecoveryCoordinatesWithoutAdoptingEffects(bool selectApproval, string fault)
+    {
+        var clock = new ProofTime();
+        string ledgerPath = Path.Combine(Path.GetTempPath(), $"secretkit-proof-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            await using var server = new ProofServer(new CausalBackend(clock).Handle);
+            using var sandbox = Sandbox(server.Origin);
+            string? approvalKey = selectApproval ? "SDK_12345678_APPROVAL" : null;
+            var selection = Selection(server.Origin) with { ApprovalKey = approvalKey };
+            await using var proof = new LocalNativeProof(sandbox, selection,
+                LocalProfileAdmissionTests.Binding, ledgerPath, clock);
+            var input = proof.AdmitProduced(await proof.ProduceAsync(CancellationToken.None));
+            proof.BeginChild();
+            var report = NativeWorkflow.EmptyReport(input);
+            report.CreateEffect = DispatchEvidence.Applied;
+            if (fault == "cleanup")
+                report.ProducerCleanup = new("complete", 0, 0);
+            if (fault == "server-version-substitution")
+                report = report with { DeclaredServerVersion = "1.0.0" };
+            if (fault == "edition-substitution")
+                report = report with { DeclaredEdition = "cloud" };
+            if (fault == "deployment-claim")
+                report.Cases[Array.IndexOf(NativeWorkflow.CaseIds, "deployment-binding")] =
+                    new("deployment-binding", "passed", "owned-causal-observation");
+            if (fault == "approval-claim")
+            {
+                report.ApprovalEffect = DispatchEvidence.Pending;
+                report.Cases[Array.IndexOf(NativeWorkflow.CaseIds, "pending-approval")] =
+                    new("pending-approval", "passed", "observed");
+            }
+
+            await Assert.That(() => proof.ObserveChildReport(report)).Throws<InvalidOperationException>();
+            var cleanup = await proof.CleanupAsync(CancellationToken.None);
+            await Assert.That(cleanup.Status).IsEqualTo("incomplete");
+            await Assert.That(cleanup.Uncertain).IsEqualTo(selectApproval ? 3 : 2);
+            var records = await File.ReadAllLinesAsync(ledgerPath);
+            using var final = JsonDocument.Parse(records[^1]);
+            var operations = final.RootElement.GetProperty("operations").EnumerateArray().ToArray();
+            string[] kinds = selectApproval ? ["child-create", "child-update", "child-approval"] : ["child-create", "child-update"];
+            foreach (string kind in kinds)
+            {
+                var operation = operations.Single(o => o.GetProperty("kind").GetString() == kind);
+                await Assert.That(operation.GetProperty("acknowledged").GetBoolean()).IsFalse();
+                await Assert.That(operation.GetProperty("effect").GetInt32()).IsEqualTo((int)DispatchEvidence.PossiblyDispatched);
+                var coordinates = operation.GetProperty("coordinates").EnumerateArray().Select(c => c.GetString());
+                await Assert.That(coordinates.SequenceEqual(new[]
+                {
+                    input.Settings.OrganizationId, input.Settings.ProjectId,
+                    input.Settings.Environment, input.Settings.Folder,
+                    kind == "child-approval" ? approvalKey : input.Settings.WriteKey
+                })).IsTrue();
+            }
+            if (approvalKey is not null)
+                await Assert.That(final.RootElement.GetProperty("resources").EnumerateArray()
+                    .Any(r => r.GetProperty("coordinates").EnumerateArray().Any(c => c.GetString() == approvalKey))).IsFalse();
+        }
+        finally { File.Delete(ledgerPath); }
+    }
+
+    [Test]
+    public async Task CausalJournalFaultRetainsOnlyTheValidatedChildReport()
+    {
+        var clock = new ProofTime();
+        await using var server = new ProofServer(new CausalBackend(clock).Handle);
+        using var sandbox = Sandbox(server.Origin);
+        string path = Path.Combine(Path.GetTempPath(), $"secretkit-causal-adopt-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            await using var proof = new LocalNativeProof(sandbox, Selection(server.Origin),
+                LocalProfileAdmissionTests.Binding, path, clock);
+            var input = proof.AdmitProduced(await proof.ProduceAsync(CancellationToken.None));
+            proof.BeginChild();
+            var report = NativeWorkflow.EmptyReport(input);
+            report.CreateEffect = DispatchEvidence.Applied;
+            LocalNativeReport? adopted = null;
+            proof.Ledger.Dispose();
+
+            var substituted = report with { DeclaredServerVersion = "1.0.0" };
+            await Assert.That(() => proof.ObserveChildReport(substituted, observed => adopted = observed))
+                .Throws<InvalidOperationException>();
+            await Assert.That(adopted).IsNull();
+
+            await Assert.That(() => proof.ObserveChildReport(report, observed => adopted = observed))
+                .Throws<ObjectDisposedException>();
+            // Observe the deliberately faulted cleanup before async disposal.
+            await Assert.That(async () => { await proof.CleanupAsync(CancellationToken.None); })
+                .Throws<ObjectDisposedException>();
+            await Assert.That(ReferenceEquals(adopted, report)).IsTrue();
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Test]
+    public async Task CausalDisposalDoesNotMaskFinalizationFailuresOrRetainTheEnvelope()
+    {
+        var clock = new ProofTime();
+        await using var server = new ProofServer(new CausalBackend(clock).Handle);
+        using var sandbox = Sandbox(server.Origin);
+        string path = Path.Combine(Path.GetTempPath(), $"secretkit-causal-dispose-{Guid.NewGuid():N}.jsonl");
+        var proof = new LocalNativeProof(sandbox, Selection(server.Origin),
+            LocalProfileAdmissionTests.Binding, path, clock);
+        byte[]? envelope = null;
+        var reportFailure = new IOException("offline-causal-report-write");
+        Exception? observed = null;
+        try
+        {
+            try
+            {
+                await using (proof)
+                {
+                    var produced = await proof.ProduceAsync(CancellationToken.None);
+                    envelope = produced;
+                    var report = NativeWorkflow.EmptyReport(proof.AdmitProduced(produced));
+                    proof.Ledger.Dispose();
+                    await LocalProfileConformance.FinalizeCausalReportAsync(report,
+                        () => proof.CleanupAsync(CancellationToken.None), () => Task.FromException(reportFailure));
+                }
+            }
+            catch (Exception error) { observed = error; }
+
+            await Assert.That(observed is AggregateException { InnerExceptions: [ObjectDisposedException, var reportError] } &&
+                ReferenceEquals(reportError, reportFailure)).IsTrue();
+            if (envelope is null) throw new InvalidOperationException("offline-proof-test-envelope-missing");
+            await Assert.That(() => proof.AdmitProduced(envelope)).Throws<InvalidOperationException>();
+        }
+        finally
+        {
+            if (envelope is not null) Array.Clear(envelope);
+            File.Delete(path);
+        }
     }
 
     [Test]
@@ -650,16 +1042,17 @@ public sealed class LocalNativeProofTests
         var input = proof.AdmitProduced(await proof.ProduceAsync(CancellationToken.None));
         using var observer = new LocalNativeTokens(input.Settings.Observer.Token);
         using var handler = Handler();
-        await using var witness = new InfisicalClient(server.Origin, observer,
+        await using var witness = new InfisicalConnection(server.Origin, observer,
             new()
             {
                 AllowLoopbackDevelopmentHttp = true,
                 Transport = InfisicalTransportOptions.HostControlled(handler)
             });
+        var witnessSecrets = new InfisicalSecretClient(witness);
         var approvalReference = new SecretReference(witness.Authority,
             new InfisicalSecretAddress(input.Settings.ProjectId, input.Settings.Environment,
                 input.Settings.Folder, input.Settings.ApprovalKey!));
-        var before = await witness.ReadNativeAsync(approvalReference, CancellationToken.None);
+        var before = await witnessSecrets.ReadNativeAsync(approvalReference, CancellationToken.None);
         await Assert.That(before.Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(before.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
         proof.BeginChild();
@@ -671,7 +1064,7 @@ public sealed class LocalNativeProofTests
         await Assert.That(report.Cases.Single(c => c.Id == "pending-approval").Reason)
             .IsEqualTo("observation-unavailable");
         await Assert.That(report.ApprovalEffect).IsEqualTo(DispatchEvidence.Pending);
-        var after = await witness.ReadNativeAsync(approvalReference, CancellationToken.None);
+        var after = await witnessSecrets.ReadNativeAsync(approvalReference, CancellationToken.None);
         await Assert.That(after.IsSuccess).IsEqualTo(applyDespitePending);
         if (after.IsSuccess) after.Value.Dispose();
         else
@@ -703,12 +1096,12 @@ public sealed class LocalNativeProofTests
         var sandbox = new OwnedSandbox(origin, "secretkit-sdk-12345678",
             "20000000-0000-0000-0000-000000000001", setup);
         sandbox.ObserveInspection("""{"secretkit-sdk-owned":"true"}""", OwnedSandbox.AppDigest,
-            $"8080/tcp -> 127.0.0.1:{origin.Port}");
+            $"8080/tcp -> 127.0.0.1:{origin.Port}", OwnedSandboxTests.OwnedMounts, OwnedSandboxTests.OwnedVolumes);
         return sandbox;
     }
 
     [Test]
-    public async Task RevisionOnlyUpdateDoesNotSatisfyReplacementObservation()
+    public async Task FailedAppliedCreateCheckpointStopsFurtherChildObservations()
     {
         await using var server = new ProofServer();
         var request = LocalProfileAdmissionTests.Request();
@@ -718,9 +1111,47 @@ public sealed class LocalNativeProofTests
             NativeWorkflow.JsonOptions), LocalProfileAdmissionTests.Binding);
         var report = NativeWorkflow.EmptyReport(input);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var checkpointFailure = new IOException();
+        int writes = 0;
+
+        var failure = await Assert.That(() => NativeWorkflow.ExecuteAsync(input, report, deadline.Token, () =>
+            ++writes == 1 ? Task.FromException(checkpointFailure) : Task.CompletedTask)).Throws<AggregateException>();
+
+        await Assert.That(failure is { InnerExceptions: [var only] } && ReferenceEquals(only, checkpointFailure)).IsTrue();
+        await Assert.That(writes).IsEqualTo(1);
+        await Assert.That(report.CreateEffect).IsEqualTo(DispatchEvidence.Applied);
+        await Assert.That(report.Cases.Single(row => row.Id == "create"))
+            .IsEqualTo(new LocalNativeCase("create", "unavailable", "observation-unavailable"));
+        await Assert.That(report.Cases.Single(row => row.Id == "network"))
+            .IsEqualTo(new LocalNativeCase("network", "unavailable", "not-observed"));
+        await Assert.That(report.ExecutionCompleted).IsFalse();
+    }
+
+    [Test]
+    [Arguments(null, true, "passed", "passed", DispatchEvidence.Applied)]
+    [Arguments(null, false, "passed", "failed", DispatchEvidence.Applied)]
+    [Arguments("POST", true, "failed", "unavailable", DispatchEvidence.NotDispatched)]
+    [Arguments("PATCH", true, "passed", "failed", DispatchEvidence.Applied)]
+    public async Task LocalWriteObservationRequiresMaterialAndAcknowledgedRevision(
+        string? revisionMismatch, bool storeReplacement, string create, string update, DispatchEvidence updateEffect)
+    {
+        await using var server = new ProofServer()
+        {
+            StoreReplacement = storeReplacement,
+            AcknowledgementRevisionMismatch = revisionMismatch
+        };
+        var request = LocalProfileAdmissionTests.Request();
+        request["settings"]!["origin"] = server.Origin.AbsoluteUri;
+        request["settings"]!["authentication"] = null;
+        var input = LocalProfileConformance.Admit(JsonSerializer.SerializeToUtf8Bytes(request,
+            NativeWorkflow.JsonOptions), LocalProfileAdmissionTests.Binding);
+        var report = NativeWorkflow.EmptyReport(input);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await NativeWorkflow.ExecuteAsync(input, report, deadline.Token, () => Task.CompletedTask);
-        await Assert.That(report.Cases.Single(c => c.Id == "create").Status).IsEqualTo("passed");
-        await Assert.That(report.Cases.Single(c => c.Id == "update-value").Status).IsEqualTo("failed");
+        await Assert.That(report.Cases.Single(c => c.Id == "create").Status).IsEqualTo(create);
+        await Assert.That(report.Cases.Single(c => c.Id == "update-value").Status).IsEqualTo(update);
+        await Assert.That(report.CreateEffect).IsEqualTo(DispatchEvidence.Applied);
+        await Assert.That(report.UpdateEffect).IsEqualTo(updateEffect);
     }
 
     [Test]
@@ -808,7 +1239,11 @@ public sealed class LocalNativeProofTests
         private readonly Dictionary<string, TokenState> tokens = [];
         private readonly Dictionary<(string Project, string Environment, string Folder, string Key), JsonObject> values = [];
         internal bool PermitForeignRuntime { get; init; }
+        internal string? ChallengeRevisionFault { get; init; }
+        internal int PrimarySeedVersion { get; init; } = 1;
+        internal int ForeignSeedVersion { get; init; } = 1;
         internal bool FailFixtureCreate { get; init; }
+        internal (string Actor, string Project, string Environment, string Folder, string Key)? DeniedUpdate { get; set; }
         internal bool SubmitApproval { get; init; }
         internal bool ApplyDespitePending { get; init; }
         internal bool LoseForeignMembershipAcknowledgement { get; init; }
@@ -820,6 +1255,7 @@ public sealed class LocalNativeProofTests
         internal int OneUseRenewals { get; private set; }
         internal int ConsumedBootstrapAttempts { get; private set; }
         internal int RecoveryBootstraps { get; private set; }
+        internal bool HasConfiguration(string actorId) => configurations.ContainsKey(actorId);
         internal bool OwnedResourcesRemain => projects.Count != 0 || identities.Count != 0 || memberships.Count != 0 ||
             configurations.Count != 0 || bootstraps.Count != 0 || values.Count != 0 || tokens.Values.Any(t => !t.Revoked);
         internal bool OnlyUncertainForeignMembershipAndBothParentsRemain =>
@@ -1022,11 +1458,15 @@ public sealed class LocalNativeProofTests
                 string folder = method == "GET" ? query["secretPath"]! : data["secretPath"]!.GetValue<string>();
                 bool setup = headers["Authorization"] == "Bearer setup-token-canary";
                 string key = Uri.UnescapeDataString(parts.Last());
+                bool wrongChallengeRevision = false;
                 if (!setup)
                 {
                     string bearer = headers["Authorization"]["Bearer ".Length..];
                     if (!tokens.TryGetValue(bearer, out TokenState? selected)) return (403, new { });
                     string purpose = Purpose(selected.Actor);
+                    wrongChallengeRevision = method == "GET" &&
+                        (ChallengeRevisionFault == "selected-revision" && project == Primary && purpose == "runtime" ||
+                        ChallengeRevisionFault == "foreign-revision" && project != Primary && purpose == "observer");
                     if (purpose == "Q05") OneUseReads++;
                     if (project != Primary && method == "GET")
                     {
@@ -1039,6 +1479,8 @@ public sealed class LocalNativeProofTests
                     selected.Uses++;
                     if (!foreignOverride && !memberships.ContainsKey((project, selected.Actor))) return (403, new { });
                     if (method != "GET" && memberships[(project, selected.Actor)].Role != "member") return (403, new { });
+                    if (method == "PATCH" && DeniedUpdate == (selected.Actor, project, environment, folder, key))
+                        return (403, new { });
                 }
                 if (method == "DELETE")
                 {
@@ -1064,10 +1506,15 @@ public sealed class LocalNativeProofTests
                         return (200, new { approval = new { id = Guid.NewGuid().ToString(), hasMerged = false } });
                     }
                     if (FailFixtureCreate) return (403, new { });
-                    int version = values.TryGetValue(target, out var previous) ? previous["version"]!.GetValue<int>() + 1 : 1;
+                    int version = values.TryGetValue(target, out var previous) ? previous["version"]!.GetValue<int>() + 1 :
+                        project == Primary ? PrimarySeedVersion : ForeignSeedVersion;
                     values[target] = new()
                     {
                         ["id"] = previous?["id"]?.DeepClone() ?? JsonValue.Create(Guid.NewGuid().ToString()),
+                        ["_id"] = "controlled-legacy-id",
+                        ["secretComment"] = "",
+                        ["createdAt"] = "2026-01-01T00:00:00Z",
+                        ["updatedAt"] = "2026-01-01T00:00:00Z",
                         ["workspace"] = project,
                         ["environment"] = environment,
                         ["secretPath"] = folder,
@@ -1083,7 +1530,13 @@ public sealed class LocalNativeProofTests
                         return (200, new { approval = new { id = Guid.NewGuid().ToString(), hasMerged = false } });
                     }
                 }
-                return values.TryGetValue(target, out var secretValue) ? (200, new { secret = secretValue }) : (404, new { });
+                if (!values.TryGetValue(target, out var secretValue)) return (404, new { });
+                if (wrongChallengeRevision)
+                {
+                    secretValue = secretValue.DeepClone().AsObject();
+                    secretValue["version"] = project == Primary ? ForeignSeedVersion : PrimarySeedVersion;
+                }
+                return (200, new { secret = secretValue });
             }
             throw new InvalidOperationException("Unexpected controlled protocol request.");
         }
@@ -1148,6 +1601,8 @@ public sealed class LocalNativeProofTests
         private string value = "independent-initial-value";
         private int version = 1;
         internal Uri Origin { get; }
+        internal bool StoreReplacement { get; init; }
+        internal string? AcknowledgementRevisionMismatch { get; init; }
         private readonly Func<string, Uri, Dictionary<string, string>, string, (int Status, object Body)>? respond;
         internal ProofServer(Func<string, Uri, Dictionary<string, string>, string, (int Status, object Body)>? respond = null)
         {
@@ -1209,10 +1664,22 @@ public sealed class LocalNativeProofTests
                     value = doc.RootElement.GetProperty("secretValue").GetString()!;
                     version = 1;
                 }
-                else if (first[0] == "PATCH") version++;
+                else if (first[0] == "PATCH")
+                {
+                    if (StoreReplacement)
+                    {
+                        using var doc = JsonDocument.Parse(body);
+                        value = doc.RootElement.GetProperty("secretValue").GetString()!;
+                    }
+                    version++;
+                }
                 object secret = new
                 {
                     id = "40000000-0000-0000-0000-000000000001",
+                    _id = "40000000-0000-0000-0000-000000000001",
+                    secretComment = "",
+                    createdAt = "2026-01-01T00:00:00Z",
+                    updatedAt = "2026-01-01T00:00:00Z",
                     workspace = query["projectId"] ?? "30000000-0000-0000-0000-000000000001",
                     environment = query["environment"] ?? "sensitive-environment",
                     secretPath = query["secretPath"] ?? "/secretkit-sdk-12345678",
@@ -1220,7 +1687,7 @@ public sealed class LocalNativeProofTests
                     secretKey = key,
                     secretValue = value,
                     secretValueHidden = false,
-                    version
+                    version = first[0] == AcknowledgementRevisionMismatch ? version + 1 : version
                 };
                 object response = uri.AbsolutePath == "/api/v4/secrets" ? new { secrets = Array.Empty<object>() } :
                     new { secret };
@@ -1240,11 +1707,15 @@ public sealed class LocalNativeProofTests
         }
         public async ValueTask DisposeAsync()
         {
-            await shutdown.CancelAsync();
-            listener.Stop();
-            await accept;
-            await Task.WhenAll(requests);
-            shutdown.Dispose();
+            try
+            {
+                await shutdown.CancelAsync();
+                // Join the cancellable accept before closing its socket.
+                try { await accept; }
+                finally { listener.Stop(); }
+                await Task.WhenAll(requests);
+            }
+            finally { shutdown.Dispose(); }
         }
     }
 }

@@ -87,7 +87,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
         var registry = new NativeCaseRegistry();
         InfisicalRotationClientEffects.Register(registry, env, [row], new RotationFactory(wire, store),
             new NativeConsumerBackend(store, observer), wire,
-            selected => new InfisicalClient(reads.Origin, selected.Tokens(NativeIdentityRole.Runtime),
+            selected => new InfisicalConnection(reads.Origin, selected.Tokens(NativeIdentityRole.Runtime),
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true }));
 
         var result = (await NativeCaseRunner.RunAsync(registry, [row], default)).Single();
@@ -176,7 +176,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
         var registry = new NativeCaseRegistry();
         InfisicalRotationClientEffects.Register(registry, env, [row], new RotationFactory(wire, store),
             new NativeConsumerBackend(store, observer), wire,
-            selected => new InfisicalClient(reads.Origin, selected.Tokens(NativeIdentityRole.Runtime),
+            selected => new InfisicalConnection(reads.Origin, selected.Tokens(NativeIdentityRole.Runtime),
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true }));
 
         var result = (await NativeCaseRunner.RunAsync(registry, [row], default)).Single();
@@ -238,7 +238,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
         using var env = Environment(row, input);
         var registry = new NativeCaseRegistry();
         InfisicalRotationClientEffects.Register(registry, env, [row], new RotationFactory(wire, store),
-            store, wire, selected => new InfisicalClient(reads.Origin, selected.Tokens(NativeIdentityRole.Runtime),
+            store, wire, selected => new InfisicalConnection(reads.Origin, selected.Tokens(NativeIdentityRole.Runtime),
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true }));
 
         // When: the registered native family performs the manual rotation.
@@ -262,42 +262,97 @@ public sealed class InfisicalRotationCredentialHistoryTests
     [Arguments(InfisicalRotationProfile.PostgresCredentials)]
     [Arguments(InfisicalRotationProfile.MysqlCredentials)]
     [Arguments(InfisicalRotationProfile.MssqlCredentials)]
-    public async Task FixtureOnlyTwoCyclesOverwriteInactiveAccountRatherThanPreviousActivePair(
+    public async Task TwoSdkRotationsRetainPreviousPairAndRejectOnlyTheOverwrittenPair(
         InfisicalRotationProfile profile)
     {
-        // Given: this characterizes the fixture, not a core overwritten-history check.
         var input = Input(profile);
         var store = new CredentialStore(input.Backend, input.Username1, input.Username2);
-        var a0 = store.Active;
-        using var a0User = SecretMaterial.FromText(a0.User);
-        using var a0Password = SecretMaterial.FromText(a0.Password);
+        var address = new InfisicalRotationAddress(input.Sandbox.ProjectId, input.Sandbox.Environment,
+            input.Sandbox.Parent + "/history", profile, Guid.NewGuid().ToString("D"));
+        var row = InfisicalRotationMutationTests.Row("RotateSecretsAsync", "profile." + profile, "independent-effect");
+        using var environment = Environment(row, input);
+        using var wire = new RotationWire(store, false, 1) { Address = address };
+        await using var reads = new StaticReadBackend(store, wire);
+        using var http = new HttpClient(wire, disposeHandler: false);
+        var runtime = environment.Tokens(NativeIdentityRole.Runtime);
+        await using var rotationConnection = new InfisicalConnection(environment.Origin, runtime,
+            new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+        await using var consumer = new InfisicalConnection(reads.Origin, runtime,
+            new() { AllowLoopbackDevelopmentHttp = true });
+        var authority = rotationConnection.Authority;
+        var rotation = new InfisicalRotationClient(rotationConnection, new(authority, runtime, address.ProjectId));
+        var target = new SecretReference(authority, address);
+        var secrets = new InfisicalSecretClient(consumer);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = deadline.Token;
         try
         {
-            // When: A0 -> B1 -> A2, retaining the immediately previous active account.
-            await using var first = await store.SubscribeAsync(input.Backend, CancellationToken.None);
-            store.Rotate(false, 1);
-            await first.Observed.WaitAsync(TimeSpan.FromSeconds(5));
-            await Assert.That(await store.AuthenticateAsync(input.Backend, a0User, a0Password, CancellationToken.None))
-                .IsEqualTo(BackendAuthentication.Accepted);
-            var b1 = store.Active;
-            using var b1User = SecretMaterial.FromText(b1.User);
-            using var b1Password = SecretMaterial.FromText(b1.Password);
-            await using var second = await store.SubscribeAsync(input.Backend, CancellationToken.None);
-            store.Rotate(false, 1);
-            await second.Observed.WaitAsync(TimeSpan.FromSeconds(5));
+            using var a0User = await ReadAsync("owned-user");
+            using var a0Password = await ReadAsync("owned-password");
+            await Assert.That(await AuthenticateAsync(a0User, a0Password)).IsEqualTo(BackendAuthentication.Accepted);
 
-            // Then: the overwritten A0 pair fails; B1 still authenticates.
-            await Assert.That(await store.AuthenticateAsync(input.Backend, a0User, a0Password, CancellationToken.None))
-                .IsEqualTo(BackendAuthentication.Rejected);
-            await Assert.That(await store.AuthenticateAsync(input.Backend, b1User, b1Password, CancellationToken.None))
-                .IsEqualTo(BackendAuthentication.Accepted);
-            await Assert.That(store.Active.User).IsEqualTo(a0.User);
-            await Assert.That(store.Generation).IsEqualTo(2);
+            await RotateAsync(1);
+            using var b1User = await ReadAsync("owned-user");
+            using var b1Password = await ReadAsync("owned-password");
+            await Assert.That(await AuthenticateAsync(b1User, b1Password)).IsEqualTo(BackendAuthentication.Accepted);
+            await Assert.That(await AuthenticateAsync(a0User, a0Password)).IsEqualTo(BackendAuthentication.Accepted);
+
+            await RotateAsync(2);
+            using var a2User = await ReadAsync("owned-user");
+            using var a2Password = await ReadAsync("owned-password");
+            await Assert.That(await AuthenticateAsync(a2User, a2Password)).IsEqualTo(BackendAuthentication.Accepted);
+            await Assert.That(await AuthenticateAsync(a0User, a0Password)).IsEqualTo(BackendAuthentication.Rejected);
+            await Assert.That(await AuthenticateAsync(b1User, b1Password)).IsEqualTo(BackendAuthentication.Accepted);
+            await Assert.That(SameUsername(a2User.Material, a0User.Material) &&
+                !SameUsername(a2User.Material, b1User.Material)).IsTrue();
+            await Assert.That(store.Mutations).IsEqualTo(2);
         }
         finally { store.RevokeAll(); }
         await Assert.That((await store.MeasureAsync(input.Backend, CancellationToken.None)).Authentication)
             .IsEqualTo(BackendAuthentication.Rejected);
         await Assert.That(store.LiveAccounts).IsEqualTo(0);
+        await Assert.That(store.Subscriptions).IsEqualTo(0);
+
+        async Task<SecretRead> ReadAsync(string key)
+        {
+            var reference = new SecretReference(consumer.Authority, new InfisicalSecretAddress(address.ProjectId,
+                input.Sandbox.Environment, address.Folder!, key));
+            var read = await secrets.ReadAsync(reference, token);
+            await Assert.That(read.Status).IsEqualTo(SecretStatus.Success);
+            return read.Value;
+        }
+
+        ValueTask<BackendAuthentication> AuthenticateAsync(SecretRead user, SecretRead password) =>
+            store.AuthenticateAsync(input.Backend, user.Material, password.Material, token);
+
+        static bool SameUsername(SecretMaterial left, SecretMaterial right)
+        {
+            char[] a = left.ExportCharacters();
+            char[] b = [];
+            try
+            {
+                b = right.ExportCharacters();
+                return a.AsSpan().SequenceEqual(b);
+            }
+            finally
+            {
+                Array.Clear(a);
+                Array.Clear(b);
+            }
+        }
+
+        async Task RotateAsync(long expectedGeneration)
+        {
+            await using var subscription = await store.SubscribeAsync(input.Backend, token);
+            var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
+            var result = await rotation.RotateSecretsAsync(target, receipt, cancellationToken: token);
+            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.ResponseObserved);
+            await Assert.That(receipt.Effect).IsEqualTo(InfisicalRotationEffect.AcceptedPending);
+            var observed = await subscription.Observed.WaitAsync(token);
+            await Assert.That(observed.Event).IsEqualTo(RotationBackendEvent.ManualCredentialChange);
+            await Assert.That(observed.PasswordGeneration).IsEqualTo(expectedGeneration);
+        }
     }
 
     private static InfisicalRotationClientEffects.RotationInput Input(InfisicalRotationProfile profile) =>
@@ -477,13 +532,16 @@ public sealed class InfisicalRotationCredentialHistoryTests
         {
             token.ThrowIfCancellationRequested();
             var address = Address ?? throw new InvalidOperationException("fixture-address");
-            string type = address.Profile switch
+            if (address.Environment is not string environment || address.Folder is not string folder)
+                throw new InvalidOperationException("fixture-address");
+            string app = address.Profile switch
             {
-                InfisicalRotationProfile.PostgresCredentials => "postgres-credentials",
-                InfisicalRotationProfile.MysqlCredentials => "mysql-credentials",
-                InfisicalRotationProfile.MssqlCredentials => "mssql-credentials",
+                InfisicalRotationProfile.PostgresCredentials => "postgres",
+                InfisicalRotationProfile.MysqlCredentials => "mysql",
+                InfisicalRotationProfile.MssqlCredentials => "mssql",
                 _ => throw new InvalidOperationException("fixture-profile")
             };
+            string type = app + "-credentials";
             string path = "/api/v2/secret-rotations/" + type + "/" + address.RotationId;
             if (request.RequestUri!.Scheme != "https" || request.RequestUri.Host != "rotation.invalid" ||
                 request.RequestUri.AbsolutePath != path && request.RequestUri.AbsolutePath != path + "/rotate-secrets")
@@ -492,23 +550,19 @@ public sealed class InfisicalRotationCredentialHistoryTests
                 store.Rotate(revokePrevious, generationStep);
             else if (request.Method != HttpMethod.Get || request.RequestUri.AbsolutePath != path)
                 throw new InvalidOperationException("fixture-rotation-method");
+            var projection = InfisicalRotationResponseProjection.CreateBase(
+                (address.RotationId, address.ProjectId, environment, folder),
+                ("owned-history", "history-connection", "Fixture"),
+                (type, app, new { username1 = "owned-a", username2 = "owned-b" }),
+                DateTimeOffset.UnixEpoch, new { username = "owned-user", password = "owned-password" });
+            projection.Add("rotationStatus", store.Mutations == 0 ? "success" : "pending");
+            projection.Add("lastRotationAttemptedAt", DateTimeOffset.UnixEpoch);
+            projection.Add("lastRotatedAt", DateTimeOffset.UnixEpoch);
+            projection.Add("isAutoRotationEnabled", false);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    secretRotation = new
-                    {
-                        id = address.RotationId,
-                        projectId = address.ProjectId,
-                        type,
-                        environment = new { slug = address.Environment },
-                        folder = new { path = address.Folder },
-                        rotationStatus = store.Mutations == 0 ? "success" : "pending",
-                        lastRotationAttemptedAt = DateTimeOffset.UnixEpoch,
-                        lastRotatedAt = DateTimeOffset.UnixEpoch,
-                        isAutoRotationEnabled = false
-                    }
-                }))
+                Content = new StringContent(JsonSerializer.Serialize(new { secretRotation = projection }),
+                    Encoding.UTF8, "application/json")
             });
         }
     }
@@ -585,10 +639,19 @@ public sealed class InfisicalRotationCredentialHistoryTests
                 {
                     secret = new
                     {
+                        id = key,
+                        _id = key,
+                        workspace = address.ProjectId,
+                        environment = address.Environment,
+                        type = "shared",
+                        secretPath = address.Folder,
                         secretKey = key,
                         secretValue = key == "owned-user" ? active.User : corruptPassword ? "wrong-password" :
                             appendPassword ? active.Password + "-corrupt" : active.Password,
                         secretValueHidden = false,
+                        secretComment = "",
+                        createdAt = DateTimeOffset.UnixEpoch,
+                        updatedAt = DateTimeOffset.UnixEpoch,
                         version = store.Generation + 1
                     }
                 });

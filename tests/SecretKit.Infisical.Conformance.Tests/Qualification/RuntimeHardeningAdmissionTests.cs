@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -15,6 +17,207 @@ public sealed class RuntimeHardeningAdmissionTests
 
     private static byte[] Bytes(RuntimeHardeningSelection selection) =>
         JsonSerializer.SerializeToUtf8Bytes(selection, NativeWorkflow.JsonOptions);
+
+    [Test]
+    [Arguments("", false)]
+    [Arguments("SCENARIO", false)]
+    [Arguments("REPORT", true)]
+    [Arguments("SCENARIO,REPORT", true)]
+    public async Task ChildProtocolSignalsWhetherATerminalReportWasObserved(string kinds, bool terminal)
+    {
+        const string runId = "11111111111111111111111111111111";
+        using var output = ChildProtocol(runId, kinds);
+
+        bool observed = await RuntimeHardeningProfileTests.DrainProtocolAsync(output, runId, CancellationToken.None);
+
+        await Assert.That(observed).IsEqualTo(terminal);
+    }
+
+    [Test]
+    [Arguments("REPORT,REPORT")]
+    [Arguments("REPORT,SCENARIO")]
+    public async Task ChildProtocolRejectsRecordsAfterTheTerminalReport(string kinds)
+    {
+        const string runId = "11111111111111111111111111111111";
+        using var output = ChildProtocol(runId, kinds);
+
+        await Assert.That(() => RuntimeHardeningProfileTests.DrainProtocolAsync(output, runId, CancellationToken.None))
+            .Throws<InvalidOperationException>();
+    }
+
+    private static StringReader ChildProtocol(string runId, string kinds) => new(string.Concat(
+        kinds.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(record => JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            profile = "runtime-hardening",
+            runId,
+            record
+        }, NativeWorkflow.JsonOptions) + "\n")));
+
+    [Test]
+    [Arguments(0, "SCENARIO", true)]
+    [Arguments(0, "SCENARIO,REPORT", false)]
+    [Arguments(1, "REPORT", false)]
+    [Arguments(1, "", false)]
+    public async Task ChildExitAndTerminalReportJointlyDetermineLaunchOutcome(int exit, string kinds, bool rejected)
+    {
+        const string runId = "11111111111111111111111111111111";
+        using var stdout = ChildProtocol(runId, kinds);
+        var start = new ProcessStartInfo("/bin/sh");
+        foreach (string argument in new[] { "-c", "printf '%s' \"$1\"; exit \"$2\"", "fixture",
+            stdout.ReadToEnd(), exit.ToString(CultureInfo.InvariantCulture) })
+            start.ArgumentList.Add(argument);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        Task<int> launch = RuntimeHardeningProfileTests.LaunchAsync(start, [], runId, deadline.Token);
+
+        if (rejected)
+            await Assert.That(() => launch).Throws<InvalidOperationException>().WithMessage("local-native-contract");
+        else
+            await Assert.That(await launch).IsEqualTo(exit);
+    }
+
+    [Test]
+    [Arguments(0, "SCENARIO", true, true, "local-native-contract")]
+    [Arguments(1, "REPORT", true, true, "local-native-contract")]
+    [Arguments(0, "REPORT", false, true, "controlled-source-binding-changed")]
+    [Arguments(0, "REPORT", true, false, "local-native-contract")]
+    [Arguments(0, "REPORT", true, true, null)]
+    public async Task ParentPreservesChildEvidenceAndRequiresSuccessfulAdmission(
+        int exit, string kinds, bool bindingMatches, bool everyCasePassed, string? failure)
+    {
+        var directory = Directory.CreateTempSubdirectory("runtime-hardening-finalize-");
+        try
+        {
+            RuntimeHardeningSelection selection = Selection;
+            RuntimeHardeningReport observed = Observed();
+            if (!everyCasePassed)
+                observed.Cases[0] = observed.Cases[0] with { Status = "unavailable", Reason = "not-observed" };
+            string parent = Path.Combine(directory.FullName, "parent.json");
+            string child = Path.Combine(directory.FullName, "child.json");
+            string fixture = Path.Combine(directory.FullName, "fixture.json");
+            await RuntimeHardeningProfileTests.PersistAsync(parent,
+                RuntimeHardeningProfile.EmptyReport(selection, observed.RunId), create: true);
+            await RuntimeHardeningProfileTests.PersistAsync(fixture, observed, create: true);
+            using var stdout = ChildProtocol(observed.RunId, kinds);
+            var start = new ProcessStartInfo("/bin/sh") { WorkingDirectory = directory.FullName };
+            foreach (string argument in new[] { "-c",
+                "mv -- \"$1\" \"$2\" || exit 3; printf '%s' \"$3\"; exit \"$4\"",
+                "fixture", fixture, child, stdout.ReadToEnd(), exit.ToString(CultureInfo.InvariantCulture) })
+                start.ArgumentList.Add(argument);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+            Task attempt = RuntimeHardeningProfileTests.CompleteAttemptAsync(parent, child, selection,
+                RuntimeHardeningProfile.EmptyReport(selection, observed.RunId),
+                () => RuntimeHardeningProfileTests.LaunchAsync(start, [], observed.RunId, deadline.Token), () =>
+                {
+                    if (!bindingMatches) throw new InvalidOperationException("controlled-source-binding-changed");
+                });
+            if (failure is null)
+                await attempt;
+            else
+                await Assert.That(() => attempt).Throws<InvalidOperationException>().WithMessage(failure);
+
+            RuntimeHardeningReport reopened = RuntimeHardeningProfile.ReadProduced(
+                await File.ReadAllBytesAsync(parent), selection, observed.RunId);
+            await Assert.That(reopened.ExecutionCompleted).IsEqualTo(failure is null);
+            await Assert.That(reopened.LossEvidence).IsEqualTo("possibly-dispatched");
+            await Assert.That(reopened.RecoveryReadObserved).IsTrue();
+            await Assert.That(reopened.Cases.SequenceEqual(observed.Cases)).IsTrue();
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Test]
+    public async Task BrokenChildInputClosesTheChildBeforeTheRunDeadline()
+    {
+        const string runId = "11111111111111111111111111111111";
+        var directory = Directory.CreateTempSubdirectory("runtime-hardening-input-");
+        try
+        {
+            string pidPath = Path.Combine(directory.FullName, "child.pid");
+            var start = new ProcessStartInfo("/bin/sh") { WorkingDirectory = directory.FullName };
+            foreach (string argument in new[] { "-c",
+                "mkfifo held && exec 3<>held && printf '%s\\n' \"$$\" > \"$1\" && " +
+                "exec 1>&-; dd bs=4096 count=1 of=/dev/null 2>/dev/null; exec 0<&-; IFS= read -r hold <&3",
+                "fixture", pidPath })
+                start.ArgumentList.Add(argument);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+            await Assert.That(() => RuntimeHardeningProfileTests.LaunchAsync(start, new byte[131072], runId, deadline.Token))
+                .Throws<IOException>();
+
+            await Assert.That(deadline.IsCancellationRequested).IsFalse();
+            await AssertChildStoppedAsync(pidPath);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Test]
+    public async Task RejectedChildProtocolClosesTheChildBeforeTheRunDeadline()
+    {
+        const string runId = "11111111111111111111111111111111";
+        var directory = Directory.CreateTempSubdirectory("runtime-hardening-child-");
+        try
+        {
+            using var stdout = ChildProtocol(runId, "REPORT,REPORT");
+            string pidPath = Path.Combine(directory.FullName, "child.pid");
+            var start = new ProcessStartInfo("/bin/sh") { WorkingDirectory = directory.FullName };
+            foreach (string argument in new[] { "-c",
+                "mkfifo held && exec 3<>held && printf '%s\\n' \"$$\" > \"$1\" && " +
+                "printf '%s' \"$2\" && IFS= read -r hold <&3",
+                "fixture", pidPath, stdout.ReadToEnd() })
+                start.ArgumentList.Add(argument);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+            await Assert.That(() => RuntimeHardeningProfileTests.LaunchAsync(start, [], runId, deadline.Token))
+                .Throws<InvalidOperationException>().WithMessage("local-native-contract");
+
+            await Assert.That(deadline.IsCancellationRequested).IsFalse();
+            await AssertChildStoppedAsync(pidPath);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private static async Task AssertChildStoppedAsync(string pidPath)
+    {
+        int pid = int.Parse(await File.ReadAllTextAsync(pidPath), CultureInfo.InvariantCulture);
+        bool running;
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            running = !process.HasExited;
+        }
+        catch (ArgumentException) { running = false; }
+        await Assert.That(running).IsFalse();
+    }
+
+    [Test]
+    public async Task LeftoverStagingFileDoesNotPreventPublishingRuntimeCheckpoint()
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("runtime-hardening-report-");
+        try
+        {
+            string path = Path.Combine(directory.FullName, "report.json");
+            RuntimeHardeningSelection selection = Selection;
+            RuntimeHardeningReport initial = RuntimeHardeningProfile.EmptyReport(selection);
+            await RuntimeHardeningProfileTests.PersistAsync(path, initial, create: true);
+            string leftover = path + "." + initial.RunId + ".tmp";
+            await File.WriteAllTextAsync(leftover, "interrupted-staging-canary");
+            RuntimeHardeningReport updated = initial with { LoginEvidence = "applied" };
+            await RuntimeHardeningProfileTests.PersistAsync(path, updated, create: false);
+
+            var observed = RuntimeHardeningProfile.ReadProduced(
+                await File.ReadAllBytesAsync(path), selection, initial.RunId);
+            await Assert.That(observed.LoginEvidence).IsEqualTo("applied");
+            await Assert.That(await File.ReadAllTextAsync(leftover)).IsEqualTo("interrupted-staging-canary");
+            await Assert.That(Directory.GetFiles(directory.FullName).Length).IsEqualTo(2);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 
     [Test]
     public async Task ExactFrozenBindingAdmitsWithoutCreatingNativeObservations()

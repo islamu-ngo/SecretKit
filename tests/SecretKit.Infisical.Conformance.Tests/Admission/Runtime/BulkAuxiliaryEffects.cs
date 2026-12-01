@@ -137,14 +137,14 @@ internal static class BulkAuxiliaryEffects
             i.CreationMetadata, i.Type);
     }).ToArray();
 
-    internal static ValueTask<SecretOutcome<InfisicalBulkObservation>> CallAsync(InfisicalClient client,
+    internal static ValueTask<SecretOutcome<InfisicalBulkObservation>> CallAsync(InfisicalConnection client,
         SecretReference target, InfisicalBulkSecret[] items, InfisicalNativeAuthority authority,
         InfisicalBulkReceipt receipt, string method, InfisicalBulkUpdateMode mode, CancellationToken token) =>
         method switch
         {
-            "POST" => client.CreateSecretsAsync(target, items, authority, receipt, token),
-            "PATCH" => client.UpdateSecretsAsync(target, items, authority, receipt, mode, token),
-            "DELETE" => client.DeleteSecretsAsync(target, items, authority, receipt, token),
+            "POST" => new InfisicalSecretClient(client).CreateSecretsAsync(target, items, authority, receipt, token),
+            "PATCH" => new InfisicalSecretClient(client).UpdateSecretsAsync(target, items, authority, receipt, mode, token),
+            "DELETE" => new InfisicalSecretClient(client).DeleteSecretsAsync(target, items, authority, receipt, token),
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
 
@@ -157,7 +157,7 @@ internal static class BulkAuxiliaryEffects
         await using var denied = env.CreateDeniedClient();
         var scope = new InfisicalInventoryScope(consumer.Authority,
             root.ProjectId, root.Environment, root.Folder);
-        var inventory = await consumer.InspectAsync(scope, token);
+        var inventory = await new InfisicalInventoryClient(consumer).InspectAsync(scope, token);
         probe.Contract(inventory.IsSuccess && inventory.Value.IsComplete &&
             inventory.Value.Items.Count == expected.Length &&
             inventory.Value.Items.All(i => i.Reference.Address is InfisicalSecretAddress a &&
@@ -169,7 +169,7 @@ internal static class BulkAuxiliaryEffects
         {
             var reference = new SecretReference(consumer.Authority,
                 new InfisicalSecretAddress(root.ProjectId, root.Environment, root.Folder, row.Key));
-            var delivered = await consumer.ReadAsync(reference, token);
+            var delivered = await new InfisicalSecretClient(consumer).ReadAsync(reference, token);
             if (!delivered.IsSuccess) probe.Contract(false, NativeFailure.ContractMismatch);
             using (var read = delivered.Value)
             {
@@ -182,7 +182,7 @@ internal static class BulkAuxiliaryEffects
                 }
                 finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
             }
-            var rejected = await denied.ReadAsync(new(denied.Authority,
+            var rejected = await new InfisicalSecretClient(denied).ReadAsync(new(denied.Authority,
                 new InfisicalSecretAddress(root.ProjectId, root.Environment, root.Folder, row.Key)), token);
             if (rejected.IsSuccess) rejected.Value.Dispose();
             probe.Contract(rejected.Status == SecretStatus.Denied, NativeFailure.ContractMismatch);

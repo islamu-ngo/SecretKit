@@ -1,11 +1,12 @@
-using SecretKit.Infisical.Dynamic;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
@@ -48,6 +49,8 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
     internal long Sequence => sequence;
     internal DateTimeOffset Now => clock;
     internal int DefinitionCount => definitions.Count;
+    internal Guid? CleanupReplacementId { get; private set; }
+    internal int FolderDeleteRequests { get; private set; }
     internal int ResidualCount => definitions.Count + folders.Count + ActiveMaterials + ActiveResources;
     internal int ActiveMaterials => upstreamMaterials.Count;
     internal int ActiveResources => upstreamResources.Count;
@@ -256,38 +259,80 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
         {
             try
             {
+                socket.NoDelay = true;
                 var stream = socket.GetStream();
-                var headers = new List<byte>();
-                byte[] one = new byte[1];
-                while (headers.Count < 32768)
-                {
-                    if (await stream.ReadAsync(one, shutdown.Token) == 0) return;
-                    headers.Add(one[0]);
-                    if (headers.Count >= 4 && headers.TakeLast(4).SequenceEqual("\r\n\r\n"u8.ToArray())) break;
-                }
-                string[] lines = Encoding.ASCII.GetString(headers.ToArray()).Split("\r\n");
-                string[] request = lines[0].Split(' ');
-                string role = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(' ').Last() ?? "";
-                int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(':')[1] ?? "0");
-                if (length is < 0 or > 1048576) throw new InvalidOperationException("offline-budget");
-                byte[] bytes = new byte[length];
-                await stream.ReadExactlyAsync(bytes, shutdown.Token);
-                var body = length == 0 ? new JsonObject() : JsonNode.Parse(bytes)!.AsObject();
-                (int Status, object Payload) result;
-                lock (folders) result = Handle(request[0], new(Origin, request[1]), role, body);
-                Array.Clear(bytes);
-                body.Clear();
-                byte[] response = JsonSerializer.SerializeToUtf8Bytes(result.Payload);
-                await stream.WriteAsync(Encoding.ASCII.GetBytes(
-                    $"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"),
-                    shutdown.Token);
-                await stream.WriteAsync(response, shutdown.Token);
-                Array.Clear(response);
+                byte[] header = new byte[32768];
+                while (!shutdown.IsCancellationRequested)
+                    if (!await ServeFrameAsync(stream, header, shutdown.Token)) return;
             }
             catch (IOException) { }
             catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
+        }
+    }
+
+    private async Task<bool> ServeFrameAsync(NetworkStream stream, byte[] header, CancellationToken token)
+    {
+        byte[] bytes = [], response = [];
+        JsonObject? body = null;
+        try
+        {
+            int count = 0;
+            do
+            {
+                if (count == header.Length || await stream.ReadAsync(header.AsMemory(count, 1), token) == 0)
+                    return false;
+                count++;
+            }
+            while (count < 4 || !header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8));
+
+            string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
+            string[] request = lines[0].Split(' ');
+            const string contentLength = "Content-Length:";
+            var lengths = lines.Where(l => l.StartsWith(contentLength, StringComparison.OrdinalIgnoreCase)).ToArray();
+            int length = 0;
+            // Never let an ambiguous body boundary become the next request.
+            if (request.Length != 3 || lengths.Length > 1 ||
+                lines.Any(l => l.StartsWith("Transfer-Encoding:", StringComparison.OrdinalIgnoreCase)) ||
+                (lengths.Length == 1 && !int.TryParse(lengths[0].AsSpan(contentLength.Length).Trim(), out length)))
+                return false;
+            if (length is < 0 or > 1048576) throw new InvalidOperationException("offline-budget");
+
+            const string authorizationHeader = "Authorization:";
+            const string bearerScheme = "Bearer ";
+            var authorizations = lines.Where(l => l.StartsWith(authorizationHeader, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (authorizations.Length != 1) return false;
+            string authorization = authorizations[0][authorizationHeader.Length..].Trim();
+            if (!authorization.StartsWith(bearerScheme, StringComparison.OrdinalIgnoreCase)) return false;
+            string role = authorization[bearerScheme.Length..].TrimStart();
+
+            bytes = new byte[length];
+            await stream.ReadExactlyAsync(bytes, token);
+            body = length == 0 ? new JsonObject() : JsonNode.Parse(bytes)!.AsObject();
+            (int Status, object Payload) result;
+            lock (folders) result = Handle(request[0], new(Origin, request[1]), role, body);
+            CryptographicOperations.ZeroMemory(bytes);
+            bytes = [];
+            body.Clear();
+            body = null;
+            response = JsonSerializer.SerializeToUtf8Bytes(result.Payload);
+            const string connectionHeader = "Connection:";
+            bool close = request[2] != "HTTP/1.1" ||
+                lines.Where(l => l.StartsWith(connectionHeader, StringComparison.OrdinalIgnoreCase))
+                    .SelectMany(l => l[connectionHeader.Length..].Split(',', StringSplitOptions.TrimEntries))
+                    .Contains("close", StringComparer.OrdinalIgnoreCase);
+            string connection = close ? "Connection: close\r\n" : "";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                $"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\n{connection}\r\n"),
+                token);
+            await stream.WriteAsync(response, token);
+            return !close;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(header);
+            CryptographicOperations.ZeroMemory(bytes);
+            CryptographicOperations.ZeroMemory(response);
+            body?.Clear();
         }
     }
 
@@ -296,18 +341,20 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
         string path = uri.AbsolutePath;
         if (path.StartsWith("/api/v2/folders", StringComparison.Ordinal))
         {
+            if (method == "DELETE") FolderDeleteRequests++;
             if (role == "denied") return (403, new { });
             if (method == "POST")
             {
                 string id = Guid.NewGuid().ToString();
                 folders.Add(id, (Text(body, "name"), Text(body, "path").TrimEnd('/') + "/" + Text(body, "name")));
-                return (200, new { folder = Folder(id) });
+                return (200, new { folder = Folder(id, "POST") });
             }
-            if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(Folder).ToArray() });
+            if (path == "/api/v2/folders")
+                return (200, new { folders = folders.Keys.Select(id => Folder(id, "LIST")).ToArray() });
             string selector = Uri.UnescapeDataString(path.Split('/').Last());
             string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
             if (found is null) return (404, new { });
-            object folder = Folder(found);
+            object folder = Folder(found, method);
             if (method == "DELETE")
             {
                 folders.Remove(found);
@@ -347,7 +394,11 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
             Requests.Add(new(Tick(), name, method, committed, committed ? id : null));
             return validation.Accepted ? (200, new { dynamicSecret = Projection(saved) }) : (400, new { });
         }
-        if (!definitions.TryGetValue(name, out var original)) return (404, new { });
+        if (!definitions.TryGetValue(name, out var original))
+        {
+            if (method == "DELETE") Requests.Add(new(dispatch, name, method, false, null));
+            return (404, new { });
+        }
         if (method == "PATCH")
         {
             var data = body["data"]!.AsObject();
@@ -494,6 +545,13 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
         InfisicalNonSqlInputEffectSource.Secret(owned) == InfisicalNonSqlInputEffectSource.Secret(candidate));
 
     internal Saved? Snapshot(Guid? id) => id is null ? null : definitions.Values.SingleOrDefault(d => d.Id == id);
+
+    internal void ReplaceDefinitionForCleanup(Saved original)
+    {
+        Guid replacementId = Guid.NewGuid();
+        definitions[original.Name] = original with { Id = replacementId };
+        CleanupReplacementId = replacementId;
+    }
     internal void DeliverNaturalExpiry()
     {
         var expiring = Actions.Where(a => a.Material && !a.Disposed && a.ExpiresAt != DateTimeOffset.MaxValue).ToArray();
@@ -502,17 +560,25 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
             if (clock >= action.ExpiresAt && upstreamMaterials.Remove(action.Id, out var expired)) expired.Dispose();
     }
 
-    private object Folder(string id) => new
+    private object Folder(string id, string operation)
     {
-        id,
-        envId = EnvironmentId,
-        name = folders[id].Name,
-        path = folders[id].Path,
-        projectId = ProjectId,
-        environment = new { envSlug = "env" },
-        createdAt = Epoch,
-        updatedAt = Epoch
-    };
+        var folder = new Dictionary<string, object>
+        {
+            ["id"] = id,
+            ["envId"] = EnvironmentId,
+            ["name"] = folders[id].Name,
+            ["createdAt"] = Epoch,
+            ["updatedAt"] = Epoch
+        };
+        if (operation is "POST" or "GET")
+            folder["path"] = folders[id].Path;
+        if (operation == "GET")
+        {
+            folder["projectId"] = ProjectId;
+            folder["environment"] = new { envId = EnvironmentId, envName = "env", envSlug = "env" };
+        }
+        return folder;
+    }
     private static object Projection(Saved saved) => new
     {
         id = saved.Id,
@@ -530,15 +596,25 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await shutdown.CancelAsync();
-        try { await accept; } finally { listener.Stop(); }
-        await Task.WhenAll(connections);
-        foreach (var saved in definitions.Values) saved.Inputs.Clear();
-        foreach (var owned in authorities) owned.Clear();
-        foreach (var validation in Validations) validation.Inputs.Clear();
-        // Destroy host-private copies only. An orphan still failed source cleanup;
-        // disposal is not a modeled upstream revoke or inventory removal.
-        foreach (var material in upstreamMaterials.Values) material.Dispose();
-        shutdown.Dispose();
+        try
+        {
+            try { await accept; }
+            finally
+            {
+                listener.Stop();
+                await Task.WhenAll(connections);
+            }
+        }
+        finally
+        {
+            foreach (var saved in definitions.Values) saved.Inputs.Clear();
+            foreach (var owned in authorities) owned.Clear();
+            foreach (var validation in Validations) validation.Inputs.Clear();
+            // Destroy host-private copies only. An orphan still failed source cleanup;
+            // disposal is not a modeled upstream revoke or inventory removal.
+            foreach (var material in upstreamMaterials.Values) material.Dispose();
+            shutdown.Dispose();
+        }
     }
 
     internal sealed record Saved(Guid Id, string Name, string FolderId, string Type, string DefaultTtl,

@@ -216,6 +216,37 @@ public sealed class InfisicalPeriodicRenewalTests
     }
 
     [Test]
+    [Arguments("lifetime.Finite", "originalLifetime", 0)]
+    [Arguments("lifetime.Finite", "originalLifetime", 1)]
+    [Arguments("lifetime.Finite", "capturedLifetime", 0)]
+    [Arguments("lifetime.Finite", "capturedLifetime", 1)]
+    [Arguments("lifetime.Periodic.absolute-limit", "originalLifetime", 0)]
+    [Arguments("lifetime.Periodic.absolute-limit", "originalLifetime", 1)]
+    [Arguments("lifetime.Periodic.absolute-limit", "capturedLifetime", 0)]
+    [Arguments("lifetime.Periodic.absolute-limit", "capturedLifetime", 1)]
+    public async Task LostRenewalCertifiesExpiryAtButNotPastTheEstablishedCeiling(
+        string variant, string field, int secondsPastCeiling)
+    {
+        await using var fixture = new InfisicalPeriodicRenewalFixture(variant);
+        var baseline = fixture.Baseline;
+        var ceiling = baseline.AbsoluteLifetimeLimit ?? baseline.OriginalIssuedAt + baseline.ReportedMaximumTtl;
+        fixture.Source.Change = (stage, node) =>
+        {
+            if (stage == "settle") node[field]!["expiresAt"] = JsonValue.Create(ceiling.AddSeconds(secondsPastCeiling));
+        };
+
+        var result = await Run(fixture, Row("RenewAsync", variant, "lost-response-no-replay"));
+
+        await Assert.That(fixture.Source.Settlement!.Outcome).IsEqualTo(PeriodicRenewalOutcome.Applied);
+        await Assert.That(fixture.Source.Settlement.Receipt.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
+        await Assert.That(fixture.Source.Deliveries).IsEqualTo(0);
+        await Assert.That(result.Passed).IsEqualTo(secondsPastCeiling == 0);
+        await Assert.That(result.ReasonCode).IsEqualTo(secondsPastCeiling == 0 ? "observed" : "effect-mismatch");
+        await Assert.That(fixture.OriginalTerminal && fixture.BorrowedPreserved).IsTrue();
+        await Assert.That(fixture.CapturedResources).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task SnapshotCannotSupplyTheOptionalSourceAndSelectionDoesNotRemoveLegacy()
     {
         await using var fixture = new InfisicalPeriodicRenewalFixture();

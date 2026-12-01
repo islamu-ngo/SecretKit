@@ -14,9 +14,11 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
     private AuditPermissionCredential[] credentials = [];
     private AuditPermissionPolicy[] policies = [];
     private AuditPermissionState[] census = [];
+    private readonly HashSet<string> observedReadRequests = new(StringComparer.Ordinal);
     private int stage, reads, seedCount;
+    private string? observedAccessHash;
     private string revision = "policy-1";
-    private bool closed, failed, busy;
+    private bool closed, failed, busy, finalAccessObserved;
     private AuditPermissionReceipt? activation;
     internal AuditPermissionPlan Plan { get; }
     internal AuditPermissionIssued Issued => issued ?? throw new NativeCaseFailureException("observer-unavailable");
@@ -132,7 +134,10 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
     internal async ValueTask ObserveAsync(bool after, AuditPermissionAttempt[] attempts, CancellationToken token)
     {
         var packet = await StepAsync(after ? AuditPermissionStep.ObserveAfter : AuditPermissionStep.ObserveBefore, null, token);
-        var decisions = packet.Access.Payload.Content.Skip(reads).ToArray();
+        var access = packet.Access.Payload.Content;
+        var decisions = access.Skip(reads).ToArray();
+        var readRequests = packet.Ingress.Payload.Content.Where(e =>
+            e.Phase == "read" && !observedReadRequests.Contains(e.Request)).ToDictionary(e => e.Request, StringComparer.Ordinal);
         Require(attempts.Select(a => a.Row).SequenceEqual(Rows(after)) && decisions.Length == attempts.Sum(a => a.Pages.Length), "effect-mismatch");
         int decisionIndex = 0;
         foreach (var attempt in attempts)
@@ -146,14 +151,14 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
             int offset = 0; var returned = new HashSet<string>();
             foreach (var page in attempt.Pages)
             {
-                var d = decisions[decisionIndex++]; var e = packet.Ingress.Payload.Content.SingleOrDefault(e => e.Request == d.Request);
+                var d = decisions[decisionIndex++];
                 using var query = AuditPermissionClient.Request(root, Plan, Issued, row, offset);
                 Require(page.Offset == offset && page.Limit == AuditPermissionClient.PageSize && page.QueryHash == query.Target.SecondaryId &&
                     page.Status == (allowed ? SecretStatus.Success : SecretStatus.Denied) &&
                     d.Actor == actor.Principal && d.Kind == actor.Kind && d.CredentialId == actor.CredentialId && d.CredentialHash == actor.CredentialHash &&
                     d.Organization == Issued.Id(row.Organization) && d.Project == Issued.Id(row.Project) && d.Revision == revision && d.QueryHash == page.QueryHash &&
                     d.Offset == offset && d.Limit == page.Limit && d.Allowed == allowed && d.Returned.SequenceEqual(page.Values.Select(v => v.Id)) &&
-                    e is not null && e.Phase == "read" && e.Actor == actor.Principal && e.Kind == actor.Kind && e.CredentialHash == actor.CredentialHash &&
+                    readRequests.Remove(d.Request, out var e) && e.Actor == actor.Principal && e.Kind == actor.Kind && e.CredentialHash == actor.CredentialHash &&
                     e.Organization == actor.Organization && e.Method == "GET" && e.IntentHash == page.QueryHash && e.Authorized == allowed &&
                     e.Path.StartsWith("/api/v1/organization/audit-logs?", StringComparison.Ordinal) &&
                     e.IntentHash == AuditPermissionContract.Hash(new { query = e.Path["/api/v1/organization/audit-logs?".Length..], classArray = true, typeArray = true }), "effect-mismatch");
@@ -165,8 +170,13 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
             Require(attempt.Pages[^1].Complete && attempt.Pages.Take(attempt.Pages.Length - 1).All(p => !p.Complete) &&
                 (allowed ? offset == expected.Length && returned.Count == expected.Length : attempt.Pages.Length == 1 && offset == 0), "effect-mismatch");
         }
-        reads += decisions.Length; CheckCensus(packet); CheckPolicies(packet); CheckJoins(packet, after);
+        Require(readRequests.Count == 0, "effect-mismatch");
+        CheckCensus(packet); CheckPolicies(packet); CheckJoins(packet, after);
         if (after) Require(Original is not null && Original.Native.Evidence == Original.Evidence, "effect-mismatch");
+        observedAccessHash = AuditPermissionContract.Hash(access);
+        reads = access.Length;
+        observedReadRequests.UnionWith(decisions.Select(d => d.Request));
+        finalAccessObserved = after;
     }
     private bool PolicyMatches(AuditPermissionPolicy p, bool granted) =>
         p.Actor == Issued.Actors[0].Principal && p.Kind == root.ActorKind && p.Organization == root.Organization &&
@@ -196,7 +206,7 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
         {
             var packet = await source.StepAsync(root, step, capability, token);
             if (step == AuditPermissionStep.Open) issued = new(packet.Owner.Payload.Content.Actors, []);
-            verifier.Check(packet, step); ownership.Check(packet, step);
+            verifier.Check(packet, step); CheckObservedAccess(packet); ownership.Check(packet, step);
             publication.Check(packet, step is not (AuditPermissionStep.SeedBefore or AuditPermissionStep.SeedAfter));
             if (issued is not null) issued = issued with { Bindings = packet.Storage.Payload.Content.Bindings };
             if (step is not (AuditPermissionStep.Reserve or AuditPermissionStep.Open)) Require(packet.Issuer.Payload.Content.Credentials.SequenceEqual(credentials));
@@ -211,11 +221,25 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
         try
         {
             var packet = await source.StepAsync(root, AuditPermissionStep.Close, null, deadline.Token);
-            verifier.Check(packet, AuditPermissionStep.Close); ownership.Check(packet, AuditPermissionStep.Close); publication.Check(packet, true);
+            verifier.Check(packet, AuditPermissionStep.Close);
+            CheckObservedAccess(packet, requireExact: finalAccessObserved);
+            if (finalAccessObserved)
+                Require(observedReadRequests.SetEquals(packet.Ingress.Payload.Content
+                    .Where(entry => entry.Phase == "read").Select(entry => entry.Request)), "effect-mismatch");
+            ownership.Check(packet, AuditPermissionStep.Close);
+            publication.Check(packet, true);
         }
         catch (NativeCaseFailureException) { throw new NativeCaseFailureException("cleanup-incomplete"); }
         finally { issued?.Erase(); verifier.Dispose(); }
     }
+    private void CheckObservedAccess(AuditPermissionPacket packet, bool requireExact = false)
+    {
+        var access = packet.Access.Payload.Content;
+        Require((requireExact ? access.Length == reads : access.Length >= reads) &&
+            (observedAccessHash is null || AuditPermissionContract.Hash(access.Take(reads)) == observedAccessHash),
+            "effect-mismatch");
+    }
+
     private void Require(bool condition, string code = "observer-unavailable")
     { if (!condition) failed = true; AuditPermissionContract.Require(condition, code); }
 }

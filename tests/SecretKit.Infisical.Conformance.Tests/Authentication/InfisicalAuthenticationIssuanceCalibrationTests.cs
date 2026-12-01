@@ -59,11 +59,11 @@ public sealed class InfisicalAuthenticationIssuanceCalibrationTests
                 AuthenticationIssuanceContract.Witness(root, key, capture.Material))).IsTrue();
             await Assert.That(AuthenticationIssuanceContract.EqualWitness(issuer.CredentialWitness,
                 AuthenticationIssuanceContract.Witness(root with { Nonce = "another-attempt" }, key, capture.Material))).IsFalse();
-            await using var client = new InfisicalClient(fixture.Server.Origin,
+            await using var client = new InfisicalConnection(fixture.Server.Origin,
                 new AuthenticationTokenSource(capture.Material), network);
             foreach (string name in new[] { "ALLOWED", "DENIED" })
             {
-                var result = await client.ReadAsync(new(client.Authority,
+                var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
                     new InfisicalSecretAddress("project", "dev", "/", name)), deadline.Token);
                 using SecretRead? value = result.IsSuccess ? result.Value : null;
                 await Assert.That(result.Status).IsEqualTo(name == "ALLOWED" ? SecretStatus.Success : SecretStatus.Denied);

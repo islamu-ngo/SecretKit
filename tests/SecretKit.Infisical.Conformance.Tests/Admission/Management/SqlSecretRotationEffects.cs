@@ -4,9 +4,9 @@ using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
-internal static class MsSqlSecretRotationsEffects
+internal sealed class SqlSecretRotationEffects(SqlRotationDialect dialect)
 {
-    internal static async ValueTask ExecuteAsync(ProjectFamilyContext c, IDatabaseOwnedFixture f, CancellationToken token)
+    internal async ValueTask ExecuteAsync(ProjectFamilyContext c, IDatabaseOwnedFixture f, CancellationToken token)
     {
         if (c.Operation == "Update" && f.SqlRotationPatch is { } trial)
         {
@@ -21,14 +21,14 @@ internal static class MsSqlSecretRotationsEffects
         InfisicalDatabaseFamilies.Authentication(c.Probe, await backend.MeasureAuthorityAsync(token), f, DatabaseAuthentication.Accepted);
         if (c.Operation == "Create")
         {
-            await c.CaseAsync(() => MsSqlSecretRotationOperations.Create(org, creation),
+            await c.CaseAsync(() => dialect.Create(org, creation),
                 s => MatchCreation(s, creation, f.CreationDefaults), async (changed, ct) =>
                 {
-                    var found = await c.ExecuteAsync(() => MsSqlSecretRotationOperations.GetByName(org, project,
+                    var found = await c.ExecuteAsync(() => dialect.GetByName(org, project,
                         f.Environment, f.SourcePath, f.Name), NativeIdentityRole.Observer, ct);
                     if (!changed)
                     {
-                        return await InfisicalDatabaseFamilies.RotationAbsentAsync(c, found, () => MsSqlSecretRotationOperations.List(org, project),
+                        return await InfisicalDatabaseFamilies.RotationAbsentAsync(c, found, () => dialect.List(org, project),
                             f.Environment, f.SourcePath, f.Name, ct);
                     }
                     if (!found.IsSuccess) c.Probe.Effect(NativeObservation.Unavailable);
@@ -39,15 +39,15 @@ internal static class MsSqlSecretRotationsEffects
                 }, token);
             return;
         }
-        using var seeded = await c.NeedAsync(() => MsSqlSecretRotationOperations.Create(org, creation), NativeIdentityRole.Setup, token);
+        using var seeded = await c.NeedAsync(() => dialect.Create(org, creation), NativeIdentityRole.Setup, token);
         InfisicalRotationAddress address = Address(project, seeded);
-        using var before = await c.NeedAsync(() => MsSqlSecretRotationOperations.Get(org, address), NativeIdentityRole.Observer, token);
+        using var before = await c.NeedAsync(() => dialect.Get(org, address), NativeIdentityRole.Observer, token);
         c.Probe.Contract(MatchCreation(before, creation, f.CreationDefaults), NativeFailure.MissingPrerequisite);
         if (c.Operation == "GetGeneratedCredentials")
         {
-            using var independentlyRead = await c.NeedAsync(() => MsSqlSecretRotationOperations.GetGeneratedCredentials(org, address),
+            using var independentlyRead = await c.NeedAsync(() => dialect.GetGeneratedCredentials(org, address),
                 NativeIdentityRole.Observer, token);
-            await c.CaseAsync(() => MsSqlSecretRotationOperations.GetGeneratedCredentials(org, address),
+            await c.CaseAsync(() => dialect.GetGeneratedCredentials(org, address),
                 g => SameCredentials(g, independentlyRead), async (_, ct) =>
                 {
                     await CredentialsAsync(c, f, address, true, false, ct);
@@ -55,12 +55,12 @@ internal static class MsSqlSecretRotationsEffects
                 }, token);
             return;
         }
-        if (c.Operation == "List" || c.Operation == "ListMsSqlSubset")
+        if (c.Operation == "List" || c.Operation == dialect.ListSubsetOperation)
         {
             bool partial = c.Operation != "List";
             Func<ManagementRequest<SqlSecretRotationList>> request = partial ?
-                () => MsSqlSecretRotationOperations.ListMsSqlSubset(org, project) :
-                () => MsSqlSecretRotationOperations.List(org, project);
+                () => dialect.ListSubset(org, project) :
+                () => dialect.List(org, project);
             using var independentlyRead = await c.NeedAsync(request, NativeIdentityRole.Observer, token);
             using var catalog = partial ? await f.ObserveCatalogAsync(false, token) : null;
             bool Match(SqlSecretRotationList list) => list.IsComplete == !partial && list.Items.Count is > 0 and <= 4096 &&
@@ -69,7 +69,7 @@ internal static class MsSqlSecretRotationsEffects
                 list.Items.Count == independentlyRead.Items.Count && list.Items.All(s =>
                     independentlyRead.Items.Any(other => Same(s, other))) &&
                 (!partial || list.Items.Select(s => s.Id).Order(StringComparer.Ordinal).SequenceEqual(
-                    catalog!.Rows.Where(r => r.Type == "mssql-credentials").Select(r => r.Id).Order(StringComparer.Ordinal)));
+                    catalog!.Rows.Where(r => r.Type == dialect.NativeType).Select(r => r.Id).Order(StringComparer.Ordinal)));
             await c.CaseAsync(request, Match, async (_, ct) =>
             {
                 using var observed = await c.NeedAsync(request, NativeIdentityRole.Observer, ct);
@@ -77,18 +77,18 @@ internal static class MsSqlSecretRotationsEffects
             }, token);
             return;
         }
-        if (c.Operation == "MsSqlOptionsSubset")
+        if (c.Operation == dialect.OptionsSubsetOperation)
         {
             using var catalog = await f.ObserveCatalogAsync(true, token);
-            DatabaseCatalogOption[] expected = catalog.Options.Where(o => o.Type == "mssql-credentials").ToArray();
-            bool Match(SqlSecretRotationOptions options) => !options.IsComplete && options.Items.Count == expected.Length &&
+            DatabaseCatalogOption[] expected = catalog.Options.Where(o => o.Type == dialect.NativeType).ToArray();
+            bool Match(SqlSecretRotationOptions options) => options.Profile == dialect.Profile && options.Items.Count == expected.Length &&
                 options.Items.Count is > 0 and <= 4096 && options.Items.All(o => expected.Any(e =>
                     e.UsernameKey == o.SecretsMapping.Username && e.PasswordKey == o.SecretsMapping.Password &&
                     InfisicalDatabaseFamilies.SameMaterial(e.CreateStatement, o.CreateUserStatement) &&
                     InfisicalDatabaseFamilies.SameMaterial(e.RotationStatement, o.RotationStatement)));
-            await c.CaseAsync(() => MsSqlSecretRotationOperations.MsSqlOptionsSubset(org), Match, async (_, ct) =>
+            await c.CaseAsync(() => dialect.OptionsSubset(org), Match, async (_, ct) =>
             {
-                using var observed = await c.NeedAsync(() => MsSqlSecretRotationOperations.MsSqlOptionsSubset(org),
+                using var observed = await c.NeedAsync(() => dialect.OptionsSubset(org),
                     NativeIdentityRole.Observer, ct);
                 return Match(observed);
             }, token);
@@ -96,10 +96,10 @@ internal static class MsSqlSecretRotationsEffects
         }
         if (c.Operation == "CheckCredentials")
         {
-            await InfisicalDatabaseFamilies.CredentialCheckCaseAsync(c, () => MsSqlSecretRotationOperations.CheckCredentials(org, address),
+            await InfisicalDatabaseFamilies.CredentialCheckCaseAsync(c, () => dialect.CheckCredentials(org, address),
                 async (_, ct) =>
                 {
-                    using var observed = await c.NeedAsync(() => MsSqlSecretRotationOperations.Get(org, address), NativeIdentityRole.Observer, ct);
+                    using var observed = await c.NeedAsync(() => dialect.Get(org, address), NativeIdentityRole.Observer, ct);
                     InfisicalDatabaseFamilies.Authentication(c.Probe, await backend.MeasureAuthorityAsync(ct), f, DatabaseAuthentication.Accepted);
                     return Same(before, observed);
                 }, token);
@@ -112,7 +112,7 @@ internal static class MsSqlSecretRotationsEffects
             c.Probe.Effect(NativeObservation.Unavailable);
         bool deleteExpected = delete ?? f.DefaultDeleteSecrets!.Value;
         bool revokeExpected = revoke ?? f.DefaultRevokeCredentials!.Value;
-        using var credentials = await c.NeedAsync(() => MsSqlSecretRotationOperations.GetGeneratedCredentials(org, address),
+        using var credentials = await c.NeedAsync(() => dialect.GetGeneratedCredentials(org, address),
             NativeIdentityRole.Observer, token);
         c.Probe.Contract(credentials.ActiveIndex is 0 or 1 && credentials.ActiveIndex < credentials.Items.Count, NativeFailure.ObserverUnavailable);
         var active = credentials.Items[(int)credentials.ActiveIndex];
@@ -127,11 +127,11 @@ internal static class MsSqlSecretRotationsEffects
             moving ? InfisicalDatabaseFamilies.Flag(v, "overwriteDestination") : null);
         Func<ManagementRequest<SqlSecretRotationSummary>> factory = c.Operation switch
         {
-            "Get" => () => MsSqlSecretRotationOperations.Get(org, address),
-            "GetByName" => () => MsSqlSecretRotationOperations.GetByName(org, project, f.Environment, f.SourcePath, f.Name),
-            "Delete" => () => MsSqlSecretRotationOperations.Delete(org, address, delete, revoke),
-            "Move" => () => MsSqlSecretRotationOperations.Move(org, address, move),
-            "Update" => () => MsSqlSecretRotationOperations.Update(org, address, update),
+            "Get" => () => dialect.Get(org, address),
+            "GetByName" => () => dialect.GetByName(org, project, f.Environment, f.SourcePath, f.Name),
+            "Delete" => () => dialect.Delete(org, address, delete, revoke),
+            "Move" => () => dialect.Move(org, address, move),
+            "Update" => () => dialect.Update(org, address, update),
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
         bool MatchSummary(SqlSecretRotationSummary s) => s.Id == before.Id && s.ProjectId == project &&
@@ -143,9 +143,9 @@ internal static class MsSqlSecretRotationsEffects
         {
             if (deleting && changed)
             {
-                var absent = await c.ExecuteAsync(() => MsSqlSecretRotationOperations.GetByName(org, project,
+                var absent = await c.ExecuteAsync(() => dialect.GetByName(org, project,
                     f.Environment, f.SourcePath, f.Name), NativeIdentityRole.Observer, ct);
-                if (!await InfisicalDatabaseFamilies.RotationAbsentAsync(c, absent, () => MsSqlSecretRotationOperations.List(org, project),
+                if (!await InfisicalDatabaseFamilies.RotationAbsentAsync(c, absent, () => dialect.List(org, project),
                     f.Environment, f.SourcePath, f.Name, ct)) return false;
                 await InfisicalDatabaseFamilies.MappingAsync(c, f, f.Environment, f.SourcePath,
                     active.Username, active.Password, !deleteExpected, ct);
@@ -156,14 +156,14 @@ internal static class MsSqlSecretRotationsEffects
                 return true;
             }
             InfisicalRotationAddress destination = changed && moving ?
-                new(project, f.DestinationEnvironment, f.DestinationPath, InfisicalRotationProfile.MssqlCredentials, before.Id) : address;
-            using var observed = await c.NeedAsync(() => MsSqlSecretRotationOperations.Get(org, destination), NativeIdentityRole.Observer, ct);
+                new(project, f.DestinationEnvironment, f.DestinationPath, dialect.Profile, before.Id) : address;
+            using var observed = await c.NeedAsync(() => dialect.Get(org, destination), NativeIdentityRole.Observer, ct);
             if (!(changed ? MatchSummary(observed) : Same(before, observed))) return false;
             if (changed && moving)
             {
-                var old = await c.ExecuteAsync(() => MsSqlSecretRotationOperations.GetByName(org, project,
+                var old = await c.ExecuteAsync(() => dialect.GetByName(org, project,
                     f.Environment, f.SourcePath, f.Name), NativeIdentityRole.Observer, ct);
-                if (!await InfisicalDatabaseFamilies.RotationAbsentAsync(c, old, () => MsSqlSecretRotationOperations.List(org, project),
+                if (!await InfisicalDatabaseFamilies.RotationAbsentAsync(c, old, () => dialect.List(org, project),
                     f.Environment, f.SourcePath, f.Name, ct)) return false;
                 await InfisicalDatabaseFamilies.MappingAsync(c, f, f.Environment, f.SourcePath, active.Username, active.Password, false, ct);
             }
@@ -172,7 +172,7 @@ internal static class MsSqlSecretRotationsEffects
         }, token);
     }
 
-    private static async ValueTask PatchAsync(ProjectFamilyContext c, IDatabaseOwnedFixture f,
+    private async ValueTask PatchAsync(ProjectFamilyContext c, IDatabaseOwnedFixture f,
         SqlRotationPatchTrial trial, CancellationToken token)
     {
         var plan = new SqlRotationPatchPlan(f, c.Variant);
@@ -198,10 +198,10 @@ internal static class MsSqlSecretRotationsEffects
             rotateAtUtc: v == "rotateAtUtc.fractional-number" || v.EndsWith("rotateAtUtc.value", StringComparison.Ordinal) ?
                 new(plan.Expected.Hours, plan.Seed.Minutes) : null);
         InfisicalRotationAddress AddressFor(string id) => new(c.ProjectId, f.Environment, f.SourcePath,
-            InfisicalRotationProfile.MssqlCredentials, id);
-        await trial.ExecuteAsync(c, f, () => MsSqlSecretRotationOperations.Create(c.OrganizationId, creation),
-            id => MsSqlSecretRotationOperations.Get(c.OrganizationId, AddressFor(id)),
-            id => MsSqlSecretRotationOperations.Update(c.OrganizationId, AddressFor(id), update),
+            dialect.Profile, id);
+        await trial.ExecuteAsync(c, f, () => dialect.Create(c.OrganizationId, creation),
+            id => dialect.Get(c.OrganizationId, AddressFor(id)),
+            id => dialect.Update(c.OrganizationId, AddressFor(id), update),
             s => s.Id, Configuration, s => s.Parameters.RotationStatement,
             (id, ct) => CredentialsAsync(c, f, AddressFor(id), true, false, ct), token);
     }
@@ -229,10 +229,10 @@ internal static class MsSqlSecretRotationsEffects
             v == "rotationInterval.fractional-number" ? 2.5 : 2, p, new(f.UsernameKey, f.PasswordKey), time, description, enabled);
     }
 
-    internal static SqlSecretRotationUpdate Update(ProjectFamilyContext c, IDatabaseOwnedFixture f, SqlRotationParameters p)
+    private SqlSecretRotationUpdate Update(ProjectFamilyContext c, IDatabaseOwnedFixture f, SqlRotationParameters p)
     {
         string v = c.Variant;
-        bool nested = v.StartsWith("MsSqlRotation", StringComparison.Ordinal) || v == "passwordRequirements.fractional-number";
+        bool nested = v.StartsWith(dialect.NestedUpdatePrefix, StringComparison.Ordinal) || v == "passwordRequirements.fractional-number";
         return new(name: v.EndsWith("name.value", StringComparison.Ordinal) ? f.Name + "-updated" : null,
             description: v.EndsWith("description.value", StringComparison.Ordinal) ? new(f.Name + "-updated") :
                 v == "description.null" ? new(null) : null,
@@ -281,19 +281,19 @@ internal static class MsSqlSecretRotationsEffects
         a.Items.Zip(b.Items).All(pair => InfisicalDatabaseFamilies.SameMaterial(pair.First.Username, pair.Second.Username) &&
             InfisicalDatabaseFamilies.SameMaterial(pair.First.Password, pair.Second.Password));
 
-    private static InfisicalRotationAddress Address(string project, SqlSecretRotationSummary s) =>
-        new(project, s.Environment, s.SecretPath, InfisicalRotationProfile.MssqlCredentials, s.Id);
+    private InfisicalRotationAddress Address(string project, SqlSecretRotationSummary s) =>
+        new(project, s.Environment, s.SecretPath, dialect.Profile, s.Id);
 
-    private static async ValueTask CredentialsAsync(ProjectFamilyContext c, IDatabaseOwnedFixture f, InfisicalRotationAddress address,
+    private async ValueTask CredentialsAsync(ProjectFamilyContext c, IDatabaseOwnedFixture f, InfisicalRotationAddress address,
         bool mappingsPresent, bool revoked, CancellationToken token)
     {
-        using var observed = await c.NeedAsync(() => MsSqlSecretRotationOperations.GetGeneratedCredentials(c.OrganizationId, address),
+        using var observed = await c.NeedAsync(() => dialect.GetGeneratedCredentials(c.OrganizationId, address),
             NativeIdentityRole.Observer, token);
         c.Probe.Contract(observed.ActiveIndex is 0 or 1 && observed.ActiveIndex < observed.Items.Count, NativeFailure.ObserverUnavailable);
         var active = observed.Items[(int)observed.ActiveIndex];
         InfisicalDatabaseFamilies.Authentication(c.Probe, await f.Backend!.AuthenticateAsync(active.Username, active.Password, token), f,
             revoked ? DatabaseAuthentication.Rejected : DatabaseAuthentication.Accepted);
-        using var state = await c.NeedAsync(() => MsSqlSecretRotationOperations.Get(c.OrganizationId, address), NativeIdentityRole.Observer, token);
+        using var state = await c.NeedAsync(() => dialect.Get(c.OrganizationId, address), NativeIdentityRole.Observer, token);
         await InfisicalDatabaseFamilies.MappingAsync(c, f, address.Environment!, address.Folder!, active.Username, active.Password,
             mappingsPresent, token, state.SecretsMapping.Username, state.SecretsMapping.Password);
     }

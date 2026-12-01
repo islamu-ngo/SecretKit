@@ -1,8 +1,5 @@
 using System.Collections.Concurrent;
-using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.TestFixtures;
@@ -20,10 +17,7 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
             "20000000-0000-0000-0000-000000000003", "20000000-0000-0000-0000-000000000004",
             "20000000-0000-0000-0000-000000000005");
     private readonly object gate = new();
-    private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-    private readonly CancellationTokenSource shutdown = new();
-    private readonly ConcurrentBag<Task> connections = [];
-    private readonly Task accept;
+    private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<TagPermissionJournal, TagPermissionWriter> writers = [];
     private readonly Dictionary<string, string> hostTokens = new()
     {
@@ -52,7 +46,7 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
     private int stage;
     private bool closed, closing, armed, sealedDispatch, assigned, copied;
     internal string Fault { get; }
-    internal Uri Origin { get; }
+    internal Uri Origin => server.Origin;
     internal TagPermissionProfile Profile { get; }
     internal InfisicalTagPermissionFixtureSource Source { get; }
     internal ConcurrentBag<byte[]> Copies { get; } = [];
@@ -76,9 +70,11 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
             writers.Add(journal, new(journal, journal + "-writer"));
         Profile = new("controlled-tag", "controlled-epoch", "controlled-v1",
             writers.Values.Select(w => w.Pin).ToArray());
-        listener.Start();
-        Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
-        Source = new(this); accept = AcceptAsync();
+        Source = new(this);
+        server = new((method, uri, bearer, json, bytes) =>
+        {
+            lock (gate) return Handle(method, uri, bearer, json, bytes);
+        }, Copies.Add);
     }
     internal TagPermissionInput Input(TagPermissionAction action) =>
         new(new(new("https://tag-source.invalid/"), "coordinator-token", "tag-coordinator", 30),
@@ -165,6 +161,13 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
                             "slug-" + rows.Count, "#" + (rows.Count + 1).ToString("X6"),
                             Guid.NewGuid(), phase, principal, boundary, probe.Item1, probe.Item2));
                     }
+        if (Fault.StartsWith("list-principal-", StringComparison.Ordinal))
+        {
+            string selectedWindow = Fault["list-principal-".Length..];
+            int index = rows.FindIndex(r => r.Window == selectedWindow && r.List &&
+                r.Principal == Authorities.Runtime && r.Control == "project");
+            rows[index] = rows[index] with { Principal = Authorities.Denied };
+        }
         issued = new(project, slug, control, copyProject, copySlug, Guid.NewGuid().ToString(), "role" + selected.Id,
             Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), revision, rows.ToArray());
         foreach (string id in new[] { project, control, copyProject }) Enroll("project", id);
@@ -276,53 +279,6 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
     {
         lock (gate) { closing = true; sealedDispatch = true; armed = false; }
         await DrainAsync();
-    }
-    private async Task AcceptAsync()
-    {
-        try
-        {
-            while (!shutdown.IsCancellationRequested) connections.Add(ServeAsync(await listener.AcceptTcpClientAsync(shutdown.Token)));
-        }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-    }
-    private async Task ServeAsync(TcpClient socket)
-    {
-        using (socket)
-        {
-            byte[] header = new byte[32768], body = [], response = [];
-            Copies.Add(header);
-            try
-            {
-                var stream = socket.GetStream(); int count = 0;
-                while (count < header.Length)
-                {
-                    if (await stream.ReadAsync(header.AsMemory(count, 1), shutdown.Token) == 0) return;
-                    count++;
-                    if (count >= 4 && header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
-                }
-                string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
-                string[] request = lines[0].Split(' ');
-                int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(':')[1].Trim() ?? "0");
-                TagPermissionContract.Require(length is >= 0 and <= 131072);
-                body = new byte[length]; Copies.Add(body); await stream.ReadExactlyAsync(body, shutdown.Token);
-                string bearer = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(' ').Last() ?? "";
-                using var json = JsonDocument.Parse(length == 0 ? "{}"u8.ToArray() : body);
-                (int Status, object Body) result;
-                lock (gate) result = Handle(request[0], new Uri(Origin, request[1]), bearer, json.RootElement, body);
-                response = JsonSerializer.SerializeToUtf8Bytes(result.Body); Copies.Add(response);
-                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"), shutdown.Token);
-                await stream.WriteAsync(response, shutdown.Token);
-            }
-            catch (IOException) { }
-            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(header); CryptographicOperations.ZeroMemory(body);
-                CryptographicOperations.ZeroMemory(response);
-            }
-        }
     }
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
@@ -496,19 +452,19 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
                 case TagPermissionAction.Read:
                     if (list)
                     {
-                        object[] items = definitions.Values.Where(v => v.Row.Project == project).Select(Tag).ToArray();
+                        object[] items = definitions.Values.Where(v => v.Row.Project == project).Select(v => Tag(v, row)).ToArray();
                         if (Fault == "incomplete-list") items = items.Skip(1).ToArray();
                         if (Fault == "duplicate-list") items = items.Concat(items.Take(1)).ToArray();
                         if (Fault == "substituted-list") items = items.Select((v, i) => i == 0 ? items[1] : v).ToArray();
                         result = new { tags = items };
                     }
-                    else result = new { tag = Tag(definitions[row.Id]) };
+                    else result = new { tag = Tag(definitions[row.Id], row) };
                     break;
                 case TagPermissionAction.Create:
                     Create("tag", row.Id.ToString());
                     definitions.Add(row.Id, new(row, new(row.Id, project, row.Name,
                         body.GetProperty("slug").GetString()!, body.GetProperty("color").GetString()!), 1));
-                    result = new { tag = Tag(definitions[row.Id]) }; break;
+                    result = new { tag = Tag(definitions[row.Id], row) }; break;
                 case TagPermissionAction.Edit:
                     var old = definitions[row.Id];
                     definitions[row.Id] = old with
@@ -516,25 +472,12 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
                         Value = old.Value with { Slug = body.GetProperty("slug").GetString()!, Color = body.GetProperty("color").GetString()! },
                         Version = old.Version + 1
                     };
-                    result = new { tag = Tag(definitions[row.Id]) }; break;
+                    result = new { tag = Tag(definitions[row.Id], row) }; break;
                 case TagPermissionAction.Delete:
-                    result = new { tag = Tag(definitions[row.Id]) };
+                    result = new { tag = Tag(definitions[row.Id], row) };
                     definitions.Remove(row.Id); resources.Remove("tag/" + row.Id); break;
             }
-            if (Fault == "wrong-tag" && !list) result = new { tag = Tag(definitions.Values.First(v => v.Row.Id != row.Id)) };
-            if (Fault == "missing-name" && !list)
-                result = new
-                {
-                    tag = new
-                    {
-                        id = row.Id,
-                        projectId = project,
-                        slug = row.TagSlug,
-                        color = row.Color,
-                        createdAt = "2026-01-01T00:00:00Z",
-                        updatedAt = "2026-01-01T00:00:00Z"
-                    }
-                };
+            if (Fault == "wrong-tag" && !list) result = new { tag = Tag(definitions.Values.First(v => v.Row.Id != row.Id), row) };
         }
         changes.Add(Sign(TagPermissionJournal.Resources, window, new TagPermissionChange(request, previous, State(row.Id))));
         return (allowed ? 200 : 403, result);
@@ -564,24 +507,28 @@ internal sealed class InfisicalTagPermissionFixture : IAsyncDisposable
     }
     private TagPermissionState State(Guid id) => definitions.TryGetValue(id, out var value) ? State(value) : new(id, false, 0, null);
     private static TagPermissionState State(StoredDefinition value) => new(value.Row.Id, true, value.Version, value.Value);
-    private static object Tag(StoredDefinition value) => new
+    private JsonObject Tag(StoredDefinition value, TagPermissionRow request)
     {
-        id = value.Value.Id,
-        projectId = value.Value.Project,
-        name = value.Value.Name,
-        slug = value.Value.Slug,
-        color = value.Value.Color,
-        version = value.Version,
-        createdAt = "2026-01-01T00:00:00Z",
-        updatedAt = "2026-01-01T00:00:00Z"
-    };
-    internal Task DrainAsync() => Task.WhenAll(connections);
+        var tag = new JsonObject
+        {
+            ["id"] = value.Value.Id,
+            ["projectId"] = value.Value.Project,
+            ["slug"] = value.Value.Slug,
+            ["color"] = value.Value.Color,
+            ["createdAt"] = "2026-01-01T00:00:00Z",
+            ["updatedAt"] = "2026-01-01T00:00:00Z"
+        };
+        if (!request.List && request.Action == TagPermissionAction.Read && Fault != "missing-name")
+            tag["name"] = value.Value.Name;
+        return tag;
+    }
+    internal Task DrainAsync() => server.DrainAsync();
     public async ValueTask DisposeAsync()
     {
-        shutdown.Cancel(); listener.Stop();
-        try { await accept; } catch (SocketException) when (shutdown.IsCancellationRequested) { }
-        await Task.WhenAll(connections);
-        Source.Dispose(); foreach (var writer in writers.Values) writer.Dispose();
-        shutdown.Dispose();
+        try { await server.DisposeAsync(); }
+        finally
+        {
+            Source.Dispose(); foreach (var writer in writers.Values) writer.Dispose();
+        }
     }
 }

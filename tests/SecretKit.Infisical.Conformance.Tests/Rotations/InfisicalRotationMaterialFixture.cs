@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -18,6 +19,8 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
 {
     internal const string Project = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     internal const string Rotation = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+    private const string EnvironmentSlug = "testing";
+    private const string FolderPath = "/owned-material";
     internal static readonly DateTimeOffset Clock = new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
     internal static readonly JsonSerializerOptions Json = new(InfisicalLifecycleFamilies.Options)
     { IgnoreReadOnlyProperties = false };
@@ -112,7 +115,7 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
     }
 
     internal RotationMaterialInput Input() => new("controlled-rotation", "rotation-material-source",
-        "rotation-clock-epoch", RotationMaterialSource.ControlledFixture, Project, "testing", "/owned-material",
+        "rotation-clock-epoch", RotationMaterialSource.ControlledFixture, Project, EnvironmentSlug, FolderPath,
         Rotation, Profile, MaterialKind, 7, Fields, "private-setup-capability",
         ["read"], ["write"], 128, 15);
 
@@ -185,7 +188,7 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
         }
     }
 
-    internal InfisicalClient Consumer(NativeEnvironment environment, NativeIdentityRole role) =>
+    internal InfisicalConnection Consumer(NativeEnvironment environment, NativeIdentityRole role) =>
         new(Origin, environment.Tokens(role), new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
 
     private async Task AcceptAsync()
@@ -235,9 +238,18 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
                         {
                             secret = new
                             {
+                                id = destination,
+                                _id = destination,
+                                workspace = Project,
+                                environment = EnvironmentSlug,
+                                type = "shared",
+                                secretPath = FolderPath,
                                 secretKey = destination,
                                 secretValue = value,
                                 secretValueHidden = false,
+                                secretComment = "",
+                                createdAt = Clock,
+                                updatedAt = Clock,
                                 version
                             }
                         };
@@ -269,25 +281,15 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
                 if (owner.Mode == "mapping-mutation") owner.mappingRevision++;
                 if (request.Headers.Authorization?.Parameter == "denied")
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("{}") });
-                string wire = string.Concat(owner.Profile.ToString().Select((c, i) =>
-                    char.IsUpper(c) && i != 0 ? "-" + char.ToLowerInvariant(c) : char.ToLowerInvariant(c).ToString()));
-                object projection = new
-                {
-                    id = Rotation,
-                    projectId = Project,
-                    type = wire,
-                    environment = new { slug = "testing" },
-                    folder = new { path = "/owned-material" },
-                    rotationStatus = "success",
-                    isAutoRotationEnabled = false,
-                    lastRotationAttemptedAt = Clock,
-                    lastRotatedAt = Clock,
-                    nextRotationAt = (string?)null
-                };
+                object projection = InfisicalRotationResponseProjection.CreateControlled(
+                    (Rotation, Project, EnvironmentSlug, FolderPath), "controlled-rotation",
+                    (owner.Profile, InfisicalRotationResponseProjection.WireType(owner.Profile)), Clock,
+                    owner.Fields.ToDictionary(field => field.Field, field => field.Destination), false);
                 object payload = request.RequestUri!.AbsolutePath.EndsWith("/" + Rotation, StringComparison.Ordinal) ?
                     new { secretRotation = projection } : new { secretRotations = new[] { projection } };
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                { Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(payload)) });
+                var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(payload));
+                content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
             }
         }
     }

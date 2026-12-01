@@ -2,27 +2,21 @@ using SecretKit.Core;
 
 namespace SecretKit.Infisical;
 
-/// <summary>Reads and inventories secrets through one explicitly selected Infisical authority.</summary>
-public interface IInfisicalSecretReader : ISecretReader, ISecretInventory;
-
-/// <summary>Creates scopes without acquiring credentials or performing network I/O.</summary>
-public static class InfisicalSecretReaderExtensions
-{
-    /// <summary>Binds reusable native coordinates to this reader; each read still acquires fresh material.</summary>
-    public static InfisicalSecretScope CreateScope(this IInfisicalSecretReader reader,
-        string projectId, string environment, string folder = "/") => new(reader, projectId, environment, folder);
-}
-
 /// <summary>Reusable native coordinates without a material cache or implicit identity selection.</summary>
 public sealed class InfisicalSecretScope
 {
-    private readonly IInfisicalSecretReader _reader;
+    private readonly ISecretReader _reader;
+    private readonly ISecretInventory _inventory;
     private readonly InfisicalInventoryScope _scope;
 
-    internal InfisicalSecretScope(IInfisicalSecretReader reader, string projectId, string environment, string folder)
+    /// <summary>Binds separate read and inventory capabilities to coordinates under the reader's authority.</summary>
+    public InfisicalSecretScope(ISecretReader reader, ISecretInventory inventory,
+        string projectId, string environment, string folder = "/")
     {
         ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(inventory);
         _reader = reader;
+        _inventory = inventory;
         _scope = new(reader.Authority, projectId, environment, folder);
     }
 
@@ -44,7 +38,7 @@ public sealed class InfisicalSecretScope
     {
         cancellationToken.ThrowIfCancellationRequested();
         SecretReference reference = Reference(key);
-        SecretOutcome<SecretInventory> outcome = await _reader.InspectAsync(_scope, cancellationToken).ConfigureAwait(false);
+        SecretOutcome<SecretInventory> outcome = await _inventory.InspectAsync(_scope, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (!outcome.IsSuccess)
             return outcome.ConvertFailure<SecretObservation>();

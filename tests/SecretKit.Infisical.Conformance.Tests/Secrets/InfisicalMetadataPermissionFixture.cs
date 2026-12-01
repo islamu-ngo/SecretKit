@@ -1,8 +1,5 @@
 using System.Collections.Concurrent;
-using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.TestFixtures;
@@ -21,10 +18,7 @@ internal sealed class InfisicalMetadataPermissionFixture : IAsyncDisposable
             "20000000-0000-0000-0000-000000000005");
     private readonly object gate = new();
     private readonly string fault;
-    private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-    private readonly CancellationTokenSource shutdown = new();
-    private readonly ConcurrentBag<Task> connections = [];
-    private readonly Task accept;
+    private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<MetadataPermissionJournal, ECDsa> writers = [];
     private readonly Dictionary<MetadataPermissionJournal, long> sequences = [];
     private readonly InfisicalMetadataPermissionSqlBackend backend;
@@ -49,10 +43,10 @@ internal sealed class InfisicalMetadataPermissionFixture : IAsyncDisposable
     private JsonElement? policy, templatePolicy, copiedPolicy;
     private string revision = "baseline-1", window = "";
     private int stage;
-    private bool closed, dispatchSealed, armed, copied;
+    private bool closeRequested, closed, dispatchSealed, armed, copied;
     private bool roleAssigned;
     private string? policyPrincipal, templatePrincipal, copiedPrincipal;
-    internal Uri Origin { get; }
+    internal Uri Origin => server.Origin;
     internal MetadataPermissionProfile Profile { get; }
     internal InfisicalMetadataPermissionFixtureSource Source { get; }
     internal ConcurrentBag<byte[]> Copies { get; } = [];
@@ -64,7 +58,7 @@ internal sealed class InfisicalMetadataPermissionFixture : IAsyncDisposable
     internal bool BorrowedPreserved => borrowed.SequenceEqual(Borrowed());
     internal string Fault => fault;
 
-    internal InfisicalMetadataPermissionFixture(string fault = "")
+    internal InfisicalMetadataPermissionFixture(string fault = "", Action<byte[]>? observeFrameBuffer = null)
     {
         this.fault = fault;
         borrowed = Borrowed();
@@ -79,10 +73,15 @@ internal sealed class InfisicalMetadataPermissionFixture : IAsyncDisposable
         }
         pins.Add(backend.Pin);
         Profile = new("controlled-metadata", "controlled-epoch", "controlled-provider-v1", pins.ToArray());
-        listener.Start();
-        Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
         Source = new(this);
-        accept = AcceptAsync();
+        server = new((method, uri, bearer, json, bytes) =>
+        {
+            lock (gate) return Handle(method, uri, bearer, json, bytes);
+        }, bytes =>
+        {
+            Copies.Add(bytes);
+            observeFrameBuffer?.Invoke(bytes);
+        });
     }
     internal MetadataPermissionInput Input(MetadataPermissionOperator op = MetadataPermissionOperator.Equal,
         MetadataPermissionSubject subject = MetadataPermissionSubject.DynamicSecrets) =>
@@ -216,8 +215,10 @@ internal sealed class InfisicalMetadataPermissionFixture : IAsyncDisposable
         // Entire creation plan exists before Open, including future copied project
         // and dynamic resources. Runtime credential/lease enrollment is atomic below.
     }
-    internal MetadataPermissionPacket Step(MetadataPermissionRoot selected, MetadataPermissionStep step, string? capability)
+    internal async ValueTask<MetadataPermissionPacket> StepAsync(MetadataPermissionRoot selected,
+        MetadataPermissionStep step, string? capability, CancellationToken token)
     {
+        Task drain;
         lock (gate)
         {
             if (step == MetadataPermissionStep.Reserve)
@@ -226,145 +227,108 @@ internal sealed class InfisicalMetadataPermissionFixture : IAsyncDisposable
                 Reserve(selected);
             }
             MetadataPermissionContract.Require(root is not null && MetadataPermissionContract.Hash(root) ==
-                MetadataPermissionContract.Hash(selected) && !closed &&
+                MetadataPermissionContract.Hash(selected) && !closeRequested &&
                 (step == MetadataPermissionStep.Close || (int)step == stage));
-            if (step != MetadataPermissionStep.Close) stage++;
-            switch (step)
+            if (step != MetadataPermissionStep.Close)
             {
-                case MetadataPermissionStep.Open:
-                    Opens++;
-                    foreach (var resource in enrolled.Where(e => e.Id != issued!.CopyRows[0].Project &&
-                        !issued.CopyRows.Any(r => r.Project != issued.ControlProject &&
-                            (r.Definition.ToString() == e.Id || r.Folder.ToString() == e.Id))))
-                    {
-                        Create(resource.Kind, resource.Id);
-                        if (fault == "partial-open") throw new NativeCaseFailureException("observer-unavailable");
-                    }
-                    if (fault == "lost-open") throw new NativeCaseFailureException("observer-unavailable");
-                    break;
-                case MetadataPermissionStep.Before:
-                    window = "before"; decisions.Clear(); leases.Clear(); break;
-                case MetadataPermissionStep.After:
-                    window = "after"; decisions.Clear(); leases.Clear();
-                    if (copied)
-                    {
-                        foreach (var row in issued!.CopyRows.Where(r => r.Project != issued.ControlProject))
-                            Create("definition", row.Definition.ToString());
-                        Create("folder", issued!.CopyRows[0].Folder.ToString());
-                    }
-                    break;
-                case MetadataPermissionStep.Arm:
-                    window = ""; armed = true; break;
-                case MetadataPermissionStep.Settle:
-                    dispatchSealed = true; break;
-                case MetadataPermissionStep.ObserveBefore:
-                case MetadataPermissionStep.ObserveAfter:
-                    window = ""; break;
-                case MetadataPermissionStep.Close:
-                    Closes++; closed = dispatchSealed = true; armed = false; window = "";
-                    backend.Clear();
-                    foreach (var resource in resources.Values.ToArray())
-                        if (fault != "cleanup" || resource.Kind != "definition")
-                        {
-                            resources.Remove(resource.Kind + "/" + resource.Id);
-                            if (resource.Kind == "definition") metadataRows.Remove(Guid.Parse(resource.Id));
-                        }
-                    if (fault == "borrowed-change") hostTokens[Authorities.Runtime] = "changed-runtime";
-                    break;
+                stage++;
+                return ApplyStep(step);
             }
-            bool observation = step is MetadataPermissionStep.ObserveBefore or MetadataPermissionStep.ObserveAfter;
-            var remaining = resources.Values.ToList();
-            if (closed && backend.Remaining != 0 && !remaining.Any(r => r.Kind == "sql-root"))
-                remaining.Add(enrolled.Single(r => r.Kind == "sql-root"));
-            var owner = new MetadataPermissionOwner(Header(MetadataPermissionJournal.Ownership, step.ToString()), step,
-                true, true, true, step is MetadataPermissionStep.Settle or MetadataPermissionStep.Close,
-                0, closed ? 0 : 1, step == MetadataPermissionStep.Open ? issued : null,
-                enrolled.ToArray(), remaining.ToArray(), Borrowed());
-            var packet = new MetadataPermissionPacket(Sign(owner),
-                step == MetadataPermissionStep.Settle ? ingress.Where(i => i.Content.Header.Window == "original").ToArray() :
-                step == MetadataPermissionStep.ObserveAfter ? ingress.Where(i => i.Content.Header.Window == "after").ToArray() : [],
-                step == MetadataPermissionStep.Settle ? commits.Where(c => c.Content.Header.Window == "original").ToArray() :
-                step == MetadataPermissionStep.ObserveAfter ? commits.Where(c => c.Content.Header.Window == "after").ToArray() : [],
-                observation ? decisions.ToArray() : [], observation ? leases.ToArray() : [], []);
-            return packet with
-            {
-                Seals = new[] { MetadataPermissionJournal.Ingress, MetadataPermissionJournal.Storage,
-                    MetadataPermissionJournal.Policy, MetadataPermissionJournal.Issuance }.Select(j =>
-                {
-                    var content = MetadataPermissionContract.Contents(packet, j);
-                    return Sign(new MetadataPermissionSeal(Header(j, step.ToString()), content.Hash,
-                        content.Headers.Length, true, 0));
-                }).ToArray()
-            };
+            // Fence every path into trial state before capturing workers. An admitted
+            // frame still owns its buffers until its response and zeroing are complete.
+            closeRequested = true;
+            drain = server.DrainAsync();
         }
+        await drain.WaitAsync(token);
+        lock (gate) return ApplyStep(MetadataPermissionStep.Close);
+    }
+    private MetadataPermissionPacket ApplyStep(MetadataPermissionStep step)
+    {
+        switch (step)
+        {
+            case MetadataPermissionStep.Open:
+                Opens++;
+                foreach (var resource in enrolled.Where(e => e.Id != issued!.CopyRows[0].Project &&
+                    !issued.CopyRows.Any(r => r.Project != issued.ControlProject &&
+                        (r.Definition.ToString() == e.Id || r.Folder.ToString() == e.Id))))
+                {
+                    Create(resource.Kind, resource.Id);
+                    if (fault == "partial-open") throw new NativeCaseFailureException("observer-unavailable");
+                }
+                if (fault == "lost-open") throw new NativeCaseFailureException("observer-unavailable");
+                break;
+            case MetadataPermissionStep.Before:
+                window = "before"; decisions.Clear(); leases.Clear(); break;
+            case MetadataPermissionStep.After:
+                window = "after"; decisions.Clear(); leases.Clear();
+                if (copied)
+                {
+                    foreach (var row in issued!.CopyRows.Where(r => r.Project != issued.ControlProject))
+                        Create("definition", row.Definition.ToString());
+                    Create("folder", issued!.CopyRows[0].Folder.ToString());
+                }
+                break;
+            case MetadataPermissionStep.Arm:
+                window = ""; armed = true; break;
+            case MetadataPermissionStep.Settle:
+                dispatchSealed = true; break;
+            case MetadataPermissionStep.ObserveBefore:
+            case MetadataPermissionStep.ObserveAfter:
+                window = ""; break;
+            case MetadataPermissionStep.Close:
+                Closes++; closed = dispatchSealed = true; armed = false; window = "";
+                backend.Clear();
+                foreach (var resource in resources.Values.ToArray())
+                    if (fault != "cleanup" || resource.Kind != "definition")
+                    {
+                        resources.Remove(resource.Kind + "/" + resource.Id);
+                        if (resource.Kind == "definition") metadataRows.Remove(Guid.Parse(resource.Id));
+                    }
+                if (fault == "borrowed-change") hostTokens[Authorities.Runtime] = "changed-runtime";
+                break;
+        }
+        bool observation = step is MetadataPermissionStep.ObserveBefore or MetadataPermissionStep.ObserveAfter;
+        var remaining = resources.Values.ToList();
+        if (closed && backend.Remaining != 0 && !remaining.Any(r => r.Kind == "sql-root"))
+            remaining.Add(enrolled.Single(r => r.Kind == "sql-root"));
+        var owner = new MetadataPermissionOwner(Header(MetadataPermissionJournal.Ownership, step.ToString()), step,
+            true, true, true, step is MetadataPermissionStep.Settle or MetadataPermissionStep.Close,
+            0, closed ? 0 : 1, step == MetadataPermissionStep.Open ? issued : null,
+            enrolled.ToArray(), remaining.ToArray(), Borrowed());
+        var packet = new MetadataPermissionPacket(Sign(owner),
+            step == MetadataPermissionStep.Settle ? ingress.Where(i => i.Content.Header.Window == "original").ToArray() :
+            step == MetadataPermissionStep.ObserveAfter ? ingress.Where(i => i.Content.Header.Window == "after").ToArray() : [],
+            step == MetadataPermissionStep.Settle ? commits.Where(c => c.Content.Header.Window == "original").ToArray() :
+            step == MetadataPermissionStep.ObserveAfter ? commits.Where(c => c.Content.Header.Window == "after").ToArray() : [],
+            observation ? decisions.ToArray() : [], observation ? leases.ToArray() : [], []);
+        return packet with
+        {
+            Seals = new[] { MetadataPermissionJournal.Ingress, MetadataPermissionJournal.Storage,
+                MetadataPermissionJournal.Policy, MetadataPermissionJournal.Issuance }.Select(j =>
+            {
+                var content = MetadataPermissionContract.Contents(packet, j);
+                return Sign(new MetadataPermissionSeal(Header(j, step.ToString()), content.Hash,
+                    content.Headers.Length, true, 0));
+            }).ToArray()
+        };
     }
     internal MetadataPermissionSigned<MetadataPermissionBackend> Measure(MetadataPermissionRoot selected, Guid lease,
         string username, string password, MetadataPermissionAction action)
     {
         lock (gate)
         {
-            MetadataPermissionContract.Require(!closed && window is "before" or "after" &&
+            MetadataPermissionContract.Require(!closeRequested && window is "before" or "after" &&
                 MetadataPermissionContract.Hash(selected) == MetadataPermissionContract.Hash(root));
             return backend.Measure(selected, window, lease, username, password, action);
         }
     }
 
-    private async Task AcceptAsync()
-    {
-        try
-        {
-            while (!shutdown.IsCancellationRequested)
-                connections.Add(ServeAsync(await listener.AcceptTcpClientAsync(shutdown.Token)));
-        }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-    }
-    private async Task ServeAsync(TcpClient socket)
-    {
-        using (socket)
-        {
-            byte[] header = new byte[32768], body = [], response = [];
-            Copies.Add(header);
-            try
-            {
-                var stream = socket.GetStream();
-                int length = 0;
-                while (length < header.Length)
-                {
-                    if (await stream.ReadAsync(header.AsMemory(length, 1), shutdown.Token) == 0) return;
-                    length++;
-                    if (length >= 4 && header.AsSpan(length - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
-                }
-                string[] lines = Encoding.ASCII.GetString(header, 0, length).Split("\r\n");
-                string[] request = lines[0].Split(' ');
-                int size = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(':')[1].Trim() ?? "0");
-                MetadataPermissionContract.Require(size is >= 0 and <= 131072);
-                body = new byte[size]; Copies.Add(body);
-                await stream.ReadExactlyAsync(body, shutdown.Token);
-                string bearer = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(' ').Last() ?? "";
-                using var document = JsonDocument.Parse(size == 0 ? "{}"u8.ToArray() : body);
-                (int Status, object Body) result;
-                lock (gate) result = Handle(request[0], new Uri(Origin, request[1]), bearer, document.RootElement, body);
-                response = JsonSerializer.SerializeToUtf8Bytes(result.Body); Copies.Add(response);
-                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"), shutdown.Token);
-                await stream.WriteAsync(response, shutdown.Token);
-            }
-            catch (IOException) { }
-            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(header); CryptographicOperations.ZeroMemory(body);
-                CryptographicOperations.ZeroMemory(response);
-            }
-        }
-    }
     private MetadataPermissionBorrowed[] Borrowed() => hostTokens.Select(p =>
         new MetadataPermissionBorrowed("host-token", p.Key, MetadataPermissionContract.Hash(p.Value))).ToArray();
     private string Actor(string bearer) => hostTokens.SingleOrDefault(p => p.Value == bearer).Key ?? "unknown";
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
-        if (root is null || issued is null || closed) return (403, new { });
+        if (root is null || issued is null || closeRequested) return (403, new { });
         string actor = Actor(bearer);
         if (uri.AbsolutePath.StartsWith("/api/v1/dynamic-secrets", StringComparison.Ordinal))
             return Dynamic(method, uri, bearer, actor, body);
@@ -617,12 +581,12 @@ internal sealed class InfisicalMetadataPermissionFixture : IAsyncDisposable
     }
     public async ValueTask DisposeAsync()
     {
-        shutdown.Cancel(); listener.Stop();
-        try { await accept; } catch (SocketException) when (shutdown.IsCancellationRequested) { }
-        await Task.WhenAll(connections);
-        Source.Dispose(); backend.Dispose();
-        foreach (var key in writers.Values) key.Dispose();
-        shutdown.Dispose();
+        try { await server.DisposeAsync(); }
+        finally
+        {
+            Source.Dispose(); backend.Dispose();
+            foreach (var key in writers.Values) key.Dispose();
+        }
     }
-    internal Task DrainAsync() => Task.WhenAll(connections);
+    internal Task DrainAsync() => server.DrainAsync();
 }

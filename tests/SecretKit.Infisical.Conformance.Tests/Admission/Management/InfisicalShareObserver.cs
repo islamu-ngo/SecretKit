@@ -72,12 +72,7 @@ internal sealed class InfisicalShareObserver(InfisicalLifecycleObservers channel
             facts.ExpiresAt == default || facts.ExpiredObservationTime < facts.ExpiresAt ||
             facts.ExpiredStatus is not (SecretStatus.Denied or SecretStatus.Absent))
             throw new NativeCaseFailureException("observer-unavailable");
-        if (facts.MaximumViews is { } maximum &&
-            (maximum <= 0 || facts.ViewLimit is not { } exhausted ||
-                exhausted.MaximumViews != maximum || exhausted.ViewsBeforeExhaustedAccess != maximum ||
-                exhausted.ViewsAfterExhaustedAccess != maximum || exhausted.MaterialReturned ||
-                exhausted.ExhaustedObservationTime == default || exhausted.ExhaustedObservationTime >= facts.ExpiresAt ||
-                exhausted.ExhaustedStatus is not (SecretStatus.Denied or SecretStatus.Absent)))
+        if (!ShareViewLimitFacts.MatchesDelivery(facts.MaximumViews, facts.ViewsAfter, facts.ExpiresAt, facts.ViewLimit))
             throw new NativeCaseFailureException("observer-unavailable");
         return new(facts.ShareId, facts.RecipientStatus, facts.DeniedStatus, facts.ViewsBefore, facts.ViewsAfter,
             facts.ExpiresAt, facts.ExpiredObservationTime, facts.ExpiredStatus, SecretMaterial.FromText(facts.Material),

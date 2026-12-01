@@ -12,7 +12,7 @@ public sealed class ReferenceBoundaryTests
     public async Task TypedPolicyLifecycleRetainsProviderConstraintsAndCurrentRoutes(InfisicalValidationKind kind)
     {
         var backend = new ValidationBackend(kind);
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         InfisicalNativeAuthority admin = Phase5TestSupport.Admin(client);
         var create = new SecretReference(client.Authority, new InfisicalValidationAddress("project", kind, environment: "dev", secretPath: "/"));
         var constraints = new InfisicalTextConstraints(8, 64, "^[a-z]+$", "protected-prefix", "protected-suffix");
@@ -22,36 +22,36 @@ public sealed class ReferenceBoundaryTests
             : new InfisicalValidationInput("rule", passwordConstraints: constraints,
                 providers: [kind == InfisicalValidationKind.DynamicSecrets ? InfisicalValidationProvider.SqlDatabase : InfisicalValidationProvider.PostgresCredentials]);
         var receipt = client.CreateReceipt(create);
-        InfisicalValidationRule rule = (await client.CreateValidationRuleAsync(create, input, admin, receipt)).Value;
+        InfisicalValidationRule rule = (await new InfisicalPolicyClient(client).CreateValidationRuleAsync(create, input, admin, receipt)).Value;
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(rule.Kind).IsEqualTo(kind);
         var byId = new SecretReference(client.Authority, new InfisicalValidationAddress("project", kind, rule.Id, "dev", "/"));
-        await Assert.That((await client.GetValidationRuleAsync(byId)).Value.Name).IsEqualTo("rule");
+        await Assert.That((await new InfisicalPolicyClient(client).GetValidationRuleAsync(byId)).Value.Name).IsEqualTo("rule");
         var list = new SecretReference(client.Authority, new InfisicalValidationAddress("project", kind));
-        await Assert.That((await client.ListValidationRulesAsync(list)).Value.Items.Single().Id).IsEqualTo(rule.Id);
+        await Assert.That((await new InfisicalPolicyClient(client).ListValidationRulesAsync(list)).Value.Items.Single().Id).IsEqualTo(rule.Id);
         var patch = new InfisicalValidationInput(name: "renamed-rule", clearDescription: true, clearEnvironment: true);
-        await Assert.That((await client.UpdateValidationRuleAsync(byId, patch, admin, client.CreateReceipt(byId))).Value.Name).IsEqualTo("renamed-rule");
-        InfisicalValidationRule fresh = (await client.ListValidationRulesAsync(list)).Value.Items.Single();
+        await Assert.That((await new InfisicalPolicyClient(client).UpdateValidationRuleAsync(byId, patch, admin, client.CreateReceipt(byId))).Value.Name).IsEqualTo("renamed-rule");
+        InfisicalValidationRule fresh = (await new InfisicalPolicyClient(client).ListValidationRulesAsync(list)).Value.Items.Single();
         await Assert.That(fresh.Environment is null).IsTrue();
         await Assert.That(kind == InfisicalValidationKind.StaticSecrets ? fresh.ValueConstraints!.UniqueAcrossLastVersions == 3 :
             fresh.PasswordConstraints!.RegexPattern == "^[a-z]+$").IsTrue();
         await Assert.That(JsonSerializer.Serialize(fresh).Contains("protected-prefix", StringComparison.Ordinal)).IsFalse();
         await Assert.That(JsonSerializer.Serialize(input).Contains("rule", StringComparison.Ordinal)).IsFalse();
         var cleared = new SecretReference(client.Authority, new InfisicalValidationAddress("project", kind, rule.Id));
-        await Assert.That((await client.DeleteValidationRuleAsync(cleared, admin, client.CreateReceipt(cleared))).Value.Id).IsEqualTo(rule.Id);
-        await Assert.That((await client.ListValidationRulesAsync(list)).Value.Items.Count).IsEqualTo(0);
+        await Assert.That((await new InfisicalPolicyClient(client).DeleteValidationRuleAsync(cleared, admin, client.CreateReceipt(cleared))).Value.Id).IsEqualTo(rule.Id);
+        await Assert.That((await new InfisicalPolicyClient(client).ListValidationRulesAsync(list)).Value.Items.Count).IsEqualTo(0);
     }
 
     [Test]
     public async Task OfficialAggregateUnionRetainsAllThreeKindsWithBoundedResults()
     {
         var backend = new ValidationBackend(InfisicalValidationKind.StaticSecrets) { Aggregate = true };
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         var list = new SecretReference(client.Authority, new InfisicalValidationAddress("project", InfisicalValidationKind.StaticSecrets));
-        InfisicalNativeList<InfisicalValidationRule> full = (await client.ListValidationRulesAsync(list, allKinds: true)).Value;
+        InfisicalNativeList<InfisicalValidationRule> full = (await new InfisicalPolicyClient(client).ListValidationRulesAsync(list, allKinds: true)).Value;
         await Assert.That(full.Items.Select(item => item.Kind).Distinct().Count()).IsEqualTo(3);
         await Assert.That(full.IsComplete).IsTrue();
-        InfisicalNativeList<InfisicalValidationRule> bounded = (await client.ListValidationRulesAsync(list, 1, allKinds: true)).Value;
+        InfisicalNativeList<InfisicalValidationRule> bounded = (await new InfisicalPolicyClient(client).ListValidationRulesAsync(list, 1, allKinds: true)).Value;
         await Assert.That(bounded.Items.Count).IsEqualTo(1);
         await Assert.That(bounded.IsComplete).IsFalse();
     }
@@ -59,22 +59,22 @@ public sealed class ReferenceBoundaryTests
     [Test]
     public async Task InvalidPolicyBoundsProvidersAndAuthorityFailBeforeCredentials()
     {
-        await using InfisicalClient client = Phase5TestSupport.Client(new ValidationBackend(InfisicalValidationKind.DynamicSecrets));
+        await using InfisicalConnection client = Phase5TestSupport.Client(new ValidationBackend(InfisicalValidationKind.DynamicSecrets));
         var target = new SecretReference(client.Authority, new InfisicalValidationAddress("project", InfisicalValidationKind.DynamicSecrets, environment: "dev", secretPath: "/"));
         var receipt = client.CreateReceipt(target);
         var forbidden = new Phase5TestSupport.Tokens("admin", true);
         var authority = new InfisicalNativeAuthority(client.Authority, forbidden, "project");
         var oversized = new InfisicalValidationInput("rule", passwordConstraints: new(2049),
             providers: [InfisicalValidationProvider.SqlDatabase]);
-        await Assert.That((await client.CreateValidationRuleAsync(target, oversized, authority, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, oversized, authority, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         var wrongProvider = new InfisicalValidationInput("rule", passwordConstraints: new(8),
             providers: [InfisicalValidationProvider.PostgresCredentials]);
-        await Assert.That((await client.CreateValidationRuleAsync(target, wrongProvider, authority, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, wrongProvider, authority, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         var valid = new InfisicalValidationInput("rule", passwordConstraints: new(8), providers: [InfisicalValidationProvider.SqlDatabase]);
         var wrongProject = new InfisicalNativeAuthority(client.Authority, forbidden, "other-project");
-        await Assert.That((await client.CreateValidationRuleAsync(target, valid, wrongProject, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, valid, wrongProject, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         var folderOnly = new InfisicalNativeAuthority(client.Authority, forbidden, "project", "dev", "/other");
-        await Assert.That((await client.CreateValidationRuleAsync(target, valid, folderOnly, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, valid, folderOnly, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
 
@@ -82,10 +82,10 @@ public sealed class ReferenceBoundaryTests
     public async Task PolicyResponseWithWrongProjectCannotBeAppliedOrLeakPayload()
     {
         var backend = new ValidationBackend(InfisicalValidationKind.StaticSecrets) { WrongProject = true };
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         var target = new SecretReference(client.Authority, new InfisicalValidationAddress("project", InfisicalValidationKind.StaticSecrets, environment: "dev", secretPath: "/"));
         var receipt = client.CreateReceipt(target);
-        var result = await client.CreateValidationRuleAsync(target, new("protected-policy-name"),
+        var result = await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, new("protected-policy-name"),
             Phase5TestSupport.Admin(client), receipt);
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
@@ -96,15 +96,15 @@ public sealed class ReferenceBoundaryTests
     public async Task PatchNullAndAbsentConstraintsHaveDifferentEffects()
     {
         var backend = new ValidationBackend(InfisicalValidationKind.StaticSecrets);
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         var target = new SecretReference(client.Authority, new InfisicalValidationAddress("project", InfisicalValidationKind.StaticSecrets, environment: "dev", secretPath: "/"));
         InfisicalNativeAuthority admin = Phase5TestSupport.Admin(client);
-        string id = (await client.CreateValidationRuleAsync(target, new("rule", keyConstraints: new(8), valueConstraints: new(10)),
+        string id = (await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, new("rule", keyConstraints: new(8), valueConstraints: new(10)),
             admin, client.CreateReceipt(target))).Value.Id;
         var byId = new SecretReference(client.Authority, new InfisicalValidationAddress("project", InfisicalValidationKind.StaticSecrets, id));
-        InfisicalValidationRule renamed = (await client.UpdateValidationRuleAsync(byId, new(name: "renamed"), admin, client.CreateReceipt(byId))).Value;
+        InfisicalValidationRule renamed = (await new InfisicalPolicyClient(client).UpdateValidationRuleAsync(byId, new(name: "renamed"), admin, client.CreateReceipt(byId))).Value;
         await Assert.That(renamed.KeyConstraints!.MinimumLength).IsEqualTo(8);
-        InfisicalValidationRule cleared = (await client.UpdateValidationRuleAsync(byId, new(clearKeyConstraints: true), admin, client.CreateReceipt(byId))).Value;
+        InfisicalValidationRule cleared = (await new InfisicalPolicyClient(client).UpdateValidationRuleAsync(byId, new(clearKeyConstraints: true), admin, client.CreateReceipt(byId))).Value;
         await Assert.That(cleared.KeyConstraints is null).IsTrue();
         await Assert.That(cleared.ValueConstraints!.MinimumLength).IsEqualTo(10);
     }
@@ -113,19 +113,19 @@ public sealed class ReferenceBoundaryTests
     public async Task ReferenceExpansionAndImportPrecedenceRemainProviderOwned()
     {
         var backend = new ReferenceBackend();
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         var raw = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "dev", "/", "key"));
-        using SecretRead literal = (await client.ReadAsync(raw)).Value;
+        using SecretRead literal = (await new InfisicalSecretClient(client).ReadAsync(raw)).Value;
         await Assert.That(literal.Material.Reveal()).IsEqualTo("${source.shared.KEY}");
         var expanded = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "dev", "/", "key",
             resolution: InfisicalResolution.ExpandedReferences, includeImports: true));
-        using SecretRead local = (await client.ReadAsync(expanded)).Value;
+        using SecretRead local = (await new InfisicalSecretClient(client).ReadAsync(expanded)).Value;
         await Assert.That(local.Material.Reveal()).IsEqualTo("local-wins");
         backend.Local = null;
-        using SecretRead imported = (await client.ReadAsync(expanded)).Value;
+        using SecretRead imported = (await new InfisicalSecretClient(client).ReadAsync(expanded)).Value;
         await Assert.That(imported.Material.Reveal()).IsEqualTo("bottom-import-wins");
         backend.Denied = true;
-        await Assert.That((await client.ReadAsync(expanded)).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(expanded)).Status).IsEqualTo(SecretStatus.Denied);
     }
 
     private sealed class ReferenceBackend : HttpMessageHandler
@@ -144,7 +144,7 @@ public sealed class ReferenceBoundaryTests
             string value = !expanded ? "${source.shared.KEY}" : imports ? Local ?? "bottom-import-wins" : "source-value";
             return Task.FromResult(Phase5TestSupport.Json(200, new
             {
-                secret = new { secretKey = "key", secretValue = value, secretValueHidden = false, version = 1 }
+                secret = new { id = "resource", workspace = "project", environment = "dev", secretPath = "/", type = "shared", _id = "resource", secretComment = "", createdAt = "2026-01-01T00:00:00Z", updatedAt = "2026-01-01T00:00:00Z", secretKey = "key", secretValue = value, secretValueHidden = false, version = 1 }
             }));
         }
     }
@@ -213,7 +213,8 @@ public sealed class ReferenceBoundaryTests
             Dictionary<string, object?> returned = new(_rule);
             if (WrongProject) { returned["projectId"] = "other-project"; }
             if (request.Method == HttpMethod.Delete) { _rule = null; }
-            return Phase5TestSupport.Json(200, new { secretValidationRule = returned });
+            return Phase5TestSupport.Json(request.Method == HttpMethod.Post ? 201 : 200,
+                new { secretValidationRule = returned });
         }
 
         private static Dictionary<string, object?> Rule(string kind)

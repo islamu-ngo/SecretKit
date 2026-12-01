@@ -116,15 +116,15 @@ internal sealed class SqlInputTrial : IAsyncDisposable
         var facts = await source.CompleteAsync(arm, receipt, deadline.Token);
         Require(facts.Arm == arm && facts.Disposition == receipt &&
             Unique(events, facts.EventId) && Next(facts.Sequence, facts.SettledAt) &&
-            facts.IndependentStorageRead && facts.OriginalAttemptSettled &&
-            facts.ExcludesLateCommit && facts.NoReplay &&
+            facts.IndependentStorageRead && facts.OriginalAttemptSettled && facts.ExcludesLateCommit);
+        Require(facts.NoReplay &&
             (receipt == DispatchEvidence.PossiblyDispatched ?
                 facts.MatchedRequests is >= 0 and <= 1 && (!facts.Applied || facts.MatchedRequests == 1) :
                 facts.MatchedRequests == (receipt == DispatchEvidence.NotDispatched ? 0 : 1)) &&
             facts.MatchedCommits == (facts.Applied ? 1 : 0) &&
             !(receipt is DispatchEvidence.NotDispatched or DispatchEvidence.Rejected && facts.Applied) &&
-            (receipt != DispatchEvidence.Applied || facts.Applied) &&
-            (facts.MatchedRequests == 0 ? facts.ProviderRequestId is null :
+            (receipt != DispatchEvidence.Applied || facts.Applied), "effect-mismatch");
+        Require((facts.MatchedRequests == 0 ? facts.ProviderRequestId is null :
                 Unique(requests, facts.ProviderRequestId)) &&
             facts.DefinitionId != Guid.Empty &&
             (arm.Attempt.DefinitionId is null || arm.Attempt.DefinitionId == facts.DefinitionId) &&

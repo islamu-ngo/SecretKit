@@ -25,11 +25,11 @@ public sealed class MutationUncertaintyTests
         Task sink = RespondOnce(second,
             $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.ASCII.GetByteCount(body)}\r\nConnection: close\r\n\r\n{body}",
             sinkCancellation.Token);
-        await using var client = new InfisicalClient(new Uri($"http://127.0.0.1:{firstPort}"), new FixtureTokens(),
+        await using var client = new InfisicalConnection(new Uri($"http://127.0.0.1:{firstPort}"), new FixtureTokens(),
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
         try
         {
-            var result = await client.ReadAsync(new SecretReference(client.Authority,
+            var result = await new InfisicalSecretClient(client).ReadAsync(new SecretReference(client.Authority,
                 new InfisicalSecretAddress("project", "dev", "/", "fixture")), deadline.Token);
             // The second origin would return valid material if the SDK followed the redirect.
             await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
@@ -64,25 +64,27 @@ public sealed class MutationUncertaintyTests
     internal static async Task VerifyAsync(Uri origin, IInfisicalTokenSource tokens, string project,
         CancellationToken cancellationToken)
     {
-        await using var inspection = new InfisicalClient(origin, tokens,
+        await using var inspection = new InfisicalConnection(origin, tokens,
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+        var inspectionSecrets = new InfisicalSecretClient(inspection);
         using var material = SecretMaterial.FromText("owned-\u00e9\n\U0001f600-" + Guid.NewGuid().ToString("N"));
         foreach (bool cancelAfterCommit in new[] { true, false })
         {
             string key = "SDK_UNCERTAIN_" + Guid.NewGuid().ToString("N");
             using var proxy = new DropResponseProxy(origin, key);
-            await using var client = new InfisicalClient(proxy.Origin, tokens,
+            await using var client = new InfisicalConnection(proxy.Origin, tokens,
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+            var clientSecrets = new InfisicalSecretClient(client);
             var target = new SecretReference(client.Authority, new InfisicalSecretAddress(project, "dev", "/", key));
             var receipt = client.CreateReceipt(target);
             using var preCanceled = new CancellationTokenSource();
             preCanceled.Cancel();
-            await Assert.That(async () => await client.CreateAsync(target, material, receipt, preCanceled.Token))
+            await Assert.That(async () => await clientSecrets.CreateAsync(target, material, receipt, preCanceled.Token))
                 .Throws<OperationCanceledException>();
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
             var inspectionTarget = new SecretReference(inspection.Authority,
                 new InfisicalSecretAddress(project, "dev", "/", key));
-            await Assert.That((await inspection.ReadAsync(inspectionTarget, cancellationToken)).Status)
+            await Assert.That((await inspectionSecrets.ReadAsync(inspectionTarget, cancellationToken)).Status)
                 .IsEqualTo(SecretStatus.Absent);
 
             // Both signals exist before the mutation is triggered; no sleep or polling.
@@ -90,7 +92,7 @@ public sealed class MutationUncertaintyTests
             Task wire = proxy.ForwardOneAsync(cancelAfterCommit, cancellationToken);
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             Task<SecretOutcome<InfisicalStaticChange>> pending =
-                client.CreateAsync(target, material, receipt, cancel.Token).AsTask();
+                clientSecrets.CreateAsync(target, material, receipt, cancel.Token).AsTask();
             try
             {
                 await committed.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken);
@@ -101,12 +103,12 @@ public sealed class MutationUncertaintyTests
                 }
                 else await Assert.That((await pending).Status).IsEqualTo(SecretStatus.Unknown);
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-                var observed = await inspection.ReadAsync(inspectionTarget, cancellationToken);
+                var observed = await inspectionSecrets.ReadAsync(inspectionTarget, cancellationToken);
                 await Assert.That(observed.Status).IsEqualTo(SecretStatus.Success);
                 using var read = observed.Value;
                 // Plaintext is compared privately; an assertion failure never prints either value.
                 await Assert.That(read.Material.Reveal() == material.Reveal()).IsTrue();
-                await Assert.That((await client.CreateAsync(target, material, receipt, cancellationToken)).Status)
+                await Assert.That((await clientSecrets.CreateAsync(target, material, receipt, cancellationToken)).Status)
                     .IsEqualTo(SecretStatus.Invalid);
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
                 await Assert.That(proxy.CommittedWrites).IsEqualTo(1);

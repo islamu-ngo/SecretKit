@@ -50,16 +50,16 @@ public sealed class InfisicalTagPermissionSourceTests
     {
         var firstTokens = new Tokens("first");
         var secondTokens = new Tokens("second");
-        await using var first = new InfisicalClient(new("https://tag-affinity.invalid/"), firstTokens);
-        await using var second = new InfisicalClient(new("https://tag-affinity.invalid/"), secondTokens);
+        await using var first = new InfisicalConnection(new("https://tag-affinity.invalid/"), firstTokens);
+        await using var second = new InfisicalConnection(new("https://tag-affinity.invalid/"), secondTokens);
         var target = new SecretReference(first.Authority, new InfisicalTagAddress(
             "30000000-0000-0000-0000-000000000001", "30000000-0000-0000-0000-000000000002"));
-        var read = await second.GetTagAsync(target);
+        var read = await new InfisicalInventoryClient(second).GetTagAsync(target);
         await Assert.That(read.Status).IsEqualTo(SecretStatus.Invalid);
         var authority = new InfisicalNativeAuthority(second.Authority, secondTokens,
             "30000000-0000-0000-0000-000000000001");
         var receipt = first.CreateReceipt(target);
-        var mutation = await first.UpdateTagAsync(target, "changed", "#A1B2C3", authority, receipt);
+        var mutation = await new InfisicalPolicyClient(first).UpdateTagAsync(target, "changed", "#A1B2C3", authority, receipt);
         await Assert.That(mutation.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(firstTokens.Calls).IsEqualTo(0);
@@ -69,7 +69,7 @@ public sealed class InfisicalTagPermissionSourceTests
     public async Task DisposingSdkClientLeavesSuppliedTokenSourceHostOwned()
     {
         var tokens = new Tokens("host-owned");
-        var client = new InfisicalClient(new("https://tag-ownership.invalid/"), tokens);
+        var client = new InfisicalConnection(new("https://tag-ownership.invalid/"), tokens);
         await client.DisposeAsync();
         await Assert.That(tokens.Disposed).IsFalse();
         using var material = (await tokens.GetTokenAsync(CancellationToken.None)).Value;

@@ -12,18 +12,25 @@ public sealed class OrganizationTests
     public async Task FolderQueryRetainsExplicitRecursionAndSendsModificationTimeAsUtc(bool recursive)
     {
         var backend = new QueryBackend();
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         var target = new SecretReference(client.Authority,
             new InfisicalFolderAddress("project", "dev", Phase5TestSupport.EnvironmentId, "/a b&c"));
         DateTimeOffset modified = new(2026, 10, 9, 10, 11, 12, TimeSpan.FromMinutes(330));
 
-        var result = await client.ListFoldersAsync(target, recursive: recursive, lastSecretModified: modified);
+        var result = await new InfisicalInventoryClient(client).ListFoldersAsync(target, recursive: recursive, lastSecretModified: modified);
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(backend.Destination!.AbsolutePath).IsEqualTo("/api/v2/folders");
-        await Assert.That(backend.Destination.Query).IsEqualTo(
-            "?projectId=project&environment=dev&path=%2Fa%20b%26c&recursive=" +
-            (recursive ? "true" : "false") + "&lastSecretModified=2026-10-09T04%3A41%3A12.0000000Z");
+        string[] expectedQuery =
+        [
+            "environment=dev",
+            "lastSecretModified=2026-10-09T04%3A41%3A12.0000000Z",
+            "path=%2Fa%20b%26c",
+            "projectId=project",
+            recursive ? "recursive=true" : "recursive=false"
+        ];
+        await Assert.That(backend.Destination.Query[1..].Split('&').Order(StringComparer.Ordinal)
+            .SequenceEqual(expectedQuery, StringComparer.Ordinal)).IsTrue();
     }
 
     [Test]
@@ -32,11 +39,11 @@ public sealed class OrganizationTests
     public async Task EnvironmentDeletionRetainsExplicitHardDeleteQuery(bool hardDelete)
     {
         var backend = new QueryBackend();
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         var target = new SecretReference(client.Authority, new InfisicalEnvironmentAddress("project", Phase5TestSupport.Id));
         var receipt = client.CreateReceipt(target);
 
-        var result = await client.DeleteEnvironmentAsync(target, Phase5TestSupport.Admin(client), receipt, hardDelete);
+        var result = await new InfisicalPolicyClient(client).DeleteEnvironmentAsync(target, Phase5TestSupport.Admin(client), receipt, hardDelete);
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(backend.Method).IsEqualTo(HttpMethod.Delete);
@@ -63,14 +70,14 @@ public sealed class OrganizationTests
     public async Task ForeignNativeReceiptFailsBeforeCredentials()
     {
         var backend = new OrganizationBackend();
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         var target = new SecretReference(client.Authority,
             new InfisicalTagAddress("project", "tag", InfisicalOrganizationSelector.Slug));
         var authority = new InfisicalNativeAuthority(client.Authority,
             new Phase5TestSupport.Tokens("admin", forbidden: true), "project");
         var receipt = new MutationReceiptIssuer().Create(target);
 
-        var result = await client.CreateTagAsync(target, "color", authority, receipt);
+        var result = await new InfisicalPolicyClient(client).CreateTagAsync(target, "color", authority, receipt);
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -81,23 +88,23 @@ public sealed class OrganizationTests
     public async Task EnvironmentLifecycleUsesCurrentRoutesAndSeparateAuthority()
     {
         var backend = new OrganizationBackend();
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         InfisicalNativeAuthority admin = Phase5TestSupport.Admin(client);
         var create = new SecretReference(client.Authority, new InfisicalEnvironmentAddress("project", "dev", InfisicalOrganizationSelector.Slug));
         var createdReceipt = client.CreateReceipt(create);
-        InfisicalEnvironment created = (await client.CreateEnvironmentAsync(create, "Development", admin, createdReceipt, 1)).Value;
+        InfisicalEnvironment created = (await new InfisicalPolicyClient(client).CreateEnvironmentAsync(create, "Development", admin, createdReceipt, 1)).Value;
         await Assert.That(createdReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(created.ProjectId).IsEqualTo("project");
         var byId = new SecretReference(client.Authority, new InfisicalEnvironmentAddress("project", created.Id));
-        await Assert.That((await client.GetEnvironmentAsync(byId)).Value.Slug).IsEqualTo("dev");
-        await Assert.That((await client.GetEnvironmentAsync(create)).Value.Id).IsEqualTo(created.Id);
+        await Assert.That((await new InfisicalInventoryClient(client).GetEnvironmentAsync(byId)).Value.Slug).IsEqualTo("dev");
+        await Assert.That((await new InfisicalInventoryClient(client).GetEnvironmentAsync(create)).Value.Id).IsEqualTo(created.Id);
         var updateReceipt = client.CreateReceipt(byId);
-        await Assert.That((await client.UpdateEnvironmentAsync(byId, admin, updateReceipt, name: "New name", position: 2)).Value.Name).IsEqualTo("New name");
-        await Assert.That((await client.GetEnvironmentAsync(byId)).Value.Position).IsEqualTo(2d);
+        await Assert.That((await new InfisicalPolicyClient(client).UpdateEnvironmentAsync(byId, admin, updateReceipt, name: "New name", position: 2)).Value.Name).IsEqualTo("New name");
+        await Assert.That((await new InfisicalInventoryClient(client).GetEnvironmentAsync(byId)).Value.Position).IsEqualTo(2d);
         var deleteReceipt = client.CreateReceipt(byId);
-        await Assert.That((await client.DeleteEnvironmentAsync(byId, admin, deleteReceipt)).Value.SoftDeletedAt is not null).IsTrue();
+        await Assert.That((await new InfisicalPolicyClient(client).DeleteEnvironmentAsync(byId, admin, deleteReceipt)).Value.SoftDeletedAt is not null).IsTrue();
         var restoreReceipt = client.CreateReceipt(byId);
-        await Assert.That((await client.RestoreEnvironmentAsync(byId, admin, restoreReceipt)).Value.SoftDeletedAt is null).IsTrue();
+        await Assert.That((await new InfisicalPolicyClient(client).RestoreEnvironmentAsync(byId, admin, restoreReceipt)).Value.SoftDeletedAt is null).IsTrue();
         await Assert.That(restoreReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(JsonSerializer.Serialize(created)).IsEqualTo("{}");
     }
@@ -106,48 +113,48 @@ public sealed class OrganizationTests
     public async Task TagLifecycleAndBoundedListingRetainNamesWithoutSerialization()
     {
         var backend = new OrganizationBackend();
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         InfisicalNativeAuthority admin = Phase5TestSupport.Admin(client);
         var create = new SecretReference(client.Authority, new InfisicalTagAddress("project", "protected-tag", InfisicalOrganizationSelector.Slug));
-        InfisicalTag created = (await client.CreateTagAsync(create, "#123456", admin, client.CreateReceipt(create))).Value;
+        InfisicalTag created = (await new InfisicalPolicyClient(client).CreateTagAsync(create, "#123456", admin, client.CreateReceipt(create))).Value;
         var byId = new SecretReference(client.Authority, new InfisicalTagAddress("project", created.Id));
-        await Assert.That((await client.GetTagAsync(byId)).Value.Slug).IsEqualTo("protected-tag");
-        await Assert.That((await client.GetTagAsync(create)).Value.Id).IsEqualTo(created.Id);
-        await Assert.That((await client.UpdateTagAsync(byId, "renamed-tag", "#654321", admin, client.CreateReceipt(byId))).Value.Slug).IsEqualTo("renamed-tag");
+        await Assert.That((await new InfisicalInventoryClient(client).GetTagAsync(byId)).Value.Slug).IsEqualTo("protected-tag");
+        await Assert.That((await new InfisicalInventoryClient(client).GetTagAsync(create)).Value.Id).IsEqualTo(created.Id);
+        await Assert.That((await new InfisicalPolicyClient(client).UpdateTagAsync(byId, "renamed-tag", "#654321", admin, client.CreateReceipt(byId))).Value.Slug).IsEqualTo("renamed-tag");
         var list = new SecretReference(client.Authority, new InfisicalTagAddress("project"));
-        await Assert.That((await client.ListTagsAsync(list)).Value.Items.Single().Slug).IsEqualTo("renamed-tag");
-        await Assert.That(JsonSerializer.Serialize((await client.GetTagAsync(byId)).Value)).IsEqualTo("{}");
-        await Assert.That((await client.DeleteTagAsync(byId, admin, client.CreateReceipt(byId))).Value.Id).IsEqualTo(created.Id);
-        await Assert.That((await client.ListTagsAsync(list)).Value.Items.Count).IsEqualTo(0);
+        await Assert.That((await new InfisicalInventoryClient(client).ListTagsAsync(list)).Value.Items.Single().Slug).IsEqualTo("renamed-tag");
+        await Assert.That(JsonSerializer.Serialize((await new InfisicalInventoryClient(client).GetTagAsync(byId)).Value)).IsEqualTo("{}");
+        await Assert.That((await new InfisicalPolicyClient(client).DeleteTagAsync(byId, admin, client.CreateReceipt(byId))).Value.Id).IsEqualTo(created.Id);
+        await Assert.That((await new InfisicalInventoryClient(client).ListTagsAsync(list)).Value.Items.Count).IsEqualTo(0);
     }
 
     [Test]
     public async Task FolderLifecycleBatchAndMoveObserveActualScopedState()
     {
         var backend = new OrganizationBackend();
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         InfisicalNativeAuthority admin = Phase5TestSupport.Admin(client);
         var create = new SecretReference(client.Authority, new InfisicalFolderAddress("project", "dev", Phase5TestSupport.EnvironmentId, "/", name: "child"));
-        InfisicalFolder folder = (await client.CreateFolderAsync(create, admin, client.CreateReceipt(create), "description")).Value;
+        InfisicalFolder folder = (await new InfisicalPolicyClient(client).CreateFolderAsync(create, admin, client.CreateReceipt(create), "description")).Value;
         var byId = new SecretReference(client.Authority, new InfisicalFolderAddress("project", "dev", Phase5TestSupport.EnvironmentId, "/", folder.Id));
-        await Assert.That((await client.GetFolderAsync(byId)).Value.Name).IsEqualTo("child");
+        await Assert.That((await new InfisicalInventoryClient(client).GetFolderAsync(byId)).Value.Name).IsEqualTo("child");
         var list = new SecretReference(client.Authority, new InfisicalFolderAddress("project", "dev", Phase5TestSupport.EnvironmentId, "/"));
-        await Assert.That((await client.ListFoldersAsync(list)).Value.Items.Count).IsEqualTo(1);
+        await Assert.That((await new InfisicalInventoryClient(client).ListFoldersAsync(list)).Value.Items.Count).IsEqualTo(1);
         var rename = new SecretReference(client.Authority, new InfisicalFolderAddress("project", "dev", Phase5TestSupport.EnvironmentId, "/", folder.Id, "renamed"));
-        await Assert.That((await client.UpdateFolderAsync(rename, admin, client.CreateReceipt(rename), clearDescription: true)).Value.Description is null).IsTrue();
+        await Assert.That((await new InfisicalPolicyClient(client).UpdateFolderAsync(rename, admin, client.CreateReceipt(rename), clearDescription: true)).Value.Description is null).IsTrue();
         var batchReceipt = client.CreateReceipt(list);
-        InfisicalNativeList<InfisicalFolder> batch = (await client.UpdateFoldersAsync(list, [new(folder.Id, "batched")], admin, batchReceipt)).Value;
+        InfisicalNativeList<InfisicalFolder> batch = (await new InfisicalPolicyClient(client).UpdateFoldersAsync(list, [new(folder.Id, "batched")], admin, batchReceipt)).Value;
         await Assert.That(batch.IsComplete).IsTrue();
         await Assert.That(batchReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
-        await Assert.That((await client.GetFolderAsync(byId)).Value.Name).IsEqualTo("batched");
+        await Assert.That((await new InfisicalInventoryClient(client).GetFolderAsync(byId)).Value.Name).IsEqualTo("batched");
         var moveReceipt = client.CreateReceipt(byId);
-        InfisicalFolderMove move = (await client.MoveFolderAsync(byId,
+        InfisicalFolderMove move = (await new InfisicalPolicyClient(client).MoveFolderAsync(byId,
             new("project", "prod", Phase5TestSupport.OtherEnvironmentId, "/"), admin, moveReceipt)).Value;
         await Assert.That(move.DestinationEnvironment).IsEqualTo("prod");
         var moved = new SecretReference(client.Authority, new InfisicalFolderAddress("project", "prod", Phase5TestSupport.OtherEnvironmentId, "/", folder.Id));
-        await Assert.That((await client.GetFolderAsync(moved)).Value.EnvironmentId).IsEqualTo(Phase5TestSupport.OtherEnvironmentId);
-        await Assert.That((await client.DeleteFolderAsync(moved, admin, client.CreateReceipt(moved))).Value.Id).IsEqualTo(folder.Id);
-        await Assert.That((await client.GetFolderAsync(moved)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalInventoryClient(client).GetFolderAsync(moved)).Value.EnvironmentId).IsEqualTo(Phase5TestSupport.OtherEnvironmentId);
+        await Assert.That((await new InfisicalPolicyClient(client).DeleteFolderAsync(moved, admin, client.CreateReceipt(moved))).Value.Id).IsEqualTo(folder.Id);
+        await Assert.That((await new InfisicalInventoryClient(client).GetFolderAsync(moved)).Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(JsonSerializer.Serialize(folder)).IsEqualTo("{}");
     }
 
@@ -155,19 +162,19 @@ public sealed class OrganizationTests
     public async Task WrongInstanceScopeOrReceiptCannotAcquireTokenOrMutate()
     {
         var backend = new OrganizationBackend();
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         var target = new SecretReference(client.Authority, new InfisicalTagAddress("project", "tag", InfisicalOrganizationSelector.Slug));
         var forbidden = new Phase5TestSupport.Tokens("admin", forbidden: true);
         var wrongProject = new InfisicalNativeAuthority(client.Authority, forbidden, "other-project");
         var receipt = client.CreateReceipt(target);
-        await Assert.That((await client.CreateTagAsync(target, "color", wrongProject, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateTagAsync(target, "color", wrongProject, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         var wrongClient = new InfisicalNativeAuthority(new SecretAuthority(), forbidden, "project");
-        await Assert.That((await client.CreateTagAsync(target, "color", wrongClient, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateTagAsync(target, "color", wrongClient, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         var other = new SecretReference(client.Authority, new InfisicalTagAddress("project", "other", InfisicalOrganizationSelector.Slug));
         var native = new InfisicalNativeAuthority(client.Authority, forbidden, "project");
-        await Assert.That((await client.CreateTagAsync(target, "color", native, client.CreateReceipt(other))).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateTagAsync(target, "color", native, client.CreateReceipt(other))).Status).IsEqualTo(SecretStatus.Invalid);
         var scoped = new InfisicalNativeAuthority(client.Authority, forbidden, "project", "dev", "/only");
-        await Assert.That((await client.CreateTagAsync(target, "color", scoped, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateTagAsync(target, "color", scoped, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Tag is null).IsTrue();
         await Assert.That(JsonSerializer.Serialize(native)).IsEqualTo("{}");
@@ -177,18 +184,18 @@ public sealed class OrganizationTests
     [Test]
     public async Task InputBudgetIsCheckedBeforeCredentialsAndResponseBudgetLeavesUnknownReceipt()
     {
-        await using InfisicalClient client = Phase5TestSupport.Client(new OrganizationBackend(),
+        await using InfisicalConnection client = Phase5TestSupport.Client(new OrganizationBackend(),
             responseLimit: 1024, requestLimit: 1024);
         var target = new SecretReference(client.Authority, new InfisicalTagAddress("project", "tag", InfisicalOrganizationSelector.Slug));
         var admin = new InfisicalNativeAuthority(client.Authority, new Phase5TestSupport.Tokens("admin", true), "project");
         var receipt = client.CreateReceipt(target);
-        await Assert.That((await client.CreateTagAsync(target, new string('x', 1024), admin, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateTagAsync(target, new string('x', 1024), admin, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         var backend = new OrganizationBackend { Oversized = true };
-        await using InfisicalClient responseClient = Phase5TestSupport.Client(backend, responseLimit: 1024);
+        await using InfisicalConnection responseClient = Phase5TestSupport.Client(backend, responseLimit: 1024);
         var responseTarget = new SecretReference(responseClient.Authority, new InfisicalTagAddress("project", "tag", InfisicalOrganizationSelector.Slug));
         var responseReceipt = responseClient.CreateReceipt(responseTarget);
-        await Assert.That((await responseClient.CreateTagAsync(responseTarget, "color", Phase5TestSupport.Admin(responseClient), responseReceipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalPolicyClient(responseClient).CreateTagAsync(responseTarget, "color", Phase5TestSupport.Admin(responseClient), responseReceipt)).Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(responseReceipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(backend.Tag is not null).IsTrue();
     }
@@ -199,10 +206,10 @@ public sealed class OrganizationTests
     public async Task ConflictAndWrongResponseCoordinatesNeverBecomeApplied(bool wrongCoordinates)
     {
         var backend = new OrganizationBackend { Conflict = !wrongCoordinates, WrongProject = wrongCoordinates };
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         var target = new SecretReference(client.Authority, new InfisicalTagAddress("project", "tag", InfisicalOrganizationSelector.Slug));
         var receipt = client.CreateReceipt(target);
-        var result = await client.CreateTagAsync(target, "color", Phase5TestSupport.Admin(client), receipt);
+        var result = await new InfisicalPolicyClient(client).CreateTagAsync(target, "color", Phase5TestSupport.Admin(client), receipt);
         await Assert.That(result.Status).IsEqualTo(wrongCoordinates ? SecretStatus.Unknown : SecretStatus.Conflict);
         await Assert.That(receipt.Evidence).IsEqualTo(wrongCoordinates ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Conflict);
     }
@@ -211,19 +218,19 @@ public sealed class OrganizationTests
     public async Task TruncatedListAndPartialFolderBatchDoNotClaimCompleteness()
     {
         var backend = new OrganizationBackend { MultipleTags = true, PartialBatch = true };
-        await using InfisicalClient client = Phase5TestSupport.Client(backend);
+        await using InfisicalConnection client = Phase5TestSupport.Client(backend);
         InfisicalNativeAuthority admin = Phase5TestSupport.Admin(client);
         var tag = new SecretReference(client.Authority, new InfisicalTagAddress("project", "tag", InfisicalOrganizationSelector.Slug));
-        _ = (await client.CreateTagAsync(tag, "color", admin, client.CreateReceipt(tag))).Value;
+        _ = (await new InfisicalPolicyClient(client).CreateTagAsync(tag, "color", admin, client.CreateReceipt(tag))).Value;
         var list = new SecretReference(client.Authority, new InfisicalTagAddress("project"));
-        InfisicalNativeList<InfisicalTag> tags = (await client.ListTagsAsync(list, 1)).Value;
+        InfisicalNativeList<InfisicalTag> tags = (await new InfisicalInventoryClient(client).ListTagsAsync(list, 1)).Value;
         await Assert.That(tags.Items.Count).IsEqualTo(1);
         await Assert.That(tags.IsComplete).IsFalse();
         var folder = new SecretReference(client.Authority, new InfisicalFolderAddress("project", "dev", Phase5TestSupport.EnvironmentId, "/", name: "child"));
-        string id = (await client.CreateFolderAsync(folder, admin, client.CreateReceipt(folder))).Value.Id;
+        string id = (await new InfisicalPolicyClient(client).CreateFolderAsync(folder, admin, client.CreateReceipt(folder))).Value.Id;
         var scope = new SecretReference(client.Authority, new InfisicalFolderAddress("project", "dev", Phase5TestSupport.EnvironmentId, "/"));
         var receipt = client.CreateReceipt(scope);
-        var batch = (await client.UpdateFoldersAsync(scope, [new(id, "updated"), new(Phase5TestSupport.OtherId, "missing")], admin, receipt)).Value;
+        var batch = (await new InfisicalPolicyClient(client).UpdateFoldersAsync(scope, [new(id, "updated"), new(Phase5TestSupport.OtherId, "missing")], admin, receipt)).Value;
         await Assert.That(batch.IsComplete).IsFalse();
         await Assert.That(batch.Items.Single().Name).IsEqualTo("updated");
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
@@ -261,20 +268,20 @@ public sealed class OrganizationTests
                 }
                 if (request.Method == HttpMethod.Delete) { _deleted = true; }
                 if (path.EndsWith("/restore", StringComparison.Ordinal)) { _deleted = false; }
-                return Phase5TestSupport.Json(200, new
+                var environment = new
                 {
-                    environment = new
-                    {
-                        id = Phase5TestSupport.EnvironmentId,
-                        projectId = "project",
-                        name = _environmentName,
-                        slug = "dev",
-                        position = _position,
-                        createdAt = Phase5TestSupport.Date,
-                        updatedAt = Phase5TestSupport.Date,
-                        softDeletedAt = _deleted ? Phase5TestSupport.Date : (string?)null
-                    }
-                });
+                    id = Phase5TestSupport.EnvironmentId,
+                    projectId = "project",
+                    name = _environmentName,
+                    slug = "dev",
+                    position = _position,
+                    createdAt = Phase5TestSupport.Date,
+                    updatedAt = Phase5TestSupport.Date,
+                    softDeletedAt = _deleted ? Phase5TestSupport.Date : (string?)null
+                };
+                return request.Method == HttpMethod.Get
+                    ? Phase5TestSupport.Json(200, new { environment })
+                    : Phase5TestSupport.Json(200, new { message = "Environment changed", projectId = "project", environment });
             }
             if (path.Contains("/tags", StringComparison.Ordinal))
             {
@@ -295,7 +302,8 @@ public sealed class OrganizationTests
                 {
                     return Phase5TestSupport.Json(200, new { tags = Tag is null ? [] : MultipleTags ? new[] { Tag, Tag } : new[] { Tag } });
                 }
-                Dictionary<string, object?>? result = Tag;
+                Dictionary<string, object?>? result = request.Method == HttpMethod.Get && Tag is not null
+                    ? new(Tag) { ["name"] = Tag["slug"] } : Tag;
                 if (request.Method == HttpMethod.Delete) { Tag = null; }
                 return result is null ? Phase5TestSupport.Json(404, new { }) : Phase5TestSupport.Json(200, new { tag = result });
             }
@@ -353,12 +361,16 @@ public sealed class OrganizationTests
                     return Phase5TestSupport.Json(200, new { folders = _folder is null ? [] : new[] { _folder } });
                 }
                 if (_folder is null) { return Phase5TestSupport.Json(404, new { }); }
-                var result = new Dictionary<string, object?>(_folder)
+                var result = new Dictionary<string, object?>(_folder);
+                if (request.Method != HttpMethod.Delete)
                 {
-                    ["projectId"] = "project",
-                    ["path"] = "/",
-                    ["environment"] = new { envSlug = _folderEnvironment, envId = _folder["envId"], envName = _folderEnvironment }
-                };
+                    result["path"] = "/";
+                }
+                if (request.Method == HttpMethod.Get)
+                {
+                    result["projectId"] = "project";
+                    result["environment"] = new { envSlug = _folderEnvironment, envId = _folder["envId"], envName = _folderEnvironment };
+                }
                 if (request.Method == HttpMethod.Delete) { _folder = null; }
                 return Phase5TestSupport.Json(200, new { folder = result });
             }
@@ -374,7 +386,7 @@ internal static class Phase5TestSupport
     internal const string EnvironmentId = "00000000-0000-4000-8000-000000000003";
     internal const string OtherEnvironmentId = "00000000-0000-4000-8000-000000000004";
     internal const string Date = "2026-10-09T10:00:00Z";
-    internal static InfisicalClient Client(HttpMessageHandler handler, string token = "runtime",
+    internal static InfisicalConnection Client(HttpMessageHandler handler, string token = "runtime",
         int responseLimit = 1024 * 1024, int requestLimit = 1024 * 1024) =>
         new(new Uri("https://infisical.test"), new Tokens(token),
             new InfisicalNetworkOptions
@@ -382,7 +394,7 @@ internal static class Phase5TestSupport
                 MaximumResponseBytes = responseLimit,
                 MaximumRequestBytes = requestLimit
             }, null, handler);
-    internal static InfisicalNativeAuthority Admin(InfisicalClient client, string? environment = null, string? folder = null) =>
+    internal static InfisicalNativeAuthority Admin(InfisicalConnection client, string? environment = null, string? folder = null) =>
         new(client.Authority, new Tokens("admin"), "project", environment, folder);
     internal static HttpResponseMessage Json(int status, object body) =>
         new((HttpStatusCode)status) { Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body)) };

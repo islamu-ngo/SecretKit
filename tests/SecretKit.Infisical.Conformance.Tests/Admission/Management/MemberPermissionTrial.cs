@@ -205,6 +205,8 @@ internal sealed class MemberPermissionTrial : IAsyncDisposable
                 PolicyMatches(commit.Policy, root.Action), "effect-mismatch");
             policies = MemberPermissionContract.Template(root.Operation) ? [.. policies, commit.Policy] : [commit.Policy];
         }
+        var actionRequests = ingress.Where(e => e.Phase == "action")
+            .ToDictionary(e => e.Request, StringComparer.Ordinal);
         for (int i = 0; i < attempts.Length; i++)
         {
             var attempt = attempts[i]; var row = attempt.Row; var decision = decisions[i];
@@ -214,8 +216,7 @@ internal sealed class MemberPermissionTrial : IAsyncDisposable
             Require(attempt.Status == (allowed ? SecretStatus.Success : SecretStatus.Denied) &&
                 attempt.Evidence == (read ? null : allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected) &&
                 attempt.CredentialHash == actor.CredentialHash && attempt.Complete, "effect-mismatch");
-            var request = ingress.SingleOrDefault(e => e.Request == decision.Request);
-            Require(request is not null && request.Phase == "action" && request.ActorId == actor.Id &&
+            Require(actionRequests.Remove(decision.Request, out var request) && request.ActorId == actor.Id &&
                 request.ActorKind == actor.Kind && request.CredentialHash == actor.CredentialHash &&
                 request.Authorized == allowed && request.Method == MemberPermissionClient.Method(root.ScopeProfile, row.Action) &&
                 request.Path == MemberPermissionClient.Path(root.ScopeProfile, row), "effect-mismatch");
@@ -258,6 +259,7 @@ internal sealed class MemberPermissionTrial : IAsyncDisposable
             }
             else Require(attempt.Values.Length == 0, "effect-mismatch");
         }
+        Require(actionRequests.Count == 0, "effect-mismatch");
         CheckState(packet); CheckPolicyInventory(packet); CheckJoins(packet, after);
     }
     private bool PolicyMatches(MemberPermissionPolicy policy, MemberPermissionAction action) =>

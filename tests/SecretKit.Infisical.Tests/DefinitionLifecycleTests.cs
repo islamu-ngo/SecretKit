@@ -10,7 +10,8 @@ public sealed class DefinitionLifecycleTests
     public async Task DefinitionDeletionInvalidatesEveryHeldCopy()
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var first = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         using var second = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -43,7 +44,8 @@ public sealed class DefinitionLifecycleTests
     public async Task LostParentMutationBlocksExportsAndAllowsFreshUuidCleanupWithoutRecovery(bool rename)
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var first = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         using var second = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -86,7 +88,8 @@ public sealed class DefinitionLifecycleTests
     public async Task RejectedParentMutationPreservesMaterialAndReleasesAdmission(bool rename, HttpStatusCode status)
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var lease = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         using var copy = lease.CopyCredentials().Value;
@@ -118,7 +121,8 @@ public sealed class DefinitionLifecycleTests
     public async Task AdmittedChildBlocksExclusiveParentBeforeCredentials(InfisicalDynamicOperation operation, bool rename)
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         var other = await wire.CreateDatabaseAsync(client, "other");
         using var lease = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -147,7 +151,8 @@ public sealed class DefinitionLifecycleTests
     public async Task ExclusiveParentBlocksEveryChildAndMaterialExportBeforeCredentials(bool rename)
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         using var lease = (await client.AcquireDatabaseAsync(definition, new(definition.Target, InfisicalDynamicOperation.Acquire))).Value;
         using var copy = lease.CopyCredentials().Value;
@@ -174,7 +179,8 @@ public sealed class DefinitionLifecycleTests
     public async Task ExclusiveAdmissionWaitsForEveryCountedChildToSettle()
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var definition = await wire.CreateDatabaseAsync(client);
         var firstEntered = wire.ArmCommitBarrier();
         var firstRelease = wire.CommitRelease;
@@ -215,7 +221,8 @@ public sealed class DefinitionLifecycleTests
         InfisicalDynamicOperation operation, bool responseLost)
     {
         using var wire = new DynamicWireFixture();
-        await using var client = wire.Client();
+        await using var clientConnection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(clientConnection, wire.Scope);
         var original = await wire.CreateDatabaseAsync(client);
         using var originalLease = (await client.AcquireDatabaseAsync(original, new(original.Target, InfisicalDynamicOperation.Acquire))).Value;
         wire.DropNextMutation = responseLost;

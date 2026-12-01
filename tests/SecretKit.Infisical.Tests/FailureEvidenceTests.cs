@@ -17,10 +17,10 @@ public sealed class FailureEvidenceTests
         {
             Content = new StringContent("""{"reqId":"req-private","statusCode":429,"error":"RateLimitExceeded","message":"Rate limit exceeded. Please try again in 42 seconds"}""")
         });
-        await using var client = new InfisicalClient(new("https://api.test"), new Tokens(),
+        await using var client = new InfisicalConnection(new("https://api.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
 
-        var outcome = await client.ReadAsync(Reference(client));
+        var outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Throttled);
         await Assert.That(outcome.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(42));
@@ -31,7 +31,7 @@ public sealed class FailureEvidenceTests
     public async Task ListenerReentryAcrossAnAsynchronousReadDoesNotRecurse()
     {
         using var wire = new AsynchronousWire();
-        await using var client = new InfisicalClient(new("https://api.test"), new Tokens(),
+        await using var client = new InfisicalConnection(new("https://api.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
         SecretReference reference = Reference(client);
         int callbacks = 0;
@@ -46,7 +46,7 @@ public sealed class FailureEvidenceTests
                 if (Interlocked.Increment(ref callbacks) != 1) return;
                 try
                 {
-                    using SecretRead nested = client.ReadAsync(reference).AsTask()
+                    using SecretRead nested = new InfisicalSecretClient(client).ReadAsync(reference).AsTask()
                         .WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult().Value;
                 }
                 catch (Exception error) { reentryError = error; }
@@ -54,7 +54,7 @@ public sealed class FailureEvidenceTests
         };
         ActivitySource.AddActivityListener(listener);
 
-        using SecretRead read = (await client.ReadAsync(reference)).Value;
+        using SecretRead read = (await new InfisicalSecretClient(client).ReadAsync(reference)).Value;
         await Assert.That(reentryError).IsNull();
         await Assert.That(callbacks).IsEqualTo(1);
         await Assert.That(wire.Requests).IsEqualTo(2);
@@ -72,7 +72,7 @@ public sealed class FailureEvidenceTests
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(
-                    """{"secret":{"secretKey":"key-canary","secretValueHidden":false,"secretValue":"value-canary"}}""")
+                    """{"secret":{"_id":"resource","secretComment":"","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","id":"resource","workspace":"project-canary","environment":"test","secretPath":"/","type":"shared","version":1,"secretKey":"key-canary","secretValueHidden":false,"secretValue":"value-canary"}}""")
             };
         }
     }
@@ -90,9 +90,9 @@ public sealed class FailureEvidenceTests
                 ? clock.GetUtcNow().AddDays(-1).ToString("R") : "not-a-duration-canary");
             return response;
         });
-        await using var client = new InfisicalClient(new("https://api.test"), new Tokens(),
+        await using var client = new InfisicalConnection(new("https://api.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) }, clock);
-        var result = await client.ReadAsync(Reference(client));
+        var result = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
         await Assert.That(result.RetryAfter).IsEqualTo(zero ? TimeSpan.Zero : (TimeSpan?)null);
         await Assert.That(wire.Requests).IsEqualTo(1);
     }
@@ -108,17 +108,17 @@ public sealed class FailureEvidenceTests
         });
         var network = new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) };
         var tokens = new Tokens();
-        await using var client = new InfisicalClient(new("https://api.test"), tokens, network);
-        var tags = await client.ListTagsAsync(new(client.Authority, new InfisicalTagAddress("project-canary")));
-        var imports = await client.ListImportsAsync(new(client.Authority,
+        await using var client = new InfisicalConnection(new("https://api.test"), tokens, network);
+        var tags = await new InfisicalInventoryClient(client).ListTagsAsync(new(client.Authority, new InfisicalTagAddress("project-canary")));
+        var imports = await new InfisicalImportClient(client).ListImportsAsync(new(client.Authority,
             new InfisicalImportAddress("project-canary", "test", "/", Guid.NewGuid().ToString())));
-        var rules = await client.ListValidationRulesAsync(new(client.Authority,
+        var rules = await new InfisicalPolicyClient(client).ListValidationRulesAsync(new(client.Authority,
             new InfisicalValidationAddress("project-canary", InfisicalValidationKind.StaticSecrets)));
-        await using var dynamicClient = new InfisicalDynamicClient(new("https://api.test"), tokens,
-            new("project-canary", "test", "/", Guid.NewGuid()), network);
+        await using var dynamicConnection = new InfisicalConnection(new("https://api.test"), tokens, network);
+        await using var dynamicClient = new InfisicalDynamicClient(dynamicConnection, new("project-canary", "test", "/", Guid.NewGuid()));
         var definitions = await dynamicClient.ListDefinitionsAsync();
         var authority = new InfisicalNativeAuthority(client.Authority, tokens, "project-canary");
-        await using var rotation = new InfisicalRotationClient(new("https://api.test"), client.Authority, authority, network);
+        await using var rotation = new InfisicalRotationClient(client, authority);
         var rotations = await rotation.ListAsync(new(client.Authority, new InfisicalRotationScope("project-canary")));
         await Assert.That(tags.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
         await Assert.That(imports.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
@@ -128,11 +128,11 @@ public sealed class FailureEvidenceTests
         var target = Reference(client);
         var receipt = client.CreateReceipt(target);
         using var material = SecretMaterial.FromText("mutation-canary");
-        var mutation = await client.CreateAsync(target, material, receipt);
+        var mutation = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
         await Assert.That(mutation.Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(mutation.RetryAfter).IsNull();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await client.CreateAsync(target, material, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalSecretClient(client).CreateAsync(target, material, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(wire.Requests).IsEqualTo(6);
     }
 
@@ -152,12 +152,12 @@ public sealed class FailureEvidenceTests
                 : new RetryConditionHeaderValue(TimeSpan.FromSeconds(seconds));
             return response;
         });
-        await using var client = new InfisicalClient(new("https://coordinate-canary.test"), new Tokens(),
+        await using var client = new InfisicalConnection(new("https://coordinate-canary.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) }, clock);
         var reference = Reference(client);
-        var common = await client.ReadAsync(reference);
-        var native = await client.ReadNativeAsync(reference);
-        var inventory = await client.InspectAsync(new InfisicalInventoryScope(client.Authority, "project-canary", "test", "/"));
+        var common = await new InfisicalSecretClient(client).ReadAsync(reference);
+        var native = await new InfisicalSecretClient(client).ReadNativeAsync(reference);
+        var inventory = await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, "project-canary", "test", "/"));
         TimeSpan expected = TimeSpan.FromSeconds(Math.Min(seconds, 86400));
         await Assert.That(common.RetryAfter).IsEqualTo(expected);
         await Assert.That(native.RetryAfter).IsEqualTo(expected);
@@ -170,9 +170,9 @@ public sealed class FailureEvidenceTests
     public async Task TransportFailureHasClosedReasonWithoutExceptionCanary()
     {
         using var wire = new Wire(_ => throw new HttpRequestException("exception-canary"));
-        await using var client = new InfisicalClient(new("https://coordinate-canary.test"), new Tokens(),
+        await using var client = new InfisicalConnection(new("https://coordinate-canary.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
-        var outcome = await client.ReadNativeAsync(Reference(client));
+        var outcome = await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client));
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unavailable);
         await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.TransportFailure);
         await Assert.That(JsonSerializer.Serialize(outcome).Contains("canary", StringComparison.Ordinal)).IsFalse();
@@ -189,12 +189,12 @@ public sealed class FailureEvidenceTests
         };
         ActivitySource.AddActivityListener(listener);
         using var wire = new Wire(_ => new HttpResponseMessage(HttpStatusCode.Conflict));
-        await using var client = new InfisicalClient(new("https://coordinate-canary.test"), new Tokens(),
+        await using var client = new InfisicalConnection(new("https://coordinate-canary.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
         var target = Reference(client);
         var receipt = client.CreateReceipt(target);
         using var material = SecretMaterial.FromText("material-canary");
-        var result = await client.CreateAsync(target, material, receipt);
+        var result = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Conflict);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Conflict);
         await Assert.That(wire.Requests).IsEqualTo(1);
@@ -209,7 +209,7 @@ public sealed class FailureEvidenceTests
         var captured = new List<KeyValuePair<string, object?>>();
         int activities = 0, measurements = 0;
         bool reentered = false;
-        InfisicalClient? client = null;
+        InfisicalConnection? client = null;
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == "SecretKit.Infisical",
@@ -222,7 +222,7 @@ public sealed class FailureEvidenceTests
                 if (!reentered)
                 {
                     reentered = true;
-                    _ = client!.ReadAsync(new SecretReference(new SecretAuthority(),
+                    _ = new InfisicalSecretClient(client!).ReadAsync(new SecretReference(new SecretAuthority(),
                         new InfisicalSecretAddress("foreign-canary", "test", "/", "key-canary"))).GetAwaiter().GetResult();
                 }
                 if (hostile) throw new InvalidOperationException("listener-canary");
@@ -255,10 +255,10 @@ public sealed class FailureEvidenceTests
         {
             Content = new StringContent("""{"reqId":"private-correlation-canary","error":"InternalServerError","message":"private-prose-canary","details":"private-coordinate-canary"}""")
         });
-        await using (client = new InfisicalClient(new("https://coordinate-canary.test"), new Tokens(),
+        await using (client = new InfisicalConnection(new("https://coordinate-canary.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) }))
         {
-            var result = await client.ReadAsync(Reference(client));
+            var result = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
             await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
             await Assert.That(result.CorrelationId!.Reveal()).IsEqualTo("private-correlation-canary");
         }
@@ -268,7 +268,7 @@ public sealed class FailureEvidenceTests
         await Assert.That(JsonSerializer.Serialize(captured).Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
 
-    internal static SecretReference Reference(InfisicalClient client) =>
+    internal static SecretReference Reference(InfisicalConnection client) =>
         new(client.Authority, new InfisicalSecretAddress("project-canary", "test", "/", "key-canary"));
 
     internal sealed class Tokens : IInfisicalTokenSource

@@ -3,8 +3,8 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Refit;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
 namespace SecretKit.Infisical;
@@ -12,9 +12,8 @@ namespace SecretKit.Infisical;
 /// <summary>One explicit bootstrap attempt; no login worker or replay.</summary>
 public sealed class InfisicalUniversalAuthentication : IDisposable
 {
-    private readonly HttpClient _transport;
     private readonly InfisicalTransportBinding _binding;
-    private readonly IInfisicalUniversalAuthenticationApi _api;
+    private readonly RuntimeWire _wire;
     private readonly TimeProvider _time;
     private readonly int _responseLimit;
     private readonly int _requestLimit;
@@ -44,9 +43,7 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
         _time = timeProvider ?? TimeProvider.System;
         _binding = new(origin, network, handler, ownsHandler);
         _lease = new(_binding);
-        _transport = _binding.Client;
-        _api = RestService.ForGenerated<IInfisicalUniversalAuthenticationApi>(_binding.Requests,
-            new RefitSettings { ExceptionFactory = _ => ValueTask.FromResult<Exception?>(null) });
+        _wire = new(_binding.Client);
     }
 
     /// <summary>Creates single-dispatch evidence bound to this authentication client before login.</summary>
@@ -66,16 +63,18 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
         _lease.BeginOperation(this, cancellationToken);
         try
         {
-            return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-                InfisicalOperation.UniversalLogin, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched).ConfigureAwait(false);
+            return await InfisicalOperationBudget.RunWithBudgetAsync(_operationTimeout, _time,
+                InfisicalOperation.UniversalLogin, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+                caller: cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _lease.EndOperation();
         }
 
-        async ValueTask<SecretOutcome<InfisicalUniversalLogin>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalUniversalLogin>> ExecuteAsync(OperationBudget budget)
         {
+            CancellationToken operationToken = budget.Token;
             ArgumentNullException.ThrowIfNull(clientSecret);
             ArgumentNullException.ThrowIfNull(receipt);
             operationToken.ThrowIfCancellationRequested();
@@ -83,29 +82,30 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
                 return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
             if (string.IsNullOrWhiteSpace(clientId) || clientId.Length > 1024 ||
                 clientId.AsSpan().ContainsAny(InfisicalOperationBudget.ControlCharacters) ||
-                organizationSlug is not null && (organizationSlug.Length is < 1 or > 64 ||
+                organizationSlug is not null && (organizationSlug.Length < LoginWithUniversalAuthInput.OrganizationSlugMinimumLength ||
+                    organizationSlug.Length > LoginWithUniversalAuthInput.OrganizationSlugMaximumLength ||
                     organizationSlug.AsSpan().ContainsAny(InfisicalOperationBudget.ControlCharacters)))
                 throw new ArgumentException("Invalid protected login selection.");
 
-            byte[] payload = InfisicalOperationBudget.SerializeUniversalLogin(clientId, clientSecret, organizationSlug, _requestLimit);
+            using var custody = new WireMaterialScope(8, credentialWrites: true);
+            var input = new LoginWithUniversalAuthInput { ClientId = clientId, ClientSecret = clientSecret };
+            if (organizationSlug is not null) input.OrganizationSlug = organizationSlug;
+            byte[] payload = BoundedJson.Serialize(writer => JsonSerializer.Serialize(writer, input, custody.Context.LoginWithUniversalAuthInput), _requestLimit);
             try
             {
                 if (payload.Length == 0)
                     return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
                 using var content = new ByteArrayContent(payload);
                 content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                using HttpRequestMessage request = await _api.Login(content, operationToken).ConfigureAwait(false);
-                if (request.RequestUri is { IsAbsoluteUri: false } relative)
-                    request.RequestUri = new Uri(_origin, relative);
-                if (request.Method != HttpMethod.Post ||
-                    request.RequestUri != new Uri(_origin, "/api/v1/auth/universal-auth/login"))
-                    return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Invalid);
+                using HttpRequestMessage request = RuntimeWire.LoginWithUniversalAuth(content);
+                _binding.BindRequest(request);
                 operationToken.ThrowIfCancellationRequested();
                 DateTimeOffset sentAt = _time.GetUtcNow();
+                budget.Check();
+                request.Options.Set(SecretKitRequestOptions.NonIdempotentKey, true);
                 if (!receipt.TryBeginDispatch())
                     return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Invalid);
-                using HttpResponseMessage response = await _transport.SendAsync(request,
-                    HttpCompletionOption.ResponseHeadersRead, operationToken).ConfigureAwait(false);
+                using HttpResponseMessage response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
                     SecretStatus status = response.StatusCode switch
@@ -121,25 +121,18 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
                     return await InfisicalFailureResponse.ReadAsync<InfisicalUniversalLogin>(response,
                         _responseLimit, _time, status, resource: false, cancellationToken: operationToken).ConfigureAwait(false);
                 }
-                using var document = await InfisicalOperationBudget.ReadJsonAsync(
-                    response, _responseLimit, 8, allowDuplicateProperties: false, cancellationToken: operationToken).ConfigureAwait(false);
-                if (document is null)
+                var dto = await WireMaterialScope.ReadAsync(response, _responseLimit, custody.Context.LoginWithUniversalAuthResult, operationToken).ConfigureAwait(false);
+                if (dto is null)
                     return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.ResponseTooLarge);
-                JsonElement root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object ||
-                    !root.TryGetProperty("accessToken", out var token) || token.ValueKind != JsonValueKind.String ||
-                    !root.TryGetProperty("tokenType", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != "Bearer" ||
-                    !root.TryGetProperty("expiresIn", out var expires) || expires.ValueKind != JsonValueKind.Number || !expires.TryGetDouble(out double seconds) ||
+                double seconds = dto.ExpiresIn, max = dto.AccessTokenMaxTTL;
+                if (dto.TokenType != "Bearer" ||
                     !double.IsFinite(seconds) || seconds < 0.0000001 || seconds > 315360000 ||
-                    !root.TryGetProperty("accessTokenMaxTTL", out var maximum) || maximum.ValueKind != JsonValueKind.Number || !maximum.TryGetDouble(out double max) ||
-                    !double.IsFinite(max) || max < 0 || max > 315360000)
-                    return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                string text = token.GetString()!;
-                if (text.Length is < 1 or > 16384 ||
-                    text.AsSpan().ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters))
+                    !double.IsFinite(max) || max < 0 || max > 315360000 ||
+                    !dto.AccessToken.Use(static text => text.Length is >= 1 and <= 16384 &&
+                        !text.ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters)))
                     return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
                 DateTimeOffset expiresAt = sentAt.AddSeconds(seconds);
-                var result = new InfisicalUniversalLogin(new(SecretMaterial.FromText(text), expiresAt),
+                var result = new InfisicalUniversalLogin(new(dto.AccessToken, expiresAt),
                     seconds, max, _origin, sentAt, _time);
                 receipt.Record(DispatchEvidence.Applied);
                 if (operationToken.IsCancellationRequested)
@@ -147,6 +140,7 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
                     result.Dispose();
                     operationToken.ThrowIfCancellationRequested();
                 }
+                custody.Transfer();
                 return SecretOutcome<InfisicalUniversalLogin>.Success(result);
             }
             catch (OperationCanceledException)
@@ -189,12 +183,6 @@ public sealed class InfisicalUniversalLoginReceipt
     internal void Record(DispatchEvidence evidence) => Volatile.Write(ref _evidence, (int)evidence);
     /// <summary>Returns dispatch evidence without bootstrap or token material.</summary>
     public override string ToString() => $"[InfisicalUniversalLoginReceipt:{Evidence}]";
-}
-
-internal interface IInfisicalUniversalAuthenticationApi
-{
-    [Post("/api/v1/auth/universal-auth/login")]
-    Task<HttpRequestMessage> Login([Body] HttpContent content, CancellationToken cancellationToken);
 }
 
 /// <summary>Reported expiry only, never an inferred original finite ceiling.</summary>

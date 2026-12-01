@@ -11,9 +11,9 @@ public sealed class InfisicalMutationOperationTests
     {
         var tokens = new Tokens { Fail = true };
         using var wire = new Wire();
-        await using var client = new InfisicalClient(new("https://service.test"), tokens, new(), null, wire);
+        await using var client = new InfisicalConnection(new("https://service.test"), tokens, new(), null, wire);
         using var value = SecretMaterial.FromText("value-canary");
-        var operation = client.PrepareCreate(new(client.Authority, new InfisicalSecretAddress("p", "e", "/", "k")), value);
+        var operation = new InfisicalSecretClient(client).PrepareCreate(new(client.Authority, new InfisicalSecretAddress("p", "e", "/", "k")), value);
         Guid receiptId = operation.Receipt.LocalId;
         await Assert.That((await operation.ExecuteAsync()).Status).IsEqualTo(SecretStatus.Unavailable);
         await Assert.That(operation.Receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -22,15 +22,19 @@ public sealed class InfisicalMutationOperationTests
         await Assert.That(operation.Receipt.LocalId).IsEqualTo(receiptId);
         await Assert.That(operation.Receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(async () => await operation.ExecuteAsync()).Throws<InvalidOperationException>();
+        await Assert.That(wire.Requests).IsEqualTo(1);
+        await Assert.That(operation.Receipt.LocalId).IsEqualTo(receiptId);
+        await Assert.That(operation.Receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
     }
 
     [Test]
     public async Task ConcurrentExecutionsAreRejectedAndLostResponsesRemainUnreplayable()
     {
         using var wire = new Wire { Hold = true };
-        await using var client = new InfisicalClient(new("https://service.test"), new Tokens(), new(), null, wire);
+        await using var client = new InfisicalConnection(new("https://service.test"), new Tokens(), new(), null, wire);
         using var value = SecretMaterial.FromText("value-canary");
-        var operation = client.PrepareUpdateValue(new(client.Authority, new InfisicalSecretAddress("p", "e", "/", "k")), value);
+        var operation = new InfisicalSecretClient(client).PrepareUpdateValue(new(client.Authority, new InfisicalSecretAddress("p", "e", "/", "k")), value);
+        Guid receiptId = operation.Receipt.LocalId;
         Task<SecretOutcome<InfisicalStaticChange>> pending = operation.ExecuteAsync().AsTask();
         await wire.Entered.Task;
         try
@@ -41,6 +45,9 @@ public sealed class InfisicalMutationOperationTests
         await Assert.That((await pending).Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(operation.Receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(async () => await operation.ExecuteAsync()).Throws<InvalidOperationException>();
+        await Assert.That(wire.Requests).IsEqualTo(1);
+        await Assert.That(operation.Receipt.LocalId).IsEqualTo(receiptId);
+        await Assert.That(operation.Receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
     private sealed class Tokens : IInfisicalTokenSource
@@ -52,11 +59,14 @@ public sealed class InfisicalMutationOperationTests
     }
     private sealed class Wire : HttpMessageHandler
     {
+        private int requests;
+        public int Requests => Volatile.Read(ref requests);
         public bool Hold { get; init; }
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Interlocked.Increment(ref requests);
             Entered.TrySetResult();
             if (Hold)
             {

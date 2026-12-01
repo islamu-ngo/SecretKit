@@ -81,8 +81,13 @@ internal sealed record FolderPermissionReceipt(ManagementReceipt Native, SecretS
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[FolderPermissionReceipt]";
 }
+internal sealed record FolderPermissionResponse(Guid Id, Guid EnvironmentId, string Name, string? Description, string? Path)
+{
+    internal static FolderPermissionResponse From(InfisicalFolder folder) =>
+        new(Guid.Parse(folder.Id), Guid.Parse(folder.EnvironmentId), folder.Name, folder.Description, folder.Path);
+}
 internal sealed record FolderPermissionAttempt(FolderPermissionRow Row, string TokenHash, string? SetupHash,
-    SecretStatus Status, DispatchEvidence? Evidence, FolderPermissionValue[] Values, bool Complete);
+    SecretStatus Status, DispatchEvidence? Evidence, FolderPermissionResponse[] Values, bool Complete);
 internal interface IFolderPermissionSource
 {
     string Identity { get; }

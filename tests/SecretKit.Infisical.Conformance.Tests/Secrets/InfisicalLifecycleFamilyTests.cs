@@ -1,4 +1,3 @@
-using SecretKit.Infisical.Dynamic;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -6,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -105,6 +105,26 @@ public sealed class InfisicalLifecycleFamilyTests
     }
 
     [Test]
+    [Arguments("normal", "observed")]
+    [Arguments("retained-definition-id", "observer-unavailable")]
+    public async Task DynamicDeletionRequiresOriginalIdToBeAbsentFromInventory(string mode, string reason)
+    {
+        await using var wire = new OfflineLifecycleWire(mode);
+        var row = Row("InfisicalDynamicClient", "DeleteDefinitionAsync", "profile.SqlDatabase");
+        using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
+        var registry = new NativeCaseRegistry();
+        InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
+
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.Passed).IsEqualTo(mode == "normal");
+        await Assert.That(wire.RuntimeRequests).IsEqualTo(1);
+        await Assert.That(wire.OwnedRecordCount).IsEqualTo(0);
+        await Assert.That(wire.BackendCredentialCount).IsEqualTo(0);
+    }
+
+    [Test]
     [Arguments("CreateDefinitionAsync", "independent-effect", 1)]
     [Arguments("UpdateDefinitionAsync", "independent-effect", 1)]
     [Arguments("UpdateDefinitionPolicyAsync", "independent-effect", 1)]
@@ -136,7 +156,10 @@ public sealed class InfisicalLifecycleFamilyTests
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(wire.RuntimeRequests).IsEqualTo(requests);
-        await Assert.That(wire.OwnedRecordCount).IsEqualTo(0);
+        bool retained = method == "DeleteDefinitionAsync" && caseName == "cancellation-boundary";
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retained);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retained ? 0 : 1);
+        await Assert.That(wire.OwnedRecordCount).IsEqualTo(retained ? 2 : 0);
         await Assert.That(wire.BackendCredentialCount).IsEqualTo(0);
         await Assert.That(wire.ForcedCleanupRequests).IsEqualTo(0);
     }
@@ -482,7 +505,7 @@ public sealed class InfisicalLifecycleFamilyTests
     }
 
     [Test]
-    [Arguments("cleanup", "cleanup-incomplete")]
+    [Arguments("cleanup", "observer-unavailable")]
     [Arguments("wrong-definition-provider", "effect-mismatch")]
     public async Task NonSqlDefinitionUnavailableEffectsStillRequireIndependentStateAndCleanup(
         string mode, string reason)
@@ -501,7 +524,10 @@ public sealed class InfisicalLifecycleFamilyTests
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(wire.RuntimeRequests).IsEqualTo(1);
         await Assert.That(wire.ForcedCleanupRequests).IsEqualTo(0);
-        if (mode != "cleanup") await Assert.That(wire.OwnedRecordCount).IsEqualTo(0);
+        bool retained = mode == "cleanup";
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retained);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retained ? 0 : 1);
+        await Assert.That(wire.OwnedRecordCount).IsEqualTo(retained ? 2 : 0);
     }
 
     [Test]
@@ -522,14 +548,14 @@ public sealed class InfisicalLifecycleFamilyTests
     }
 
     [Test]
-    [Arguments("independent-effect", "good", "observed", 1)]
-    [Arguments("denied-authority", "good", "observed", 0)]
-    [Arguments("cancellation-boundary", "good", "observed", 0)]
-    [Arguments("lost-response-no-replay", "good", "observed", 1)]
-    [Arguments("independent-effect", "rename-id-mismatch", "contract-mismatch", 1)]
-    [Arguments("independent-effect", "cleanup", "cleanup-incomplete", 1)]
+    [Arguments("independent-effect", "good", "observed", 1, false)]
+    [Arguments("denied-authority", "good", "observed", 0, false)]
+    [Arguments("cancellation-boundary", "good", "cleanup-incomplete", 0, true)]
+    [Arguments("lost-response-no-replay", "good", "missing-prerequisite", 1, true)]
+    [Arguments("independent-effect", "rename-id-mismatch", "contract-mismatch", 1, true)]
+    [Arguments("independent-effect", "cleanup", "cleanup-incomplete", 1, true)]
     public async Task RenameReconcilesBothOwnedNamesWithoutReplayOrForcedCleanup(
-        string caseName, string mode, string reason, int requests)
+        string caseName, string mode, string reason, int requests, bool retained)
     {
         await using var wire = new OfflineLifecycleWire(mode);
         var row = Row("InfisicalDynamicClient", "UpdateDefinitionAsync", "newName.value", caseName);
@@ -540,7 +566,11 @@ public sealed class InfisicalLifecycleFamilyTests
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(wire.RuntimeRequests).IsEqualTo(requests);
         await Assert.That(wire.ForcedCleanupRequests).IsEqualTo(0);
-        if (mode != "cleanup")
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retained);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retained ? 0 : 1);
+        if (retained)
+            await Assert.That(wire.OwnedRecordCount >= 2).IsTrue();
+        else
         {
             await Assert.That(wire.OwnedRecordCount).IsEqualTo(0);
             await Assert.That(wire.BackendCredentialCount).IsEqualTo(0);
@@ -616,7 +646,7 @@ public sealed class InfisicalLifecycleFamilyTests
     [Test]
     [Arguments("observer", "observer-unavailable")]
     [Arguments("cleanup", "cleanup-incomplete")]
-    [Arguments("bad-revoke", "cleanup-incomplete")]
+    [Arguments("bad-revoke", "effect-mismatch")]
     public async Task MissingOracleOrFailedCleanupCannotBePromotedFromAcknowledgements(string mode, string reason)
     {
         await using var wire = new OfflineLifecycleWire(mode);
@@ -626,8 +656,52 @@ public sealed class InfisicalLifecycleFamilyTests
         InfisicalDynamicClientEffects.Register(registry, env, [row], mode == "observer" ? null : wire);
         var result = (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(mode != "observer");
         await Assert.That(wire.RuntimeRequests).IsEqualTo(1);
         await Assert.That(wire.ForcedCleanupRequests).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("normal", true)]
+    [Arguments("cleanup-lease-inventory-denied", false)]
+    [Arguments("cleanup-lease-revoke-denied", false)]
+    [Arguments("cleanup-lease-retained", false)]
+    [Arguments("cleanup-lease-revoke-response-denied", false)]
+    [Arguments("cleanup-lease-relist-denied", false)]
+    [Arguments("cleanup-observer-lease-omitted", false)]
+    [Arguments("cleanup-observer-relist-denied", false)]
+    [Arguments("cleanup-observer-definition-id-mismatch", false)]
+    public async Task RuntimeDefinitionCleanupRequiresClearedLeaseInventory(string mode, bool completed)
+    {
+        await using var wire = new OfflineLifecycleWire(mode);
+        var row = Row("InfisicalDynamicClient", "ListLeasesAsync", "profile.SqlDatabase");
+        using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
+        var registry = new NativeCaseRegistry();
+        InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
+
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
+
+        await Assert.That(result.Passed).IsEqualTo(completed);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!completed);
+        bool definitionMismatch = mode == "cleanup-observer-definition-id-mismatch";
+        await Assert.That(wire.CleanupObserverDefinitionSubstitutions).IsEqualTo(definitionMismatch ? 1 : 0);
+        if (definitionMismatch)
+            await Assert.That(wire.ObserverLeaseListsAfterDefinitionSubstitution).IsEqualTo(0);
+        int expectedLists = mode switch
+        {
+            "cleanup-observer-definition-id-mismatch" => 0,
+            "cleanup-lease-inventory-denied" or "cleanup-lease-revoke-denied" or "cleanup-lease-revoke-response-denied" or
+                "cleanup-observer-lease-omitted" => 1,
+            _ => 2
+        };
+        await Assert.That(wire.AdministrativeLeaseLists).IsEqualTo(expectedLists);
+        await Assert.That(wire.AdministrativeLeaseDeletes)
+            .IsEqualTo(definitionMismatch || mode is "cleanup-lease-inventory-denied" or "cleanup-observer-lease-omitted" ? 0 : 1);
+        await Assert.That(wire.AdministrativeDefinitionDeletes).IsEqualTo(completed ? 1 : 0);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(completed ? 1 : 0);
+        int retainedRecords = mode is "cleanup-lease-revoke-response-denied" or "cleanup-lease-relist-denied" or
+            "cleanup-observer-relist-denied" ? 2 : 3;
+        await Assert.That(wire.OwnedRecordCount).IsEqualTo(completed ? 0 : retainedRecords);
     }
 
     [Test]
@@ -755,8 +829,14 @@ public sealed class InfisicalLifecycleFamilyTests
         InfisicalPeriodicTokenSessionEffects.Register(registry, env, [row], wire.Clock, wire);
         var result = (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
-        await Assert.That(wire.RenewalCount).IsEqualTo(method == "RenewAsync" &&
-            caseName is not ("cancellation-boundary" or "denied-authority") ? 1 : 0);
+        if (method == "RenewAsync" && caseName == "cancellation-boundary")
+        {
+            // A canceled waiter does not fence an in-flight shared renewal at the provider.
+            await Assert.That(wire.RenewalCount <= 1).IsTrue();
+            await Assert.That(result.Passed).IsFalse();
+        }
+        else await Assert.That(wire.RenewalCount).IsEqualTo(
+            method == "RenewAsync" && caseName != "denied-authority" ? 1 : 0);
         await Assert.That(wire.OwnedRecordCount).IsEqualTo(0);
     }
 
@@ -970,10 +1050,18 @@ public sealed class InfisicalLifecycleFamilyTests
         private readonly Dictionary<string, JsonObject> rotations = [];
         private readonly Task accept;
         private readonly string mode;
+        private Definition? retainedDefinition;
         internal ManualClock Clock { get; } = new(Epoch);
         internal Uri Origin { get; }
         internal int RuntimeRequests { get; private set; }
         internal int ForcedCleanupRequests { get; private set; }
+        internal int AdministrativeLeaseLists { get; private set; }
+        internal int CleanupObserverDefinitionSubstitutions { get; private set; }
+        internal int ObserverLeaseListsAfterDefinitionSubstitution { get; private set; }
+        private bool administrativeDefinitionRead;
+        internal int AdministrativeLeaseDeletes { get; private set; }
+        internal int AdministrativeDefinitionDeletes { get; private set; }
+        internal int FolderDeletes { get; private set; }
         internal JsonElement? LastCreatedInputs { get; private set; }
         internal string? CreatedRotationType { get; private set; }
         internal int RenewalCount { get; private set; }
@@ -1053,15 +1141,17 @@ public sealed class InfisicalLifecycleFamilyTests
                     string id = Guid.NewGuid().ToString("D");
                     folders[id] = (body.GetProperty("name").GetString()!,
                         body.GetProperty("path").GetString()!.TrimEnd('/') + "/" + body.GetProperty("name").GetString());
-                    return (200, new { folder = Folder(id) });
+                    return (200, new { folder = Folder(id, "POST") });
                 }
-                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(Folder).ToArray() });
+                if (path == "/api/v2/folders")
+                    return (200, new { folders = folders.Keys.Select(id => Folder(id, "LIST")).ToArray() });
                 string selector = Uri.UnescapeDataString(path.Split('/').Last());
                 string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
                 if (found is null) return (404, new { });
-                object folder = Folder(found);
+                var folder = Folder(found, method);
                 if (method == "DELETE")
                 {
+                    FolderDeletes++;
                     folders.Remove(found);
                     definitions.Clear();
                     leases.Clear();
@@ -1080,10 +1170,40 @@ public sealed class InfisicalLifecycleFamilyTests
                     return (200, new { secret = new { secretKey = key, workspace = "project", environment = "env", type = "shared", version = 1 } });
                 }
                 return secrets.TryGetValue((folder, key), out string? value) ?
-                    (200, new { secret = new { secretKey = key, secretValue = value, secretValueHidden = false, version = 1 } }) : (404, new { });
+                    (200, new
+                    {
+                        secret = new
+                        {
+                            id = key,
+                            _id = key,
+                            workspace = "project",
+                            environment = "env",
+                            type = "shared",
+                            secretKey = key,
+                            secretValue = value,
+                            secretComment = "",
+                            secretValueHidden = false,
+                            secretPath = folder,
+                            createdAt = Epoch,
+                            updatedAt = Epoch,
+                            version = 1
+                        }
+                    }) : (404, new { });
             }
             if (path.StartsWith("/api/v2/secret-rotations", StringComparison.Ordinal))
             {
+                if (method == "GET" && path is ("/api/v2/secret-rotations/postgres-credentials" or
+                    "/api/v2/secret-rotations/mysql-credentials" or "/api/v2/secret-rotations/mssql-credentials"))
+                {
+                    string profile = path.Split('/').Last();
+                    string project = Query(uri, "projectId");
+                    return (200, new
+                    {
+                        secretRotations = rotations.Values.Where(rotation =>
+                            rotation["type"]!.GetValue<string>() == profile &&
+                            rotation["projectId"]!.GetValue<string>() == project).ToArray()
+                    });
+                }
                 if (method == "POST")
                 {
                     string type = path.Split('/').Last();
@@ -1129,7 +1249,13 @@ public sealed class InfisicalLifecycleFamilyTests
             if (role == "runtime") RuntimeRequests++;
             if (path == "/api/v1/dynamic-secrets")
             {
-                if (method == "GET") return (200, new { dynamicSecrets = definitions.Values.Select(DefinitionJson).ToArray() });
+                if (method == "GET")
+                {
+                    IEnumerable<Definition> inventory = definitions.Values;
+                    if (role == "observer" && retainedDefinition is { } retained)
+                        inventory = inventory.Append(retained);
+                    return (200, new { dynamicSecrets = inventory.Select(DefinitionJson).ToArray() });
+                }
                 LastCreatedInputs = body.GetProperty("provider").GetProperty("inputs").Clone();
                 string name = body.GetProperty("name").GetString()!;
                 string selectedPath = body.GetProperty("path").GetString()!;
@@ -1167,11 +1293,18 @@ public sealed class InfisicalLifecycleFamilyTests
                 object observed = LeaseJson(lease);
                 if (method == "DELETE")
                 {
+                    if (role == "administrative")
+                    {
+                        AdministrativeLeaseDeletes++;
+                        if (mode == "cleanup-lease-revoke-denied") return (403, new { });
+                        if (mode == "cleanup-lease-retained") return (200, new { lease = observed });
+                    }
                     bool forced = body.GetProperty("isForced").GetBoolean();
                     if (forced && role == "administrative") ForcedCleanupRequests++;
                     if (mode == "cleanup" && role == "administrative" && !forced) return (403, new { });
                     leases.Remove(id);
                     if (!forced && !(mode == "bad-revoke" && role == "runtime")) backendCredentials.Remove(lease.Username);
+                    if (role == "administrative" && mode == "cleanup-lease-revoke-response-denied") return (403, new { });
                     return (200, new { lease = observed });
                 }
                 if (method == "POST")
@@ -1189,7 +1322,22 @@ public sealed class InfisicalLifecycleFamilyTests
             }
             string selectedName = Uri.UnescapeDataString(segments[4]);
             if (!definitions.TryGetValue(selectedName, out var selected)) return (404, new { });
-            if (segments.Length > 5) return (200, new { leases = leases.Values.Where(l => l.DefinitionId == selected.Id).Select(LeaseJson).ToArray() });
+            if (segments.Length > 5)
+            {
+                if (role == "administrative")
+                {
+                    AdministrativeLeaseLists++;
+                    if (mode == "cleanup-lease-inventory-denied" ||
+                        mode == "cleanup-lease-relist-denied" && AdministrativeLeaseLists == 2) return (403, new { });
+                }
+                if (role == "observer" && CleanupObserverDefinitionSubstitutions > 0)
+                    ObserverLeaseListsAfterDefinitionSubstitution++;
+                if (role == "observer" && AdministrativeLeaseLists == 1 && mode == "cleanup-observer-lease-omitted")
+                    return (200, new { leases = Array.Empty<object>() });
+                if (role == "observer" && AdministrativeLeaseLists == 2 && mode == "cleanup-observer-relist-denied")
+                    return (403, new { });
+                return (200, new { leases = leases.Values.Where(l => l.DefinitionId == selected.Id).Select(LeaseJson).ToArray() });
+            }
             if (method == "PATCH")
             {
                 var data = body.GetProperty("data");
@@ -1205,10 +1353,20 @@ public sealed class InfisicalLifecycleFamilyTests
             }
             object projected = DefinitionJson(method == "PATCH" && mode == "rename-id-mismatch" ?
                 selected with { Id = Guid.NewGuid() } : selected);
+            if (method == "GET" && mode == "cleanup-observer-definition-id-mismatch")
+            {
+                if (role == "administrative") administrativeDefinitionRead = true;
+                if (role == "observer" && administrativeDefinitionRead)
+                {
+                    CleanupObserverDefinitionSubstitutions++;
+                    projected = DefinitionJson(selected with { Id = Guid.NewGuid() });
+                }
+            }
             if (role == "observer" && mode == "wrong-definition-provider")
                 projected = DefinitionJson(selected with { Provider = "sql-database" });
             if (method == "DELETE")
             {
+                if (role == "administrative") AdministrativeDefinitionDeletes++;
                 if (role == "administrative" && body.GetProperty("isForced").GetBoolean()) ForcedCleanupRequests++;
                 if (mode == "cleanup" && role == "administrative" && !body.GetProperty("isForced").GetBoolean())
                     return (403, new { });
@@ -1218,20 +1376,35 @@ public sealed class InfisicalLifecycleFamilyTests
                     if (!body.GetProperty("isForced").GetBoolean()) backendCredentials.Remove(lease.Username);
                 }
                 definitions.Remove(selectedName);
+                if (role == "runtime" && mode == "retained-definition-id")
+                    retainedDefinition = selected with { Name = "retained-definition" };
             }
             return (200, new { dynamicSecret = projected });
         }
-        private object Folder(string id) => new
+        private JsonObject Folder(string id, string operation)
         {
-            id,
-            envId = EnvironmentId,
-            name = folders[id].Name,
-            path = folders[id].Path,
-            projectId = "project",
-            environment = new { envSlug = "env" },
-            createdAt = Epoch,
-            updatedAt = Epoch
-        };
+            var folder = new JsonObject
+            {
+                ["id"] = id,
+                ["envId"] = EnvironmentId,
+                ["name"] = folders[id].Name,
+                ["createdAt"] = Epoch,
+                ["updatedAt"] = Epoch
+            };
+            if (operation is "GET" or "POST") folder["path"] = folders[id].Path;
+            if (operation == "LIST") folder["relativePath"] = folders[id].Path;
+            if (operation == "GET")
+            {
+                folder["projectId"] = "project";
+                folder["environment"] = new JsonObject
+                {
+                    ["envId"] = EnvironmentId,
+                    ["envName"] = "Environment",
+                    ["envSlug"] = "env"
+                };
+            }
+            return folder;
+        }
         private static object DefinitionJson(Definition d) => new
         {
             id = d.Id,
@@ -1356,19 +1529,13 @@ public sealed class InfisicalLifecycleFamilyTests
                     enabled = body.RootElement.GetProperty("isAutoRotationEnabled").GetBoolean();
                 }
             }
-            var projection = new
-            {
-                id = Address!.RotationId,
-                projectId = Address.ProjectId,
-                type = "postgres-credentials",
-                environment = new { slug = Address.Environment },
-                folder = new { path = Address.Folder },
-                rotationStatus = Mutations > 0 ? "pending" : "success",
-                lastRotationAttemptedAt = Epoch,
-                lastRotatedAt = Epoch,
-                nextRotationAt = Epoch.AddHours(1),
-                isAutoRotationEnabled = enabled
-            };
+            var address = Address ?? throw new InvalidOperationException("missing-rotation-address");
+            var projection = InfisicalRotationResponseProjection.CreateControlled(
+                (address.RotationId, address.ProjectId, address.Environment!, address.Folder!),
+                "owned-rotation", (address.Profile, InfisicalRotationResponseProjection.WireType(address.Profile)),
+                Epoch, new() { ["username"] = "owned-user", ["password"] = "owned-password" }, enabled);
+            projection["rotationStatus"] = Mutations > 0 ? "pending" : "success";
+            projection["nextRotationAt"] = Epoch.AddHours(1);
             object payload = request.RequestUri!.AbsolutePath == "/api/v2/secret-rotations" ?
                 new { secretRotations = new[] { projection } } : new { secretRotation = projection };
             return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(payload)) };

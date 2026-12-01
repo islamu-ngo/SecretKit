@@ -1,4 +1,3 @@
-using SecretKit.Infisical.Dynamic;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -6,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -278,7 +278,7 @@ public sealed class InfisicalSqlPasswordWitnessTests
             {
                 ValidationReads++;
                 ValidationCoordinatesValid &= role == "observer" && uri.Query == "?projectId=project";
-                object rule = new
+                JsonObject rule = JsonSerializer.SerializeToNode(new
                 {
                     id = Guid.NewGuid(),
                     projectId = "project",
@@ -288,10 +288,11 @@ public sealed class InfisicalSqlPasswordWitnessTests
                     environment = (object?)null,
                     createdAt = Epoch,
                     updatedAt = Epoch,
-                    isActive = mode == "unknown-active" ? (bool?)null : true,
+                    isActive = true,
                     passwordConstraints = new { minLength = 24, maxLength = 32 },
                     providers = new[] { "sql-database" }
-                };
+                })!.AsObject();
+                if (mode == "unknown-active") rule.Remove("isActive");
                 return (200, new
                 {
                     secretValidationRules = mode == "incomplete" ? Enumerable.Repeat(rule, 1001).ToArray() :
@@ -305,13 +306,13 @@ public sealed class InfisicalSqlPasswordWitnessTests
                     string id = Guid.NewGuid().ToString("D");
                     folders[id] = (body.GetProperty("name").GetString()!,
                         body.GetProperty("path").GetString()!.TrimEnd('/') + "/" + body.GetProperty("name").GetString());
-                    return (200, new { folder = Folder(id) });
+                    return (200, new { folder = Folder(id, "change") });
                 }
-                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(Folder).ToArray() });
+                if (path == "/api/v2/folders") return (200, new { folders = folders.Keys.Select(id => Folder(id, "list")).ToArray() });
                 string selector = Uri.UnescapeDataString(path.Split('/').Last());
                 string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
                 if (found is null) return (404, new { });
-                object folder = Folder(found);
+                object folder = Folder(found, method == "DELETE" ? "metadata" : "get");
                 if (method == "DELETE") folders.Remove(found);
                 return (200, new { folder });
             }
@@ -384,17 +385,25 @@ public sealed class InfisicalSqlPasswordWitnessTests
 
         private static int PolicyLength(JsonElement inputs) =>
             inputs.TryGetProperty("passwordRequirements", out var policy) ? policy.GetProperty("length").GetInt32() : 0;
-        private object Folder(string id) => new
+        private JsonObject Folder(string id, string shape)
         {
-            id,
-            envId = EnvironmentId,
-            name = folders[id].Name,
-            path = folders[id].Path,
-            projectId = "project",
-            environment = new { envSlug = "env" },
-            createdAt = Epoch,
-            updatedAt = Epoch
-        };
+            var result = new JsonObject
+            {
+                ["id"] = id,
+                ["envId"] = EnvironmentId,
+                ["name"] = folders[id].Name,
+                ["createdAt"] = JsonValue.Create(Epoch),
+                ["updatedAt"] = JsonValue.Create(Epoch)
+            };
+            if (shape == "list") result["relativePath"] = folders[id].Path;
+            else if (shape != "metadata") result["path"] = folders[id].Path;
+            if (shape == "get")
+            {
+                result["projectId"] = "project";
+                result["environment"] = new JsonObject { ["envId"] = EnvironmentId, ["envName"] = "Env", ["envSlug"] = "env" };
+            }
+            return result;
+        }
         private static object DefinitionJson(Definition definition) => new
         {
             id = definition.Id,

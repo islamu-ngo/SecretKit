@@ -10,6 +10,9 @@ internal sealed class InfisicalTransportBinding(Uri origin, InfisicalNetworkOpti
     internal static void ValidateOrigin(Uri origin, InfisicalNetworkOptions network) =>
         HttpTransportBinding.ValidateOrigin(origin, Select(network));
 
+    internal static HttpMessageHandler CreateSafePrimary(Uri origin, InfisicalNetworkOptions network) =>
+        HttpTransportBinding.CreateSafePrimary(origin, Select(network));
+
     private static HttpTransportSettings Select(InfisicalNetworkOptions network)
     {
         ArgumentNullException.ThrowIfNull(network);

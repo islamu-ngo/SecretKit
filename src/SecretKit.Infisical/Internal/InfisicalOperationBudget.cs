@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.Internal;
@@ -13,11 +14,6 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
 
     internal static readonly SearchValues<char> VisibleAsciiCharacters =
         SearchValues.Create(Enumerable.Range(0x21, 0x7E - 0x21 + 1).Select(static c => (char)c).ToArray());
-    internal static ValueTask<JsonDocument?> ReadJsonAsync(HttpResponseMessage response, int maximumBytes,
-        int maxDepth, bool allowDuplicateProperties = false, Func<int, bool>? onChunkRead = null,
-        CancellationToken cancellationToken = default) =>
-        BoundedJson.ReadJsonAsync(response, maximumBytes, maxDepth, allowDuplicateProperties, onChunkRead, cancellationToken);
-
     internal static byte[] Serialize(Action<Utf8JsonWriter> write, int maximum) => BoundedJson.Serialize(write, maximum);
 
     internal static byte[]? SerializeAccessToken(SecretMaterial token, int maximum) =>
@@ -32,28 +28,6 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
                 {
                     writer.WriteStartObject();
                     writer.WriteString("accessToken", chars);
-                    writer.WriteEndObject();
-                }
-                return buffer.ToArray();
-            }
-            catch (NotSupportedException) { return []; }
-        });
-
-    internal static byte[] SerializeUniversalLogin(string clientId, SecretMaterial clientSecret,
-        string? organizationSlug, int maximum) =>
-        clientSecret.Use((clientId, organizationSlug, maximum), static (chars, state) =>
-        {
-            if (chars.Length is < 1 or > 16384 || chars.ContainsAny(ControlCharacters))
-                throw new ArgumentException("Invalid bootstrap credential.");
-            using var buffer = new BoundedRequestBuffer(state.maximum);
-            try
-            {
-                using (var writer = new Utf8JsonWriter(buffer))
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("clientId", state.clientId);
-                    writer.WriteString("clientSecret", chars);
-                    if (state.organizationSlug is not null) writer.WriteString("organizationSlug", state.organizationSlug);
                     writer.WriteEndObject();
                 }
                 return buffer.ToArray();
@@ -84,23 +58,32 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
         Func<DispatchEvidence>? evidence = null, OperationObservation? observation = null,
         CancellationToken shutdown = default, CancellationToken caller = default) where T : notnull
     {
+        caller.ThrowIfCancellationRequested();
         OperationDiagnosticStart? started = InfisicalDiagnostics.Capture(time);
-        using var deferred = InfisicalDiagnostics.Defer();
+        using var deferred = InfisicalDiagnostics.DeferPublication();
         observation ??= new();
+        SecretOutcome<T>? result = null;
         try
         {
-            return await OperationBudget.RunAsync(timeout, time, execute, observation, evidence, shutdown, caller)
+            result = await OperationBudget.RunAsync(timeout, time, execute, observation, evidence, shutdown, caller)
                 .ConfigureAwait(false);
         }
         finally
         {
-            OperationDiagnosticInterval? interval = InfisicalDiagnostics.Complete(started, time);
+            OperationDiagnosticInterval? interval = InfisicalDiagnostics.Complete(started, time, out var timingFailure);
             if (operation is { } selected && observation.Completion is { } completion)
             {
                 // Leave a synchronous shutdown notification before listeners can join disposal.
                 await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
                 InfisicalDiagnostics.Emit(selected, completion, interval);
             }
+            var exportFailure = deferred.Finish();
+            if ((timingFailure ?? exportFailure) is { } fatal && result is not null)
+            {
+                if (result.IsSuccess && result.Value is IDisposable owned) owned.Dispose();
+                ExceptionDispatchInfo.Throw(fatal);
+            }
         }
+        return result;
     }
 }

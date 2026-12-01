@@ -12,9 +12,89 @@ public sealed class DiagnosticTimingTests
 {
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
     private const string ReadBody =
-        """{"secret":{"secretKey":"key-canary","secretValueHidden":false,"secretValue":"value-canary"}}""";
+        """{"secret":{"_id":"resource","secretComment":"","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","id":"resource","workspace":"project-canary","environment":"test","secretPath":"/","type":"shared","version":1,"secretKey":"key-canary","secretValueHidden":false,"secretValue":"value-canary"}}""";
     private const string LoginBody =
         """{"accessToken":"issued-canary","tokenType":"Bearer","expiresIn":120,"accessTokenMaxTTL":0}""";
+
+    [Test]
+    public async Task FatalCaptureClockFailurePreventsDispatch()
+    {
+        var clock = new Clock();
+        using var wire = new FailureEvidenceTests.Wire(_ => new(HttpStatusCode.Conflict));
+        await using var client = Client(wire, clock);
+        clock.TimestampFailure = () =>
+        {
+            clock.TimestampFailure = null;
+            return new OutOfMemoryException();
+        };
+
+        await Assert.That(async () => await new InfisicalSecretClient(client).ReadAsync(Reference(client)))
+            .Throws<OutOfMemoryException>();
+        await Assert.That(wire.Requests).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("sample")]
+    [Arguments("start")]
+    [Arguments("stop")]
+    [Arguments("counter")]
+    [Arguments("histogram")]
+    public async Task FatalListenerBeforeReturnDoesNotEraseDispatchEvidence(string phase)
+    {
+        using var wire = new FailureEvidenceTests.Wire(_ => new(HttpStatusCode.Conflict));
+        await using var client = Client(wire, new Clock());
+        using var material = SecretMaterial.FromText("mutation-canary");
+        var target = Reference(client);
+        var receipt = client.CreateReceipt(target);
+        using var capture = new Capture(ActivitySamplingResult.AllData, (current, _) =>
+        {
+            if (current == phase) throw new OutOfMemoryException();
+            if (phase == "start" && current == "stop") throw new InvalidOperationException();
+        });
+
+        await Assert.That(async () => await new InfisicalSecretClient(client).CreateAsync(target, material, receipt))
+            .Throws<OutOfMemoryException>();
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Conflict);
+        await Assert.That(material.Reveal()).IsEqualTo("mutation-canary");
+    }
+
+    [Test]
+    public async Task FatalListenerOnUnwindCannotReplaceCallerCancellation()
+    {
+        using var wire = new HeldWire();
+        using var caller = new CancellationTokenSource();
+        await using var client = Client(wire, new Clock());
+        using var capture = new Capture(ActivitySamplingResult.AllData, (phase, _) =>
+        {
+            if (phase == "stop") throw new OutOfMemoryException();
+        });
+        long before = InfisicalDiagnostics.FatalDiagnosticFailures;
+        var pending = new InfisicalSecretClient(client).ReadAsync(Reference(client), caller.Token).AsTask();
+        await wire.Entered.Task.WaitAsync(Bound);
+        caller.Cancel();
+
+        var cancellation = await Assert.That(async () => await pending.WaitAsync(Bound)).Throws<OperationCanceledException>();
+        await Assert.That(cancellation!.CancellationToken).IsEqualTo(caller.Token);
+        await Assert.That(InfisicalDiagnostics.FatalDiagnosticFailures).IsEqualTo(before + 1);
+    }
+
+    [Test]
+    public async Task FatalDeferredListenerLeavesReturnedMaterialWithCaller()
+    {
+        using var wire = new FailureEvidenceTests.Wire(_ => new(HttpStatusCode.OK) { Content = new StringContent(ReadBody) });
+        await using var client = Client(wire, new Clock());
+        using var capture = new Capture(ActivitySamplingResult.AllData, (phase, _) =>
+        {
+            if (phase == "counter") throw new OutOfMemoryException();
+        });
+        long before = InfisicalDiagnostics.FatalDiagnosticFailures;
+        using var deferred = InfisicalDiagnostics.Defer();
+        using SecretRead read = (await new InfisicalSecretClient(client).ReadAsync(Reference(client))).Value;
+        deferred.Dispose();
+
+        await Assert.That(read.Material.Reveal()).IsEqualTo("value-canary");
+        await Assert.That(InfisicalDiagnostics.FatalDiagnosticFailures).IsEqualTo(before + 1);
+    }
 
     [Test]
     public async Task DiagnosticCompletionClockFailureCannotReplaceCallerCancellation()
@@ -23,9 +103,9 @@ public sealed class DiagnosticTimingTests
         using var tokens = new CancellationTokens(true);
         using var wire = new HeldWire();
         using var caller = new CancellationTokenSource();
-        await using var client = new InfisicalClient(new("https://api.test"), tokens,
+        await using var client = new InfisicalConnection(new("https://api.test"), tokens,
             new() { Transport = InfisicalTransportOptions.HostControlled(wire) }, clock);
-        var reading = client.ReadAsync(Reference(client), caller.Token).AsTask();
+        var reading = new InfisicalSecretClient(client).ReadAsync(Reference(client), caller.Token).AsTask();
         await tokens.Registered.Task.WaitAsync(Bound);
         clock.FailTimestamp = true;
         caller.Cancel();
@@ -44,7 +124,7 @@ public sealed class DiagnosticTimingTests
         var clock = new Clock();
         using var tokens = new CancellationTokens(asynchronous);
         using var wire = new HeldWire();
-        await using var client = new InfisicalClient(new("https://api.test"), tokens,
+        await using var client = new InfisicalConnection(new("https://api.test"), tokens,
             new() { Transport = InfisicalTransportOptions.HostControlled(wire) }, clock);
         Exception? listenerFailure = null;
         bool joined = false;
@@ -58,7 +138,7 @@ public sealed class DiagnosticTimingTests
             }
             catch (Exception error) { listenerFailure = error; }
         });
-        var reading = client.ReadAsync(Reference(client)).AsTask();
+        var reading = new InfisicalSecretClient(client).ReadAsync(Reference(client)).AsTask();
         await tokens.Registered.Task.WaitAsync(Bound);
 
         var stopping = client.DisposeAsync().AsTask();
@@ -120,7 +200,7 @@ public sealed class DiagnosticTimingTests
             if (phase == "counter") clock.Advance(TimeSpan.FromSeconds(7));
         });
         await using var client = Client(wire, clock);
-        Task<SecretOutcome<SecretRead>> pending = client.ReadAsync(Reference(client)).AsTask();
+        Task<SecretOutcome<SecretRead>> pending = new InfisicalSecretClient(client).ReadAsync(Reference(client)).AsTask();
         await wire.Entered.Task.WaitAsync(Bound);
         await Assert.That(capture.Spans.IsEmpty).IsTrue();
         clock.Advance(TimeSpan.FromSeconds(2));
@@ -176,7 +256,7 @@ public sealed class DiagnosticTimingTests
         await using var client = Client(wire, clock);
         try
         {
-            var pending = client.ReadAsync(Reference(client)).AsTask();
+            var pending = new InfisicalSecretClient(client).ReadAsync(Reference(client)).AsTask();
             await wire.Entered.Task.WaitAsync(Bound);
             if (ambient == "changed") Activity.Current = replacement;
             if (ambient == "disposed") parent!.Dispose();
@@ -219,10 +299,10 @@ public sealed class DiagnosticTimingTests
         await using var firstClient = Client(firstWire, firstClock);
         await using var secondClient = Client(secondWire, secondClock);
         using var firstParent = Parent();
-        var first = firstClient.ReadAsync(Reference(firstClient), caller.Token).AsTask();
+        var first = new InfisicalSecretClient(firstClient).ReadAsync(Reference(firstClient), caller.Token).AsTask();
         using var secondParent = new Activity("sibling").SetParentId(
             ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.None).Start();
-        var second = secondClient.ReadAsync(Reference(secondClient)).AsTask();
+        var second = new InfisicalSecretClient(secondClient).ReadAsync(Reference(secondClient)).AsTask();
         await Task.WhenAll(firstWire.Entered.Task, secondWire.Entered.Task).WaitAsync(Bound);
         firstClock.Advance(TimeSpan.FromSeconds(2));
         caller.Cancel();
@@ -250,7 +330,7 @@ public sealed class DiagnosticTimingTests
         using var capture = new Capture(ActivitySamplingResult.AllData);
         await using var client = Client(wire, clock);
 
-        await Assert.That(async () => await client.ReadAsync(null!)).Throws<ArgumentNullException>();
+        await Assert.That(async () => await new InfisicalSecretClient(client).ReadAsync(null!)).Throws<ArgumentNullException>();
 
         SpanObservation span = capture.Spans.Single();
         await Assert.That(span.Tags["termination"] as string).IsEqualTo("Faulted");
@@ -274,7 +354,7 @@ public sealed class DiagnosticTimingTests
         using var capture = new Capture(ActivitySamplingResult.AllData);
         await using var client = Client(wire, clock);
 
-        using SecretRead read = (await client.ReadAsync(Reference(client))).Value;
+        using SecretRead read = (await new InfisicalSecretClient(client).ReadAsync(Reference(client))).Value;
 
         await Assert.That(capture.Spans.Single().Duration).IsEqualTo(TimeSpan.FromTicks(ticks));
         await Assert.That(capture.Durations.Single()).IsEqualTo(TimeSpan.FromTicks(ticks).TotalSeconds);
@@ -304,7 +384,7 @@ public sealed class DiagnosticTimingTests
             parent.Dispose();
             try
             {
-                var nested = client.ReadAsync(Reference(client)).AsTask().WaitAsync(Bound).GetAwaiter().GetResult();
+                var nested = new InfisicalSecretClient(client).ReadAsync(Reference(client)).AsTask().WaitAsync(Bound).GetAwaiter().GetResult();
                 if (nested.Status != SecretStatus.Conflict)
                     error = new InvalidOperationException("Reentrant operation lost its result.");
                 client.DisposeAsync().AsTask().WaitAsync(Bound).GetAwaiter().GetResult();
@@ -317,7 +397,7 @@ public sealed class DiagnosticTimingTests
         var receipt = client.CreateReceipt(reference);
         using var material = SecretMaterial.FromText("mutation-canary");
 
-        var result = await client.CreateAsync(reference, material, receipt);
+        var result = await new InfisicalSecretClient(client).CreateAsync(reference, material, receipt);
 
         await Assert.That(reentered).IsTrue();
         await Assert.That(error).IsNull();
@@ -347,7 +427,7 @@ public sealed class DiagnosticTimingTests
         };
         using var capture = new Capture(ActivitySamplingResult.AllData);
         await using var client = Client(wire, clock, TimeSpan.FromSeconds(2));
-        var pending = client.ReadAsync(Reference(client), caller.Token).AsTask();
+        var pending = new InfisicalSecretClient(client).ReadAsync(Reference(client), caller.Token).AsTask();
         await wire.Entered.Task.WaitAsync(Bound);
         Task? stopping = null;
         if (cause.StartsWith("caller", StringComparison.Ordinal)) caller.Cancel();
@@ -410,7 +490,7 @@ public sealed class DiagnosticTimingTests
         });
         if (deferredRead)
         {
-            using SecretRead read = (await runtime.Client.ReadAsync(Reference(runtime.Client))).Value;
+            using SecretRead read = (await new InfisicalSecretClient(runtime.Connection).ReadAsync(Reference(runtime.Connection))).Value;
             await Assert.That(read.Material.Reveal()).IsEqualTo("value-canary");
         }
         else
@@ -432,7 +512,7 @@ public sealed class DiagnosticTimingTests
         using var capture = new Capture(ActivitySamplingResult.AllData);
         await using var runtime = InfisicalRuntimeSession.CreateDeferred(Options(wire, clock),
             _ => ValueTask.FromResult(SecretMaterial.FromText("bootstrap-canary")));
-        var pending = runtime.Client.ReadAsync(Reference(runtime.Client)).AsTask();
+        var pending = new InfisicalSecretClient(runtime.Connection).ReadAsync(Reference(runtime.Connection)).AsTask();
         await wire.Entered.Task.WaitAsync(Bound);
         bool exportedUnderReadOwnership = !capture.Spans.IsEmpty;
         clock.Advance(TimeSpan.FromSeconds(4));
@@ -513,6 +593,50 @@ public sealed class DiagnosticTimingTests
         await Assert.That(token.Reveal()).IsEqualTo("original-canary");
     }
 
+    [Test]
+    public async Task FatalRenewalCompletionClockSettlesWaitersWithoutUndoingPublication()
+    {
+        var clock = new Clock();
+        using var token = SecretMaterial.FromText("original-canary");
+        using var wire = new HeldWire { Body = LoginBody };
+        var session = new InfisicalPeriodicTokenSession(new("https://api.test"), token,
+            new()
+            {
+                OriginalIssuedAt = clock.GetUtcNow(),
+                ExpiresAt = clock.GetUtcNow().AddMinutes(2),
+                Lifetime = InfisicalTokenLifetime.Periodic,
+                Period = TimeSpan.FromMinutes(2),
+                ReportedMaximumTtl = TimeSpan.Zero
+            }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(2),
+            new() { Transport = InfisicalTransportOptions.HostControlled(wire) }, clock);
+        var fatal = new OutOfMemoryException();
+        using var cancellation = new CancellationTokenSource();
+        try
+        {
+            var first = session.RenewAsync().AsTask();
+            await wire.Entered.Task.WaitAsync(Bound);
+            var second = session.RenewAsync().AsTask();
+            var canceled = session.RenewAsync(cancellation.Token).AsTask();
+            cancellation.Cancel();
+            await Assert.That(async () => await canceled.WaitAsync(Bound)).Throws<OperationCanceledException>();
+            clock.TimestampFailure = () => session.LastRenewal!.Evidence == InfisicalRenewalEvidence.Applied
+                ? fatal : null;
+            wire.Release.TrySetResult();
+
+            foreach (var pending in new[] { first, second })
+                await Assert.That(async () => await pending.WaitAsync(Bound)).Throws<OutOfMemoryException>();
+            using var issued = (await session.GetTokenAsync(default)).Value;
+            await Assert.That(issued.Material.Reveal()).IsEqualTo("issued-canary");
+        }
+        finally
+        {
+            clock.TimestampFailure = null;
+            wire.Release.TrySetResult();
+            try { await session.DisposeAsync().AsTask().WaitAsync(Bound); }
+            catch (OutOfMemoryException error) when (ReferenceEquals(error, fatal)) { }
+        }
+    }
+
     private static Activity Parent()
     {
         var parent = new Activity("parent-canary").SetIdFormat(ActivityIdFormat.W3C).Start();
@@ -522,8 +646,8 @@ public sealed class DiagnosticTimingTests
     }
 
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static SecretReference Reference(InfisicalClient client) => FailureEvidenceTests.Reference(client);
-    private static InfisicalClient Client(HttpMessageHandler wire, TimeProvider clock, TimeSpan? timeout = null) =>
+    private static SecretReference Reference(InfisicalConnection client) => FailureEvidenceTests.Reference(client);
+    private static InfisicalConnection Client(HttpMessageHandler wire, TimeProvider clock, TimeSpan? timeout = null) =>
         new(new("https://api.test"), new FailureEvidenceTests.Tokens(),
             new()
             {
@@ -550,10 +674,11 @@ public sealed class DiagnosticTimingTests
         private long _elapsed;
         private long _utc;
         internal bool FailTimestamp;
+        internal Func<Exception?>? TimestampFailure;
         private static readonly DateTimeOffset Origin = new(2026, 11, 5, 0, 0, 0, TimeSpan.Zero);
         public override long TimestampFrequency => frequency;
-        public override long GetTimestamp() => FailTimestamp
-            ? throw new InvalidOperationException("diagnostic-clock-canary") : Interlocked.Read(ref _elapsed);
+        public override long GetTimestamp() => TimestampFailure?.Invoke() is { } error ? throw error :
+            FailTimestamp ? throw new InvalidOperationException("diagnostic-clock-canary") : Interlocked.Read(ref _elapsed);
         public override DateTimeOffset GetUtcNow() => Origin.AddTicks(Interlocked.Read(ref _utc));
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
             _timers.CreateTimer(callback, state, dueTime, period);

@@ -47,9 +47,10 @@ internal static class InfisicalTokenRevocationEffects
                 await fixture.ObserveRevocationAsync(issued, true, token);
             else
             {
-                // HeadersStart precedes native receipt. Observe either actual state
-                // without asserting that cancellation rolled back the mutation.
-                await fixture.ObserveRevocationAsync(issued, null, token);
+                // An exact-token snapshot can agree with metadata while the original
+                // request is still in flight. It does not settle the interrupted attempt.
+                await fixture.ObserveRevocationAsync(issued, null, token, recordEffect: false);
+                probe.Effect(NativeObservation.Unavailable);
             }
             return;
         }

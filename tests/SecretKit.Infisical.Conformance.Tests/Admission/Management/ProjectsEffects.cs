@@ -280,7 +280,7 @@ internal static class ProjectsEffects
             NativeIdentityRole.Setup, token);
         var canary = await ProjectCanary.CreateAsync(c, project, "witness", token);
         var outside = await ProjectCanary.CreateAsync(c, project, "outside", token);
-        await c.NeedAsync(() => MembershipOperations.AddProjectIdentity(org, project, c.Required("runtimeIdentityId"),
+        await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(org, project, c.Required("runtimeIdentityId"),
             new MembershipRoleSelection(roles: [new(slug)])), NativeIdentityRole.Setup, token);
         c.Probe.Contract(await canary.ReadAsync(NativeIdentityRole.Runtime, true, token) &&
             await outside.ReadAsync(NativeIdentityRole.Runtime, false, token), NativeFailure.MissingPrerequisite);
@@ -342,12 +342,13 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
         string key = "K" + Guid.NewGuid().ToString("N");
         SecretMaterial material = SecretMaterial.FromText(Guid.NewGuid().ToString("N"));
         c.Cleanup(_ => { material.Dispose(); return ValueTask.FromResult(true); });
-        await using InfisicalClient setup = c.Environment.CreateClient(NativeIdentityRole.Setup);
+        await using InfisicalConnection setup = c.Environment.CreateClient(NativeIdentityRole.Setup);
+        var setupSecrets = new InfisicalSecretClient(setup);
         if (tagIds is null)
         {
             var reference = new SecretReference(setup.Authority, new InfisicalSecretAddress(project, environment, "/", key));
             var receipt = setup.CreateReceipt(reference);
-            SecretOutcome<InfisicalStaticChange> created = await setup.CreateAsync(reference, material, receipt, token);
+            SecretOutcome<InfisicalStaticChange> created = await setupSecrets.CreateAsync(reference, material, receipt, token);
             c.Probe.Contract(created.IsSuccess && created.Value.Disposition == InfisicalChangeDisposition.Applied &&
                 receipt.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
         }
@@ -358,7 +359,7 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
             var receipt = new InfisicalBulkReceipt(setup, reference, items, InfisicalBulkOperation.Create);
             var authority = new InfisicalNativeAuthority(setup.Authority, c.Environment.Tokens(NativeIdentityRole.Setup),
                 project, environment, "/");
-            SecretOutcome<InfisicalBulkObservation> created = await setup.CreateSecretsAsync(reference,
+            SecretOutcome<InfisicalBulkObservation> created = await setupSecrets.CreateSecretsAsync(reference,
                 items, authority, receipt, token);
             c.Probe.Contract(created.IsSuccess && created.Value.AllApplied && created.Value.Items.Count == 1 &&
                 receipt.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
@@ -370,7 +371,7 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
 
     internal async ValueTask<bool> ReadAsync(NativeIdentityRole role, bool allowed, CancellationToken token)
     {
-        await using InfisicalClient reader = context.Environment.CreateClient(role);
+        await using InfisicalConnection reader = context.Environment.CreateClient(role);
         bool matched = await ReadAsync(reader, allowed, token);
         if (matched && allowed && role == NativeIdentityRole.Runtime)
             context.Environment.ConfirmPrerequisite(context.Definition.Key.Scope,
@@ -378,10 +379,10 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
         return matched;
     }
 
-    internal async ValueTask<bool> ReadAsync(InfisicalClient reader, bool allowed, CancellationToken token)
+    internal async ValueTask<bool> ReadAsync(InfisicalConnection reader, bool allowed, CancellationToken token)
     {
         var reference = new SecretReference(reader.Authority, new InfisicalSecretAddress(project, environment, "/", key));
-        SecretOutcome<SecretRead> result = await reader.ReadAsync(reference, token);
+        SecretOutcome<SecretRead> result = await new InfisicalSecretClient(reader).ReadAsync(reference, token);
         if (!result.IsSuccess) return !allowed && result.Status == SecretStatus.Denied;
         using SecretRead read = result.Value;
         if (!allowed) return false;
@@ -395,8 +396,8 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
 
     internal async ValueTask<bool> InspectAsync(NativeIdentityRole role, bool allowed, CancellationToken token)
     {
-        await using InfisicalClient reader = context.Environment.CreateClient(role);
-        SecretOutcome<SecretInventory> result = await reader.InspectAsync(
+        await using InfisicalConnection reader = context.Environment.CreateClient(role);
+        SecretOutcome<SecretInventory> result = await new InfisicalInventoryClient(reader).InspectAsync(
             new InfisicalInventoryScope(reader.Authority, project, environment, "/"), token);
         if (!result.IsSuccess) return !allowed && result.Status == SecretStatus.Denied;
         return allowed && result.Value.IsComplete && result.Value.Items.Any(i =>
@@ -408,7 +409,8 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
     {
         string selectedKey = action == ProjectRoleAction.Create ? "K" + Guid.NewGuid().ToString("N") : key;
         using SecretMaterial changed = SecretMaterial.FromText(Guid.NewGuid().ToString("N"));
-        await using InfisicalClient runtime = context.Environment.CreateRuntimeClient();
+        await using InfisicalConnection runtime = context.Environment.CreateRuntimeClient();
+        var runtimeSecrets = new InfisicalSecretClient(runtime);
         bool matched;
         if (action == ProjectRoleAction.Delete)
         {
@@ -417,7 +419,7 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
             var receipt = new InfisicalBulkReceipt(runtime, reference, items, InfisicalBulkOperation.Delete);
             var authority = new InfisicalNativeAuthority(runtime.Authority, context.Environment.Tokens(NativeIdentityRole.Runtime),
                 project, environment, "/");
-            SecretOutcome<InfisicalBulkObservation> outcome = await runtime.DeleteSecretsAsync(reference,
+            SecretOutcome<InfisicalBulkObservation> outcome = await runtimeSecrets.DeleteSecretsAsync(reference,
                 items, authority, receipt, token);
             matched = allowed ? outcome.IsSuccess && outcome.Value.AllApplied && outcome.Value.Items.Count == 1 &&
                 receipt.Evidence == DispatchEvidence.Applied :
@@ -428,14 +430,14 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
             var reference = new SecretReference(runtime.Authority, new InfisicalSecretAddress(project, environment, "/", selectedKey));
             var receipt = runtime.CreateReceipt(reference);
             SecretOutcome<InfisicalStaticChange> outcome = action == ProjectRoleAction.Create ?
-                await runtime.CreateAsync(reference, changed, receipt, token) :
-                await runtime.UpdateValueAsync(reference, changed, receipt, token);
+                await runtimeSecrets.CreateAsync(reference, changed, receipt, token) :
+                await runtimeSecrets.UpdateValueAsync(reference, changed, receipt, token);
             matched = allowed ? outcome.IsSuccess && outcome.Value.Disposition == InfisicalChangeDisposition.Applied &&
                 receipt.Evidence == DispatchEvidence.Applied :
                 outcome.Status == SecretStatus.Denied && receipt.Evidence == DispatchEvidence.Rejected;
         }
-        await using InfisicalClient observer = context.Environment.CreateObserverClient();
-        SecretOutcome<SecretRead> observed = await observer.ReadAsync(new(observer.Authority,
+        await using InfisicalConnection observer = context.Environment.CreateObserverClient();
+        SecretOutcome<SecretRead> observed = await new InfisicalSecretClient(observer).ReadAsync(new(observer.Authority,
             new InfisicalSecretAddress(project, environment, "/", selectedKey)), token);
         if (allowed && action == ProjectRoleAction.Delete || !allowed && action == ProjectRoleAction.Create)
         {

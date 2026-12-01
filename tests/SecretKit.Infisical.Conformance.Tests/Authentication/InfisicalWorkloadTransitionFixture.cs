@@ -454,11 +454,13 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
         Access.Add(new(Event("access", window), Guid.NewGuid().ToString(), WorkloadTransitionContract.Hash(bearer),
             actor, project, key, allowed));
         if (!allowed) return (403, new { });
+        string id = Guid.NewGuid().ToString("D");
         return (200, new
         {
             secret = new
             {
-                id = Guid.NewGuid().ToString(),
+                id,
+                _id = id,
                 secretKey = principal.CanaryKey,
                 secretValue = principal.CanaryValue,
                 secretValueHidden = false,
@@ -466,7 +468,10 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
                 type = "shared",
                 environment = "witness",
                 secretPath = "/",
-                projectId = project
+                workspace = project,
+                secretComment = "",
+                createdAt = "2026-10-14T00:00:00Z",
+                updatedAt = "2026-10-14T00:00:00Z"
             }
         });
     }

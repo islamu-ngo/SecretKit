@@ -5,6 +5,8 @@ namespace SecretKit.Infisical;
 
 /// <summary>Selects SDK-enforced networking or an explicitly host-controlled pipeline.</summary>
 /// <remarks>Host-controlled pipelines may redirect, retry, log or relax TLS.
+/// They may also buffer response content before exposing its stream; SDK response
+/// limits bound reads from that stream, not allocations inside host-provided content.
 /// The SDK cannot enforce networking policy inside them. Supplied resources remain host-owned.</remarks>
 public sealed class InfisicalTransportOptions
 {
@@ -64,8 +66,21 @@ public sealed class InfisicalTransportOptions
     /// <remarks>The caller must dispose every returned certificate. Copies contain no private keys
     /// and changing or disposing them does not alter this immutable selection.
     /// In SDK-safe mode an empty array selects system trust; host-controlled trust remains host policy.</remarks>
-    public X509Certificate2[] CopyRoots() =>
-        _roots.Select(data => X509CertificateLoader.LoadCertificate(data)).ToArray();
+    public X509Certificate2[] CopyRoots()
+    {
+        var copies = new X509Certificate2[_roots.Length];
+        int count = 0;
+        try
+        {
+            for (; count < copies.Length; count++) copies[count] = X509CertificateLoader.LoadCertificate(_roots[count]);
+            return copies;
+        }
+        catch
+        {
+            for (int i = 0; i < count; i++) copies[i].Dispose();
+            throw;
+        }
+    }
 
     /// <summary>Returns a material-free description, never pipeline or certificate details.</summary>
     public override string ToString() => "[InfisicalTransportOptions]";

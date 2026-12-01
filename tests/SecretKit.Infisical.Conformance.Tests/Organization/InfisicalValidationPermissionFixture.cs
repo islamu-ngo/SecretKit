@@ -526,6 +526,9 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
                 }
             });
         }
+        if (method == "GET" && path == "/api/v4/secrets")
+            return actor.Principal != Authorities.Observer ? (403, new { }) :
+                (200, new { secrets = backend.Inventory(Query(uri, "projectId"), Query(uri, "environment"), Query(uri, "secretPath")) });
         if (path.StartsWith("/api/v4/secrets/", StringComparison.Ordinal)) return SecretAction(actor, method, uri, body, bytes);
         return TargetAction(actor, method, uri, body, bytes);
     }
@@ -658,7 +661,7 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
             Fault == "wrong-project" ? Id(ValidationPermissionPlan.OtherProject) : projectId, Id(row.Target), revision, action, allowed));
         accessHistory.Add(decisions[^1]);
         changes.Add(new(request, row.Key, previous, states.GetValueOrDefault(row.Key))); changeHistory.Add(changes[^1]);
-        return (allowed ? 200 : 403, response);
+        return (allowed ? action == ValidationPermissionAction.Create ? 201 : 200 : 403, response);
     }
     private ValidationPermissionState Persist(ValidationPermissionRow row, JsonElement body, int version) => new(row.Key, Id(row.Target), Id(row.Organization), Id(row.Project),
         body.GetProperty("name").GetString()!, body.GetProperty("description").GetString(), body.GetProperty("environment").GetString(), body.GetProperty("secretPath").GetString()!,
@@ -675,21 +678,23 @@ internal sealed class InfisicalValidationPermissionFixture : IAsyncDisposable
         environment = new { id = "10000000-0000-0000-0000-000000000099", name = "Development", slug = s.Environment },
         secretPath = s.Path,
         isActive = s.Active,
-        keyConstraints = ConstraintWire(s.Key!),
-        valueConstraints = ConstraintWire(s.Value!),
+        keyConstraints = ConstraintWire(s.Key!, includeUniqueness: false),
+        valueConstraints = ConstraintWire(s.Value!, includeUniqueness: true),
         createdAt = "2026-01-01T00:00:00Z",
         updatedAt = "2026-01-01T00:00:01Z"
     };
-    private static object ConstraintWire(ValidationPermissionConstraints c) => new
+    private static object ConstraintWire(ValidationPermissionConstraints c, bool includeUniqueness)
     {
-        minLength = c.MinimumLength,
-        maxLength = c.MaximumLength,
-        regexPattern = c.RegexPattern,
-        requiredPrefix = c.RequiredPrefix,
-        requiredSuffix = c.RequiredSuffix,
-        uniqueAcrossLastVersions = c.UniqueAcrossLastVersions,
-        uniqueWithinScope = c.UniqueWithinScope
-    };
+        var result = new Dictionary<string, object>();
+        if (c.MinimumLength is { } minimum) result["minLength"] = minimum;
+        if (c.MaximumLength is { } maximum) result["maxLength"] = maximum;
+        if (c.RegexPattern is { } regex) result["regexPattern"] = regex;
+        if (c.RequiredPrefix is { } prefix) result["requiredPrefix"] = prefix;
+        if (c.RequiredSuffix is { } suffix) result["requiredSuffix"] = suffix;
+        if (includeUniqueness && c.UniqueAcrossLastVersions is { } versions) result["uniqueAcrossLastVersions"] = versions;
+        if (includeUniqueness && c.UniqueWithinScope is { } scope) result["uniqueWithinScope"] = scope;
+        return result;
+    }
     private static string Query(Uri uri, string key) => uri.Query.TrimStart('?').Split('&').Select(s => s.Split('=', 2)).Where(p => p.Length == 2 && p[0] == key).Select(p => Uri.UnescapeDataString(p[1])).SingleOrDefault() ?? "";
     private (int, object) SecretAction(ValidationPermissionCredential actor, string method, Uri uri, JsonElement body, byte[] bytes)
     {

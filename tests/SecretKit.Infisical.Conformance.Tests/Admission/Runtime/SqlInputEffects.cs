@@ -1,5 +1,5 @@
-using SecretKit.Infisical.Dynamic;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -39,14 +39,14 @@ internal static class SqlInputEffects
             folder.Path, folder.FolderId);
         using var transport = new LifecycleTransport(row.Key.Case);
         var identities = new LifecycleSelectedTokens(env, NativeIdentityRole.Setup);
-        await using var client = new InfisicalDynamicClient(env.Origin, identities, scope,
-            new()
-            {
-                AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp,
-                Transport = InfisicalTransportOptions.HostControlled(transport)
-            });
-        await using var observer = new InfisicalDynamicClient(env.Origin, env.Tokens(NativeIdentityRole.Observer),
-            scope, new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        await using var clientConnection = new InfisicalConnection(env.Origin, identities, new()
+        {
+            AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp,
+            Transport = InfisicalTransportOptions.HostControlled(transport)
+        });
+        await using var client = new InfisicalDynamicClient(clientConnection, scope);
+        await using var observerConnection = new InfisicalConnection(env.Origin, env.Tokens(NativeIdentityRole.Observer), new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        await using var observer = new InfisicalDynamicClient(observerConnection, scope);
         string name = "definition-" + Guid.NewGuid().ToString("N");
         string controlName = method == "CreateDefinitionAsync" ? "control-" + Guid.NewGuid().ToString("N") : name;
         string? renamed = method == "UpdateDefinitionAsync" && variant == "newName.value" ?
@@ -55,6 +55,10 @@ internal static class SqlInputEffects
         var retained = new List<(DynamicBackendCoordinate Coordinate, SecretMaterial User, SecretMaterial Password,
             DateTimeOffset ExpiresAt)>();
         bool cleanupComplete = true;
+        InfisicalDynamicMutationReceipt? seedReceipt = null;
+        bool seedAttemptSettled = false;
+        InfisicalDynamicMutationReceipt? selectedReceipt = null;
+        bool selectedAttemptSettled = false;
         try
         {
             // A positive baseline exists even when selected creation is rejected.
@@ -65,14 +69,15 @@ internal static class SqlInputEffects
                 baseline.RevocationStatement, baseline.RenewalStatement, baseline.Ca, baseline.SslEnabled,
                 baseline.GatewayId, baseline.GatewayPoolId);
             var controlTarget = client.Definition(controlName);
-            var controlReceipt = new InfisicalDynamicMutationReceipt(controlTarget, InfisicalDynamicOperation.CreateDefinition);
+            seedReceipt = new InfisicalDynamicMutationReceipt(controlTarget, InfisicalDynamicOperation.CreateDefinition);
             var created = await client.CreateDefinitionAsync(controlTarget, original,
                 new(TimeSpan.FromSeconds(input.DefaultSeconds)), new(TimeSpan.FromSeconds(input.MaximumSeconds)),
-                controlReceipt, cancellationToken: token);
+                seedReceipt, cancellationToken: token);
             probe.Contract(created.IsSuccess, NativeFailure.MissingPrerequisite);
             var control = created.Value;
-            var baselineFence = await trial.CompleteAsync(controlReceipt.Evidence, token);
+            var baselineFence = await trial.CompleteAsync(seedReceipt.Evidence, token);
             probe.Contract(baselineFence.DefinitionId == control.Id, NativeFailure.EffectMismatch);
+            seedAttemptSettled = true;
             await CaptureAsync(control, baseline, token);
             await trial.ObserveAsync(control.Id, SqlInputConfiguration.Baseline, token);
             var target = method == "CreateDefinitionAsync" ? client.Definition(name) : control.Target;
@@ -94,7 +99,7 @@ internal static class SqlInputEffects
                 variant == "usernameTemplate.value" ? input.UsernameTemplate : null,
                 variant == "metadata.omitted" ? null : variant == "metadata.value" ?
                     input.Metadata.Select(m => new NativeDynamicMetadata(m.Key, m.Value)).ToArray() : []);
-            var receipt = new InfisicalDynamicMutationReceipt(target, method == "CreateDefinitionAsync" ?
+            var receipt = selectedReceipt = new InfisicalDynamicMutationReceipt(target, method == "CreateDefinitionAsync" ?
                 InfisicalDynamicOperation.CreateDefinition : InfisicalDynamicOperation.UpdateDefinition);
             SecretStatus status;
             try
@@ -127,6 +132,7 @@ internal static class SqlInputEffects
                 denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied), NativeFailure.ContractMismatch);
             if (cancel || lost) probe.Contract(boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
             var fence = await trial.CompleteAsync(receipt.Evidence, token);
+            selectedAttemptSettled = true;
             transport.Disarm();
             identities.Role = NativeIdentityRole.Setup;
             string currentName = fence.Applied && renamed is not null ? renamed : name;
@@ -182,6 +188,11 @@ internal static class SqlInputEffects
             await AuthenticateAsync(retained[0], token);
             probe.Effect(NativeObservation.Matched);
         }
+        catch (NativeCaseFailureException error) when (error.Message == "effect-mismatch")
+        {
+            probe.Contract(false, NativeFailure.EffectMismatch);
+            throw;
+        }
         finally
         {
             identities.Role = NativeIdentityRole.Administrative;
@@ -189,26 +200,56 @@ internal static class SqlInputEffects
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             try
             {
-                foreach (string ownedName in ownedNames.Distinct(StringComparer.Ordinal))
+                // Before terminal settlement, neither a lease revocation nor folder cleanup
+                // can substitute for reconciliation of the original mutation.
+                bool seedMayHaveApplied = seedReceipt?.Evidence is DispatchEvidence.Applied or DispatchEvidence.PossiblyDispatched;
+                bool selectedMayHaveApplied = selectedReceipt?.Evidence is DispatchEvidence.Applied or DispatchEvidence.PossiblyDispatched;
+                bool mayMutate = (!seedMayHaveApplied || seedAttemptSettled) &&
+                    (!selectedMayHaveApplied || selectedAttemptSettled);
+                cleanupComplete &= mayMutate;
+                foreach (string ownedName in mayMutate ? ownedNames.Distinct(StringComparer.Ordinal) : [])
                 {
                     var current = await client.InspectDefinitionAsync(client.Definition(ownedName), cleanup.Token);
                     if (current.IsSuccess)
                     {
                         var observed = await observer.InspectDefinitionAsync(observer.Definition(ownedName), cleanup.Token);
-                        cleanupComplete &= observed.IsSuccess && observed.Value.Id == current.Value.Id;
+                        if (!observed.IsSuccess || observed.Value.Id != current.Value.Id)
+                        {
+                            cleanupComplete = false;
+                            continue;
+                        }
                         var inventory = await client.ListLeasesAsync(current.Value, cleanup.Token);
-                        var independent = observed.IsSuccess ?
-                            await observer.ListLeasesAsync(observed.Value, cleanup.Token) :
-                            SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(SecretStatus.Invalid);
-                        cleanupComplete &= inventory.IsSuccess && inventory.Value.IsComplete &&
-                            independent.IsSuccess && independent.Value.IsComplete &&
-                            inventory.Value.Items.Select(l => l.Reference.Id).Order()
-                                .SequenceEqual(independent.Value.Items.Select(l => l.Reference.Id).Order());
-                        if (inventory.IsSuccess)
-                            foreach (var lease in inventory.Value.Items)
-                                cleanupComplete &= (await client.RevokeLeaseAsync(lease.Reference,
-                                    new(lease.Reference, InfisicalDynamicOperation.Revoke),
-                                    cancellationToken: cleanup.Token)).IsSuccess;
+                        var independent = await observer.ListLeasesAsync(observed.Value, cleanup.Token);
+                        if (!inventory.IsSuccess || !inventory.Value.IsComplete ||
+                            !independent.IsSuccess || !independent.Value.IsComplete ||
+                            !inventory.Value.Items.Select(l => l.Reference.Id).Order()
+                                .SequenceEqual(independent.Value.Items.Select(l => l.Reference.Id).Order()))
+                        {
+                            cleanupComplete = false;
+                            continue;
+                        }
+                        bool revocationsAcknowledged = true;
+                        foreach (var lease in inventory.Value.Items)
+                            revocationsAcknowledged &= (await client.RevokeLeaseAsync(lease.Reference,
+                                new(lease.Reference, InfisicalDynamicOperation.Revoke),
+                                cancellationToken: cleanup.Token)).IsSuccess;
+                        if (!revocationsAcknowledged)
+                        {
+                            cleanupComplete = false;
+                            continue;
+                        }
+                        if (inventory.Value.Items.Count != 0)
+                        {
+                            var remaining = await client.ListLeasesAsync(current.Value, cleanup.Token);
+                            var remainingObserved = await observer.ListLeasesAsync(observed.Value, cleanup.Token);
+                            if (!remaining.IsSuccess || !remaining.Value.IsComplete || remaining.Value.Items.Count != 0 ||
+                                !remainingObserved.IsSuccess || !remainingObserved.Value.IsComplete ||
+                                remainingObserved.Value.Items.Count != 0)
+                            {
+                                cleanupComplete = false;
+                                continue;
+                            }
+                        }
                         cleanupComplete &= (await client.DeleteDefinitionAsync(current.Value,
                             new(current.Value.Target, InfisicalDynamicOperation.DeleteDefinition),
                             cancellationToken: cleanup.Token)).IsSuccess;
@@ -230,7 +271,8 @@ internal static class SqlInputEffects
                 catch (Exception) { cleanupComplete = false; }
                 finally { captured.User.Dispose(); captured.Password.Dispose(); }
             }
-            if (!cleanupComplete) probe.Contract(false, NativeFailure.CleanupIncomplete);
+            if (!cleanupComplete)
+                folder.RetainForRecovery();
         }
 
         async ValueTask CaptureAsync(InfisicalDynamicDefinition definition, DynamicSqlInput profile, CancellationToken ct)

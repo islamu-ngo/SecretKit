@@ -188,7 +188,7 @@ internal sealed class LdapLoginTrial
         var before = await c.ExecuteAsync(() => MembershipOperations.GetProjectIdentityMembership(
             c.OrganizationId, allowed.Project, identity), NativeIdentityRole.Observer, token);
         Require(await MembershipAbsentAsync(before, allowed.Project, identity, token));
-        var grant = await c.NeedAsync(() => MembershipOperations.AddProjectIdentity(c.OrganizationId,
+        var grant = await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId,
             allowed.Project, identity, new MembershipRoleSelection(roles: [new("viewer")])),
             NativeIdentityRole.Setup, token);
         Require(grant.PrincipalId == identity);
@@ -268,14 +268,15 @@ internal sealed class LdapLoginTrial
             lastLogins[identity] = facts.LastLoginAt!.Value;
             if (facts.LastLoginAt.Value > time) time = facts.LastLoginAt.Value;
             var login = outcome.Value;
-            await using var consumer = new InfisicalClient(c.Environment.Origin,
+            await using var consumer = new InfisicalConnection(c.Environment.Origin,
                 new AuthenticationTokenSource(login.Token.Material),
                 new() { AllowLoopbackDevelopmentHttp = c.Environment.AllowLoopbackDevelopmentHttp });
-            var permitted = await consumer.ReadAsync(new(consumer.Authority,
+            var consumerSecrets = new InfisicalSecretClient(consumer);
+            var permitted = await consumerSecrets.ReadAsync(new(consumer.Authority,
                 new InfisicalSecretAddress(allowed.Project, allowed.Environment, allowed.Path, allowed.Key)), deadline.Token);
             try { Require(permitted.IsSuccess && permitted.Value.Material.Reveal() == canaryValue); }
             finally { if (permitted.IsSuccess) permitted.Value.Dispose(); }
-            var forbidden = await consumer.ReadAsync(new(consumer.Authority,
+            var forbidden = await consumerSecrets.ReadAsync(new(consumer.Authority,
                 new InfisicalSecretAddress(denied.Project, denied.Environment, denied.Path, denied.Key)), deadline.Token);
             try { Require(forbidden.Status == SecretStatus.Denied); }
             finally { if (forbidden.IsSuccess) forbidden.Value.Dispose(); }

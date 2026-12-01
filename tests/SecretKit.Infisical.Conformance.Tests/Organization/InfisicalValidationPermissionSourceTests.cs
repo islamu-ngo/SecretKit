@@ -195,7 +195,8 @@ public sealed class InfisicalValidationPermissionSourceTests
         var row = trial.Rows(false)[0]; var p = ValidationPermissionPlan.Probes(row, false)[0];
         using var tokens = new MemberPermissionTokens(trial.Issued.Actors[3].Credential);
         var barrier = beforeDispatch ? new ProjectTokenBarrier(tokens) : null;
-        await using var client = new InfisicalClient(env.Origin, barrier ?? (IInfisicalTokenSource)tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+        await using var client = new InfisicalConnection(env.Origin, barrier ?? (IInfisicalTokenSource)tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+        var clientSecrets = new InfisicalSecretClient(client);
         var target = new SecretReference(client.Authority, new InfisicalSecretAddress(trial.Issued.Id(row.Project), p.Environment, p.Path, p.Name));
         var receipt = client.CreateReceipt(target); using var value = SecretMaterial.FromText(p.Value);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
@@ -206,7 +207,7 @@ public sealed class InfisicalValidationPermissionSourceTests
             using (loss?.Enter())
             {
                 Task? entered = barrier?.Entered;
-                var write = client.CreateAsync(target, value, receipt, cancellation.Token).AsTask();
+                var write = clientSecrets.CreateAsync(target, value, receipt, cancellation.Token).AsTask();
                 if (entered is not null) { await entered.WaitAsync(deadline.Token); cancellation.Cancel(); barrier!.Release(); }
                 try { await write; } catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
             }
@@ -214,7 +215,7 @@ public sealed class InfisicalValidationPermissionSourceTests
             await Assert.That(receipt.Evidence).IsEqualTo(beforeDispatch ? DispatchEvidence.NotDispatched : DispatchEvidence.PossiblyDispatched);
             if (!beforeDispatch)
             {
-                var replay = await client.CreateAsync(target, value, receipt, deadline.Token);
+                var replay = await clientSecrets.CreateAsync(target, value, receipt, deadline.Token);
                 await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
             }
         }
@@ -245,11 +246,11 @@ public sealed class InfisicalValidationPermissionSourceTests
         await trial.BeginAsync(false, deadline.Token);
         var row = trial.Rows(false)[0]; var p = ValidationPermissionPlan.Probes(row, false)[0];
         using var tokens = new MemberPermissionTokens(trial.Issued.Actors[3].Credential);
-        await using var client = new InfisicalClient(env.Origin, tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+        await using var client = new InfisicalConnection(env.Origin, tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
         var target = new SecretReference(client.Authority, new InfisicalSecretAddress(trial.Issued.Id(row.Project), p.Environment, p.Path, p.Name));
         var receipt = client.CreateReceipt(target); using var value = SecretMaterial.FromText(p.Value);
         Task entered = provider.PipelineEntered.Task, closing = provider.CloseEntered.Task;
-        var write = client.CreateAsync(target, value, receipt, deadline.Token).AsTask();
+        var write = new InfisicalSecretClient(client).CreateAsync(target, value, receipt, deadline.Token).AsTask();
         Task? cleanup = null;
         try
         {

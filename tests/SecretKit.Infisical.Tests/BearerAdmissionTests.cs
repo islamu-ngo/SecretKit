@@ -36,10 +36,10 @@ public sealed class BearerAdmissionTests
     public async Task RuntimeReadRejectsMalformedTokenBeforeDispatch(string token)
     {
         using var wire = new CountingWire();
-        await using var client = new InfisicalClient(new("https://api.test"), new FixedTokens(token),
+        await using var client = new InfisicalConnection(new("https://api.test"), new FixedTokens(token),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
 
-        var outcome = await client.ReadAsync(
+        var outcome = await new InfisicalSecretClient(client).ReadAsync(
             new SecretReference(client.Authority, new InfisicalSecretAddress("p", "e", "/", "k")));
 
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);

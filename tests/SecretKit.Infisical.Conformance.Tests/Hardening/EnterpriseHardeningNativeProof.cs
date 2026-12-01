@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using SecretKit.Core;
@@ -6,8 +5,7 @@ using SecretKit.Release;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
-// This selection is a request, never proof. Native admission additionally requires
-// this process's installed-child registration and actual sandbox inspection.
+// This selection requests installed execution and sandbox inspection, not provider authority.
 internal sealed record EnterpriseHardeningNativeSelection(string Profile, string Scenario,
     string ProfileSha256, string SourceRevision, string CohortSha256, string Sdk, string Runtime, string Platform);
 
@@ -22,7 +20,8 @@ internal sealed class EnterpriseHardeningNativeProof
         expected.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(candidate, EnterpriseHardeningProfile.JsonOptions));
     internal static string ReportHash(LocalNativeReport report) => Hash(report with
     {
-        // Cleanup is joined from the owner's completed task, never from the child.
+        // Neither parent-owned cleanup result belongs to the child's evidence.
+        Cases = report.Cases.Where(row => row.Id != "cleanup").ToArray(),
         ProducerCleanup = new("unavailable", 0, 0)
     });
     internal static string Hash<T>(T value)
@@ -35,29 +34,30 @@ internal sealed class EnterpriseHardeningNativeProof
 }
 
 // An observation returned after admission, not an importable authority.
-internal sealed class EnterpriseHardeningNativeObservation(string kind, EnterpriseHardeningExpectation evidence)
+internal sealed class EnterpriseHardeningNativeObservation(EnterpriseHardeningExpectation evidence)
 {
-    internal string Kind { get; } = kind;
-    internal bool NativeQualified => Kind == "native-owner-observation";
+    internal string Kind => "controlled-owner-observation";
+    internal bool NativeQualified => false;
     internal EnterpriseHardeningExpectation Evidence { get; } = evidence;
     public override string ToString() => "[EnterpriseHardeningNativeObservation]";
 }
 
 internal sealed partial class OwnedSandbox
 {
-    private sealed record NativeInspection(string Labels, string Image, string Ingress)
+    private sealed record NativeInspection(string Labels, string Image, string Ingress, string Mounts, string Volumes)
     {
         public override string ToString() => "[NativeInspection]";
     }
     private NativeInspection? nativeInspection;
-    // Only VerifyAsync calls this, after its actual three successful child commands.
+    // Only VerifyAsync calls this, after its actual successful child commands.
     // ObserveInspection remains useful to controlled fixtures and cannot issue it.
-    private void RecordNativeInspection(string labels, string image, string ingress) =>
-        nativeInspection = new(labels, image, ingress);
+    private void RecordNativeInspection(string labels, string image, string ingress, string mounts, string volumes) =>
+        nativeInspection = new(labels, image, ingress, mounts, volumes);
     internal void RequireNativeInspection()
     {
         NativeWorkflow.Require(nativeInspection is not null && Verified);
-        ObserveInspection(nativeInspection!.Labels, nativeInspection.Image, nativeInspection.Ingress);
+        ObserveInspection(nativeInspection!.Labels, nativeInspection.Image, nativeInspection.Ingress,
+            nativeInspection.Mounts, nativeInspection.Volumes);
     }
 }
 
@@ -105,7 +105,7 @@ internal sealed partial class LocalNativeProof
             !LocalProfileConformance.SameBinding(report.Binding, binding) ||
             report.CreateEffect != DispatchEvidence.Applied || report.UpdateEffect != DispatchEvidence.Applied) return;
         string[] required = ["read", "read-native", "denied-read", "runtime-write-denied", "create",
-            "update-value", "network", "deployment-binding", "actor-binding", "policy-binding"];
+            "update-value", "network", "actor-binding", "policy-binding"];
         if (!required.All(id => report.Cases.Single(c => c.Id == id).Status == "passed") ||
             !report.SupplementalCases.All(c => c.Status == "passed" && c.Reason == "observed") ||
             !new[] { "runtime", "denied", "writer", "observer" }.All(enterpriseActors.ContainsKey)) return;
@@ -131,12 +131,6 @@ internal sealed partial class LocalNativeProof
                 UseCookies = false,
                 Propagation = "none",
                 Proxy = "system-default"
-            }),
-            DeploymentSha256 = EnterpriseHardeningNativeProof.Hash(new
-            {
-                sandbox.Owner,
-                Origin = sandbox.Origin.AbsoluteUri,
-                Image = OwnedSandbox.AppDigest
             }),
             PrincipalSha256 = EnterpriseHardeningNativeProof.Hash(actors.Select(pair => new
             {
@@ -173,11 +167,10 @@ internal sealed partial class LocalNativeProof
         NativeWorkflow.Require(!enterpriseClosed && ReferenceEquals(enterpriseProof, proof) &&
             proof.Matches(expected) && enterpriseCleanup is { IsCompletedSuccessfully: true } &&
             enterpriseCleanup.Result == new LocalProducerCleanup("complete", 0, 0));
-        return new(LocalProfileConformance.OwnsNativeEnterpriseExecution(this, proof)
-            ? "native-owner-observation" : "controlled-owner-observation", proof.Expectation);
+        return new(proof.Expectation);
     }
 
-    internal void RequireEnterpriseNativeOwner(EnterpriseHardeningNativeSelection selected,
+    internal void RequireInstalledEnterpriseOwner(EnterpriseHardeningNativeSelection selected,
         LocalNativeBinding archives, LocalNativeReport report)
     {
         NativeWorkflow.Require(!enterpriseClosed && enterpriseSelection == selected &&
@@ -189,11 +182,6 @@ internal sealed partial class LocalNativeProof
 
 internal static partial class LocalProfileConformance
 {
-    private static readonly ConditionalWeakTable<EnterpriseHardeningNativeProof, LocalNativeProof> enterpriseExecutions = new();
-
-    internal static bool OwnsNativeEnterpriseExecution(LocalNativeProof owner, EnterpriseHardeningNativeProof proof) =>
-        enterpriseExecutions.TryGetValue(proof, out var issuedBy) && ReferenceEquals(issuedBy, owner);
-
     private static EnterpriseHardeningNativeSelection SelectEnterpriseCohort(string root, string cohort,
         LocalNativeBinding archives, string observedSdk)
     {
@@ -210,16 +198,12 @@ internal static partial class LocalProfileConformance
             observedSdk, Environment.Version.ToString(), RuntimeInformation.RuntimeIdentifier);
     }
 
-    // Only the actual installed producer calls this after its launch, input
-    // revalidation and cleanup. Neither an imported report nor a test flag can
-    // enroll a certificate. The private table is the native execution authority.
-    private static EnterpriseHardeningNativeObservation RegisterEnterpriseExecution(LocalNativeProof owner,
+    // Installed-process provenance cannot substitute for provider authority.
+    private static void ValidateInstalledEnterpriseObservation(LocalNativeProof owner,
         EnterpriseHardeningNativeSelection selected, LocalNativeBinding archives, LocalNativeReport report)
     {
-        owner.RequireEnterpriseNativeOwner(selected, archives, report);
+        owner.RequireInstalledEnterpriseOwner(selected, archives, report);
         var proof = owner.EnterpriseProof;
         _ = owner.AdmitEnterprise(proof, proof.Expectation);
-        enterpriseExecutions.Add(proof, owner);
-        return owner.AdmitEnterprise(proof, proof.Expectation);
     }
 }

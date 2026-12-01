@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -21,10 +20,7 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
         "20000000-0000-0000-0000-000000000003", "20000000-0000-0000-0000-000000000004",
         "20000000-0000-0000-0000-000000000005");
     private readonly object gate = new();
-    private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-    private readonly CancellationTokenSource shutdown = new();
-    private readonly ConcurrentBag<Task> connections = [];
-    private readonly Task accept;
+    private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<RotationPermissionJournal, RotationPermissionWriter> writers = [];
     private readonly InfisicalRotationPermissionSqlFixture sql;
     private readonly Dictionary<string, string> hostTokens = new()
@@ -70,7 +66,7 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
     private int stage;
     private bool closed, closing, armed, sealedDispatch, assigned, copied;
     internal string Fault { get; }
-    internal Uri Origin { get; }
+    internal Uri Origin => server.Origin;
     internal RotationPermissionProfile Profile { get; }
     internal InfisicalRotationPermissionFixtureSource Source { get; }
     internal RotationPermissionRuntime Runtime { get; }
@@ -89,10 +85,12 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
             writers.Add(j, new(j, "rotation-" + j));
         Profile = new("controlled-rotation", "controlled-epoch", "controlled-v1",
             profile, writers.Values.Select(w => w.Pin).Append(sql.Pin).ToArray());
-        listener.Start(); Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
         Source = new(this);
         Runtime = new(new("https://rotation-controlled.invalid/"), new(new RuntimeTransport(this)));
-        accept = AcceptAsync();
+        server = new((method, uri, bearer, json, bytes) =>
+        {
+            lock (gate) return Handle(method, uri, bearer, json, bytes);
+        }, Copies.Add);
     }
     internal RotationPermissionInput Input(RotationPermissionAction action) =>
         new(new(new("https://rotation-source.invalid/"), "coordinator-token", "rotation-coordinator", 30),
@@ -654,44 +652,6 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
             }
         });
     }
-    private async Task AcceptAsync()
-    {
-        try { while (!shutdown.IsCancellationRequested) connections.Add(ServeAsync(await listener.AcceptTcpClientAsync(shutdown.Token))); }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-    }
-    private async Task ServeAsync(TcpClient socket)
-    {
-        using (socket)
-        {
-            byte[] header = new byte[32768], body = [], response = [];
-            Copies.Add(header);
-            try
-            {
-                var stream = socket.GetStream(); int count = 0;
-                while (count < header.Length)
-                {
-                    if (await stream.ReadAsync(header.AsMemory(count, 1), shutdown.Token) == 0) return;
-                    count++;
-                    if (count >= 4 && header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
-                }
-                string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
-                string[] request = lines[0].Split(' ');
-                int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?.Split(':')[1] ?? "0");
-                RotationPermissionContract.Require(length is >= 0 and <= 131072);
-                body = new byte[length]; Copies.Add(body); await stream.ReadExactlyAsync(body, shutdown.Token);
-                string bearer = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?.Split(' ').Last() ?? "";
-                using var json = JsonDocument.Parse(length == 0 ? "{}"u8.ToArray() : body);
-                (int Status, object Body) result;
-                lock (gate) result = Handle(request[0], new Uri(Origin, request[1]), bearer, json.RootElement, body);
-                response = JsonSerializer.SerializeToUtf8Bytes(result.Body); Copies.Add(response);
-                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"), shutdown.Token);
-                await stream.WriteAsync(response, shutdown.Token);
-            }
-            catch (IOException) { }
-            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-            finally { CryptographicOperations.ZeroMemory(header); CryptographicOperations.ZeroMemory(body); CryptographicOperations.ZeroMemory(response); }
-        }
-    }
     private sealed class RuntimeTransport(InfisicalRotationPermissionFixture fixture) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -721,15 +681,15 @@ internal sealed class InfisicalRotationPermissionFixture : IAsyncDisposable
     }
     internal async Task SealAndDrainAsync()
     { lock (gate) { closing = true; sealedDispatch = true; armed = false; } await DrainAsync(); }
-    internal Task DrainAsync() => Task.WhenAll(connections);
+    internal Task DrainAsync() => server.DrainAsync();
     public async ValueTask DisposeAsync()
     {
-        shutdown.Cancel(); listener.Stop();
-        try { await accept; } catch (SocketException) when (shutdown.IsCancellationRequested) { }
-        await Task.WhenAll(connections);
-        foreach (var value in definitions.Values) value.Dispose();
-        Runtime.Transport.Dispose(); Source.Dispose(); sql.Dispose();
-        foreach (var writer in writers.Values) writer.Dispose();
-        shutdown.Dispose();
+        try { await server.DisposeAsync(); }
+        finally
+        {
+            foreach (var value in definitions.Values) value.Dispose();
+            Runtime.Transport.Dispose(); Source.Dispose(); sql.Dispose();
+            foreach (var writer in writers.Values) writer.Dispose();
+        }
     }
 }

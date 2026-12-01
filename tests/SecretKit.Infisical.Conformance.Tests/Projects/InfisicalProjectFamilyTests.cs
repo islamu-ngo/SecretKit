@@ -77,13 +77,13 @@ public sealed class InfisicalProjectFamilyTests
         // without supplying another organization Groups.read permission.
         string control = (await Need(ProjectOperations.CreateProject(Org, "control", "control",
             createDefaultEnvironments: false), "setup", Org)).Id;
-        await Need(MembershipOperations.AddProjectIdentity(Org, control, Runtime,
+        await Need(MembershipOperations.AddProjectIdentityWithRoleSelection(Org, control, Runtime,
             new MembershipRoleSelection(roles: [new("viewer")])), "setup", Org);
-        await using InfisicalClient setup = environment.CreateClient(NativeIdentityRole.Setup);
+        await using InfisicalConnection setup = environment.CreateClient(NativeIdentityRole.Setup);
         using SecretMaterial material = SecretMaterial.FromText("offline-org-temporal-control");
         var address = new InfisicalSecretAddress(control, "witness", "/", "org-temporal-control");
         var reference = new SecretReference(setup.Authority, address);
-        await Assert.That((await setup.CreateAsync(reference, material, setup.CreateReceipt(reference), token)).IsSuccess).IsTrue();
+        await Assert.That((await new InfisicalSecretClient(setup).CreateAsync(reference, material, setup.CreateReceipt(reference), token)).IsSuccess).IsTrue();
         var attempt = new OrganizationGroupExpiryAttempt(Guid.NewGuid().ToString(), "fixture-" + method, method,
             "fixture-v1", Backend.AuthenticatedOrganizationScopes(), group.Id, owner.Id, link.Id, role.Id, role.Slug,
             before?.Id, MembershipExpirySource.ControlledFixture, Enum.Parse<OrganizationGroupExpiredMetadata>(policy));
@@ -150,8 +150,8 @@ public sealed class InfisicalProjectFamilyTests
                 var links = await Need(ScopedAccessOperations.ListGroupMembers(OwnerOrg, group.Id), "owner-observer", OwnerOrg);
                 await Assert.That(links.IsComplete && links.Items.Count == 1 &&
                     links.Items.Single().Id == link.Id && links.Items.Single().PrincipalId == Runtime).IsTrue();
-                await using InfisicalClient reader = environment.CreateRuntimeClient();
-                var controlRead = await reader.ReadAsync(new(reader.Authority, address), ct);
+                await using InfisicalConnection reader = environment.CreateRuntimeClient();
+                var controlRead = await new InfisicalSecretClient(reader).ReadAsync(new(reader.Authority, address), ct);
                 bool expiredToken = phase == MembershipExpiryPhase.Expired && fault == "expired-token";
                 await Assert.That(controlRead.IsSuccess).IsEqualTo(!expiredToken);
                 if (controlRead.IsSuccess)
@@ -1345,16 +1345,16 @@ public sealed class InfisicalProjectFamilyTests
             createDefaultEnvironments: false))).Id;
         string control = (await Execute(ProjectOperations.CreateProject(Org, "control", "control",
             createDefaultEnvironments: false))).Id;
-        await Execute(MembershipOperations.AddProjectIdentity(Org, project, Runtime,
+        await Execute(MembershipOperations.AddProjectIdentityWithRoleSelection(Org, project, Runtime,
             new MembershipRoleSelection(roles: [new("no-access")])));
-        await Execute(MembershipOperations.AddProjectIdentity(Org, control, Runtime,
+        await Execute(MembershipOperations.AddProjectIdentityWithRoleSelection(Org, control, Runtime,
             new MembershipRoleSelection(roles: [new("viewer")])));
-        await using InfisicalClient setup = environment.CreateClient(NativeIdentityRole.Setup);
+        await using InfisicalConnection setup = environment.CreateClient(NativeIdentityRole.Setup);
         using SecretMaterial material = SecretMaterial.FromText("offline-temporal-canary");
         foreach (string id in new[] { project, control })
         {
             var reference = new SecretReference(setup.Authority, new InfisicalSecretAddress(id, "witness", "/", "temporal-canary"));
-            SecretOutcome<InfisicalStaticChange> created = await setup.CreateAsync(reference, material,
+            SecretOutcome<InfisicalStaticChange> created = await new InfisicalSecretClient(setup).CreateAsync(reference, material,
                 setup.CreateReceipt(reference), token);
             await Assert.That(created.IsSuccess).IsTrue();
         }
@@ -1377,11 +1377,11 @@ public sealed class InfisicalProjectFamilyTests
             MembershipExpiryObservation<bool> measured = await expiry.ObserveAsync(fence, phase, async ct =>
             {
                 callbacks++;
-                await using InfisicalClient runtime = environment.CreateRuntimeClient();
-                await using InfisicalClient denied = environment.CreateClient(NativeIdentityRole.Denied);
-                async ValueTask<SecretStatus> Read(InfisicalClient reader, string id)
+                await using InfisicalConnection runtime = environment.CreateRuntimeClient();
+                await using InfisicalConnection denied = environment.CreateClient(NativeIdentityRole.Denied);
+                async ValueTask<SecretStatus> Read(InfisicalConnection reader, string id)
                 {
-                    SecretOutcome<SecretRead> read = await reader.ReadAsync(new(reader.Authority,
+                    SecretOutcome<SecretRead> read = await new InfisicalSecretClient(reader).ReadAsync(new(reader.Authority,
                         new InfisicalSecretAddress(id, "witness", "/", "temporal-canary")), ct);
                     if (read.IsSuccess)
                     {
@@ -2910,10 +2910,16 @@ public sealed class InfisicalProjectFamilyTests
                     ["secret"] = new JsonObject
                     {
                         ["id"] = attributes[(project, env, key)]["id"]!.DeepClone(),
+                        ["_id"] = attributes[(project, env, key)]["id"]!.DeepClone(),
                         ["secretKey"] = key,
                         ["secretValue"] = value,
+                        ["secretComment"] = "",
                         ["workspace"] = project,
                         ["environment"] = env,
+                        ["secretPath"] = "/",
+                        ["type"] = "shared",
+                        ["createdAt"] = Date,
+                        ["updatedAt"] = Date,
                         ["version"] = 1,
                         ["secretValueHidden"] = false
                     }

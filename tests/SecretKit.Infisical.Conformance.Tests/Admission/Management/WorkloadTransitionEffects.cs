@@ -183,9 +183,9 @@ internal static class WorkloadTransitionEffects
     internal static async ValueTask ReadAsync(NativeEnvironment env, SecretMaterial material,
         WorkloadTransitionPrincipal canary, bool allowed, CancellationToken token)
     {
-        await using var client = new InfisicalClient(env.Origin, new Tokens(material),
+        await using var client = new InfisicalConnection(env.Origin, new Tokens(material),
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
-        var result = await client.ReadAsync(new(client.Authority,
+        var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
             new InfisicalSecretAddress(canary.Project, "witness", "/", canary.CanaryKey)), token);
         using var read = result.IsSuccess ? result.Value : null;
         WorkloadTransitionContract.Require(allowed ? read is not null && read.Material.Reveal() == canary.CanaryValue :

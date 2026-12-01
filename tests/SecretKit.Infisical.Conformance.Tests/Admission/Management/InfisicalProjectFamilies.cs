@@ -21,11 +21,11 @@ internal static class InfisicalProjectFamilies
             ["principals.emails", "principals.usernames", "principals.emails-and-usernames", "result.partial"], true),
         ["i.management.MembershipOperations.AddOrganizationGroup"] = new("SecretKit.Infisical.Management.MembershipOperations.AddOrganizationGroup(System.String,System.String,System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.MembershipRole>)",
             ["roles.permanent", "roles.permanent-discriminator-omitted", "roles.relative-time"], true),
-        ["i.management.MembershipOperations.AddProjectGroup.Selection"] = new("SecretKit.Infisical.Management.MembershipOperations.AddProjectGroup(System.String,System.String,System.String,SecretKit.Infisical.Management.MembershipRoleSelection)",
+        ["i.management.MembershipOperations.AddProjectGroup.Selection"] = new("SecretKit.Infisical.Management.MembershipOperations.AddProjectGroupWithRoleSelection(System.String,System.String,System.String,SecretKit.Infisical.Management.MembershipRoleSelection)",
             ["roles.permanent", "roles.permanent-discriminator-omitted", "roles.relative-time", "role.omitted", "role.scalar", "roles.omitted", "roles.empty", "role-and-roles.supplied"], true),
         ["i.management.MembershipOperations.AddProjectGroup.Roles"] = new("SecretKit.Infisical.Management.MembershipOperations.AddProjectGroup(System.String,System.String,System.String,System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.MembershipRole>)",
             ["roles.omitted", "roles.value", "roles.permanent", "roles.permanent-discriminator-omitted", "roles.relative-time", "roles.empty"], true),
-        ["i.management.MembershipOperations.AddProjectIdentity.Selection"] = new("SecretKit.Infisical.Management.MembershipOperations.AddProjectIdentity(System.String,System.String,System.String,SecretKit.Infisical.Management.MembershipRoleSelection)",
+        ["i.management.MembershipOperations.AddProjectIdentity.Selection"] = new("SecretKit.Infisical.Management.MembershipOperations.AddProjectIdentityWithRoleSelection(System.String,System.String,System.String,SecretKit.Infisical.Management.MembershipRoleSelection)",
             ["roles.permanent", "roles.permanent-discriminator-omitted", "roles.relative-time", "role.omitted", "role.scalar", "roles.omitted", "roles.empty", "role-and-roles.supplied"], true),
         ["i.management.MembershipOperations.AddProjectIdentity.Roles"] = new("SecretKit.Infisical.Management.MembershipOperations.AddProjectIdentity(System.String,System.String,System.String,System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.MembershipRole>)",
             ["roles.omitted", "roles.value", "roles.permanent", "roles.permanent-discriminator-omitted", "roles.relative-time", "roles.empty"], true),
@@ -552,16 +552,17 @@ internal sealed class ProjectFamilyContext
         Probe.Effect(await observe(applied, token) ? NativeObservation.Matched : NativeObservation.Mismatched);
     }
 
-    public async ValueTask EnsureProjectAsync(CancellationToken token, bool runtimeMember = false)
+    public async ValueTask EnsureProjectAsync(CancellationToken token, bool runtimeMember = false,
+        Func<bool>? mayRemove = null)
     {
         ProjectSlug = FreshName();
-        OwnProject(ProjectSlug);
+        OwnProject(ProjectSlug, mayRemove: mayRemove);
         ProjectSummary project = await NeedAsync(() => ProjectOperations.CreateProject(OrganizationId,
             ProjectSlug, ProjectSlug, createDefaultEnvironments: false), NativeIdentityRole.Setup, token);
         ProjectId = project.Id;
         await AddObserversAsync(ProjectId, token);
         if (runtimeMember)
-            await NeedAsync(() => MembershipOperations.AddProjectIdentity(OrganizationId, ProjectId,
+            await NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(OrganizationId, ProjectId,
                 Required("runtimeIdentityId"), new MembershipRoleSelection(roles: [new("viewer")])),
                 NativeIdentityRole.Setup, token);
     }
@@ -575,13 +576,13 @@ internal sealed class ProjectFamilyContext
             observer != Optional("runtimeIdentityId"), NativeFailure.MissingInput);
         if (owner != NativeIdentityRole.Administrative && !enrolledProjectIdentities.Contains((projectId, admin)))
         {
-            await NeedAsync(() => MembershipOperations.AddProjectIdentity(OrganizationId, projectId,
+            await NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(OrganizationId, projectId,
                 admin, new MembershipRoleSelection(roles: [new("admin")])), owner, token);
             enrolledProjectIdentities.Add((projectId, admin));
         }
         if (!enrolledProjectIdentities.Contains((projectId, observer)))
         {
-            await NeedAsync(() => MembershipOperations.AddProjectIdentity(OrganizationId, projectId,
+            await NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(OrganizationId, projectId,
                 observer, new MembershipRoleSelection(roles: [new("viewer")])), owner, token);
             enrolledProjectIdentities.Add((projectId, observer));
         }
@@ -608,12 +609,13 @@ internal sealed class ProjectFamilyContext
     }
 
     public void OwnProject(string slug, string? acknowledgedId = null,
-        NativeIdentityRole owner = NativeIdentityRole.Setup)
+        NativeIdentityRole owner = NativeIdentityRole.Setup, Func<bool>? mayRemove = null)
     {
         ownedProjects.Add(slug, (acknowledgedId, owner));
         // Register the selector and dispatch authority before a possibly lost acknowledgement.
         Cleanup(async token =>
         {
+            if (mayRemove is not null && !mayRemove()) return false;
             ValueTask<bool> Absent(SecretOutcome<ProjectSummary> exact) => AbsentAsync(exact,
                 () => ProjectOperations.ListProjects(OrganizationId),
                 new AbsenceTarget<ProjectSummary>(ownedProjects[slug].Id, slug, p => p.Id, p => p.Slug), token);

@@ -28,6 +28,8 @@ public sealed class InfisicalFailureResponseTests
     [Arguments(403, "ForbiddenError", SecretFailureReason.PermissionDenied)]
     [Arguments(404, "NotFound", SecretFailureReason.NotFoundOrInaccessible)]
     [Arguments(403, "Unrecognized", SecretFailureReason.None)]
+    [Arguments(500, "InternalServerError", SecretFailureReason.None)]
+    [Arguments(503, "ServiceUnavailable", SecretFailureReason.None)]
     public async Task PublicReadRetainsOnlyClosedEvidenceAndExplicitCorrelation(
         int status, string error, SecretFailureReason reason)
     {
@@ -41,7 +43,7 @@ public sealed class InfisicalFailureResponseTests
         }));
         await using var client = Client(wire);
 
-        var result = await client.ReadNativeAsync(Reference(client));
+        var result = await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client));
 
         await Assert.That(result.Reason).IsEqualTo(reason);
         await Assert.That(result.CorrelationId!.Reveal()).IsEqualTo("request-private-canary");
@@ -62,7 +64,7 @@ public sealed class InfisicalFailureResponseTests
         using var wire = new Wire(403, body);
         await using var client = Client(wire);
 
-        var result = await client.ReadAsync(Reference(client));
+        var result = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
         await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.None);
@@ -77,7 +79,7 @@ public sealed class InfisicalFailureResponseTests
     {
         using var wire = new Wire(403, JsonSerializer.Serialize(new { reqId = identifier, error = "PermissionDenied" }));
         await using var client = Client(wire);
-        var result = await client.ReadAsync(Reference(client));
+        var result = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
         await Assert.That(result.CorrelationId).IsNull();
         await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.PermissionDenied);
     }
@@ -93,7 +95,7 @@ public sealed class InfisicalFailureResponseTests
     {
         using var wire = new Wire(status, JsonSerializer.Serialize(new { message }));
         await using var client = Client(wire);
-        var result = await client.ReadAsync(Reference(client));
+        var result = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
         await Assert.That(result.RetryAfter).IsEqualTo(seconds < 0 ? null : (TimeSpan?)TimeSpan.FromSeconds(seconds));
         await Assert.That(wire.Requests).IsEqualTo(1);
     }
@@ -111,7 +113,7 @@ public sealed class InfisicalFailureResponseTests
         var receipt = client.CreateReceipt(target);
         using var value = SecretMaterial.FromText("value");
 
-        var result = await client.CreateAsync(target, value, receipt);
+        var result = await new InfisicalSecretClient(client).CreateAsync(target, value, receipt);
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Throttled);
         await Assert.That(result.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
@@ -122,12 +124,12 @@ public sealed class InfisicalFailureResponseTests
     public async Task ConcurrentFailuresKeepTheirOwnCorrelation()
     {
         using var wire = new ConcurrentWire();
-        await using var client = new InfisicalClient(new("https://api.test"), new Tokens(),
+        await using var client = new InfisicalConnection(new("https://api.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
         var firstReference = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "test", "/", "first"));
         var secondReference = new SecretReference(client.Authority, new InfisicalSecretAddress("project", "test", "/", "second"));
-        var first = client.ReadAsync(firstReference).AsTask();
-        var second = client.ReadNativeAsync(secondReference).AsTask();
+        var first = new InfisicalSecretClient(client).ReadAsync(firstReference).AsTask();
+        var second = new InfisicalSecretClient(client).ReadNativeAsync(secondReference).AsTask();
         await wire.BothEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         wire.Release.TrySetResult();
@@ -153,10 +155,10 @@ public sealed class InfisicalFailureResponseTests
         }
     }
 
-    private static InfisicalClient Client(Wire wire) => new(new("https://api.test"), new Tokens(),
+    private static InfisicalConnection Client(Wire wire) => new(new("https://api.test"), new Tokens(),
         new InfisicalNetworkOptions { MaximumResponseBytes = 1024, Transport = InfisicalTransportOptions.HostControlled(wire) });
 
-    private static SecretReference Reference(InfisicalClient client) => new(client.Authority,
+    private static SecretReference Reference(InfisicalConnection client) => new(client.Authority,
         new InfisicalSecretAddress("project", "test", "/", "key"));
 
     private sealed class Tokens : IInfisicalTokenSource

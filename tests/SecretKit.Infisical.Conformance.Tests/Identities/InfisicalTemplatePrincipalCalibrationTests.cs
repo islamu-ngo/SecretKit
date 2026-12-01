@@ -187,7 +187,7 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
                 {
                     var reference = new SecretReference(setup.Authority, new InfisicalSecretAddress(project, environment, "/", i.Key));
                     var receipt = setup.CreateReceipt(reference);
-                    var result = await setup.CreateAsync(reference, value, receipt, timeout.Token);
+                    var result = await new InfisicalSecretClient(setup).CreateAsync(reference, value, receipt, timeout.Token);
                     await Assert.That(result.IsSuccess).IsTrue().Because(result.Status.ToString());
                     await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
                 }
@@ -238,8 +238,8 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
                 async ValueTask Read(IInfisicalTokenSource tokens, string actor, string credential, string hash,
                     string selectedEnvironment, bool expected)
                 {
-                    await using var client = new InfisicalClient(env.Origin, tokens, new() { AllowLoopbackDevelopmentHttp = true });
-                    var result = await client.ReadAsync(new(client.Authority,
+                    await using var client = new InfisicalConnection(env.Origin, tokens, new() { AllowLoopbackDevelopmentHttp = true });
+                    var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
                         new InfisicalSecretAddress(project, selectedEnvironment, "/", i.Key)), timeout.Token);
                     string? valueHash = null;
                     if (result.IsSuccess)

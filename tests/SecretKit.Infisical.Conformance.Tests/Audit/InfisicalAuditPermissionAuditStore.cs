@@ -38,7 +38,7 @@ internal sealed partial class InfisicalAuditPermissionFixture
     }
     private async Task PublishAsync()
     {
-        if (Fault == "delayed-publisher") { PublisherEntered.TrySetResult(); await PublisherRelease.Task.WaitAsync(shutdown.Token); }
+        if (Fault == "delayed-publisher") { PublisherEntered.TrySetResult(); await PublisherRelease.Task.WaitAsync(server.Stopping); }
         lock (gate)
         {
             while (outbox.TryDequeue(out var work))
@@ -63,7 +63,7 @@ internal sealed partial class InfisicalAuditPermissionFixture
         lock (gate) { producerFence = true; publishing ??= PublishAsync(); pending = publishing; }
         await pending;
         lock (gate) { publicationFence = outbox.Count == 0; publishing = null; }
-        await Task.WhenAll(connections);
+        await server.DrainAsync();
     }
     private (int, object) ReadAudit(AuditPermissionCredential actor, Uri uri, byte[] bytes)
     {
@@ -87,6 +87,9 @@ internal sealed partial class InfisicalAuditPermissionFixture
         var recorded = Fault == "wrong-actor" ? actor with { Principal = Authorities.Observer } : actor;
         if (Fault == "wrong-credential") recorded = recorded with { Hash = "foreign-hash" };
         Record(request, recorded, "GET", Fault == "wrong-read-path" ? "/unrelated?" + uri.Query[1..] : uri.PathAndQuery, bytes, intent, allowed, "read");
+        if (Fault == "unclaimed-read-ingress-" + window &&
+            (window == "before" ? decisions.Count == 0 : allowed && offset == 0))
+            Record(Guid.NewGuid().ToString("N"), recorded, "GET", uri.PathAndQuery, bytes, intent, allowed, "read");
         var matches = states.Where(s => s.Organization == actor.Organization && (project.Length == 0 || s.Project == project) &&
             s.At >= from && s.At < until && s.Actor == query["actor"] && s.EventType == query["eventType"] && s.EventClass == AuditEventClass.Management).ToArray();
         if (Fault == "reverse-page-order") Array.Reverse(matches);
@@ -123,16 +126,22 @@ internal sealed partial class InfisicalAuditPermissionFixture
         if (delayed is not null) await delayed;
         await FencePublicationAsync();
     }
-    internal Task DrainAsync() => Task.WhenAll(connections);
+    internal Task DrainAsync() => server.DrainAsync();
     public async ValueTask DisposeAsync()
     {
         OpenRelease.TrySetResult(); IssuerRelease.TrySetResult(); PublisherRelease.TrySetResult();
-        if (delayed is not null) await delayed;
-        if (publishing is not null) await publishing;
-        shutdown.Cancel(); listener.Stop();
-        try { await accept; } catch (System.Net.Sockets.SocketException) when (shutdown.IsCancellationRequested) { }
-        await Task.WhenAll(connections);
-        foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
-        ownedKey?.Dispose(); Source.Dispose(); foreach (var writer in writers.Values) writer.Dispose(); shutdown.Dispose();
+        try
+        {
+            try
+            {
+                await Task.WhenAll(new[] { delayed, publishing }.OfType<Task>());
+            }
+            finally { await server.DisposeAsync(); }
+        }
+        finally
+        {
+            foreach (var bytes in privateBuffers) CryptographicOperations.ZeroMemory(bytes);
+            ownedKey?.Dispose(); Source.Dispose(); foreach (var writer in writers.Values) writer.Dispose();
+        }
     }
 }

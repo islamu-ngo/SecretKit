@@ -174,9 +174,9 @@ internal sealed class AuthenticationIssuanceTrial : IAsyncDisposable
         }
         finally { captured?.Dispose(); captured = null; }
 
-        async ValueTask ReadAsync(InfisicalClient client, string name, bool allowed)
+        async ValueTask ReadAsync(InfisicalConnection client, string name, bool allowed)
         {
-            var result = await client.ReadAsync(new(client.Authority,
+            var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
                 new InfisicalSecretAddress(root.Project, root.Environment, root.Folder, name)), token);
             using SecretRead? read = result.IsSuccess ? result.Value : null;
             Require(result.Status == (allowed ? SecretStatus.Success : SecretStatus.Denied) &&

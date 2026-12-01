@@ -94,7 +94,7 @@ internal sealed record ImportPermissionReceipt(ManagementReceipt Native, SecretS
     public override string ToString() => "[ImportPermissionReceipt]";
 }
 internal sealed record ImportPermissionAttempt(ImportPermissionRow Row, string TokenHash, string? SetupHash,
-    SecretStatus Status, DispatchEvidence? Evidence, ImportPermissionValue[] Values, bool Complete);
+    SecretStatus Status, DispatchEvidence? Evidence, InfisicalImport[] Values, bool Complete);
 internal interface IImportPermissionSource
 {
     string Identity { get; }

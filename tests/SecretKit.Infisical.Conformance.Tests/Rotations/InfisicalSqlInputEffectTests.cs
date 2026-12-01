@@ -1,8 +1,8 @@
-using SecretKit.Infisical.Dynamic;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -112,6 +112,101 @@ public sealed class InfisicalSqlInputEffectTests
             mode == "unsettled" ? "lost-response-no-replay" : "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        if (mode == "replay")
+        {
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That((fixture.DefinitionDeleteRequests, fixture.FolderDeleteRequests)).IsEqualTo((0, 0));
+        }
+    }
+
+    [Test]
+    [Arguments("lost-seed", "missing-prerequisite")]
+    [Arguments("unsettled", "cleanup-incomplete")]
+    public async Task SqlSeedWithoutTerminalSettlementRetainsDefinitionAndFolder(string mode, string reason)
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, mode);
+
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+
+        var seed = fixture.Mutations.Single();
+        await Assert.That(seed.Applied).IsTrue();
+        await Assert.That((fixture.DefinitionDeleteRequests, fixture.FolderDeleteRequests)).IsEqualTo((0, 0));
+        await Assert.That(fixture.DefinitionCount).IsEqualTo(1);
+        await Assert.That(fixture.Snapshot(Guid.Parse(seed.Definition))["settled"]!.GetValue<bool>()).IsFalse();
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+    }
+
+    [Test]
+    [Arguments("lost-response-no-replay")]
+    [Arguments("independent-effect")]
+    public async Task SqlUpdateWithoutTerminalSettlementRetainsDefinitionLeaseAndFolder(string boundary)
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "unsettled-update");
+
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", boundary);
+
+        var update = fixture.Mutations.Single(m => m.Role == "runtime");
+        await Assert.That(update.Applied).IsTrue();
+        await Assert.That((fixture.DefinitionDeleteRequests, fixture.FolderDeleteRequests)).IsEqualTo((0, 0));
+        await Assert.That(fixture.DefinitionCount).IsEqualTo(1);
+        await Assert.That(fixture.LeaseCount).IsEqualTo(1);
+        await Assert.That(fixture.Snapshot(Guid.Parse(update.Definition))["settled"]!.GetValue<bool>()).IsFalse();
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+    }
+
+    [Test]
+    public async Task SqlCleanupLeavesReplacementDefinitionAndItsLeaseUntouched()
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "cleanup-replacement");
+
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+
+        var update = fixture.Mutations.Single(m => m.Role == "runtime");
+        await Assert.That(update.Applied && result.EffectObserved).IsTrue();
+        await Assert.That(fixture.CleanupReplacementId is { } replacement &&
+            replacement.ToString() != update.Definition).IsTrue();
+        await Assert.That((fixture.LeaseDeleteRequests, fixture.DefinitionDeleteRequests,
+            fixture.FolderDeleteRequests)).IsEqualTo((0, 0, 0));
+        await Assert.That(fixture.CleanupReplacementLeaseId is { } lease &&
+            fixture.OwnsLease(fixture.CleanupReplacementId!.Value, lease)).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+    }
+
+    [Test]
+    [Arguments("cleanup-definition-mismatch")]
+    [Arguments("cleanup-inventory-mismatch")]
+    public async Task SqlCleanupRequiresIndependentDefinitionAndLeaseAgreement(string mode)
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, mode);
+
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That((fixture.LeaseDeleteRequests, fixture.DefinitionDeleteRequests,
+            fixture.FolderDeleteRequests)).IsEqualTo((0, 0, 0));
+        await Assert.That((fixture.LeaseCount, fixture.DefinitionCount)).IsEqualTo((2, 1));
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.Passed).IsFalse();
+    }
+
+    [Test]
+    [Arguments("cleanup-revoke-denied")]
+    [Arguments("cleanup-revoke-echo")]
+    public async Task SqlCleanupRetainsDefinitionWhenLeaseRevocationIsUnconfirmed(string mode)
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, mode);
+
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(fixture.LeaseDeleteRequests).IsEqualTo(2);
+        await Assert.That((fixture.DefinitionDeleteRequests, fixture.FolderDeleteRequests)).IsEqualTo((0, 0));
+        await Assert.That((fixture.LeaseCount, fixture.DefinitionCount)).IsEqualTo((2, 1));
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
     }
 
     [Test]
@@ -189,6 +284,7 @@ public sealed class InfisicalSqlInputEffectTests
         var token = deadline.Token;
         using var environment = Environment(fixture, new());
         await using var native = environment.CreateClient(NativeIdentityRole.Setup);
+        var nativePolicy = new InfisicalPolicyClient(native);
         string name = "calibration-" + Guid.NewGuid().ToString("N");
         InfisicalSqlInputObserver? sourceObserver = patchVariant == "full" ? fixture.Source.CreateObserver() : null;
         var root = new SqlInputRootAttempt(Guid.NewGuid().ToString(), "calibration", "v0.166.3",
@@ -207,14 +303,14 @@ public sealed class InfisicalSqlInputEffectTests
         var folderTarget = new SecretReference(native.Authority,
             new InfisicalFolderAddress(InfisicalSqlInputEffectFixture.ProjectId, "env", InfisicalSqlInputEffectFixture.EnvironmentId,
                 "/borrowed", name: name));
-        var folder = await native.CreateFolderAsync(folderTarget,
+        var folder = await nativePolicy.CreateFolderAsync(folderTarget,
             new InfisicalNativeAuthority(native.Authority, environment.Tokens(NativeIdentityRole.Setup),
                 InfisicalSqlInputEffectFixture.ProjectId),
             native.CreateReceipt(folderTarget), cancellationToken: token);
         await Assert.That(folder.IsSuccess).IsTrue();
         var scope = new InfisicalDynamicScope("project-slug", "env", "/borrowed/" + name, Guid.Parse(folder.Value.Id));
-        await using var client = new InfisicalDynamicClient(fixture.Origin,
-            environment.Tokens(NativeIdentityRole.Setup), scope, new() { AllowLoopbackDevelopmentHttp = true });
+        await using var clientConnection = new InfisicalConnection(fixture.Origin, environment.Tokens(NativeIdentityRole.Setup), new() { AllowLoopbackDevelopmentHttp = true });
+        await using var client = new InfisicalDynamicClient(clientConnection, scope);
         var target = client.Definition(name);
         using var baseline = new NativeSqlDefinitionProfile(fixture.Engine, fixture.Baseline.Host,
             fixture.Baseline.Port, fixture.Baseline.Username, fixture.Baseline.Password, fixture.Baseline.Database,
@@ -312,7 +408,7 @@ public sealed class InfisicalSqlInputEffectTests
             var removedDefinition = await client.DeleteDefinitionAsync(created.Value,
                 new(target, InfisicalDynamicOperation.DeleteDefinition), cancellationToken: token);
             await Assert.That(removedDefinition.IsSuccess).IsTrue();
-            var removedFolder = await native.DeleteFolderAsync(folderTarget,
+            var removedFolder = await nativePolicy.DeleteFolderAsync(folderTarget,
                 new InfisicalNativeAuthority(native.Authority, environment.Tokens(NativeIdentityRole.Setup),
                     InfisicalSqlInputEffectFixture.ProjectId),
                 native.CreateReceipt(folderTarget), cancellationToken: token);

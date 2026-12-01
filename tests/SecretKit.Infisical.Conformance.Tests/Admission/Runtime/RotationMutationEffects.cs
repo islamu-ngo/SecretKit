@@ -16,7 +16,7 @@ internal static class RotationMutationEffects
 
     internal static void Register(NativeCaseRegistry registry, NativeEnvironment env,
         IReadOnlyList<NativeCaseDefinition> expected, IInfisicalRotationMutationSource? source = null,
-        HttpMessageHandler? transport = null, Func<NativeIdentityRole, InfisicalClient>? consumers = null)
+        HttpMessageHandler? transport = null, Func<NativeIdentityRole, InfisicalConnection>? consumers = null)
     {
         foreach (var row in expected.Where(Supports))
             registry.Add(new(row, (probe, token) => InfisicalLifecycleFamilies.BoundedAsync(probe, token,
@@ -26,7 +26,7 @@ internal static class RotationMutationEffects
     // Parent calls this before the legacy SQL-only RotationInput deserialization.
     internal static async ValueTask ExecuteAsync(NativeEnvironment env, NativeCaseDefinition row,
         NativeCaseProbe probe, IInfisicalRotationMutationSource? source, HttpMessageHandler? offlineTransport,
-        Func<NativeIdentityRole, InfisicalClient>? consumers, CancellationToken token)
+        Func<NativeIdentityRole, InfisicalConnection>? consumers, CancellationToken token)
     {
         InfisicalLifecycleFamilies.Admission(row, probe);
         probe.Contract(Supports(row), NativeFailure.ContractMismatch);
@@ -56,10 +56,11 @@ internal static class RotationMutationEffects
         bool lost = row.Key.Case == "lost-response-no-replay" && precondition == InfisicalRotationPrecondition.None;
         using var transport = new BoundaryTransport(cancel, lost, offlineTransport);
         using var http = new HttpClient(transport) { Timeout = Timeout.InfiniteTimeSpan };
-        var authority = new SecretAuthority();
-        var client = new InfisicalRotationClient(env.Origin, authority,
-            new(authority, env.Tokens(denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime), m.ProjectId),
-            new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+
+        var clientTokens = env.Tokens(denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime);
+        await using var clientConnection = new InfisicalConnection(env.Origin, clientTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+        var authority = clientConnection.Authority;
+        var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, m.ProjectId));
         var target = new SecretReference(authority,
             new InfisicalRotationAddress(m.ProjectId, m.Environment, m.Folder, m.Profile, m.RotationId));
         var receipt = new InfisicalRotationReceipt(target, action);

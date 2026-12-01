@@ -152,13 +152,13 @@ public sealed class SuppliedTokenSourceTests
         using var input = SecretMaterial.FromText("client-canary");
         using var source = new InfisicalSuppliedTokenSource(input);
         using var wire = new Wire();
-        await using var client = new InfisicalClient(new("https://supplied.test"), source,
+        await using var client = new InfisicalConnection(new("https://supplied.test"), source,
             new InfisicalNetworkOptions(), null, wire);
         var reference = new SecretReference(client.Authority,
             new InfisicalSecretAddress("project", "test", "/", "key"));
 
-        using var first = (await client.ReadAsync(reference)).Value;
-        using var second = (await client.ReadAsync(reference)).Value;
+        using var first = (await new InfisicalSecretClient(client).ReadAsync(reference)).Value;
+        using var second = (await new InfisicalSecretClient(client).ReadAsync(reference)).Value;
         await client.DisposeAsync();
         using var token = (await source.GetTokenAsync(CancellationToken.None)).Value;
         source.Dispose();
@@ -198,7 +198,7 @@ public sealed class SuppliedTokenSourceTests
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent("""
-                    {"secret":{"secretKey":"key","secretValue":"selected-value","secretValueHidden":false,"version":1}}
+                    {"secret":{"_id":"resource","secretComment":"","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","id":"resource","workspace":"project","environment":"test","secretPath":"/","type":"shared","secretKey":"key","secretValue":"selected-value","secretValueHidden":false,"version":1}}
                     """)
             });
         }

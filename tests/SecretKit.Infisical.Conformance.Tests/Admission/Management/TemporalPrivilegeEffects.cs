@@ -52,7 +52,7 @@ internal static class TemporalPrivilegeEffects
         bool read = c.Operation == "GetProjectPrivilegeBySlug";
         await c.EnsureProjectAsync(token);
         string principal = c.Required("runtimeIdentityId");
-        MembershipSummary membership = await c.NeedAsync(() => MembershipOperations.AddProjectIdentity(
+        MembershipSummary membership = await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(
             c.OrganizationId, c.ProjectId, principal, new MembershipRoleSelection(roles: [new("no-access")])),
             NativeIdentityRole.Setup, token);
         var selection = new LegacyPrivilegeSelection(c.OrganizationId, c.ProjectId, c.ProjectSlug, principal, membership.Id);
@@ -72,7 +72,7 @@ internal static class TemporalPrivilegeEffects
         var controlProject = await c.NeedAsync(() => ProjectOperations.CreateProject(c.OrganizationId,
             controlName, controlName, createDefaultEnvironments: false), NativeIdentityRole.Setup, token);
         await c.AddObserversAsync(controlProject.Id, token);
-        await c.NeedAsync(() => MembershipOperations.AddProjectIdentity(c.OrganizationId, controlProject.Id,
+        await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId, controlProject.Id,
             principal, new MembershipRoleSelection(roles: [new("viewer")])), NativeIdentityRole.Setup, token);
         var control = await ProjectCanary.CreateAsync(c, controlProject.Id, "witness", token);
         c.Probe.Contract(await control.ReadAsync(NativeIdentityRole.Runtime, true, token), NativeFailure.MissingPrerequisite);

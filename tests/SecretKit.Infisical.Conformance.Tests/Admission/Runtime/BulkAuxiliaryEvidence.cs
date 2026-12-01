@@ -154,7 +154,7 @@ internal static class BulkAuxiliaryContract
         Prefix + "DeleteSecretsAsync" => "DELETE",
         _ => throw new NativeCaseFailureException("contract-mismatch")
     };
-    internal static string Member(string method) => "SecretKit.Infisical.InfisicalClient." + method +
+    internal static string Member(string method) => "SecretKit.Infisical.InfisicalSecretClient." + method +
         "(SecretKit.Core.SecretReference,System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalBulkSecret>," +
         "SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Infisical.InfisicalBulkReceipt," +
         (method == "UpdateSecretsAsync" ? "SecretKit.Infisical.InfisicalBulkUpdateMode," : "") +

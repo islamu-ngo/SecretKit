@@ -1,12 +1,12 @@
-using System.Buffers;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Refit;
+using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Dynamic;
+using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
 namespace SecretKit.Infisical;
@@ -21,58 +21,27 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
     private const int MaximumSchemaMembers = 1024;
     private const string DefinitionPath = "/api/v1/dynamic-secrets";
     private const string LeasePath = DefinitionPath + "/leases";
-    private readonly Uri _origin;
-    private readonly HttpClient _http;
-    private readonly InfisicalTransportBinding _binding;
-    private readonly IInfisicalTokenSource _tokens;
-    private readonly IInfisicalDynamicWire _wire;
-    private readonly TimeProvider _time;
-    private readonly int _byteLimit;
-    private readonly int _requestLimit;
-    private readonly TimeSpan _operationTimeout;
+    private readonly InfisicalConnection _connection;
     private readonly int _maximumItems;
     private readonly Lock _gate = new();
     private readonly Dictionary<(Guid DefinitionId, Guid LeaseId), WeakReference<InfisicalLeaseLifecycle>> _leases = [];
     private readonly Dictionary<Guid, WeakReference<InfisicalDefinitionLifecycle>> _definitions = [];
-    private readonly CancellationTokenSource _shutdown = new();
-    private readonly TimeSpan _shutdownTimeout;
-    private readonly AsyncOperationDrain _operations = new();
+    private readonly CancellationTokenSource _shutdown;
+    private readonly AsyncOperationDrain.Scope _operations;
     private Task? _disposeTask;
     private bool _disposed;
 
-    /// <summary>Creates a fixed-origin, exact-scope client without acquiring credentials or starting lifecycle work.</summary>
-    /// <remarks>The token source and borrowed transport remain host-owned; maximumItems bounds admitted list responses.</remarks>
-    public InfisicalDynamicClient(Uri origin, IInfisicalTokenSource tokens, InfisicalDynamicScope scope,
-        InfisicalNetworkOptions? network = null, TimeProvider? timeProvider = null,
-        int maximumItems = 128)
+    /// <summary>Borrows a connection for native lifecycle operations in the selected scope.</summary>
+    public InfisicalDynamicClient(InfisicalConnection connection, InfisicalDynamicScope scope, int maximumItems = 128)
     {
-        ArgumentNullException.ThrowIfNull(origin);
-        ArgumentNullException.ThrowIfNull(tokens);
+        ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(scope);
-        network ??= new InfisicalNetworkOptions();
-        InfisicalTransportBinding.ValidateOrigin(origin, network);
-        if (!TransferLimits.IsValidByteBudget(network.MaximumResponseBytes) ||
-            maximumItems is < 1 or > 1024 || network.ShutdownTimeout <= TimeSpan.Zero ||
-            network.ShutdownTimeout > TimeSpan.FromMinutes(1))
-        {
-            throw new ArgumentException("Invalid native lifecycle budget.");
-        }
-        _origin = origin;
-        _tokens = tokens;
+        if (maximumItems is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(maximumItems));
         Scope = scope;
-        _time = timeProvider ?? TimeProvider.System;
-        _byteLimit = network.MaximumResponseBytes;
-        _requestLimit = network.MaximumRequestBytes;
-        _operationTimeout = network.OperationTimeout;
         _maximumItems = maximumItems;
-        _shutdownTimeout = network.ShutdownTimeout;
-        _binding = new(origin, network);
-        _http = _binding.Client;
-        _wire = RestService.ForGenerated<IInfisicalDynamicWire>(_binding.Requests, new RefitSettings
-        {
-            CaptureMethodArguments = false,
-            CaptureRequestContent = false
-        });
+        _connection = connection;
+        _operations = connection.Drain.CreateScope();
+        _shutdown = CancellationTokenSource.CreateLinkedTokenSource(connection.Shutdown);
     }
 
     /// <summary>The immutable host-selected scope used for request and response correlation.</summary>
@@ -85,35 +54,34 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (_gate) ObjectDisposedException.ThrowIf(_disposed, this);
-        return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-            InfisicalOperation.Dynamic, ExecuteAsync, shutdown: _shutdown.Token).ConfigureAwait(false);
+        using var deferred = InfisicalDiagnostics.Defer();
+        using var operationLease = _operations.Enter();
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_connection.OperationTimeout, _connection.Time,
+            InfisicalOperation.Dynamic, ExecuteAsync, shutdown: _shutdown.Token, caller: cancellationToken)
+            .ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>> ExecuteAsync(OperationBudget budget)
         {
-            SecretOutcome<JsonDocument> response = await SendAsync(
+            var response = await SendTypedAsync(
                 ReadIntent(DefinitionPath),
-                (_, _, token) => _wire.ListDefinitionsAsync(Scope.ProjectSlug, Scope.EnvironmentSlug, Scope.Path, token),
-                null, null, operationToken).ConfigureAwait(false);
+                _ => RuntimeWire.ListDynamicSecrets(Scope.ProjectSlug, Scope.Path, Scope.EnvironmentSlug),
+                null, null, budget, DynamicDefinitionWireContext.Default.ListDynamicSecretsResult).ConfigureAwait(false);
             if (!response.IsSuccess)
             {
                 return response.ConvertFailure<InfisicalNativeList<InfisicalDynamicDefinition>>();
             }
-            using JsonDocument document = response.Value;
-            if (!Array(document.RootElement, "dynamicSecrets", out JsonElement items) ||
-                items.GetArrayLength() > _maximumItems)
+            if (response.Value.DynamicSecrets is not { } items || items.Length > _maximumItems)
             {
                 return SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>.Failure(SecretStatus.Invalid);
             }
             var definitions = new List<InfisicalDynamicDefinition>();
             var ids = new HashSet<Guid>();
             var names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (JsonElement item in items.EnumerateArray())
+            foreach (var item in items)
             {
-                operationToken.ThrowIfCancellationRequested();
-                string? name = Text(item, "name");
-                if (!ValidName(name) || !TryDefinition(item, Definition(name!), null, out InfisicalDynamicDefinition? definition) ||
-                    !ids.Add(definition!.Id) || !names.Add(name!))
+                budget.Check();
+                var definition = item is null ? null : ProjectDefinition(item);
+                if (definition is null || !ids.Add(definition.Id) || !names.Add(definition.Target.Name))
                 {
                     return SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>.Failure(SecretStatus.Invalid);
                 }
@@ -123,28 +91,47 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
         }
     }
 
+    private InfisicalDynamicDefinition? ProjectDefinition(DynamicDefinitionWireRow row,
+        InfisicalDynamicTarget? target = null, Guid? expectedId = null)
+    {
+        if ((target is null ? !ValidName(row.Name) : row.Name != target.Name) ||
+            !Guid.TryParse(row.Id, out Guid id) || id == Guid.Empty || (expectedId is not null && id != expectedId) ||
+            !Guid.TryParse(row.FolderId, out Guid folder) || folder != Scope.FolderId ||
+            InfisicalDynamicProfile.ProviderFor(row.Type) is not { } provider ||
+            InfisicalLeaseDuration.Parse(row.DefaultTtl) is not { } ttl ||
+            row.Version < 0 || !DefinitionDate(row.CreatedAt, out _) || !DefinitionDate(row.UpdatedAt, out _))
+            return null;
+
+        var max = InfisicalLeaseDuration.Parse(row.MaxTtl);
+        if (row.MaxTtl is not null && max is null || max?.Duration < ttl.Duration)
+            return null;
+
+        return ObserveDefinition(target ?? Definition(row.Name), id, provider, ttl, max, row.Version, row.Status);
+    }
+
     /// <summary>Inspects a target owned by this exact client; mismatched scope or resource evidence is Invalid.</summary>
     public async ValueTask<SecretOutcome<InfisicalDynamicDefinition>> InspectDefinitionAsync(
         InfisicalDynamicTarget target, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (_gate) ObjectDisposedException.ThrowIf(_disposed, this);
-        return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-            InfisicalOperation.Dynamic, ExecuteAsync, shutdown: _shutdown.Token).ConfigureAwait(false);
+        using var deferred = InfisicalDiagnostics.Defer();
+        using var operationLease = _operations.Enter();
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_connection.OperationTimeout, _connection.Time,
+            InfisicalOperation.Dynamic, ExecuteAsync, shutdown: _shutdown.Token, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalDynamicDefinition>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalDynamicDefinition>> ExecuteAsync(OperationBudget budget)
         {
             ArgumentNullException.ThrowIfNull(target);
-            operationToken.ThrowIfCancellationRequested();
+            budget.Check();
             if (target.Owner != this)
             {
                 return SecretOutcome<InfisicalDynamicDefinition>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
             }
-            SecretOutcome<JsonDocument> response = await SendAsync(
+            var response = await SendTypedAsync(
                 ReadIntent(DefinitionPath + "/" + Uri.EscapeDataString(target.Name)),
-                (_, _, token) => _wire.InspectDefinitionAsync(target.Name, Scope.ProjectSlug, Scope.EnvironmentSlug, Scope.Path, token),
-                null, null, operationToken).ConfigureAwait(false);
-            return DefinitionResult(response, target, null, null);
+                _ => RuntimeWire.GetDynamicSecret(target.Name, Scope.ProjectSlug, Scope.Path, Scope.EnvironmentSlug),
+                null, null, budget, DynamicDefinitionWireContext.Default.GetDynamicSecretResult).ConfigureAwait(false);
+            return DefinitionResult(response, static wire => wire.DynamicSecret, target, null, null);
         }
     }
 
@@ -157,15 +144,17 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
         NativeDynamicDefinitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (_gate) ObjectDisposedException.ThrowIf(_disposed, this);
-        return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-            InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _shutdown.Token).ConfigureAwait(false);
+        using var deferred = InfisicalDiagnostics.Defer();
+        using var operationLease = _operations.Enter();
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_connection.OperationTimeout, _connection.Time,
+            InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+            shutdown: _shutdown.Token, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalDynamicDefinition>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalDynamicDefinition>> ExecuteAsync(OperationBudget budget)
         {
             ArgumentNullException.ThrowIfNull(profile);
             ArgumentNullException.ThrowIfNull(defaultTtl);
-            if (!ValidMutation(target, null, receipt, InfisicalDynamicOperation.CreateDefinition, operationToken) ||
+            if (!ValidMutation(target, null, receipt, InfisicalDynamicOperation.CreateDefinition, budget.Token) ||
                 maximumTtl?.Duration < defaultTtl.Duration)
             {
                 return SecretOutcome<InfisicalDynamicDefinition>.Failure(SecretStatus.Invalid, reason: target?.Owner != this
@@ -187,11 +176,11 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
                 writer.WriteEndObject();
                 options?.Write(writer);
             });
-            SecretOutcome<JsonDocument> response = await SendAsync(
+            var response = await SendTypedAsync(
                 new(HttpMethod.Post, DefinitionPath),
-                (content, mutation, token) => _wire.CreateDefinitionAsync(content!, mutation!, token),
-                body, receipt, operationToken).ConfigureAwait(false);
-            return DefinitionResult(response, target, null, receipt, profile.Provider);
+                content => RuntimeWire.CreateDynamicSecret(content!),
+                body, receipt, budget, DynamicDefinitionWireContext.Default.CreateDynamicSecretResult).ConfigureAwait(false);
+            return DefinitionResult(response, static wire => wire.DynamicSecret, target, null, receipt, profile.Provider);
         }
     }
 
@@ -214,13 +203,15 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
         InfisicalDynamicMutationReceipt receipt, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (_gate) ObjectDisposedException.ThrowIf(_disposed, this);
+        using var deferred = InfisicalDiagnostics.Defer();
+        using var operationLease = _operations.Enter();
         InfisicalDefinitionLifecycle? admitted = null;
         bool exclusive = false;
         try
         {
-            return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-                InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _shutdown.Token).ConfigureAwait(false);
+            return await InfisicalOperationBudget.RunWithBudgetAsync(_connection.OperationTimeout, _connection.Time,
+                InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+                shutdown: _shutdown.Token, caller: cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -231,11 +222,11 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
             }
         }
 
-        async ValueTask<SecretOutcome<InfisicalDynamicDefinition>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalDynamicDefinition>> ExecuteAsync(OperationBudget budget)
         {
             ArgumentNullException.ThrowIfNull(definition);
             ArgumentNullException.ThrowIfNull(patch);
-            if (!ValidMutation(definition.Target, null, receipt, InfisicalDynamicOperation.UpdateDefinition, operationToken) ||
+            if (!ValidMutation(definition.Target, null, receipt, InfisicalDynamicOperation.UpdateDefinition, budget.Token) ||
                 (patch.Inputs is not null && patch.Inputs.Provider != definition.Provider) ||
                 (!patch.ClearMaximumTtl &&
                     (patch.MaximumTtl ?? definition.MaximumTtl)?.Duration < (patch.DefaultTtl ?? definition.DefaultTtl).Duration))
@@ -254,12 +245,12 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
                 patch.Write(writer);
                 writer.WriteEndObject();
             });
-            SecretOutcome<JsonDocument> response = await SendAsync(
+            var response = await SendTypedAsync(
                 new(HttpMethod.Patch, DefinitionPath + "/" + Uri.EscapeDataString(definition.Target.Name)),
-                (content, mutation, token) => _wire.UpdateDefinitionAsync(definition.Target.Name, content!, mutation!, token),
-                body, receipt, operationToken).ConfigureAwait(false);
+                content => RuntimeWire.UpdateDynamicSecret(definition.Target.Name, content!),
+                body, receipt, budget, DynamicDefinitionWireContext.Default.UpdateDynamicSecretResult).ConfigureAwait(false);
             InfisicalDynamicTarget returnedTarget = patch.NewName is null ? definition.Target : Definition(patch.NewName);
-            return DefinitionResult(response, returnedTarget, definition.Id, receipt, definition.Provider);
+            return DefinitionResult(response, static wire => wire.DynamicSecret, returnedTarget, definition.Id, receipt, definition.Provider);
         }
     }
 
@@ -269,19 +260,21 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
         bool forceRecordRemoval = false, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (_gate) ObjectDisposedException.ThrowIf(_disposed, this);
+        using var deferred = InfisicalDiagnostics.Defer();
+        using var operationLease = _operations.Enter();
         InfisicalDefinitionLifecycle? admitted = null;
         try
         {
-            return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-                InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _shutdown.Token).ConfigureAwait(false);
+            return await InfisicalOperationBudget.RunWithBudgetAsync(_connection.OperationTimeout, _connection.Time,
+                InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+                shutdown: _shutdown.Token, caller: cancellationToken).ConfigureAwait(false);
         }
         finally { admitted?.EndExclusive(receipt, null, true); }
 
-        async ValueTask<SecretOutcome<InfisicalDynamicDeletion>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalDynamicDeletion>> ExecuteAsync(OperationBudget budget)
         {
             ArgumentNullException.ThrowIfNull(definition);
-            if (!ValidMutation(definition.Target, null, receipt, InfisicalDynamicOperation.DeleteDefinition, operationToken))
+            if (!ValidMutation(definition.Target, null, receipt, InfisicalDynamicOperation.DeleteDefinition, budget.Token))
             {
                 return SecretOutcome<InfisicalDynamicDeletion>.Failure(SecretStatus.Invalid, reason: definition.Target.Owner != this
                     ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
@@ -290,13 +283,13 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
             if (admission != SecretStatus.Success)
                 return SecretOutcome<InfisicalDynamicDeletion>.Failure(admission);
             admitted = definition.Lifecycle;
-            SecretOutcome<JsonDocument> response = await SendAsync(
+            var response = await SendTypedAsync(
                 new(HttpMethod.Delete, DefinitionPath + "/" + Uri.EscapeDataString(definition.Target.Name)),
-                (content, mutation, token) => _wire.DeleteDefinitionAsync(definition.Target.Name, content!, mutation!, token),
+                content => RuntimeWire.DeleteDynamicSecret(definition.Target.Name, content!),
                 Body(writer => writer.WriteBoolean("isForced", forceRecordRemoval)), receipt,
-                operationToken).ConfigureAwait(false);
+                budget, DynamicDefinitionWireContext.Default.DeleteDynamicSecretResult).ConfigureAwait(false);
             SecretOutcome<InfisicalDynamicDefinition> result =
-                DefinitionResult(response, definition.Target, definition.Id, receipt, definition.Provider);
+                DefinitionResult(response, static wire => wire.DynamicSecret, definition.Target, definition.Id, receipt, definition.Provider);
             return result.IsSuccess
                 ? SecretOutcome<InfisicalDynamicDeletion>.Success(new(forceRecordRemoval, result.Value.Status))
                 : result.ConvertFailure<InfisicalDynamicDeletion>();
@@ -308,38 +301,38 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
         InfisicalDynamicDefinition definition, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (_gate) ObjectDisposedException.ThrowIf(_disposed, this);
-        return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-            InfisicalOperation.Dynamic, ExecuteAsync, shutdown: _shutdown.Token).ConfigureAwait(false);
+        using var deferred = InfisicalDiagnostics.Defer();
+        using var operationLease = _operations.Enter();
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_connection.OperationTimeout, _connection.Time,
+            InfisicalOperation.Dynamic, ExecuteAsync, shutdown: _shutdown.Token, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>> ExecuteAsync(OperationBudget budget)
         {
             ArgumentNullException.ThrowIfNull(definition);
-            operationToken.ThrowIfCancellationRequested();
+            budget.Check();
             if (definition.Target.Owner != this)
             {
                 return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(SecretStatus.Invalid, reason: definition.Target.Owner != this
                     ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
             }
-            SecretOutcome<JsonDocument> response = await SendAsync(
+            var response = await SendTypedAsync(
                 ReadIntent(DefinitionPath + "/" + Uri.EscapeDataString(definition.Target.Name) + "/leases"),
-                (_, _, token) => _wire.ListLeasesAsync(definition.Target.Name, Scope.ProjectSlug, Scope.EnvironmentSlug, Scope.Path, token),
-                null, null, operationToken).ConfigureAwait(false);
+                _ => RuntimeWire.ListDynamicSecretLeases(definition.Target.Name, Scope.ProjectSlug, Scope.Path, Scope.EnvironmentSlug),
+                null, null, budget, DynamicDefinitionWireContext.Default.ListDynamicSecretLeasesResult).ConfigureAwait(false);
             if (!response.IsSuccess)
             {
                 return response.ConvertFailure<InfisicalNativeList<InfisicalLeaseObservation>>();
             }
-            using JsonDocument document = response.Value;
-            if (!Array(document.RootElement, "leases", out JsonElement items) || items.GetArrayLength() > _maximumItems)
+            if (response.Value.Leases is not { } items || items.Length > _maximumItems)
             {
                 return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(SecretStatus.Invalid);
             }
             var observations = new List<InfisicalLeaseObservation>();
             var ids = new HashSet<Guid>();
-            foreach (JsonElement item in items.EnumerateArray())
+            foreach (var item in items)
             {
-                operationToken.ThrowIfCancellationRequested();
-                if (!TryLease(item, definition, null, out InfisicalLeaseObservation? observation) ||
+                budget.Check();
+                if (item is null || !TryLease(item, definition, null, out InfisicalLeaseObservation? observation) ||
                     !ids.Add(observation!.Reference.Id))
                 {
                     return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(SecretStatus.Invalid);
@@ -357,31 +350,30 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
         InfisicalLeaseReference reference, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (_gate) ObjectDisposedException.ThrowIf(_disposed, this);
-        return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-            InfisicalOperation.Dynamic, ExecuteAsync, shutdown: _shutdown.Token).ConfigureAwait(false);
+        using var deferred = InfisicalDiagnostics.Defer();
+        using var operationLease = _operations.Enter();
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_connection.OperationTimeout, _connection.Time,
+            InfisicalOperation.Dynamic, ExecuteAsync, shutdown: _shutdown.Token, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalLeaseObservation>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalLeaseObservation>> ExecuteAsync(OperationBudget budget)
         {
             ArgumentNullException.ThrowIfNull(reference);
-            operationToken.ThrowIfCancellationRequested();
+            budget.Check();
             if (reference.Definition.Target.Owner != this)
             {
                 return SecretOutcome<InfisicalLeaseObservation>.Failure(SecretStatus.Invalid, reason: reference.Definition.Target.Owner != this
                     ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
             }
-            SecretOutcome<JsonDocument> response = await SendAsync(
+            var response = await SendTypedAsync(
                 ReadIntent(LeasePath + "/" + reference.Id.ToString("D")),
-                (_, _, token) => _wire.InspectLeaseAsync(reference.Id, Scope.ProjectSlug, Scope.EnvironmentSlug, Scope.Path, token),
-                null, null, operationToken).ConfigureAwait(false);
+                _ => RuntimeWire.GetDynamicSecretLease(reference.Id.ToString("D"), Scope.ProjectSlug, Scope.Path, Scope.EnvironmentSlug),
+                null, null, budget, DynamicDefinitionWireContext.Default.GetDynamicSecretLeaseResult).ConfigureAwait(false);
             if (!response.IsSuccess)
             {
                 return response.ConvertFailure<InfisicalLeaseObservation>();
             }
-            using JsonDocument document = response.Value;
-            if (!Object(document.RootElement, "lease", out JsonElement lease) ||
-                !Object(lease, "dynamicSecret", out JsonElement definition) ||
-                !TryDefinition(definition, reference.Definition.Target, reference.Definition.Id, out _) ||
+            if (response.Value.Lease is not { } lease ||
+                ProjectDefinition(lease.DynamicSecret, reference.Definition.Target, reference.Definition.Id) is null ||
                 !TryLease(lease, reference.Definition, reference, out InfisicalLeaseObservation? observation))
             {
                 return SecretOutcome<InfisicalLeaseObservation>.Failure(SecretStatus.Invalid);
@@ -400,19 +392,28 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
         InfisicalLeaseDuration? ttl = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (_gate) ObjectDisposedException.ThrowIf(_disposed, this);
+        using var deferred = InfisicalDiagnostics.Defer();
+        using var operationLease = _operations.Enter();
         InfisicalDefinitionLifecycle? admitted = null;
+        InfisicalDatabaseLease? unpublished = null;
         try
         {
-            return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-                InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _shutdown.Token).ConfigureAwait(false);
+            var result = await InfisicalOperationBudget.RunWithBudgetAsync(_connection.OperationTimeout, _connection.Time,
+                InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+                shutdown: _shutdown.Token, caller: cancellationToken).ConfigureAwait(false);
+            if (result.IsSuccess) unpublished = null;
+            return result;
         }
-        finally { admitted?.EndChild(); }
+        finally
+        {
+            unpublished?.Dispose();
+            admitted?.EndChild();
+        }
 
-        async ValueTask<SecretOutcome<InfisicalDatabaseLease>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalDatabaseLease>> ExecuteAsync(OperationBudget budget)
         {
             ArgumentNullException.ThrowIfNull(definition);
-            if (!ValidMutation(definition.Target, null, receipt, InfisicalDynamicOperation.Acquire, operationToken))
+            if (!ValidMutation(definition.Target, null, receipt, InfisicalDynamicOperation.Acquire, budget.Token))
             {
                 return SecretOutcome<InfisicalDatabaseLease>.Failure(SecretStatus.Invalid, reason: definition.Target.Owner != this
                     ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
@@ -429,9 +430,10 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
             if (admission != SecretStatus.Success)
                 return SecretOutcome<InfisicalDatabaseLease>.Failure(admission);
             admitted = definition.Lifecycle;
-            SecretOutcome<JsonDocument> response = await SendAsync(
+            using var custody = new WireMaterialScope(32);
+            var response = await SendTypedAsync(
                 new(HttpMethod.Post, LeasePath),
-                (content, mutation, token) => _wire.AcquireAsync(content!, mutation!, token),
+                content => RuntimeWire.CreateDynamicSecretLease(content!),
                 Body(writer =>
                 {
                     writer.WriteString("dynamicSecretName", definition.Target.Name);
@@ -439,27 +441,28 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
                     {
                         writer.WriteString("ttl", ttl.Wire);
                     }
-                }), receipt, operationToken).ConfigureAwait(false);
+                }), receipt, budget, DynamicDefinitionWireContext.WithCustody(custody).CreateDynamicSecretLeaseResult)
+                .ConfigureAwait(false);
             if (!response.IsSuccess)
             {
                 return response.ConvertFailure<InfisicalDatabaseLease>();
             }
-            using JsonDocument document = response.Value;
-            if (!Object(document.RootElement, "dynamicSecret", out JsonElement returned) ||
-                !TryDefinition(returned, definition.Target, definition.Id, out InfisicalDynamicDefinition? current) ||
-                current!.Provider != definition.Provider ||
-                !Object(document.RootElement, "lease", out JsonElement lease) ||
+            var wire = response.Value;
+            if (wire.DynamicSecret is not { } returned ||
+                ProjectDefinition(returned, definition.Target, definition.Id) is not { } current ||
+                current.Provider != definition.Provider ||
+                wire.Lease is not { } lease ||
                 !TryLease(lease, current, null, out InfisicalLeaseObservation? observation) ||
-                !Object(document.RootElement, "data", out JsonElement data) ||
-                data.EnumerateObject().Count() != 2 ||
-                Text(data, "DB_USERNAME") is not { } username || Text(data, "DB_PASSWORD") is not { } password ||
-                observation!.ExpiresAt <= _time.GetUtcNow())
+                wire.Data is not { } data ||
+                observation!.ExpiresAt <= _connection.Time.GetUtcNow())
             {
                 return SecretOutcome<InfisicalDatabaseLease>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
             }
             observation.Reference.Lifecycle.ObserveRead(observation);
             receipt.Record(DispatchEvidence.Applied);
-            return SecretOutcome<InfisicalDatabaseLease>.Success(new(observation, username, password));
+            unpublished = new(observation, data.Username, data.Password);
+            custody.Transfer();
+            return SecretOutcome<InfisicalDatabaseLease>.Success(unpublished);
         }
     }
 
@@ -486,24 +489,26 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
         InfisicalLeaseDuration? ttl, InfisicalDatabaseLease? materialOwner, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (_gate) ObjectDisposedException.ThrowIf(_disposed, this);
+        using var deferred = InfisicalDiagnostics.Defer();
+        using var operationLease = _operations.Enter();
         InfisicalDefinitionLifecycle? admitted = null;
         try
         {
-            return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-                InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _shutdown.Token).ConfigureAwait(false);
+            return await InfisicalOperationBudget.RunWithBudgetAsync(_connection.OperationTimeout, _connection.Time,
+                InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+                shutdown: _shutdown.Token, caller: cancellationToken).ConfigureAwait(false);
         }
         finally { admitted?.EndChild(); }
 
-        async ValueTask<SecretOutcome<InfisicalLeaseObservation>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalLeaseObservation>> ExecuteAsync(OperationBudget budget)
         {
-            if (!ValidMutation(null, reference, receipt, InfisicalDynamicOperation.Renew, operationToken))
+            if (!ValidMutation(null, reference, receipt, InfisicalDynamicOperation.Renew, budget.Token))
             {
                 return SecretOutcome<InfisicalLeaseObservation>.Failure(SecretStatus.Invalid, reason: reference.Definition.Target.Owner != this
                     ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
             }
             InfisicalLeaseLifecycle lifecycle = reference.Lifecycle;
-            DateTimeOffset now = _time.GetUtcNow();
+            DateTimeOffset now = _connection.Time.GetUtcNow();
             (DateTimeOffset CreatedAt, decimal Version) baseline;
             lock (lifecycle.Parent.Gate)
                 lock (lifecycle.Gate)
@@ -520,24 +525,23 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
                 }
             try
             {
-                SecretOutcome<JsonDocument> response = await SendAsync(
+                var response = await SendTypedAsync(
                     new(HttpMethod.Post, LeasePath + "/" + reference.Id.ToString("D") + "/renew"),
-                    (content, mutation, token) => _wire.RenewAsync(reference.Id, content!, mutation!, token),
+                    content => RuntimeWire.RenewDynamicSecretLease(reference.Id.ToString("D"), content!),
                     Body(writer =>
                     {
                         if (ttl is not null)
                         {
                             writer.WriteString("ttl", ttl.Wire);
                         }
-                    }), receipt, operationToken).ConfigureAwait(false);
+                    }), receipt, budget, DynamicDefinitionWireContext.Default.RenewDynamicSecretLeaseResult).ConfigureAwait(false);
                 if (!response.IsSuccess)
                 {
                     return response.ConvertFailure<InfisicalLeaseObservation>();
                 }
-                using JsonDocument document = response.Value;
-                if (!Object(document.RootElement, "lease", out JsonElement returned) ||
+                if (response.Value.Lease is not { } returned ||
                     !TryLease(returned, reference.Definition, reference, out InfisicalLeaseObservation? observation) ||
-                    observation!.ExpiresAt <= _time.GetUtcNow() ||
+                    observation!.ExpiresAt <= _connection.Time.GetUtcNow() ||
                     !lifecycle.ApplyRenewal(observation, baseline, receipt))
                 {
                     return SecretOutcome<InfisicalLeaseObservation>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
@@ -574,19 +578,21 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
         bool forceRecordRemoval, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        lock (_gate) ObjectDisposedException.ThrowIf(_disposed, this);
+        using var deferred = InfisicalDiagnostics.Defer();
+        using var operationLease = _operations.Enter();
         InfisicalDefinitionLifecycle? admitted = null;
         try
         {
-            return await InfisicalOperationBudget.RunAsync(_operationTimeout, _time, cancellationToken,
-                InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _shutdown.Token).ConfigureAwait(false);
+            return await InfisicalOperationBudget.RunWithBudgetAsync(_connection.OperationTimeout, _connection.Time,
+                InfisicalOperation.Dynamic, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+                shutdown: _shutdown.Token, caller: cancellationToken).ConfigureAwait(false);
         }
         finally { admitted?.EndChild(); }
 
-        async ValueTask<SecretOutcome<InfisicalDynamicDeletion>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalDynamicDeletion>> ExecuteAsync(OperationBudget budget)
         {
             ArgumentNullException.ThrowIfNull(reference);
-            if (!ValidMutation(null, reference, receipt, InfisicalDynamicOperation.Revoke, operationToken))
+            if (!ValidMutation(null, reference, receipt, InfisicalDynamicOperation.Revoke, budget.Token))
             {
                 return SecretOutcome<InfisicalDynamicDeletion>.Failure(SecretStatus.Invalid, reason: reference.Definition.Target.Owner != this
                     ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
@@ -596,22 +602,21 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
             if (parentAdmission != SecretStatus.Success)
                 return SecretOutcome<InfisicalDynamicDeletion>.Failure(parentAdmission);
             admitted = lifecycle.Parent;
-            SecretStatus admission = lifecycle.BeginMutation(false, _time.GetUtcNow(), out _);
+            SecretStatus admission = lifecycle.BeginMutation(false, _connection.Time.GetUtcNow(), out _);
             if (admission != SecretStatus.Success)
                 return SecretOutcome<InfisicalDynamicDeletion>.Failure(admission);
             try
             {
-                SecretOutcome<JsonDocument> response = await SendAsync(
+                var response = await SendTypedAsync(
                     new(HttpMethod.Delete, LeasePath + "/" + reference.Id.ToString("D")),
-                    (content, mutation, token) => _wire.RevokeAsync(reference.Id, content!, mutation!, token),
+                    content => RuntimeWire.RevokeDynamicSecretLease(reference.Id.ToString("D"), content!),
                     Body(writer => writer.WriteBoolean("isForced", forceRecordRemoval)), receipt,
-                    operationToken).ConfigureAwait(false);
+                    budget, DynamicDefinitionWireContext.Default.RevokeDynamicSecretLeaseResult).ConfigureAwait(false);
                 if (!response.IsSuccess)
                 {
                     return response.ConvertFailure<InfisicalDynamicDeletion>();
                 }
-                using JsonDocument document = response.Value;
-                if (!Object(document.RootElement, "lease", out JsonElement returned) ||
+                if (response.Value.Lease is not { } returned ||
                     !TryLease(returned, reference.Definition, reference, out InfisicalLeaseObservation? observation))
                 {
                     return SecretOutcome<InfisicalDynamicDeletion>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
@@ -634,46 +639,30 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
         return (target?.Owner ?? lease?.Definition.Target.Owner) == this && receipt.Matches(target, lease, operation);
     }
 
-    private SecretOutcome<InfisicalDynamicDefinition> DefinitionResult(SecretOutcome<JsonDocument> response,
+    private SecretOutcome<InfisicalDynamicDefinition> DefinitionResult<T>(SecretOutcome<T> response,
+        Func<T, DynamicDefinitionWireRow?> evidence,
         InfisicalDynamicTarget target, Guid? expectedId, InfisicalDynamicMutationReceipt? receipt,
-        InfisicalDynamicProvider? expectedProvider = null)
+        InfisicalDynamicProvider? expectedProvider = null) where T : notnull
     {
         if (!response.IsSuccess)
         {
             return response.ConvertFailure<InfisicalDynamicDefinition>();
         }
-        using JsonDocument document = response.Value;
-        if (!Object(document.RootElement, "dynamicSecret", out JsonElement returned) ||
-            !TryDefinition(returned, target, expectedId, out InfisicalDynamicDefinition? definition) ||
-            (expectedProvider is not null && definition!.Provider != expectedProvider))
+        if (evidence(response.Value) is not { } returned ||
+            ProjectDefinition(returned, target, expectedId) is not { } definition ||
+            (expectedProvider is not null && definition.Provider != expectedProvider))
         {
             return SecretOutcome<InfisicalDynamicDefinition>.Failure(receipt is null ? SecretStatus.Invalid : SecretStatus.Unknown,
                 reason: SecretFailureReason.InvalidResponse);
         }
         receipt?.Record(DispatchEvidence.Applied);
-        return SecretOutcome<InfisicalDynamicDefinition>.Success(definition!);
+        return SecretOutcome<InfisicalDynamicDefinition>.Success(definition);
     }
 
-    private bool TryDefinition(JsonElement element, InfisicalDynamicTarget target, Guid? expectedId,
-        out InfisicalDynamicDefinition? definition)
+    private InfisicalDynamicDefinition ObserveDefinition(InfisicalDynamicTarget target, Guid id,
+        InfisicalDynamicProvider provider, InfisicalLeaseDuration ttl, InfisicalLeaseDuration? max, decimal version,
+        string? status)
     {
-        definition = null;
-        if (Text(element, "name") != target.Name || !GuidField(element, "folderId", out Guid folder) ||
-            folder != Scope.FolderId || !GuidField(element, "id", out Guid id) || (expectedId is not null && expectedId != id) ||
-            InfisicalDynamicProfile.ProviderFor(Text(element, "type")) is not { } provider ||
-            InfisicalLeaseDuration.Parse(Text(element, "defaultTTL")) is not { } ttl ||
-            !Number(element, "version", out decimal version) || !OptionalText(element, "maxTTL") ||
-            !OptionalText(element, "status") ||
-            !Date(element, "createdAt", out _) || !Date(element, "updatedAt", out _))
-        {
-            return false;
-        }
-        string? maximum = Text(element, "maxTTL");
-        InfisicalLeaseDuration? max = InfisicalLeaseDuration.Parse(maximum);
-        if ((maximum is not null && max is null) || max?.Duration < ttl.Duration)
-        {
-            return false;
-        }
         InfisicalDefinitionLifecycle? lifecycle;
         lock (_gate)
         {
@@ -684,26 +673,24 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
                 if (!_disposed) _definitions[id] = new(lifecycle);
             }
         }
-        definition = new(target, id, provider, ttl, max, version, Text(element, "status"), lifecycle);
-        return true;
+        return new(target, id, provider, ttl, max, version, status, lifecycle);
     }
 
-    private bool TryLease(JsonElement element, InfisicalDynamicDefinition definition,
+    private bool TryLease(DynamicLeaseWireRow row, InfisicalDynamicDefinition definition,
         InfisicalLeaseReference? expected, out InfisicalLeaseObservation? observation)
     {
         observation = null;
-        if (!GuidField(element, "id", out Guid id) || (expected is not null && expected.Id != id) ||
-            !GuidField(element, "dynamicSecretId", out Guid definitionId) || definitionId != definition.Id ||
-            !Date(element, "createdAt", out DateTimeOffset created) ||
-            !Date(element, "expireAt", out DateTimeOffset expires) || expires <= created ||
-            !Date(element, "updatedAt", out _) || !Number(element, "version", out decimal version) ||
-            !OptionalText(element, "status") ||
-            Text(element, "externalEntityId") is null ||
+        if (!Guid.TryParse(row.Id, out Guid id) || id == Guid.Empty || (expected is not null && expected.Id != id) ||
+            !Guid.TryParse(row.DynamicSecretId, out Guid definitionId) || definitionId != definition.Id ||
+            !DefinitionDate(row.CreatedAt, out DateTimeOffset created) ||
+            !DefinitionDate(row.ExpireAt, out DateTimeOffset expires) || expires <= created ||
+            !DefinitionDate(row.UpdatedAt, out _) || row.Version < 0 ||
             (definition.MaximumTtl is { } max && expires - created > max.Duration))
         {
             return false;
         }
-        string? status = Text(element, "status");
+        string? status = row.Status;
+        decimal version = row.Version;
         InfisicalLeaseReference reference;
         if (expected is not null)
             reference = expected;
@@ -715,7 +702,7 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
                 if (!_leases.TryGetValue(key, out WeakReference<InfisicalLeaseLifecycle>? weak) ||
                     !weak.TryGetTarget(out InfisicalLeaseLifecycle? lifecycle))
                 {
-                    lifecycle = new(definition.Lifecycle, _time, created, expires, version, status);
+                    lifecycle = new(definition.Lifecycle, _connection.Time, created, expires, version, status);
                     if (!_disposed) _leases[key] = new(lifecycle);
                 }
                 reference = new(definition, id, lifecycle);
@@ -744,16 +731,45 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
             ["path"] = Scope.Path
         });
 
-    internal async ValueTask<SecretOutcome<JsonDocument>> SendAsync(InfisicalNativeRequestIntent intent,
-        Func<HttpContent?, InfisicalDynamicMutationReceipt?, CancellationToken, Task<HttpRequestMessage>> operation,
-        Func<int, byte[]>? serialize, InfisicalDynamicMutationReceipt? receipt, CancellationToken token)
+    private ValueTask<SecretOutcome<T>> SendTypedAsync<T>(InfisicalNativeRequestIntent intent,
+        Func<HttpContent?, HttpRequestMessage> operation, Func<int, byte[]>? serialize,
+        InfisicalDynamicMutationReceipt? receipt, OperationBudget budget, JsonTypeInfo<T> metadata)
+        where T : class, IWireResponse
+    {
+        return SendCoreAsync(intent, operation, serialize, receipt, budget, ReadBodyAsync);
+
+        // Read through EOF before mutation evidence is interpreted by the owner.
+        async ValueTask<SecretOutcome<T>> ReadBodyAsync(HttpResponseMessage response, CancellationToken token)
+        {
+            try
+            {
+                var limits = new StreamingJsonLimits(MaximumSchemaMembers, 1024, 65536);
+                T? parsed = receipt is null
+                    ? await WireMaterialScope.ReadAsync(response, _connection.ResponseLimit, metadata, token, limits).ConfigureAwait(false)
+                    : await WireMaterialScope.ReadAcknowledgementAsync(response, _connection.ResponseLimit, metadata, token, limits).ConfigureAwait(false);
+                return parsed is null
+                    ? Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.ResponseTooLarge)
+                    : SecretOutcome<T>.Success(parsed);
+            }
+            catch (JsonException error) when (error is not StructuralJsonException &&
+                (int)response.StatusCode == T.SuccessStatus)
+            {
+                return receipt is null
+                    ? SecretOutcome<T>.Failure(SecretStatus.Invalid)
+                    : Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
+            }
+        }
+    }
+
+    internal async ValueTask<SecretOutcome<T>> SendCoreAsync<T>(InfisicalNativeRequestIntent intent,
+        Func<HttpContent?, HttpRequestMessage> operation,
+        Func<int, byte[]>? serialize, InfisicalDynamicMutationReceipt? receipt, OperationBudget linked,
+        Func<HttpResponseMessage, CancellationToken, ValueTask<SecretOutcome<T>>> readBody) where T : notnull
     {
         byte[]? payload = null;
-        using var linked = new InfisicalOperationBudget(_operationTimeout, _time, token, _shutdown.Token);
         try
         {
-            token.ThrowIfCancellationRequested();
-            IDisposable operationLease;
+            linked.Check();
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
@@ -761,105 +777,87 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
                     _leases.Remove(key);
                 foreach (Guid key in _definitions.Where(pair => !pair.Value.TryGetTarget(out _)).Select(pair => pair.Key).ToArray())
                     _definitions.Remove(key);
-                operationLease = _operations.Enter();
             }
-            try
+            payload = serialize?.Invoke(_connection.RequestLimit);
+            linked.Check();
+            if (payload is { Length: 0 })
+                return Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.RequestTooLarge);
+            using ByteArrayContent? content = payload is null ? null : new ByteArrayContent(payload);
+            if (payload is not null)
             {
-                payload = serialize?.Invoke(_requestLimit);
-                linked.Check();
-                if (payload is { Length: 0 })
-                    return Failure(SecretStatus.Invalid, receipt, SecretFailureReason.RequestTooLarge);
-                using ByteArrayContent? content = payload is null ? null : new ByteArrayContent(payload);
-                if (payload is not null)
-                {
-                    content!.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                }
-                linked.Check();
-                using HttpRequestMessage request = await operation(content, receipt, linked.Token).ConfigureAwait(false);
-                if (!intent.TryBind(request, _origin))
-                    return Failure(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
-                SecretOutcome<InfisicalAccessToken> supplied =
-                    await _tokens.GetTokenAsync(linked.Token).ConfigureAwait(false);
-                if (!supplied.IsSuccess)
-                {
-                    linked.Check();
-                    return SecretOutcome<JsonDocument>.Failure(supplied.Status, supplied.RetryAfter,
-                        supplied.Reason == SecretFailureReason.None ? SecretFailureReason.CredentialUnavailable : supplied.Reason,
-                        supplied.CorrelationId);
-                }
-                using InfisicalAccessToken access = supplied.Value;
-                linked.Check();
-                if (access.ExpiresAt <= _time.GetUtcNow())
-                    return Failure(SecretStatus.Expired, receipt);
-                if (InfisicalBearer.CreateHeader(access.Material) is not { } authorization)
-                    return Failure(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
-                request.Headers.Authorization = authorization;
-                linked.Check();
-                if (receipt is not null && !receipt.Begin())
-                    return Failure(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
-                using HttpResponseMessage response = await _http.SendAsync(request,
-                    HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
-                if (response.RequestMessage?.RequestUri is { } returnedUri &&
-                    returnedUri != request.RequestUri)
-                {
-                    return Failure(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
-                }
-                if (!response.IsSuccessStatusCode)
-                {
-                    SecretStatus status = (int)response.StatusCode switch
-                    {
-                        400 or 422 => SecretStatus.Invalid,
-                        401 or 403 => SecretStatus.Denied,
-                        404 => SecretStatus.Unknown,
-                        409 => SecretStatus.Conflict,
-                        429 => SecretStatus.Throttled,
-                        >= 500 => SecretStatus.Unavailable,
-                        _ => SecretStatus.Invalid
-                    };
-                    if (receipt is not null && (int)response.StatusCode is >= 400 and < 500)
-                    {
-                        receipt.Record(status == SecretStatus.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected);
-                    }
-                    if (receipt?.Evidence == DispatchEvidence.PossiblyDispatched) status = SecretStatus.Unknown;
-                    return await InfisicalFailureResponse.ReadAsync<JsonDocument>(response, _byteLimit, _time,
-                        status, cancellationToken: linked.Token).ConfigureAwait(false);
-                }
-                JsonDocument? document = await InfisicalOperationBudget.ReadJsonAsync(
-                    response, _byteLimit, 32, allowDuplicateProperties: false, cancellationToken: linked.Token).ConfigureAwait(false);
-                if (document is null)
-                {
-                    return Failure(SecretStatus.Invalid, receipt, SecretFailureReason.ResponseTooLarge);
-                }
-                if (!Bounded(document.RootElement))
-                {
-                    document.Dispose();
-                    return Failure(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
-                }
-                return SecretOutcome<JsonDocument>.Success(document);
+                content!.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             }
-            finally
+            linked.Check();
+            using HttpRequestMessage request = operation(content);
+            if (!intent.TryBind(request, _connection.Origin))
+                return Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
+            SecretOutcome<InfisicalAccessToken> supplied =
+                await _connection.Tokens.GetTokenAsync(linked.Token).ConfigureAwait(false);
+            if (!supplied.IsSuccess)
             {
-                operationLease.Dispose();
+                linked.Check();
+                return SecretOutcome<T>.Failure(supplied.Status, supplied.RetryAfter,
+                    supplied.Reason == SecretFailureReason.None ? SecretFailureReason.CredentialUnavailable : supplied.Reason,
+                    supplied.CorrelationId);
             }
+            using InfisicalAccessToken access = supplied.Value;
+            linked.Check();
+            if (access.ExpiresAt <= _connection.Time.GetUtcNow())
+                return Failure<T>(SecretStatus.Expired, receipt);
+            if (InfisicalBearer.CreateHeader(access.Material) is not { } authorization)
+                return Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
+            request.Headers.Authorization = authorization;
+            linked.Check();
+            if (receipt is not null) request.Options.Set(SecretKitRequestOptions.NonIdempotentKey, true);
+            if (receipt is not null && !receipt.Begin())
+                return Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
+            using HttpResponseMessage response = await _connection.Binding.Client.SendAsync(request,
+                HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
+            if (response.RequestMessage?.RequestUri is { } returnedUri &&
+                returnedUri != request.RequestUri)
+            {
+                return Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
+            }
+            if (!response.IsSuccessStatusCode)
+            {
+                SecretStatus status = (int)response.StatusCode switch
+                {
+                    400 or 422 => SecretStatus.Invalid,
+                    401 or 403 => SecretStatus.Denied,
+                    404 => SecretStatus.Unknown,
+                    409 => SecretStatus.Conflict,
+                    429 => SecretStatus.Throttled,
+                    >= 500 => SecretStatus.Unavailable,
+                    _ => SecretStatus.Invalid
+                };
+                if (receipt is not null && (int)response.StatusCode is >= 400 and < 500)
+                {
+                    receipt.Record(status == SecretStatus.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected);
+                }
+                if (receipt?.Evidence == DispatchEvidence.PossiblyDispatched) status = SecretStatus.Unknown;
+                return await InfisicalFailureResponse.ReadAsync<T>(response, _connection.ResponseLimit, _connection.Time,
+                    status, cancellationToken: linked.Token).ConfigureAwait(false);
+            }
+            return await readBody(response, linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            return Failure(SecretStatus.Unavailable, receipt, linked.CancellationReason());
+            return Failure<T>(SecretStatus.Unavailable, receipt, linked.CancellationReason());
         }
         catch (HttpRequestException)
         {
-            token.ThrowIfCancellationRequested();
-            return Failure(SecretStatus.Unavailable, receipt, SecretFailureReason.TransportFailure);
+            linked.Check();
+            return Failure<T>(SecretStatus.Unavailable, receipt, SecretFailureReason.TransportFailure);
         }
         catch (IOException)
         {
-            token.ThrowIfCancellationRequested();
-            return Failure(SecretStatus.Unavailable, receipt, SecretFailureReason.TransportFailure);
+            linked.Check();
+            return Failure<T>(SecretStatus.Unavailable, receipt, SecretFailureReason.TransportFailure);
         }
         catch (JsonException)
         {
-            token.ThrowIfCancellationRequested();
-            return Failure(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
+            linked.Check();
+            return Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
         }
         finally
         {
@@ -870,74 +868,17 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
         }
     }
 
-    private static bool Bounded(JsonElement element)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (JsonProperty property in element.EnumerateObject())
-            {
-                if (names.Count == MaximumSchemaMembers || property.Name.Length > 1024 ||
-                    !names.Add(property.Name) || !Bounded(property.Value))
-                {
-                    return false;
-                }
-            }
-        }
-        else if (element.ValueKind == JsonValueKind.Array)
-        {
-            if (element.GetArrayLength() > MaximumSchemaMembers)
-            {
-                return false;
-            }
-            foreach (JsonElement item in element.EnumerateArray())
-            {
-                if (!Bounded(item))
-                {
-                    return false;
-                }
-            }
-        }
-        return element.ValueKind != JsonValueKind.String || element.GetString()!.Length <= 65536;
-    }
-
-    private static SecretOutcome<JsonDocument> Failure(SecretStatus status, InfisicalDynamicMutationReceipt? receipt,
-        SecretFailureReason reason = SecretFailureReason.None, TimeSpan? retryAfter = null)
+    private static SecretOutcome<T> Failure<T>(SecretStatus status, InfisicalDynamicMutationReceipt? receipt,
+        SecretFailureReason reason = SecretFailureReason.None, TimeSpan? retryAfter = null) where T : notnull
     {
         if (receipt?.Evidence == DispatchEvidence.PossiblyDispatched) status = SecretStatus.Unknown;
-        return SecretOutcome<JsonDocument>.Failure(status,
+        return SecretOutcome<T>.Failure(status,
             status is SecretStatus.Throttled or SecretStatus.Unavailable ? retryAfter : null, reason);
     }
-    private static string? Text(JsonElement element, string name) =>
-        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement field) &&
-        field.ValueKind == JsonValueKind.String ? field.GetString() : null;
-    private static bool OptionalText(JsonElement element, string name) =>
-        !element.TryGetProperty(name, out JsonElement field) ||
-        field.ValueKind is JsonValueKind.String or JsonValueKind.Null;
-    private static bool Object(JsonElement element, string name, out JsonElement value)
-    {
-        value = default;
-        return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out value) &&
-            value.ValueKind == JsonValueKind.Object;
-    }
-    private static bool Array(JsonElement element, string name, out JsonElement value)
-    {
-        value = default;
-        return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out value) &&
-            value.ValueKind == JsonValueKind.Array;
-    }
-    private static bool GuidField(JsonElement element, string name, out Guid value) =>
-        Guid.TryParse(Text(element, name), out value) && value != Guid.Empty;
-    private static bool Date(JsonElement element, string name, out DateTimeOffset value) =>
-        DateTimeOffset.TryParseExact(Text(element, name),
+    private static bool DefinitionDate(string? text, out DateTimeOffset value) =>
+        DateTimeOffset.TryParseExact(text,
             ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mm:ssK"],
             CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
-    private static bool Number(JsonElement element, string name, out decimal value)
-    {
-        value = default;
-        return element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement field) &&
-            field.ValueKind == JsonValueKind.Number && field.TryGetDecimal(out value) && value >= 0;
-    }
     private static bool ValidName(string? name) => !string.IsNullOrWhiteSpace(name) &&
         name.Length <= 64 && name is not ("." or "..") && !name.Any(char.IsControl);
 
@@ -962,51 +903,8 @@ public sealed class InfisicalDynamicClient : IAsyncDisposable
             completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
             _disposeTask = completion.Task;
         }
-        _ = Task.Run(() => ShutdownAsync(drained, completion));
+        InfisicalShutdown.Start(completion, drained, _shutdown, _connection.ShutdownTimeout, _connection.Time);
         return new(completion.Task);
-    }
-    private async Task ShutdownAsync(Task drained, TaskCompletionSource completion)
-    {
-        var cleanup = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        // Cleanup must not depend on successful or cooperative host timer creation.
-        _ = Task.Run(async () =>
-        {
-            bool succeeded = true;
-            try
-            {
-                try { await _shutdown.CancelAsync().ConfigureAwait(false); }
-                catch (Exception) { succeeded = false; }
-            }
-            finally
-            {
-                try
-                {
-                    await drained.ConfigureAwait(false);
-                    _binding.Dispose();
-                }
-                catch (Exception) { succeeded = false; }
-                finally
-                {
-                    _shutdown.Dispose();
-                    cleanup.TrySetResult(succeeded);
-                }
-            }
-        });
-        try
-        {
-            if (await cleanup.Task.WaitAsync(_shutdownTimeout, _time).ConfigureAwait(false))
-                completion.TrySetResult();
-            else
-                completion.TrySetException(new InvalidOperationException("Dynamic client shutdown failed."));
-        }
-        catch (TimeoutException)
-        {
-            completion.TrySetException(new TimeoutException("Dynamic client shutdown timed out."));
-        }
-        catch (Exception)
-        {
-            completion.TrySetException(new InvalidOperationException("Dynamic client shutdown failed."));
-        }
     }
     /// <summary>Returns a fixed label without scope or identity.</summary>
     public override string ToString() => "[InfisicalDynamicClient]";

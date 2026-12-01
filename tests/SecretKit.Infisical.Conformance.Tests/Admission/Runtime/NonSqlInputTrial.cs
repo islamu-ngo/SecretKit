@@ -1,7 +1,7 @@
-using SecretKit.Infisical.Dynamic;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;

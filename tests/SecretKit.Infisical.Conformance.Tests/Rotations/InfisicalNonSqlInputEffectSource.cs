@@ -100,11 +100,12 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
         int commits = actual.Count(r => r.Applied);
         Guid? id = actual.LastOrDefault(r => r.DefinitionId is not null)?.DefinitionId ?? arm.Attempt.DefinitionId;
         bool absent = fixture.Snapshot(id) is null;
+        bool settled = MutationSettlementEstablished();
         long sequence = fixture.Tick();
         fence = new(arm, receipt, Guid.NewGuid().ToString(),
             actual.Length == 0 ? null : "native-request-" + actual[0].Sequence, sequence, fixture.Now,
             actual.Length, commits, commits != 0 && !read, id, true, absent,
-            fixture.Mode != "late-commit", fixture.Mode != "late-commit",
+            settled, settled,
             actual.Length <= 1, fixture.PendingActions == 0, fixture.PendingActions);
         pending = null;
         return fixture.Mode == "foreign-epoch-after-open" ?
@@ -177,6 +178,8 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
                 "controlled-private-" + keys[^1].Lineage);
         long sequence = fixture.Tick();
         Observations++;
+        if (fixture.Mode == "cleanup-replacement" && Observations == 2 && saved is not null)
+            fixture.ReplaceDefinitionForCleanup(saved);
         return new(binding!, id, configuration, phase, Guid.NewGuid().ToString(), sequence, fixture.Now,
             true, storage, options, root.ValidationKind,
             local ? null : original?.Action, local ? null : original?.Principal, local ? null : original?.Target,
@@ -193,7 +196,7 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
         // This is an explicit event-driven controlled clock delivery, not forced
         // deletion or a shortened native lifetime. Unexpiring orphans stay active.
         fixture.DeliverNaturalExpiry();
-        bool settled = fixture.PendingActions == 0 && fixture.Mode != "late-commit";
+        bool settled = fixture.PendingActions == 0 && MutationSettlementEstablished();
         registered = false;
         pending = null;
         packet?.Clear(); packet = null;
@@ -205,6 +208,14 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
             PrivateCopiesDestroyed, settled, settled, fixture.ActiveResources == 0,
             fixture.ActiveMaterials == 0, fixture.PendingActions, Registrations, settled ? 0 : 1);
     }
+
+    private bool MutationSettlementEstablished() => fixture.Mode switch
+    {
+        "late-commit" => false,
+        "unsettled-seed" => !fixture.Requests.Any(r => r.Method == "POST" && r.Applied),
+        "unsettled-update" => !fixture.Requests.Any(r => r.Method == "PATCH" && r.Applied),
+        _ => true
+    };
 
     private JsonObject MapPacket(JsonObject data) => Map(fixture.Provider,
         data["profile"]?.Deserialize<InfisicalDynamicProfileInput>(InfisicalNonSqlInputEffectTests.Options),

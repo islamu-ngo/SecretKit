@@ -13,9 +13,12 @@ public sealed class ImportDeliveryTests
         CancellationToken cancellationToken, OwnedConformanceScenario scenario = OwnedConformanceScenario.ImportDelivery)
     {
         var network = new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true };
-        await using var admin = new InfisicalClient(origin, adminTokens, network);
-        await using var runtime = new InfisicalClient(origin, runtimeTokens, network);
-        await using var denied = new InfisicalClient(origin, deniedTokens, network);
+        await using var admin = new InfisicalConnection(origin, adminTokens, network);
+        var adminImports = new InfisicalImportClient(admin);
+        await using var runtime = new InfisicalConnection(origin, runtimeTokens, network);
+        var runtimeSecrets = new InfisicalSecretClient(runtime);
+        await using var denied = new InfisicalConnection(origin, deniedTokens, network);
+        var deniedSecrets = new InfisicalSecretClient(denied);
         var administrative = new InfisicalNativeAuthority(admin.Authority, adminTokens, project);
         var dev = await Environment("dev");
         var prod = await Environment("prod");
@@ -33,16 +36,16 @@ public sealed class ImportDeliveryTests
             new InfisicalImportAddress(project, "prod", "/sdk-destination", destination.Id));
         var destinationAuthority = new InfisicalNativeAuthority(admin.Authority, adminTokens, project, "prod", "/sdk-destination");
         var firstReceipt = admin.CreateReceipt(importTarget);
-        var firstImport = await admin.CreateImportAsync(importTarget,
+        var firstImport = await adminImports.CreateImportAsync(importTarget,
             new InfisicalImportSource("dev", "/sdk-source-first"), false, destinationAuthority, firstReceipt, cancellationToken);
         Require(firstImport.Status, "first-import-create");
         await Assert.That(firstReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         var rawTarget = new SecretReference(runtime.Authority,
             new InfisicalSecretAddress(project, "prod", "/sdk-destination", key));
-        await Assert.That((await runtime.ReadAsync(rawTarget, cancellationToken)).Status).IsEqualTo(SecretStatus.Absent);
+        await Assert.That((await runtimeSecrets.ReadAsync(rawTarget, cancellationToken)).Status).IsEqualTo(SecretStatus.Absent);
         await Delivered(firstValue);
         var secondReceipt = admin.CreateReceipt(importTarget);
-        var secondImport = await admin.CreateImportAsync(importTarget,
+        var secondImport = await adminImports.CreateImportAsync(importTarget,
             new InfisicalImportSource("dev", "/sdk-source-second"), false, destinationAuthority, secondReceipt, cancellationToken);
         Require(secondImport.Status, "second-import-create");
         await Assert.That(secondReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -52,7 +55,7 @@ public sealed class ImportDeliveryTests
 
         var importInspection = new SecretReference(runtime.Authority,
             new InfisicalImportAddress(project, "prod", "/sdk-destination", destination.Id));
-        var imported = await runtime.ReadImportedSecretsAsync(importInspection, cancellationToken: cancellationToken);
+        var imported = await new InfisicalImportClient(runtime).ReadImportedSecretsAsync(importInspection, cancellationToken: cancellationToken);
         Require(imported.Status, "runtime-explicit-import-lookup");
         using (var values = imported.Value)
         {
@@ -62,19 +65,19 @@ public sealed class ImportDeliveryTests
                 .All(item => item.Material.Reveal() == firstValue.Reveal() || item.Material.Reveal() == secondValue.Reveal()))
                 .IsTrue();
         }
-        var deniedRead = await denied.ReadAsync(new SecretReference(denied.Authority,
+        var deniedRead = await deniedSecrets.ReadAsync(new SecretReference(denied.Authority,
             new InfisicalSecretAddress(project, "prod", "/sdk-destination", key, includeImports: true)), cancellationToken);
         await Assert.That(deniedRead.Status).IsEqualTo(SecretStatus.Denied);
 
         const string referenceKey = "SDK_REFERENCE_VALUE";
         using var expression = SecretMaterial.FromText("${" + key + "}");
         await Write("prod", "/sdk-destination", referenceKey, expression);
-        var literal = await runtime.ReadAsync(new SecretReference(runtime.Authority,
+        var literal = await runtimeSecrets.ReadAsync(new SecretReference(runtime.Authority,
             new InfisicalSecretAddress(project, "prod", "/sdk-destination", referenceKey)), cancellationToken);
         Require(literal.Status, "raw-reference-read");
         using (var read = literal.Value)
             await Assert.That(read.Material.Reveal() == expression.Reveal()).IsTrue();
-        var expanded = await runtime.ReadAsync(new SecretReference(runtime.Authority,
+        var expanded = await runtimeSecrets.ReadAsync(new SecretReference(runtime.Authority,
             new InfisicalSecretAddress(project, "prod", "/sdk-destination", referenceKey,
                 resolution: InfisicalResolution.ExpandedReferences)), cancellationToken);
         Require(expanded.Status, "expanded-reference-read");
@@ -86,21 +89,21 @@ public sealed class ImportDeliveryTests
                 new InfisicalImportAddress(project, "prod", "/sdk-destination", destination.Id, firstImport.Value.Id));
             var intended = new SecretReference(runtime.Authority,
                 new InfisicalSecretAddress(project, "prod", "/sdk-destination", key, includeImports: true));
-            var observed = await admin.ObserveImportEffectsAsync(selectedImport, runtime, intended, cancellationToken);
+            var observed = await adminImports.ObserveImportEffectsAsync(selectedImport, runtimeSecrets, intended, cancellationToken);
             Require(observed.Status, "fresh-import-effect-observation");
             await Assert.That(observed.Value.VisibilityStatus).IsEqualTo(SecretStatus.Success);
             await Assert.That(observed.Value.ImportCreated).IsEqualTo(InfisicalEffectEvidence.Observed);
             await Assert.That(observed.Value.ReplicationRequested).IsFalse();
             await Assert.That(observed.Value.FreshIntendedReadSucceeded).IsTrue();
-            await Assert.That(observed.Value.Destination).IsEqualTo(InfisicalDestinationEvidence.Unknown);
-            var deniedObservation = await admin.ObserveImportEffectsAsync(selectedImport, denied,
+            await Assert.That(observed.Value.DeliveredAt is not null).IsTrue();
+            var deniedObservation = await adminImports.ObserveImportEffectsAsync(selectedImport, deniedSecrets,
                 new SecretReference(denied.Authority, new InfisicalSecretAddress(project, "prod", "/sdk-destination", key)),
                 cancellationToken);
             Require(deniedObservation.Status, "denied-import-effect-observation");
             await Assert.That(deniedObservation.Value.VisibilityStatus).IsEqualTo(SecretStatus.Success);
             await Assert.That(deniedObservation.Value.DeliveryStatus).IsEqualTo(SecretStatus.Denied);
             await Assert.That(deniedObservation.Value.FreshIntendedReadSucceeded).IsFalse();
-            await Assert.That(deniedObservation.Value.Destination).IsEqualTo(InfisicalDestinationEvidence.Unknown);
+            await Assert.That(deniedObservation.Value.DeliveredAt).IsNull();
             Console.WriteLine("OWNED_IMPORT_CREATION_AND_FRESH_DENIED_DELIVERY_OBSERVED");
             Console.WriteLine("OWNED_DESTINATION_POLICY_CONTRACT_UNESTABLISHED");
             if (scenario == OwnedConformanceScenario.ImportEffects) return;
@@ -110,20 +113,20 @@ public sealed class ImportDeliveryTests
                 new InfisicalImportAddress(project, "prod", "/sdk-replicated", replicatedFolder.Id));
             var replicatedAuthority = new InfisicalNativeAuthority(admin.Authority, adminTokens, project, "prod", "/sdk-replicated");
             var replicationReceipt = admin.CreateReceipt(replicatedTarget);
-            var replicated = await admin.CreateImportAsync(replicatedTarget,
+            var replicated = await adminImports.CreateImportAsync(replicatedTarget,
                 new InfisicalImportSource("dev", "/sdk-source-first"), true, replicatedAuthority,
                 replicationReceipt, cancellationToken);
             if (replicated.Status != SecretStatus.Success)
                 throw new InvalidOperationException($"Owned replication request: {replicated.Status}; evidence: {replicationReceipt.Evidence}.");
             await Assert.That(replicationReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
-            var replicationObservation = await admin.ObserveImportEffectsAsync(new SecretReference(admin.Authority,
+            var replicationObservation = await adminImports.ObserveImportEffectsAsync(new SecretReference(admin.Authority,
                 new InfisicalImportAddress(project, "prod", "/sdk-replicated", replicatedFolder.Id, replicated.Value.Id)),
-                runtime, new SecretReference(runtime.Authority,
+                runtimeSecrets, new SecretReference(runtime.Authority,
                     new InfisicalSecretAddress(project, "prod", "/sdk-replicated", key)), cancellationToken);
             Require(replicationObservation.Status, "replication-observation");
             await Assert.That(replicationObservation.Value.VisibilityStatus).IsEqualTo(SecretStatus.Success);
             await Assert.That(replicationObservation.Value.ReplicationRequested).IsTrue();
-            await Assert.That(replicationObservation.Value.Destination).IsEqualTo(InfisicalDestinationEvidence.Unknown);
+            await Assert.That(replicationObservation.Value.DeliveredAt.HasValue).IsEqualTo(replicationObservation.Value.FreshIntendedReadSucceeded);
             // One fresh observation, not a poll or a claim that background replication converged.
             await Assert.That(replicationObservation.Value.DeliveryStatus is SecretStatus.Success or SecretStatus.Absent).IsTrue();
             Console.WriteLine("OWNED_REPLICATION_FRESH_DELIVERY_" + replicationObservation.Value.DeliveryStatus);
@@ -133,7 +136,7 @@ public sealed class ImportDeliveryTests
 
         async Task<InfisicalEnvironment> Environment(string slug)
         {
-            var result = await admin.GetEnvironmentAsync(new SecretReference(admin.Authority,
+            var result = await new InfisicalInventoryClient(admin).GetEnvironmentAsync(new SecretReference(admin.Authority,
                 new InfisicalEnvironmentAddress(project, slug, InfisicalOrganizationSelector.Slug)), cancellationToken);
             Require(result.Status, "environment-inspection");
             return result.Value;
@@ -143,7 +146,7 @@ public sealed class ImportDeliveryTests
             var target = new SecretReference(admin.Authority,
                 new InfisicalFolderAddress(project, environment, environmentId, "/", name: name));
             var receipt = admin.CreateReceipt(target);
-            var result = await admin.CreateFolderAsync(target, administrative, receipt, cancellationToken: cancellationToken);
+            var result = await new InfisicalPolicyClient(admin).CreateFolderAsync(target, administrative, receipt, cancellationToken: cancellationToken);
             Require(result.Status, "folder-create");
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             return result.Value;
@@ -152,12 +155,12 @@ public sealed class ImportDeliveryTests
         {
             var target = new SecretReference(admin.Authority, new InfisicalSecretAddress(project, environment, path, name));
             var receipt = admin.CreateReceipt(target);
-            Require((await admin.CreateAsync(target, material, receipt, cancellationToken)).Status, "source-or-local-write");
+            Require((await new InfisicalSecretClient(admin).CreateAsync(target, material, receipt, cancellationToken)).Status, "source-or-local-write");
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         }
         async Task Delivered(SecretMaterial expected)
         {
-            var result = await runtime.ReadAsync(new SecretReference(runtime.Authority,
+            var result = await runtimeSecrets.ReadAsync(new SecretReference(runtime.Authority,
                 new InfisicalSecretAddress(project, "prod", "/sdk-destination", key, includeImports: true)), cancellationToken);
             Require(result.Status, "fresh-imported-runtime-read");
             using var read = result.Value;

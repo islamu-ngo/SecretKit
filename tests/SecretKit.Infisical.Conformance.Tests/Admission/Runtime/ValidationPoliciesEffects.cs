@@ -11,23 +11,23 @@ internal static class ValidationPoliciesEffects
         IInfisicalRotationCredentialObserver? rotationBackend = null, HttpMessageHandler? offlineRotationTransport = null)
     {
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.CreateValidationRuleAsync",
-            "SecretKit.Infisical.InfisicalClient.CreateValidationRuleAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalValidationInput,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.CreateValidationRuleAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalValidationInput,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             ["kind.StaticSecrets", "kind.DynamicSecrets", "kind.SecretRotations", "StaticSecrets.keyConstraints", "StaticSecrets.valueConstraints", "StaticSecrets.uniqueAcrossLastVersions", "StaticSecrets.uniqueWithinScope", "DynamicSecrets.SqlDatabase", "DynamicSecrets.Milvus", "SecretRotations.PostgresCredentials", "SecretRotations.MysqlCredentials", "SecretRotations.MssqlCredentials", "SecretRotations.OracleCredentials", "SecretRotations.UnixLinuxLocalAccount", "SecretRotations.LdapPassword", "description.omitted", "description.value", "isActive.omitted", "isActive.false", "isActive.true", "environment.omitted", "environment.value", "secretPath.value"], true,
             (d, p, t) => ExecuteAsync(env, d, p, t, backend, rotationFactory, rotationBackend, offlineRotationTransport));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.DeleteValidationRuleAsync",
-            "SecretKit.Infisical.InfisicalClient.DeleteValidationRuleAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.DeleteValidationRuleAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             ["kind.StaticSecrets", "kind.DynamicSecrets", "kind.SecretRotations"], true,
             (d, p, t) => ExecuteAsync(env, d, p, t, backend, rotationFactory, rotationBackend, offlineRotationTransport));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.GetValidationRuleAsync",
-            "SecretKit.Infisical.InfisicalClient.GetValidationRuleAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.GetValidationRuleAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
             ["selector.exact", "kind.StaticSecrets", "kind.DynamicSecrets", "kind.SecretRotations"], false,
             (d, p, t) => ExecuteAsync(env, d, p, t, backend, rotationFactory, rotationBackend, offlineRotationTransport));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.ListValidationRulesAsync",
-            "SecretKit.Infisical.InfisicalClient.ListValidationRulesAsync(SecretKit.Core.SecretReference,System.Int32,System.Boolean,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.ListValidationRulesAsync(SecretKit.Core.SecretReference,System.Int32,System.Boolean,System.Threading.CancellationToken)",
             ["allKinds.false", "allKinds.true", "kind.StaticSecrets", "kind.DynamicSecrets", "kind.SecretRotations"], false,
             (d, p, t) => ExecuteAsync(env, d, p, t, backend, rotationFactory, rotationBackend, offlineRotationTransport));
         InfisicalImportPolicyFamilies.Add(registry, env, expected, "i.runtime.InfisicalClient.UpdateValidationRuleAsync",
-            "SecretKit.Infisical.InfisicalClient.UpdateValidationRuleAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalValidationInput,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalPolicyClient.UpdateValidationRuleAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalValidationInput,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)",
             ["kind.StaticSecrets", "kind.DynamicSecrets", "kind.SecretRotations", "StaticSecrets.keyConstraints", "StaticSecrets.valueConstraints", "StaticSecrets.uniqueAcrossLastVersions", "StaticSecrets.uniqueWithinScope", "DynamicSecrets.SqlDatabase", "DynamicSecrets.Milvus", "SecretRotations.PostgresCredentials", "SecretRotations.MysqlCredentials", "SecretRotations.MssqlCredentials", "SecretRotations.OracleCredentials", "SecretRotations.UnixLinuxLocalAccount", "SecretRotations.LdapPassword", "description.omitted", "description.value", "isActive.omitted", "isActive.false", "isActive.true", "environment.omitted", "environment.value", "secretPath.value", "description.null", "environment.null", "keyConstraints.null", "valueConstraints.null"], true,
             (d, p, t) => ExecuteAsync(env, d, p, t, backend, rotationFactory, rotationBackend, offlineRotationTransport));
     }
@@ -188,11 +188,16 @@ internal static class ValidationPoliciesEffects
                 offlineRotationTransport) : null;
         string name = "sk-" + Guid.NewGuid().ToString("N");
         string? id = null;
-        SecretReference Target(InfisicalClient c, bool collection = false, bool newRule = false) =>
+        MutationReceipt? creationReceipt = null;
+        bool appliedDeletion = delete && i.ExpectedApplied;
+        var observer = new InfisicalPolicyClient(f.Observer);
+        AbsenceTarget<InfisicalValidationRule> DeletedRule() =>
+            ScopedRule(id, name, f.Folder, i.Seed.SupplyEnvironment ? i.Fixture.Environment : null);
+        SecretReference Target(InfisicalConnection c, bool collection = false, bool newRule = false) =>
             new(c.Authority, new InfisicalValidationAddress(i.Fixture.ProjectId, i.Kind,
                 collection || newRule ? null : id, collection ? null :
                     i.Seed.SupplyEnvironment ? i.Fixture.Environment : null, collection ? null : f.Folder));
-        InfisicalNativeAuthority Authority(InfisicalClient c, NativeIdentityRole role) =>
+        InfisicalNativeAuthority Authority(InfisicalConnection c, NativeIdentityRole role) =>
             new(c.Authority, env.Tokens(role), i.Fixture.ProjectId);
         string kindPath = i.Kind switch
         {
@@ -208,12 +213,12 @@ internal static class ValidationPoliciesEffects
             if (!create)
             {
                 var seed = Target(f.Setup, newRule: true);
-                var r = f.Setup.CreateReceipt(seed);
-                var seeded = await f.Setup.CreateValidationRuleAsync(seed, i.Seed.Build(name, f, true),
-                    Authority(f.Setup, NativeIdentityRole.Setup), r, token);
-                p.Contract(seeded.IsSuccess && r.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
+                creationReceipt = f.Setup.CreateReceipt(seed);
+                var seeded = await new InfisicalPolicyClient(f.Setup).CreateValidationRuleAsync(seed, i.Seed.Build(name, f, true),
+                    Authority(f.Setup, NativeIdentityRole.Setup), creationReceipt, token);
+                p.Contract(seeded.IsSuccess && creationReceipt.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
                 id = seeded.Value.Id;
-                var initial = await f.Observer.GetValidationRuleAsync(Target(f.Observer), token);
+                var initial = await new InfisicalPolicyClient(f.Observer).GetValidationRuleAsync(Target(f.Observer), token);
                 p.Contract(initial.IsSuccess && Matches(initial.Value, i.Seed, name, f, null),
                     NativeFailure.ObserverUnavailable);
                 if (i.Kind == InfisicalValidationKind.StaticSecrets)
@@ -226,7 +231,7 @@ internal static class ValidationPoliciesEffects
             }
             if (dynamic is not null || rotation is not null)
             {
-                var baselineRules = await f.Observer.ListValidationRulesAsync(Target(f.Observer, collection: true),
+                var baselineRules = await new InfisicalPolicyClient(f.Observer).ListValidationRulesAsync(Target(f.Observer, collection: true),
                     cancellationToken: token);
                 p.Contract(baselineRules.IsSuccess && baselineRules.Value.IsComplete &&
                     baselineRules.Value.Items.Count == (create ? 0 : 1) &&
@@ -247,19 +252,20 @@ internal static class ValidationPoliciesEffects
                 }
             }
             bool denied = InfisicalImportPolicyFamilies.Denied(d);
-            InfisicalClient c = denied ? f.Denied : f.Runtime;
+            InfisicalConnection c = denied ? f.Denied : f.Runtime;
             var target = Target(c, collection: list, newRule: create);
             // Creation scope belongs to the selected input, not the seed branch.
             if (create) target = new(c.Authority, new InfisicalValidationAddress(i.Fixture.ProjectId, i.Kind,
                 environment: i.Change.SupplyEnvironment ? i.Fixture.Environment : null, secretPath: f.Folder));
             var receipt = c.CreateReceipt(target);
+            if (create) creationReceipt = receipt;
             var authority = Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime);
             string path = "/api/v1/secret-validation-rules" + (list && i.AllKinds ? "" : "/" + kindPath) +
                 (list || create ? "" : "/" + id);
             if (list)
             {
                 var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "GET",
-                    ct => c.ListValidationRulesAsync(target, i.MaximumItems, i.AllKinds, ct), token);
+                    ct => new InfisicalPolicyClient(c).ListValidationRulesAsync(target, i.MaximumItems, i.AllKinds, ct), token);
                 InfisicalImportPolicyFamilies.Result(dispatch, null, denied ? SecretStatus.Denied : SecretStatus.Success, default, p);
                 if (dispatch.Outcome is { IsSuccess: true } result)
                     p.Contract(result.Value.Items.Any(rule => rule.Id == id && Matches(rule, i.Seed, name, f, null)),
@@ -269,9 +275,9 @@ internal static class ValidationPoliciesEffects
             {
                 var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path,
                     create ? "POST" : update ? "PATCH" : delete ? "DELETE" : "GET",
-                    ct => create ? c.CreateValidationRuleAsync(target, i.Change.Build(name, f, true), authority, receipt, ct) :
-                        update ? c.UpdateValidationRuleAsync(target, i.Change.Build(name, f, false), authority, receipt, ct) :
-                        delete ? c.DeleteValidationRuleAsync(target, authority, receipt, ct) : c.GetValidationRuleAsync(target, ct), token);
+                    ct => create ? new InfisicalPolicyClient(c).CreateValidationRuleAsync(target, i.Change.Build(name, f, true), authority, receipt, ct) :
+                        update ? new InfisicalPolicyClient(c).UpdateValidationRuleAsync(target, i.Change.Build(name, f, false), authority, receipt, ct) :
+                        delete ? new InfisicalPolicyClient(c).DeleteValidationRuleAsync(target, authority, receipt, ct) : new InfisicalPolicyClient(c).GetValidationRuleAsync(target, ct), token);
                 InfisicalImportPolicyFamilies.Result(dispatch, create || update || delete ? receipt : null,
                     denied ? SecretStatus.Denied : SecretStatus.Success,
                     InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
@@ -280,14 +286,19 @@ internal static class ValidationPoliciesEffects
                 if (!create && !update && !delete && dispatch.Outcome is { IsSuccess: true } read)
                     p.Contract(Matches(read.Value, i.Seed, name, f, null), NativeFailure.ContractMismatch);
             }
-            var observed = await f.Observer.ListValidationRulesAsync(Target(f.Observer, collection: true),
+            var observed = await observer.ListValidationRulesAsync(Target(f.Observer, collection: true),
                 cancellationToken: token);
             p.Contract(observed.IsSuccess && observed.Value.IsComplete, NativeFailure.ObserverUnavailable);
             var selected = observed.Value.Items.SingleOrDefault(rule => id is null ? rule.Name == name : rule.Id == id);
-            bool absent = create && !i.ExpectedApplied || delete && i.ExpectedApplied;
-            p.Contract(absent ? selected is null : selected is not null &&
-                Matches(selected, create ? i.Change : update && i.ExpectedApplied ? i.Change : i.Seed,
-                    name, f, update && i.ExpectedApplied ? i.Seed : null), NativeFailure.EffectMismatch);
+            bool absent = create && !i.ExpectedApplied || appliedDeletion;
+            if (appliedDeletion)
+            {
+                var exact = await observer.GetValidationRuleAsync(Target(f.Observer), token);
+                p.Contract(AbsenceWitness.Holds(exact, observed, DeletedRule()), NativeFailure.EffectMismatch);
+            }
+            else p.Contract(absent ? selected is null : selected is not null &&
+                    Matches(selected, create ? i.Change : update && i.ExpectedApplied ? i.Change : i.Seed,
+                        name, f, update && i.ExpectedApplied ? i.Seed : null), NativeFailure.EffectMismatch);
             if (dynamic is not null || rotation is not null)
             {
                 p.Contract(observed.Value.Items.Count == (absent ? 0 : 1), NativeFailure.ObserverUnavailable);
@@ -336,25 +347,37 @@ internal static class ValidationPoliciesEffects
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             try
             {
-                var found = await f.Observer.ListValidationRulesAsync(Target(f.Observer, collection: true),
+                p.Contract(id is not null || creationReceipt?.Evidence is null or DispatchEvidence.NotDispatched or DispatchEvidence.Rejected,
+                    NativeFailure.CleanupIncomplete);
+                var found = await new InfisicalPolicyClient(f.Observer).ListValidationRulesAsync(Target(f.Observer, collection: true),
                     cancellationToken: cleanup.Token);
                 p.Contract(found.IsSuccess && found.Value.IsComplete, NativeFailure.CleanupIncomplete);
-                foreach (var rule in found.Value.Items.Where(r => id is null ? r.Name == name : r.Id == id))
+                if (id is null)
+                    p.Contract(!found.Value.Items.Any(r => r.Name == name), NativeFailure.CleanupIncomplete);
+                foreach (var rule in found.Value.Items.Where(r => id is not null && r.Id == id))
                 {
                     var owned = new SecretReference(f.Administrative.Authority, new InfisicalValidationAddress(
                         i.Fixture.ProjectId, i.Kind, rule.Id, rule.Environment, rule.SecretPath));
-                    var removed = await f.Administrative.DeleteValidationRuleAsync(owned,
+                    var removed = await new InfisicalPolicyClient(f.Administrative).DeleteValidationRuleAsync(owned,
                         Authority(f.Administrative, NativeIdentityRole.Administrative), f.Administrative.CreateReceipt(owned), cleanup.Token);
-                    var gone = await f.Observer.GetValidationRuleAsync(new(f.Observer.Authority, owned.Address), cleanup.Token);
-                    var remainingRules = await f.Observer.ListValidationRulesAsync(Target(f.Observer, collection: true),
+                    var gone = await new InfisicalPolicyClient(f.Observer).GetValidationRuleAsync(new(f.Observer.Authority, owned.Address), cleanup.Token);
+                    var remainingRules = await new InfisicalPolicyClient(f.Observer).ListValidationRulesAsync(Target(f.Observer, collection: true),
                         cancellationToken: cleanup.Token);
                     p.Contract((removed.IsSuccess || AbsenceWitness.Concealed(removed)) &&
-                        AbsenceWitness.Holds(gone, remainingRules, new AbsenceTarget<InfisicalValidationRule>(
-                            rule.Id, rule.Name, x => x.Id, x => x.Name)), NativeFailure.CleanupIncomplete);
+                        AbsenceWitness.Holds(gone, remainingRules,
+                            ScopedRule(rule.Id, rule.Name, rule.SecretPath, rule.Environment)),
+                        NativeFailure.CleanupIncomplete);
+                }
+                if (appliedDeletion && id is not null)
+                {
+                    var exact = await observer.GetValidationRuleAsync(Target(f.Observer), cleanup.Token);
+                    var remaining = await observer.ListValidationRulesAsync(Target(f.Observer, collection: true),
+                        cancellationToken: cleanup.Token);
+                    p.Contract(AbsenceWitness.Holds(exact, remaining, DeletedRule()), NativeFailure.CleanupIncomplete);
                 }
                 if (dynamic is not null || rotation is not null)
                 {
-                    var remaining = await f.Observer.ListValidationRulesAsync(Target(f.Observer, collection: true),
+                    var remaining = await new InfisicalPolicyClient(f.Observer).ListValidationRulesAsync(Target(f.Observer, collection: true),
                         cancellationToken: cleanup.Token);
                     p.Contract(remaining.IsSuccess && remaining.Value.IsComplete && remaining.Value.Items.Count == 0,
                         NativeFailure.CleanupIncomplete);
@@ -362,7 +385,7 @@ internal static class ValidationPoliciesEffects
             }
             catch (Exception)
             {
-                env.ConfirmPrerequisite(d.Key.Scope, "approved-sandbox-cleanup", NativeObservation.Mismatched);
+                f.RetainForRecovery();
                 p.Contract(false, NativeFailure.CleanupIncomplete);
             }
         }
@@ -381,7 +404,7 @@ internal static class ValidationPoliciesEffects
             var target = f.Secret(f.Runtime, trial.Key);
             var r = f.Runtime.CreateReceipt(target);
             using var material = SecretMaterial.FromText(trial.BaselineValue);
-            var created = await f.Runtime.CreateAsync(target, material, r, token);
+            var created = await new InfisicalSecretClient(f.Runtime).CreateAsync(target, material, r, token);
             p.Contract(created.IsSuccess && created.Value.Disposition == InfisicalChangeDisposition.Applied &&
                 r.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
             await f.ObserveAsync([new(trial.Key, SecretStatus.Success, trial.BaselineValue, null)], token, recordEffect: false);
@@ -391,7 +414,7 @@ internal static class ValidationPoliciesEffects
                     f.Input.Environment, f.Folder, f.FolderId));
                 InfisicalBulkSecret[] items = [new(trial.Key)];
                 var receipt = new InfisicalBulkReceipt(f.Runtime, bulk, items, InfisicalBulkOperation.Delete);
-                var deleted = await f.Runtime.DeleteSecretsAsync(bulk, items,
+                var deleted = await new InfisicalSecretClient(f.Runtime).DeleteSecretsAsync(bulk, items,
                     f.Authority(f.Runtime, NativeIdentityRole.Runtime), receipt, token);
                 p.Contract(deleted.IsSuccess && deleted.Value.AllApplied, NativeFailure.MissingPrerequisite);
                 await f.ObserveAsync([new(trial.Key, SecretStatus.Absent, null, null)], token, recordEffect: false);
@@ -407,8 +430,8 @@ internal static class ValidationPoliciesEffects
             var target = f.Secret(f.Runtime, trial.Key);
             var receipt = f.Runtime.CreateReceipt(target);
             using var material = SecretMaterial.FromText(trial.Value);
-            var attempted = trial.Update ? await f.Runtime.UpdateValueAsync(target, material, receipt, token) :
-                await f.Runtime.CreateAsync(target, material, receipt, token);
+            var attempted = trial.Update ? await new InfisicalSecretClient(f.Runtime).UpdateValueAsync(target, material, receipt, token) :
+                await new InfisicalSecretClient(f.Runtime).CreateAsync(target, material, receipt, token);
             p.Contract(attempted.Status == trial.ExpectedStatus && receipt.Evidence ==
                 (trial.ExpectedStatus == SecretStatus.Success ? DispatchEvidence.Applied :
                     trial.ExpectedStatus == SecretStatus.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected),
@@ -418,6 +441,10 @@ internal static class ValidationPoliciesEffects
                 applied ? trial.Value : trial.Update ? trial.BaselineValue : null, null)], token);
         }
     }
+
+    private static AbsenceTarget<InfisicalValidationRule> ScopedRule(string? id, string name,
+        string? path, string? environment) => new(id, name, rule => rule.Id,
+            rule => rule.SecretPath == path && rule.Environment == environment ? rule.Name : null);
 
     private static bool Matches(InfisicalValidationRule r, RuleInput changed, string name,
         StaticOwnedFixture f, RuleInput? seed)

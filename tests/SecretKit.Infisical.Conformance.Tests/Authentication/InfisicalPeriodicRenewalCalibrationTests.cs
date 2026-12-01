@@ -208,9 +208,9 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
         {
             // Fresh public consumer, independent of the effect implementation.
             using var tokens = new CalibrationTokens(material);
-            await using var client = new InfisicalClient(fixture.Origin, tokens,
+            await using var client = new InfisicalConnection(fixture.Origin, tokens,
                 new() { AllowLoopbackDevelopmentHttp = true });
-            var result = await client.ReadAsync(new(client.Authority,
+            var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
                 new InfisicalSecretAddress("project", "env", "/borrowed", key)), deadline.Token);
             if (result.IsSuccess)
             {

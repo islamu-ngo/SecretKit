@@ -12,21 +12,21 @@ public sealed class ImportEffectTests
     public async Task ImportConfigurationReplicationAndDestinationPolicyAreIndependent(bool approvalPolicy)
     {
         var state = new ImportState { DestinationPolicy = approvalPolicy };
-        await using InfisicalClient observer = Phase5TestSupport.Client(new ImportBackend(state), "observer");
-        await using InfisicalClient intended = Phase5TestSupport.Client(new ImportBackend(state), "intended");
+        await using InfisicalConnection observer = Phase5TestSupport.Client(new ImportBackend(state), "observer");
+        await using InfisicalConnection intended = Phase5TestSupport.Client(new ImportBackend(state), "intended");
         var target = ImportTarget(observer);
         var receipt = observer.CreateReceipt(target);
-        InfisicalImport import = (await observer.CreateImportAsync(target, new("source", "/shared"), true,
+        InfisicalImport import = (await new InfisicalImportClient(observer).CreateImportAsync(target, new("source", "/shared"), true,
             Phase5TestSupport.Admin(observer), receipt)).Value;
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(import.IsReplication).IsTrue();
         await Assert.That(state.Import is not null).IsTrue();
         var observedTarget = ImportTarget(observer, import.Id);
         var readTarget = SecretTarget(intended);
-        InfisicalImportEffectObservation observation = (await observer.ObserveImportEffectsAsync(observedTarget, intended, readTarget)).Value;
+        InfisicalImportEffectObservation observation = (await new InfisicalImportClient(observer).ObserveImportEffectsAsync(observedTarget, new InfisicalSecretClient(intended), readTarget)).Value;
         await Assert.That(observation.ImportCreated).IsEqualTo(InfisicalEffectEvidence.Observed);
         await Assert.That(observation.ReplicationRequested).IsTrue();
-        await Assert.That(observation.Destination).IsEqualTo(InfisicalDestinationEvidence.Unknown);
+        await Assert.That(observation.DeliveredVersion).IsEqualTo(approvalPolicy ? null : "1");
         await Assert.That(observation.DeliveryStatus).IsEqualTo(approvalPolicy ? SecretStatus.Unknown : SecretStatus.Success);
         await Assert.That(observation.FreshIntendedReadSucceeded).IsEqualTo(!approvalPolicy);
         // Even the server's success report cannot establish approval policy merge/completeness.
@@ -34,54 +34,98 @@ public sealed class ImportEffectTests
         if (approvalPolicy)
         {
             state.ApplyDestinationApproval();
-            InfisicalImportEffectObservation afterApproval = (await observer.ObserveImportEffectsAsync(observedTarget, intended, readTarget)).Value;
+            InfisicalImportEffectObservation afterApproval = (await new InfisicalImportClient(observer).ObserveImportEffectsAsync(observedTarget, new InfisicalSecretClient(intended), readTarget)).Value;
             await Assert.That(afterApproval.DeliveryStatus).IsEqualTo(SecretStatus.Success);
-            await Assert.That(afterApproval.Destination).IsEqualTo(InfisicalDestinationEvidence.Unknown);
+            await Assert.That(afterApproval.DeliveredVersion).IsEqualTo("1");
         }
         await Assert.That(JsonSerializer.Serialize(observation).Contains(state.SourceValue, StringComparison.Ordinal)).IsFalse();
         await Assert.That(JsonSerializer.Serialize(import).Contains("/shared", StringComparison.Ordinal)).IsFalse();
     }
 
     [Test]
-    public async Task FreshIntendedDenialNeverUsesSuccessfulAdminRead()
+    [Arguments("https://INFISICAL.test:443/")]
+    [Arguments("https://@infisical.test")]
+    public async Task FreshIntendedDenialNeverUsesSuccessfulAdminRead(string intendedOrigin)
     {
         var state = new ImportState { DenyIntended = true };
-        await using InfisicalClient admin = Phase5TestSupport.Client(new ImportBackend(state), "admin");
-        await using InfisicalClient intended = Phase5TestSupport.Client(new ImportBackend(state), "intended");
+        await using InfisicalConnection admin = Phase5TestSupport.Client(new ImportBackend(state), "admin");
+        await using var intended = new InfisicalConnection(new Uri(intendedOrigin),
+            new Phase5TestSupport.Tokens("intended"), new InfisicalNetworkOptions(), null, new ImportBackend(state));
         var target = ImportTarget(admin);
-        InfisicalImport import = (await admin.CreateImportAsync(target, new("source", "/shared"), true,
+        InfisicalImport import = (await new InfisicalImportClient(admin).CreateImportAsync(target, new("source", "/shared"), true,
             Phase5TestSupport.Admin(admin), admin.CreateReceipt(target))).Value;
-        using SecretRead adminRead = (await admin.ReadAsync(SecretTarget(admin))).Value;
+        using SecretRead adminRead = (await new InfisicalSecretClient(admin).ReadAsync(SecretTarget(admin))).Value;
         await Assert.That(adminRead.Material.Reveal()).IsEqualTo(state.SourceValue);
         var observedTarget = ImportTarget(admin, import.Id);
-        InfisicalImportEffectObservation result = (await admin.ObserveImportEffectsAsync(observedTarget, intended, SecretTarget(intended))).Value;
+        InfisicalImportEffectObservation result = (await new InfisicalImportClient(admin).ObserveImportEffectsAsync(observedTarget, new InfisicalSecretClient(intended), SecretTarget(intended))).Value;
         await Assert.That(result.VisibilityStatus).IsEqualTo(SecretStatus.Success);
         await Assert.That(result.DeliveryStatus).IsEqualTo(SecretStatus.Denied);
         await Assert.That(result.FreshIntendedReadSucceeded).IsFalse();
         state.DenyIntended = false;
-        await Assert.That((await admin.ObserveImportEffectsAsync(observedTarget, intended, SecretTarget(intended))).Value.FreshIntendedReadSucceeded).IsTrue();
+        await Assert.That((await new InfisicalImportClient(admin).ObserveImportEffectsAsync(observedTarget, new InfisicalSecretClient(intended), SecretTarget(intended))).Value.FreshIntendedReadSucceeded).IsTrue();
     }
 
     [Test]
     public async Task ImportListUpdateDeleteAndGroupedValuesUseCurrentWireContracts()
     {
         var state = new ImportState();
-        await using InfisicalClient client = Phase5TestSupport.Client(new ImportBackend(state));
+        await using InfisicalConnection client = Phase5TestSupport.Client(new ImportBackend(state));
         InfisicalNativeAuthority admin = Phase5TestSupport.Admin(client);
         var create = ImportTarget(client);
-        InfisicalImport import = (await client.CreateImportAsync(create, new("source", "/shared", "source-project"), false, admin, client.CreateReceipt(create))).Value;
-        await Assert.That((await client.ListImportsAsync(create)).Value.Items.Single().Id).IsEqualTo(import.Id);
+        InfisicalImport import = (await new InfisicalImportClient(client).CreateImportAsync(create, new("source", "/shared", "source-project"), false, admin, client.CreateReceipt(create))).Value;
+        await Assert.That(import.SourceProjectId).IsNull();
+        InfisicalImport listed = (await new InfisicalImportClient(client).ListImportsAsync(create)).Value.Items.Single();
+        await Assert.That(listed.Id).IsEqualTo(import.Id);
+        await Assert.That(listed.SourceProjectId).IsEqualTo("source-project");
         var byId = ImportTarget(client, import.Id);
-        await Assert.That((await client.GetImportAsync(byId)).Value.FolderId).IsEqualTo(Phase5TestSupport.Id);
-        await Assert.That((await client.UpdateImportAsync(byId, admin, client.CreateReceipt(byId), position: 2)).Value.Position).IsEqualTo(2d);
-        using InfisicalImportedSecrets grouped = (await client.ReadImportedSecretsAsync(create)).Value;
+        await Assert.That((await new InfisicalImportClient(client).GetImportAsync(byId)).Value.FolderId).IsEqualTo(Phase5TestSupport.Id);
+        await Assert.That((await new InfisicalImportClient(client).UpdateImportAsync(byId, admin, client.CreateReceipt(byId), position: 2)).Value.Position).IsEqualTo(2d);
+        using InfisicalImportedSecrets grouped = (await new InfisicalImportClient(client).ReadImportedSecretsAsync(create)).Value;
         await Assert.That(grouped.Items.Single().Material.Reveal()).IsEqualTo(state.SourceValue);
         await Assert.That(grouped.Items.Single().Environment).IsEqualTo("source");
         await Assert.That(grouped.IsComplete).IsTrue();
         await Assert.That(JsonSerializer.Serialize(grouped).Contains(state.SourceValue, StringComparison.Ordinal)).IsFalse();
-        await Assert.That((await client.DeleteImportAsync(byId, admin, client.CreateReceipt(byId))).Value.Id).IsEqualTo(import.Id);
-        await Assert.That((await client.ListImportsAsync(create)).Value.Items.Count).IsEqualTo(0);
-        await Assert.That((await client.GetImportAsync(byId)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalImportClient(client).DeleteImportAsync(byId, admin, client.CreateReceipt(byId))).Value.Id).IsEqualTo(import.Id);
+        await Assert.That((await new InfisicalImportClient(client).ListImportsAsync(create)).Value.Items.Count).IsEqualTo(0);
+        await Assert.That((await new InfisicalImportClient(client).GetImportAsync(byId)).Status).IsEqualTo(SecretStatus.Unknown);
+    }
+
+    [Test]
+    [Arguments("distinct", 2)]
+    [Arguments("distinct", 1)]
+    [Arguments("same", 2)]
+    [Arguments("same", 1)]
+    [Arguments("case", 1)]
+    public async Task ImportInventoryRejectsRepeatedIdentityEvenBeyondTheItemLimit(string identity, int maximumItems)
+    {
+        const string firstId = "bb4b7959-a8ef-493f-a2c1-807b3be3aa71";
+        bool duplicate = identity != "distinct";
+        var state = new ImportState
+        {
+            FirstListedImportId = firstId,
+            SecondListedImportId = identity switch
+            {
+                "same" => firstId,
+                "case" => firstId.ToUpperInvariant(),
+                "distinct" => Phase5TestSupport.EnvironmentId,
+                _ => throw new ArgumentOutOfRangeException(nameof(identity))
+            }
+        };
+        await using InfisicalConnection client = Phase5TestSupport.Client(new ImportBackend(state));
+        var imports = new InfisicalImportClient(client);
+        var target = ImportTarget(client);
+        await Assert.That((await imports.CreateImportAsync(target, new("source", "/shared"), false,
+            Phase5TestSupport.Admin(client), client.CreateReceipt(target))).Status).IsEqualTo(SecretStatus.Success);
+
+        var outcome = await imports.ListImportsAsync(target, maximumItems);
+
+        await Assert.That(outcome.Status).IsEqualTo(duplicate ? SecretStatus.Unknown : SecretStatus.Success);
+        if (!duplicate)
+        {
+            string[] orderedIds = [firstId, Phase5TestSupport.EnvironmentId];
+            await Assert.That(outcome.Value.Items.Select(item => item.Id).SequenceEqual(orderedIds.Take(maximumItems))).IsTrue();
+            await Assert.That(outcome.Value.IsComplete).IsEqualTo(maximumItems == orderedIds.Length);
+        }
     }
 
     [Test]
@@ -90,11 +134,11 @@ public sealed class ImportEffectTests
     public async Task ImportLostResponseAndCancellationRetainConfigurationUncertainty(bool cancel)
     {
         var state = new ImportState { DropResponse = !cancel, HoldResponse = cancel };
-        await using InfisicalClient client = Phase5TestSupport.Client(new ImportBackend(state));
+        await using InfisicalConnection client = Phase5TestSupport.Client(new ImportBackend(state));
         var target = ImportTarget(client);
         var receipt = client.CreateReceipt(target);
         using var cancellation = new CancellationTokenSource();
-        Task<SecretOutcome<InfisicalImport>> pending = client.CreateImportAsync(target, new("source", "/shared"), false,
+        Task<SecretOutcome<InfisicalImport>> pending = new InfisicalImportClient(client).CreateImportAsync(target, new("source", "/shared"), false,
             Phase5TestSupport.Admin(client), receipt, cancellation.Token).AsTask();
         if (cancel)
         {
@@ -107,27 +151,27 @@ public sealed class ImportEffectTests
             await Assert.That((await pending).Status).IsEqualTo(SecretStatus.Unknown);
         }
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await client.ListImportsAsync(target)).Value.Items.Count).IsEqualTo(1);
-        await Assert.That((await client.CreateImportAsync(target, new("source", "/shared"), false,
+        await Assert.That((await new InfisicalImportClient(client).ListImportsAsync(target)).Value.Items.Count).IsEqualTo(1);
+        await Assert.That((await new InfisicalImportClient(client).CreateImportAsync(target, new("source", "/shared"), false,
             Phase5TestSupport.Admin(client), receipt)).Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That((await client.ListImportsAsync(target)).Value.Items.Count).IsEqualTo(1);
+        await Assert.That((await new InfisicalImportClient(client).ListImportsAsync(target)).Value.Items.Count).IsEqualTo(1);
     }
 
     [Test]
     public async Task PreCanceledAndWrongDestinationAuthorityCannotProvision()
     {
         var state = new ImportState();
-        await using InfisicalClient client = Phase5TestSupport.Client(new ImportBackend(state));
+        await using InfisicalConnection client = Phase5TestSupport.Client(new ImportBackend(state));
         var target = ImportTarget(client);
         var receipt = client.CreateReceipt(target);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         var admin = new InfisicalNativeAuthority(client.Authority, new Phase5TestSupport.Tokens("admin", true), "project");
-        await Assert.That(async () => await client.CreateImportAsync(target, new("source", "/shared"), true,
+        await Assert.That(async () => await new InfisicalImportClient(client).CreateImportAsync(target, new("source", "/shared"), true,
             admin, receipt, cancellation.Token)).Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         var wrongScope = new InfisicalNativeAuthority(client.Authority, new Phase5TestSupport.Tokens("admin", true), "project", "dev", "/elsewhere");
-        await Assert.That((await client.CreateImportAsync(target, new("source", "/shared"), true, wrongScope, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalImportClient(client).CreateImportAsync(target, new("source", "/shared"), true, wrongScope, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(state.Import is null).IsTrue();
     }
 
@@ -137,18 +181,18 @@ public sealed class ImportEffectTests
     public async Task BulkAppliedAndApprovalPendingAreNotEquivalent(bool pendingApproval)
     {
         var state = new ImportState { DestinationPolicy = pendingApproval };
-        await using InfisicalClient client = Phase5TestSupport.Client(new ImportBackend(state));
+        await using InfisicalConnection client = Phase5TestSupport.Client(new ImportBackend(state));
         var target = BulkTarget(client);
         using SecretMaterial material = SecretMaterial.FromText(state.SourceValue);
         var input = new InfisicalBulkSecret("key", material, metadata: [new("label", "protected-metadata")],
             creationMetadata: new Dictionary<string, string> { ["migration"] = "reviewed" });
         var receipt = new InfisicalBulkReceipt(client, target, [input], InfisicalBulkOperation.Create);
-        InfisicalBulkObservation result = (await client.CreateSecretsAsync(target, [input],
+        InfisicalBulkObservation result = (await new InfisicalSecretClient(client).CreateSecretsAsync(target, [input],
             Phase5TestSupport.Admin(client), receipt)).Value;
         await Assert.That(result.AllApplied).IsEqualTo(!pendingApproval);
         await Assert.That(result.ApprovalPending).IsEqualTo(pendingApproval);
         await Assert.That(receipt.Evidence).IsEqualTo(pendingApproval ? DispatchEvidence.Pending : DispatchEvidence.Applied);
-        await Assert.That((await client.ReadAsync(SecretTarget(client))).Status).IsEqualTo(pendingApproval ? SecretStatus.Unknown : SecretStatus.Success);
+        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(SecretTarget(client))).Status).IsEqualTo(pendingApproval ? SecretStatus.Unknown : SecretStatus.Success);
         await Assert.That(material.Reveal()).IsEqualTo(state.SourceValue);
         await Assert.That(JsonSerializer.Serialize(input).Contains(state.SourceValue, StringComparison.Ordinal)).IsFalse();
     }
@@ -157,22 +201,22 @@ public sealed class ImportEffectTests
     public async Task BulkPartialEffectsRetainUnknownRowsWithoutReplay()
     {
         var state = new ImportState { PartialBulk = true };
-        await using InfisicalClient client = Phase5TestSupport.Client(new ImportBackend(state));
+        await using InfisicalConnection client = Phase5TestSupport.Client(new ImportBackend(state));
         var target = BulkTarget(client);
         using SecretMaterial one = SecretMaterial.FromText(state.SourceValue);
         using SecretMaterial two = SecretMaterial.FromText("second-value");
         var receipt = new InfisicalBulkReceipt(client, target, [new("key", one), new("other", two)],
             InfisicalBulkOperation.Create);
-        InfisicalBulkObservation result = (await client.CreateSecretsAsync(target, [new("key", one), new("other", two)],
+        InfisicalBulkObservation result = (await new InfisicalSecretClient(client).CreateSecretsAsync(target, [new("key", one), new("other", two)],
             Phase5TestSupport.Admin(client), receipt)).Value;
         await Assert.That(result.AllApplied).IsFalse();
         await Assert.That(result.Items[0].Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(result.Items[1].Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        using SecretRead read = (await client.ReadAsync(SecretTarget(client))).Value;
+        using SecretRead read = (await new InfisicalSecretClient(client).ReadAsync(SecretTarget(client))).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo(state.SourceValue);
         await Assert.That(state.Values.ContainsKey("other")).IsFalse();
-        await Assert.That((await client.CreateSecretsAsync(target, [new("key", one)], Phase5TestSupport.Admin(client), receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, [new("key", one)], Phase5TestSupport.Admin(client), receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(state.Versions["key"]).IsEqualTo(1);
     }
 
@@ -180,21 +224,21 @@ public sealed class ImportEffectTests
     public async Task BulkUpdateAndDeleteKeepNativeModesAndSelectedTypes()
     {
         var state = new ImportState();
-        await using InfisicalClient client = Phase5TestSupport.Client(new ImportBackend(state));
+        await using InfisicalConnection client = Phase5TestSupport.Client(new ImportBackend(state));
         var target = BulkTarget(client);
         InfisicalNativeAuthority admin = Phase5TestSupport.Admin(client);
         using SecretMaterial value = SecretMaterial.FromText(state.SourceValue);
-        _ = (await client.CreateSecretsAsync(target, [new("key", value)], admin,
+        _ = (await new InfisicalSecretClient(client).CreateSecretsAsync(target, [new("key", value)], admin,
             new(client, target, [new("key", value)], InfisicalBulkOperation.Create))).Value;
         using SecretMaterial replacement = SecretMaterial.FromText("changed-value");
         var update = new InfisicalBulkSecret("key", replacement, newName: "renamed", clearReminderNote: true,
             clearReminderRepeatDays: true, skipMultilineEncoding: true);
-        await Assert.That((await client.UpdateSecretsAsync(target, [update], admin,
+        await Assert.That((await new InfisicalSecretClient(client).UpdateSecretsAsync(target, [update], admin,
             new(client, target, [update], InfisicalBulkOperation.Update, InfisicalBulkUpdateMode.Upsert),
             InfisicalBulkUpdateMode.Upsert)).Value.AllApplied).IsTrue();
         await Assert.That(state.Values["renamed"]).IsEqualTo("changed-value");
         await Assert.That(state.LastMode).IsEqualTo("upsert");
-        await Assert.That((await client.DeleteSecretsAsync(target, [new("renamed")], admin,
+        await Assert.That((await new InfisicalSecretClient(client).DeleteSecretsAsync(target, [new("renamed")], admin,
             new(client, target, [new("renamed")], InfisicalBulkOperation.Delete))).Value.AllApplied).IsTrue();
         await Assert.That(state.Values.ContainsKey("renamed")).IsFalse();
     }
@@ -205,11 +249,11 @@ public sealed class ImportEffectTests
     public async Task BulkConflictAndLostResponseKeepDistinctEvidence(bool lostResponse)
     {
         var state = new ImportState { Conflict = !lostResponse, DropResponse = lostResponse };
-        await using InfisicalClient client = Phase5TestSupport.Client(new ImportBackend(state));
+        await using InfisicalConnection client = Phase5TestSupport.Client(new ImportBackend(state));
         var target = BulkTarget(client);
         using SecretMaterial value = SecretMaterial.FromText(state.SourceValue);
         var receipt = new InfisicalBulkReceipt(client, target, [new("key", value)], InfisicalBulkOperation.Create);
-        SecretOutcome<InfisicalBulkObservation> result = await client.CreateSecretsAsync(target, [new("key", value)], Phase5TestSupport.Admin(client), receipt);
+        SecretOutcome<InfisicalBulkObservation> result = await new InfisicalSecretClient(client).CreateSecretsAsync(target, [new("key", value)], Phase5TestSupport.Admin(client), receipt);
         await Assert.That(result.Status).IsEqualTo(lostResponse ? SecretStatus.Unknown : SecretStatus.Conflict);
         await Assert.That(receipt.Evidence).IsEqualTo(lostResponse ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Conflict);
         await Assert.That(state.Values.ContainsKey("key")).IsEqualTo(lostResponse);
@@ -219,18 +263,18 @@ public sealed class ImportEffectTests
     public async Task BulkBoundsAndAmbiguousApprovalResponseFailClosed()
     {
         var state = new ImportState { AmbiguousApproval = true };
-        await using InfisicalClient client = Phase5TestSupport.Client(new ImportBackend(state),
+        await using InfisicalConnection client = Phase5TestSupport.Client(new ImportBackend(state),
             responseLimit: 1024, requestLimit: 1024);
         var target = BulkTarget(client);
         var forbidden = new InfisicalNativeAuthority(client.Authority, new Phase5TestSupport.Tokens("admin", true), "project");
         using SecretMaterial large = SecretMaterial.FromText(new string('v', 2048));
         var receipt = new InfisicalBulkReceipt(client, target, [new("key", large)], InfisicalBulkOperation.Create);
-        await Assert.That((await client.CreateSecretsAsync(target, [new("key", large)], forbidden, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That((await client.CreateSecretsAsync(target, Enumerable.Range(0, 129).Select(index => new InfisicalBulkSecret("key" + index, large)).ToArray(),
+        await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, [new("key", large)], forbidden, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, Enumerable.Range(0, 129).Select(index => new InfisicalBulkSecret("key" + index, large)).ToArray(),
             forbidden, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         using SecretMaterial value = SecretMaterial.FromText("value");
-        await Assert.That((await client.CreateSecretsAsync(target, [new("key", value)], Phase5TestSupport.Admin(client), receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, [new("key", value)], Phase5TestSupport.Admin(client), receipt)).Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -240,12 +284,12 @@ public sealed class ImportEffectTests
     public async Task ApprovalRequiresObservedMatchingDestinationFolder(bool missingFolderIdentity)
     {
         var state = new ImportState { DestinationPolicy = true, WrongApprovalFolder = !missingFolderIdentity };
-        await using InfisicalClient client = Phase5TestSupport.Client(new ImportBackend(state));
+        await using InfisicalConnection client = Phase5TestSupport.Client(new ImportBackend(state));
         var target = new SecretReference(client.Authority,
             new InfisicalBulkAddress("project", "dev", "/", missingFolderIdentity ? null : Phase5TestSupport.Id));
         using SecretMaterial value = SecretMaterial.FromText("value");
         var receipt = new InfisicalBulkReceipt(client, target, [new("key", value)], InfisicalBulkOperation.Create);
-        await Assert.That((await client.CreateSecretsAsync(target, [new("key", value)],
+        await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, [new("key", value)],
             Phase5TestSupport.Admin(client), receipt)).Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(state.Values.ContainsKey("key")).IsFalse();
@@ -256,28 +300,50 @@ public sealed class ImportEffectTests
     {
         var state = new ImportState();
         var forbidden = new Phase5TestSupport.Tokens("admin", true);
-        await using var observer = new InfisicalClient(new Uri("https://infisical.test"), forbidden,
+        await using var observer = new InfisicalConnection(new Uri("https://infisical.test"), forbidden,
             new InfisicalNetworkOptions(), null, new ImportBackend(state));
-        await using var intended = new InfisicalClient(new Uri("https://infisical.test"), forbidden,
+        await using var intended = new InfisicalConnection(new Uri("https://infisical.test"), forbidden,
             new InfisicalNetworkOptions(), null, new ImportBackend(state));
         var target = ImportTarget(observer, Phase5TestSupport.OtherId);
         var wrongDestination = new SecretReference(intended.Authority, new InfisicalSecretAddress("project", "prod", "/", "key"));
-        await Assert.That((await observer.ObserveImportEffectsAsync(target, intended, wrongDestination)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalImportClient(observer).ObserveImportEffectsAsync(target, new InfisicalSecretClient(intended), wrongDestination)).Status).IsEqualTo(SecretStatus.Invalid);
         var historical = new SecretReference(intended.Authority, new InfisicalSecretAddress("project", "dev", "/", "key", 1));
-        await Assert.That((await observer.ObserveImportEffectsAsync(target, intended, historical)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalImportClient(observer).ObserveImportEffectsAsync(target, new InfisicalSecretClient(intended), historical)).Status).IsEqualTo(SecretStatus.Invalid);
     }
 
-    private static SecretReference ImportTarget(InfisicalClient client, string? id = null) =>
+    [Test]
+    [Arguments("https://observer.test", "https://reader.test")]
+    [Arguments("https://observer.test", "https://observer.test:8443")]
+    [Arguments("https://127.0.0.1:8443", "http://127.0.0.1:8443")]
+    [Arguments("https://[fe80::1%1]", "https://[fe80::1%2]")]
+    public async Task ImportObservationRejectsDifferentFixedOriginsBeforeDispatch(string observerOrigin, string readerOrigin)
+    {
+        var state = new ImportState();
+        var forbidden = new Phase5TestSupport.Tokens("", true);
+        var network = new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true };
+        await using var observer = new InfisicalConnection(new Uri(observerOrigin), forbidden, network, null, new ImportBackend(state));
+        await using var intended = new InfisicalConnection(new Uri(readerOrigin), forbidden, network, null, new ImportBackend(state));
+
+        var result = await new InfisicalImportClient(observer).ObserveImportEffectsAsync(
+            ImportTarget(observer, Phase5TestSupport.OtherId), new InfisicalSecretClient(intended), SecretTarget(intended));
+
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+    }
+
+    private static SecretReference ImportTarget(InfisicalConnection client, string? id = null) =>
         new(client.Authority, new InfisicalImportAddress("project", "dev", "/", Phase5TestSupport.Id, id));
-    private static SecretReference BulkTarget(InfisicalClient client) =>
+    private static SecretReference BulkTarget(InfisicalConnection client) =>
         new(client.Authority, new InfisicalBulkAddress("project", "dev", "/", Phase5TestSupport.Id));
-    private static SecretReference SecretTarget(InfisicalClient client) =>
+    private static SecretReference SecretTarget(InfisicalConnection client) =>
         new(client.Authority, new InfisicalSecretAddress("project", "dev", "/", "key"));
 
     private sealed class ImportState
     {
         public string SourceValue { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         public Dictionary<string, object?>? Import { get; set; }
+        public string? ImportSourceProject { get; set; }
+        public string? FirstListedImportId { get; init; }
+        public string? SecondListedImportId { get; init; }
         public Dictionary<string, string> Values { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, int> Versions { get; } = new(StringComparer.Ordinal);
         public bool DestinationPolicy { get; init; }
@@ -313,7 +379,7 @@ public sealed class ImportEffectTests
                 string key = Uri.UnescapeDataString(path["/api/v4/secrets/".Length..]);
                 return state.Values.TryGetValue(key, out string? value) ? Phase5TestSupport.Json(200, new
                 {
-                    secret = new { secretKey = key, secretValue = value, secretValueHidden = false, version = state.Versions[key] }
+                    secret = new { id = "resource", workspace = "project", environment = "dev", secretPath = "/", type = "shared", _id = "resource", secretComment = "", createdAt = "2026-01-01T00:00:00Z", updatedAt = "2026-01-01T00:00:00Z", secretKey = key, secretValue = value, secretValueHidden = false, version = state.Versions[key] }
                 }) : Phase5TestSupport.Json(404, new { });
             }
             if (request.Method == HttpMethod.Get && path == "/api/v2/secret-imports/secrets")
@@ -325,7 +391,9 @@ public sealed class ImportEffectTests
                     environmentInfo = new { id = Phase5TestSupport.EnvironmentId, name = "source", slug = "source" },
                     secrets = new[] { new {
                         secretKey = "key", secretValue = state.SourceValue, workspace = "source-project",
-                        environment = "source", version = 1, type = "shared"
+                        environment = "source", version = 1, type = "shared",
+                        id = "source-secret", _id = "source-secret", secretComment = "",
+                        createdAt = Phase5TestSupport.Date, updatedAt = Phase5TestSupport.Date
                     } }
                 } }
                 });
@@ -333,7 +401,19 @@ public sealed class ImportEffectTests
             if (request.Method == HttpMethod.Get && path == "/api/v2/secret-imports")
             {
                 if (!request.RequestUri.Query.Contains("path=%2F", StringComparison.Ordinal)) { return Phase5TestSupport.Json(400, new { }); }
-                return Phase5TestSupport.Json(200, new { secretImports = state.Import is null ? [] : new[] { state.Import } });
+                Dictionary<string, object?>[] imports = [];
+                if (state.Import is not null)
+                {
+                    var item = new Dictionary<string, object?>(state.Import);
+                    if (state.FirstListedImportId is { } first)
+                        item["id"] = first;
+                    if (state.ImportSourceProject is { } sourceProject)
+                        item["importEnv"] = new { id = Phase5TestSupport.EnvironmentId, name = "source", slug = "source", projectId = sourceProject };
+                    imports = state.SecondListedImportId is { } second
+                        ? [item, new(item) { ["id"] = second, ["importPath"] = "/other", ["position"] = 2 }]
+                        : [item];
+                }
+                return Phase5TestSupport.Json(200, new { message = "listed", secretImports = imports });
             }
             if (request.Method == HttpMethod.Get && path.StartsWith("/api/v2/secret-imports/", StringComparison.Ordinal))
             {
@@ -362,6 +442,8 @@ public sealed class ImportEffectTests
                 {
                     JsonElement import = body.RootElement.GetProperty("import");
                     bool replication = body.RootElement.GetProperty("isReplication").GetBoolean();
+                    state.ImportSourceProject = import.TryGetProperty("sourceProjectId", out JsonElement sourceProject)
+                        ? sourceProject.GetString() : null;
                     state.Import = new Dictionary<string, object?>
                     {
                         ["id"] = Phase5TestSupport.OtherId,
@@ -383,7 +465,7 @@ public sealed class ImportEffectTests
                     JsonElement import = body.RootElement.GetProperty("import");
                     if (import.TryGetProperty("position", out JsonElement position)) { state.Import["position"] = position.GetDouble(); }
                 }
-                response = new { secretImport = state.Import };
+                response = new { message = "acknowledged", secretImport = state.Import };
                 if (request.Method == HttpMethod.Delete) { state.Import = null; }
             }
             else if (path == "/api/v4/secrets/batch")

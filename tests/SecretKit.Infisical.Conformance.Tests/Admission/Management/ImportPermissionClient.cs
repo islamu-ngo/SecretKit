@@ -25,10 +25,6 @@ internal sealed class ImportPermissionTokens(IInfisicalTokenSource source) : IIn
 }
 internal static class ImportPermissionClient
 {
-    internal static ImportPermissionValue Value(InfisicalImport value) =>
-        new(Guid.Parse(value.Id), Guid.Parse(value.FolderId), value.SourceEnvironment, value.SourcePath,
-            value.SourceProjectId!, value.Position, value.IsReplication, value.ReplicationReportedSuccessful,
-            value.ReplicationStatus, value.LastReplicated);
     internal static async ValueTask<ImportPermissionAttempt> ExecuteAsync(NativeEnvironment env,
         ImportPermissionRoot root, ImportPermissionTrial trial, ImportPermissionRow row, bool after,
         CancellationToken token)
@@ -40,8 +36,9 @@ internal static class ImportPermissionClient
             row.Principal == root.Authorities.Observer ? NativeIdentityRole.Observer :
             throw new NativeCaseFailureException("missing-input");
         var tokens = new ImportPermissionTokens(env.Tokens(role));
-        await using var client = new InfisicalClient(env.Origin, tokens,
+        await using var client = new InfisicalConnection(env.Origin, tokens,
             network: new() { AllowLoopbackDevelopmentHttp = env.AllowLoopbackDevelopmentHttp });
+        var clientImports = new InfisicalImportClient(client);
         var address = new InfisicalImportAddress(row.Project, row.Environment, row.Path, row.FolderId.ToString(),
             row.Action == ImportPermissionAction.Create || row.List ? null : row.Id.ToString());
         var target = new SecretReference(client.Authority, address);
@@ -49,25 +46,25 @@ internal static class ImportPermissionClient
         var mutationTokens = new ImportPermissionTokens(env.Tokens(role));
         var authority = new InfisicalNativeAuthority(client.Authority, mutationTokens, row.Project, row.Environment, row.Path);
         MutationReceipt? receipt = row.Action == ImportPermissionAction.Read ? null : client.CreateReceipt(target);
-        SecretStatus status; ImportPermissionValue[] values = []; bool complete = true;
+        SecretStatus status; InfisicalImport[] values = []; bool complete = true;
         if (row.List)
         {
-            var result = await client.ListImportsAsync(target, maximumItems: 1000, cancellationToken: token);
+            var result = await clientImports.ListImportsAsync(target, maximumItems: 1000, cancellationToken: token);
             status = result.Status;
-            if (result.IsSuccess) { values = result.Value.Items.Select(Value).ToArray(); complete = result.Value.IsComplete; }
+            if (result.IsSuccess) { values = result.Value.Items.ToArray(); complete = result.Value.IsComplete; }
         }
         else
         {
             var result = row.Action switch
             {
-                ImportPermissionAction.Read => await client.GetImportAsync(target, token),
-                ImportPermissionAction.Create => await client.CreateImportAsync(target, new("source-b", ImportPermissionContract.SourcePath(row, true), row.Project), false, authority, receipt!, token),
-                ImportPermissionAction.Edit => await client.UpdateImportAsync(target, authority, receipt!, "source-b", ImportPermissionContract.SourcePath(row, true), 7.5, token),
-                ImportPermissionAction.Delete => await client.DeleteImportAsync(target, authority, receipt!, cancellationToken: token),
+                ImportPermissionAction.Read => await clientImports.GetImportAsync(target, token),
+                ImportPermissionAction.Create => await clientImports.CreateImportAsync(target, new("source-b", ImportPermissionContract.SourcePath(row, true), row.Project), false, authority, receipt!, token),
+                ImportPermissionAction.Edit => await clientImports.UpdateImportAsync(target, authority, receipt!, "source-b", ImportPermissionContract.SourcePath(row, true), 7.5, token),
+                ImportPermissionAction.Delete => await clientImports.DeleteImportAsync(target, authority, receipt!, cancellationToken: token),
                 _ => throw new NativeCaseFailureException("contract-mismatch")
             };
             status = result.Status;
-            if (result.IsSuccess) values = [Value(result.Value)];
+            if (result.IsSuccess) values = [result.Value];
         }
         return new(row, row.Action == ImportPermissionAction.Read ? tokens.Hash : mutationTokens.Hash, null,
             status, receipt?.Evidence, values, complete);

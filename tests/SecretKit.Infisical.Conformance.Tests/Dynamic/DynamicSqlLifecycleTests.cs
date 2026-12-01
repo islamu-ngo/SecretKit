@@ -1,5 +1,5 @@
-using SecretKit.Infisical.Dynamic;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
@@ -15,21 +15,21 @@ public sealed class DynamicSqlLifecycleTests
         using var backend = new OwnedSqlBackend(Environment.GetEnvironmentVariable("SECRETKIT_LIVE_OWNER")!);
         await backend.StartAsync(record, cancellationToken);
         var network = new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true };
-        await using var native = new InfisicalClient(origin, administrator, network);
-        var environment = await native.GetEnvironmentAsync(new SecretReference(native.Authority,
+        await using var native = new InfisicalConnection(origin, administrator, network);
+        var environment = await new InfisicalInventoryClient(native).GetEnvironmentAsync(new SecretReference(native.Authority,
             new InfisicalEnvironmentAddress(project, "dev", InfisicalOrganizationSelector.Slug)), cancellationToken);
         Require(environment.Status, "environment", DispatchEvidence.NotDispatched);
         const string folderName = "sdk-sql-effects";
         var folderTarget = new SecretReference(native.Authority,
             new InfisicalFolderAddress(project, "dev", environment.Value.Id, "/", name: folderName));
         var folderReceipt = native.CreateReceipt(folderTarget);
-        var folder = await native.CreateFolderAsync(folderTarget,
+        var folder = await new InfisicalPolicyClient(native).CreateFolderAsync(folderTarget,
             new InfisicalNativeAuthority(native.Authority, administrator, project), folderReceipt,
             cancellationToken: cancellationToken);
         Require(folder.Status, "folder", folderReceipt.Evidence);
         record("folder", folder.Value.Id);
-        await using var lifecycle = new InfisicalDynamicClient(origin, administrator,
-            new InfisicalDynamicScope(projectSlug, "dev", "/" + folderName, Guid.Parse(folder.Value.Id)), network);
+        await using var lifecycleConnection = new InfisicalConnection(origin, administrator, network);
+        await using var lifecycle = new InfisicalDynamicClient(lifecycleConnection, new InfisicalDynamicScope(projectSlug, "dev", "/" + folderName, Guid.Parse(folder.Value.Id)));
         using var profile = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, backend.Host,
             backend.Port, "postgres", backend.Password, OwnedSqlBackend.Database,
             "CREATE ROLE \"{{username}}\" LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}'; " +
@@ -88,12 +88,12 @@ public sealed class DynamicSqlLifecycleTests
         foreach (bool cancelAfterCommit in new[] { false, true })
         {
             using var fault = new AcquireFaultTransport(cancelAfterCommit);
-            await using var uncertain = new InfisicalDynamicClient(origin, administrator, lifecycle.Scope,
-                new()
-                {
-                    AllowLoopbackDevelopmentHttp = network.AllowLoopbackDevelopmentHttp,
-                    Transport = InfisicalTransportOptions.HostControlled(fault)
-                });
+            await using var uncertainConnection = new InfisicalConnection(origin, administrator, new()
+            {
+                AllowLoopbackDevelopmentHttp = network.AllowLoopbackDevelopmentHttp,
+                Transport = InfisicalTransportOptions.HostControlled(fault)
+            });
+            await using var uncertain = new InfisicalDynamicClient(uncertainConnection, lifecycle.Scope);
             var faultTarget = uncertain.Definition("sdk-sql");
             var observedDefinition = await uncertain.InspectDefinitionAsync(faultTarget, cancellationToken);
             Require(observedDefinition.Status, "fault-definition-inspection", DispatchEvidence.NotDispatched);

@@ -133,14 +133,15 @@ internal sealed class GroupPermissionTrial : IAsyncDisposable
                 PolicyMatches(commit.Policy, root.Action), "effect-mismatch");
             policies = GroupPermissionContract.Template(root.Operation) ? [.. policies, commit.Policy] : [commit.Policy];
         }
+        var actionRequests = ingress.Where(e => e.Phase == "action")
+            .ToDictionary(e => e.Request, StringComparer.Ordinal);
         for (int i = 0; i < attempts.Length; i++)
         {
             var attempt = attempts[i]; var row = attempt.Row; var decision = decisions[i]; var actor = Issued.Actors[row.Actor];
             bool allowed = GroupPermissionContract.Allowed(root, row, after, Outcome), read = row.Action == GroupPermissionAction.Read;
             Require(attempt.Status == (allowed ? SecretStatus.Success : SecretStatus.Denied) && attempt.Complete &&
                 attempt.CredentialHash == actor.CredentialHash && attempt.Evidence == (read ? null : allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected), "effect-mismatch");
-            var entry = ingress.SingleOrDefault(e => e.Request == decision.Request);
-            Require(entry is not null && entry.Phase == "action" && entry.Actor == actor.Principal && entry.Kind == actor.Kind &&
+            Require(actionRequests.Remove(decision.Request, out var entry) && entry.Actor == actor.Principal && entry.Kind == actor.Kind &&
                 entry.CredentialHash == actor.CredentialHash && entry.Organization == actor.Organization && entry.Authorized == allowed &&
                 entry.Method == GroupPermissionClient.Method(row.Action) && entry.Path == GroupPermissionClient.Path(root, Plan, prior, row), "effect-mismatch");
             Require(decision.Actor == actor.Principal && decision.Kind == actor.Kind && decision.CredentialId == actor.CredentialId &&
@@ -184,6 +185,7 @@ internal sealed class GroupPermissionTrial : IAsyncDisposable
                 Require(attempt.Membership == (row.Action == GroupPermissionAction.RemoveIdentities ? before!.IdentityLink : value.IdentityLink), "effect-mismatch");
             else Require(attempt.Name == value.Name, "effect-mismatch");
         }
+        Require(actionRequests.Count == 0, "effect-mismatch");
         CheckState(packet); CheckPolicies(packet); CheckJoins(packet, after);
     }
     private bool PolicyMatches(GroupPermissionPolicy policy, GroupPermissionAction action) =>

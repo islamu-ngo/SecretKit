@@ -1,3 +1,4 @@
+using System.Globalization;
 using SecretKit.Core;
 using SecretKit.TestFixtures;
 
@@ -9,7 +10,7 @@ internal static class ImportEffectObservationEffects
         IReadOnlyList<NativeCaseDefinition> expected) =>
         InfisicalImportPolicyFamilies.Add(registry, env, expected,
             "i.runtime.InfisicalClient.ObserveImportEffectsAsync",
-            "SecretKit.Infisical.InfisicalClient.ObserveImportEffectsAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalClient,SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
+            "SecretKit.Infisical.InfisicalImportClient.ObserveImportEffectsAsync(SecretKit.Core.SecretReference,SecretKit.Infisical.InfisicalSecretClient,SecretKit.Core.SecretReference,System.Threading.CancellationToken)",
             ["selector.exact", "import-visible.delivery-success", "import-visible.delivery-denied",
                 "import-absent", "destination-state.Unknown"], false,
             (d, p, t) => ExecuteAsync(env, d, p, t));
@@ -36,27 +37,34 @@ internal static class ImportEffectObservationEffects
             NativeFailure.MissingInput);
         await using var f = new ImportsEffects.OwnedImports(env, i.Fixture, p, d.Key.Scope);
         await f.InitializeAsync(true, token);
+        var inventory = await new InfisicalImportClient(f.Destination.Observer).ListImportsAsync(
+            f.Target(f.Destination.Observer), maximumItems: 1, cancellationToken: token);
+        p.Contract(inventory.IsSuccess && inventory.Value.IsComplete && inventory.Value.Items.Count == 1 &&
+            inventory.Value.Items[0].Id == f.ImportId &&
+            ImportsEffects.MatchesInventoryConfiguration(inventory.Value.Items[0], f.Source, i.Fixture.Replication),
+            NativeFailure.ObserverUnavailable);
         if (i.RemoveImport)
         {
             var target = f.Target(f.Destination.Setup, f.ImportId);
             var receipt = f.Destination.Setup.CreateReceipt(target);
-            var removed = await f.Destination.Setup.DeleteImportAsync(target,
+            var removed = await new InfisicalImportClient(f.Destination.Setup).DeleteImportAsync(target,
                 f.Destination.Authority(f.Destination.Setup, NativeIdentityRole.Setup), receipt, token);
             p.Contract(removed.IsSuccess && receipt.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
-            var absence = await f.Destination.Observer.GetImportAsync(f.Target(f.Destination.Observer, f.ImportId), token);
-            var remaining = await f.Destination.Observer.ListImportsAsync(f.Target(f.Destination.Observer),
-                cancellationToken: token);
-            p.Contract(AbsenceWitness.Holds(absence, remaining, new AbsenceTarget<InfisicalImport>(
-                f.ImportId, null, x => x.Id, _ => null)), NativeFailure.ObserverUnavailable);
+            var absence = await new InfisicalImportClient(f.Destination.Observer).GetImportAsync(f.Target(f.Destination.Observer, f.ImportId), token);
+            var remaining = await new InfisicalImportClient(f.Destination.Observer).ListImportsAsync(f.Target(f.Destination.Observer),
+                maximumItems: 1, cancellationToken: token);
+            // The owned folder contained only the deleted seed; another row is not evidence of an empty destination.
+            p.Contract(AbsenceWitness.HoldsForEmptyInventory(absence, remaining), NativeFailure.ObserverUnavailable);
         }
-        InfisicalClient c = InfisicalImportPolicyFamilies.Denied(d) ? f.Destination.Denied : f.Destination.Runtime;
-        InfisicalClient intended = i.DeliveryDenied ? f.Destination.Denied : f.Destination.Runtime;
+        InfisicalConnection c = InfisicalImportPolicyFamilies.Denied(d) ? f.Destination.Denied : f.Destination.Runtime;
+        InfisicalConnection intended = i.DeliveryDenied ? f.Destination.Denied : f.Destination.Runtime;
         var selected = f.Target(c, f.ImportId);
         var seed = i.Fixture.Source.Seeds[0];
         var intendedSecret = f.Destination.Secret(intended, seed.Key, imports: true);
         var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p,
             "/api/v2/secret-imports/" + f.ImportId, "GET",
-            ct => c.ObserveImportEffectsAsync(selected, intended, intendedSecret, ct), token);
+            ct => new InfisicalImportClient(c).ObserveImportEffectsAsync(selected, new InfisicalSecretClient(intended), intendedSecret, ct), token);
+        int? deliveredVersion = null;
         if (!dispatch.Cancelled)
         {
             p.Contract(dispatch.Outcome!.IsSuccess, NativeFailure.ContractMismatch);
@@ -70,14 +78,23 @@ internal static class ImportEffectObservationEffects
             p.Contract(observed.VisibilityStatus == visibility && observed.DeliveryStatus == delivery &&
                 observed.ImportCreated == (visibility == SecretStatus.Success ?
                     InfisicalEffectEvidence.Observed : InfisicalEffectEvidence.Unknown) &&
-                observed.Destination == InfisicalDestinationEvidence.Unknown &&
                 observed.FreshIntendedReadSucceeded == (delivery == SecretStatus.Success) &&
-                (delivery != SecretStatus.Success || observed.DeliveredAt is not null &&
-                    observed.DeliveredVersion is not null), NativeFailure.ContractMismatch);
+                (delivery == SecretStatus.Success ? observed.DeliveredAt is not null && observed.DeliveredVersion is not null :
+                    observed.DeliveredAt is null && observed.DeliveredVersion is null), NativeFailure.ContractMismatch);
+            if (visibility == SecretStatus.Success)
+                p.Contract(observed.Import is { } import && ImportsEffects.MatchesConfiguration(import, f.Source, i.Fixture.Replication),
+                    NativeFailure.ContractMismatch);
+            if (delivery == SecretStatus.Success)
+            {
+                p.Contract(int.TryParse(observed.DeliveredVersion, NumberStyles.None, CultureInfo.InvariantCulture,
+                    out int version) && version > 0, NativeFailure.ContractMismatch);
+                deliveredVersion = version;
+            }
         }
         await f.Source.ObserveAsync([new(seed.Key, SecretStatus.Success, seed.Value, null)], token);
+        // Compare the selected delivery with fresh destination reads, not a historical read or the source version.
         await f.Destination.ObserveAsync([new(seed.Key, i.RemoveImport ? SecretStatus.Absent : SecretStatus.Success,
-            i.RemoveImport ? null : seed.Value, null)], token, imports: true, denied: i.DeliveryDenied);
+            i.RemoveImport ? null : seed.Value, deliveredVersion)], token, imports: true, denied: i.DeliveryDenied);
         // Actual source and fresh delivery are measured above. They cannot establish
         // destination approval, application or replication causality. G01 remains open.
         env.ConfirmPrerequisite(d.Key.Scope, "destination-approval-primary-contract", NativeObservation.Unavailable);

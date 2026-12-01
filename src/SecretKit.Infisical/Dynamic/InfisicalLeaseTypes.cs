@@ -57,13 +57,7 @@ public sealed class InfisicalDatabaseCredentials : IDisposable
     private readonly SecretMaterial _password;
     private readonly Lock _gate = new();
     private readonly InfisicalLeaseLifecycle _lifecycle;
-    internal InfisicalDatabaseCredentials(string username, string password, InfisicalLeaseLifecycle lifecycle)
-    {
-        _username = SecretMaterial.FromText(username);
-        _password = SecretMaterial.FromText(password);
-        _lifecycle = lifecycle;
-    }
-    private InfisicalDatabaseCredentials(SecretMaterial username, SecretMaterial password, InfisicalLeaseLifecycle lifecycle)
+    internal InfisicalDatabaseCredentials(SecretMaterial username, SecretMaterial password, InfisicalLeaseLifecycle lifecycle)
     {
         _username = username;
         _password = password;
@@ -248,7 +242,7 @@ public sealed class InfisicalDatabaseLease : IDisposable
     private readonly InfisicalDatabaseCredentials _credentials;
     private bool _disposed;
 
-    internal InfisicalDatabaseLease(InfisicalLeaseObservation observation, string username, string password)
+    internal InfisicalDatabaseLease(InfisicalLeaseObservation observation, SecretMaterial username, SecretMaterial password)
     {
         Reference = observation.Reference;
         _lifecycle = Reference.Lifecycle;
@@ -324,9 +318,6 @@ public sealed class InfisicalDynamicDeletion
     }
     /// <summary>Whether force-record-removal was requested; this is not downstream cleanup proof.</summary>
     public bool ForcedRecordRemoval { get; }
-    /// <summary>Record removal does not prove downstream credential revocation or convergence.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Unverified revocation is an explicit property of every deletion result.")]
-    public bool ExternalRevocationVerified => false;
     /// <summary>Protected provider status text, if returned.</summary>
     [JsonIgnore] public string? NativeStatus { get; }
     /// <summary>Returns a fixed label without provider text.</summary>

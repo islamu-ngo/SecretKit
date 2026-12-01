@@ -60,8 +60,7 @@ internal sealed record IntegrationPermissionMetadata(string Id, bool IsActive, s
 {
     internal static IntegrationPermissionMetadata From(ProjectConnectionIntegration row)
     {
-        IntegrationPermissionContract.Require(!row.HasProjectScopeAttestation && !row.HasOrganizationScopeAttestation &&
-            !row.IncludesMetadata && !row.IncludesSyncMessage, "effect-mismatch");
+        IntegrationPermissionContract.Require(row.Environment.Id == row.EnvironmentId, "effect-mismatch");
         return new(row.Id, row.IsActive, row.Integration, row.AuthorizationId, row.EnvironmentId, row.Environment.Name,
             row.Environment.Slug, row.CreatedAt, row.UpdatedAt, row.Url, row.App, row.AppId, row.TargetEnvironment,
             row.TargetEnvironmentId, row.TargetService, row.TargetServiceId, row.Owner, row.Path, row.Region, row.Scope,

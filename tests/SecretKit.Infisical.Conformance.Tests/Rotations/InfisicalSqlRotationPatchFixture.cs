@@ -160,6 +160,16 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
             .Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]));
         if (path[2] == "projects")
         {
+            if (path.Length == 3 && method == "GET")
+            {
+                var projects = Projects.Values.Where(project =>
+                    !query.TryGetValue("type", out string? type) || Text(project, "type") == type).ToArray();
+                return (200, new JsonObject
+                {
+                    ["projects"] = new JsonArray(projects.Select(project => project.DeepClone()).ToArray()),
+                    ["totalCount"] = projects.Length
+                });
+            }
             if (path.Length == 3 && method == "POST")
             {
                 string id = Guid.NewGuid().ToString();
@@ -210,21 +220,39 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
         {
             if (!Mappings.TryGetValue((query["projectId"], Uri.UnescapeDataString(path[^1])), out string? value))
                 return (404, new JsonObject());
+            Lease mappingOwner = Leases[query["projectId"]];
+            string resourceId = Guid.NewGuid().ToString();
             return (200, new JsonObject
             {
                 ["secret"] = new JsonObject
                 {
-                    ["id"] = Guid.NewGuid().ToString(),
+                    ["id"] = resourceId,
+                    ["_id"] = resourceId,
                     ["secretKey"] = Uri.UnescapeDataString(path[^1]),
                     ["secretValue"] = value,
                     ["workspace"] = query["projectId"],
-                    ["environment"] = query["environment"],
+                    ["environment"] = mappingOwner.Environment,
+                    ["secretPath"] = mappingOwner.SourcePath,
                     ["version"] = 1,
-                    ["secretValueHidden"] = false
+                    ["type"] = "shared",
+                    ["secretValueHidden"] = false,
+                    ["secretComment"] = "",
+                    ["createdAt"] = Date,
+                    ["updatedAt"] = Date
                 }
             });
         }
         if (path[2] != "secret-rotations") return (404, new JsonObject());
+        if (path.Length == 4 && method == "GET")
+        {
+            return (200, new JsonObject
+            {
+                ["secretRotations"] = new JsonArray(Configurations
+                    .Where(item => Text(item.Value, "type") == path[3] &&
+                        Text(item.Value, "projectId") == query["projectId"])
+                    .Select(item => (JsonNode)Projection(item.Key)).ToArray())
+            });
+        }
         if (path.Length == 4 && method == "POST")
         {
             string id = Guid.NewGuid().ToString(), project = Text(body, "projectId");

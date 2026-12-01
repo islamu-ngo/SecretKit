@@ -44,14 +44,12 @@ public sealed class RuntimeHardeningProfileTests
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(input.DeadlineSeconds));
                 string output = Path.Combine(root, "artifacts/runtime-hardening-native", runId);
                 string childReport = Path.Combine(output, "native-report.json");
-                byte[]? envelope = null;
-                bool completed = false;
-                try
+                await CompleteAttemptAsync(reportPath, childReport, selected, report, async () =>
                 {
                     var installation = await LocalProfileConformance.InstallAsync(root, originals, records, output, deadline.Token);
                     NativeWorkflow.Require(LocalProfileConformance.SameBinding(archives,
                         LocalProfileConformance.Freeze(root, originals, records)));
-                    envelope = JsonSerializer.SerializeToUtf8Bytes(new
+                    byte[] envelope = JsonSerializer.SerializeToUtf8Bytes(new
                     {
                         schemaVersion = 1,
                         profile = "runtime-hardening",
@@ -59,131 +57,144 @@ public sealed class RuntimeHardeningProfileTests
                         selection = selected,
                         input
                     }, NativeWorkflow.JsonOptions);
-                    NativeWorkflow.Require(envelope.Length <= 131072);
-                    int exitCode = await LaunchAsync(root, Path.Combine(installation.Binary,
-                        "Release/net10.0/SecretKit.InfisicalConsumer.dll"), childReport, envelope, runId, deadline.Token);
-                    completed = exitCode == 0;
-                }
-                finally
-                {
-                    if (envelope is not null) Array.Clear(envelope);
                     try
                     {
-                        if (File.Exists(childReport))
-                        {
-                            byte[] result = Manifest.ReadFile(output, "native-report.json", 131072);
-                            report = RuntimeHardeningProfile.ReadProduced(result, selected, runId);
-                        }
+                        NativeWorkflow.Require(envelope.Length <= 131072);
+                        return await LaunchAsync(root, Path.Combine(installation.Binary,
+                            "Release/net10.0/SecretKit.InfisicalConsumer.dll"), childReport, envelope, runId, deadline.Token);
                     }
-                    finally
-                    {
-                        try
-                        {
-                            NativeWorkflow.Require(LocalProfileConformance.SameBinding(archives,
-                                LocalProfileConformance.Freeze(root, originals, records)));
-                        }
-                        catch
-                        {
-                            report = report with { ExecutionCompleted = false };
-                            throw;
-                        }
-                        finally
-                        {
-                            if (!completed) report = report with { ExecutionCompleted = false };
-                            await PersistAsync(reportPath, report, create: false);
-                        }
-                    }
-                }
-                NativeWorkflow.Require(completed && RuntimeHardeningProfile.Accepts(report, selected));
+                    finally { Array.Clear(envelope); }
+                }, () => NativeWorkflow.Require(LocalProfileConformance.SameBinding(archives,
+                    LocalProfileConformance.Freeze(root, originals, records))));
             }
             finally { Array.Clear(inputBytes); }
         }
         catch { throw new InvalidOperationException("runtime-hardening-native-unqualified"); }
     }
 
-    private static async Task<int> LaunchAsync(string root, string binary, string reportPath,
+    internal static async Task CompleteAttemptAsync(string reportPath, string childReport,
+        RuntimeHardeningSelection selected, RuntimeHardeningReport report, Func<Task<int>> attempt, Action verifyBinding)
+    {
+        bool launchSucceeded = false;
+        bool accepted = false;
+        try { launchSucceeded = await attempt() == 0; }
+        finally
+        {
+            try
+            {
+                if (File.Exists(childReport))
+                {
+                    byte[] result = Manifest.ReadFile(Path.GetDirectoryName(childReport)!, Path.GetFileName(childReport), 131072);
+                    report = RuntimeHardeningProfile.ReadProduced(result, selected, report.RunId);
+                }
+            }
+            finally
+            {
+                try
+                {
+                    verifyBinding();
+                    accepted = launchSucceeded && RuntimeHardeningProfile.Accepts(report, selected);
+                }
+                finally
+                {
+                    if (!accepted) report = report with { ExecutionCompleted = false };
+                    await PersistAsync(reportPath, report, create: false);
+                }
+            }
+        }
+        NativeWorkflow.Require(accepted);
+    }
+
+    private static Task<int> LaunchAsync(string root, string binary, string reportPath,
         byte[] envelope, string runId, CancellationToken token)
     {
         NativeWorkflow.Require(!File.Exists(reportPath) && !Directory.Exists(reportPath));
-        using var process = new Process
+        var start = new ProcessStartInfo("dotnet")
         {
-            StartInfo = new("dotnet")
-            {
-                WorkingDirectory = root,
-                UseShellExecute = false,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            }
+            WorkingDirectory = root
         };
-        process.StartInfo.Environment.Clear();
+        start.Environment.Clear();
         foreach (string name in new[] { "PATH", "HOME", "DOTNET_ROOT" })
-            if (Environment.GetEnvironmentVariable(name) is { } value) process.StartInfo.Environment[name] = value;
-        process.StartInfo.Environment["DOTNET_EnableDiagnostics"] = "0";
+            if (Environment.GetEnvironmentVariable(name) is { } value) start.Environment[name] = value;
+        start.Environment["DOTNET_EnableDiagnostics"] = "0";
         foreach (string argument in new[] { binary, "runtime-hardening", "native", reportPath })
-            process.StartInfo.ArgumentList.Add(argument);
+            start.ArgumentList.Add(argument);
+        return LaunchAsync(start, envelope, runId, token);
+    }
+
+    internal static async Task<int> LaunchAsync(ProcessStartInfo start, byte[] envelope, string runId, CancellationToken token)
+    {
+        start.UseShellExecute = false;
+        start.RedirectStandardInput = true;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        using var process = new Process { StartInfo = start };
+        using var operations = CancellationTokenSource.CreateLinkedTokenSource(token);
+        CancellationToken ioToken = operations.Token;
         process.Start();
-        Task errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
+        Task errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ioToken);
         // Stdout is a bounded protocol, never forwarded to the test runner.
-        Task output = DrainProtocolAsync(process.StandardOutput, runId, token);
+        Task<bool> output = DrainProtocolAsync(process.StandardOutput, runId, ioToken);
+        Task input = WriteEnvelopeAsync();
+        Task[] pending = [input, output, errors, process.WaitForExitAsync(ioToken)];
         try
         {
-            await process.StandardInput.BaseStream.WriteAsync(envelope, token);
-            process.StandardInput.Close();
-            await Task.WhenAll(process.WaitForExitAsync(token), output, errors);
+            // A finished pipe is not a reason to wait for normal exit
+            // while a different pipe has already failed.
+            await foreach (Task completed in Task.WhenEach(pending))
+                await completed;
+            NativeWorkflow.Require(process.ExitCode != 0 || await output);
             return process.ExitCode;
         }
         finally
         {
-            if (!process.HasExited)
+            try
             {
-                process.Kill(entireProcessTree: true);
-                await process.WaitForExitAsync(CancellationToken.None);
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync(CancellationToken.None);
+                }
             }
-            try { await Task.WhenAll(output, errors); } catch { /* Never render child diagnostics. */ }
+            finally
+            {
+                operations.Cancel();
+                try { await Task.WhenAll(pending); } catch { /* Never render child diagnostics. */ }
+            }
+        }
+
+        async Task WriteEnvelopeAsync()
+        {
+            await process.StandardInput.BaseStream.WriteAsync(envelope, ioToken);
+            process.StandardInput.Close();
         }
     }
 
-    private static async Task DrainProtocolAsync(StreamReader reader, string runId, CancellationToken token)
+    internal static async Task<bool> DrainProtocolAsync(TextReader reader, string runId, CancellationToken token)
     {
         char[] buffer = new char[8193];
         int length = 0, lines = 0;
+        bool terminal = false;
         while (await reader.ReadAsync(buffer.AsMemory(length, 1), token) != 0)
         {
             NativeWorkflow.Require(length < 8192);
             if (buffer[length] != '\n') { length++; continue; }
             using var document = JsonDocument.Parse(new string(buffer, 0, length));
             JsonElement record = document.RootElement;
-            NativeWorkflow.Require(++lines <= 10 && record.GetProperty("schemaVersion").GetInt32() == 1 &&
+            string? kind = record.GetProperty("record").GetString();
+            NativeWorkflow.Require(!terminal && ++lines <= 10 && record.GetProperty("schemaVersion").GetInt32() == 1 &&
                 record.GetProperty("profile").GetString() == "runtime-hardening" &&
                 record.GetProperty("runId").GetString() == runId &&
-                record.GetProperty("record").GetString() is "SCENARIO" or "REPORT");
+                kind is "SCENARIO" or "REPORT");
+            terminal = kind == "REPORT";
             length = 0;
         }
         NativeWorkflow.Require(length == 0);
+        return terminal;
     }
 
-    private static async Task PersistAsync(string path, RuntimeHardeningReport report, bool create)
-    {
-        if (create)
-        {
-            var options = new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew,
-                Access = FileAccess.Write,
-                Share = FileShare.Read
-            };
-            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            await using var stream = new FileStream(path, options);
-            await JsonSerializer.SerializeAsync(stream, report, NativeWorkflow.JsonOptions);
-        }
-        else
-        {
-            string temporary = path + "." + report.RunId + ".tmp";
-            await PersistAsync(temporary, report, create: true);
-            File.Move(temporary, path, overwrite: true);
-        }
-    }
+    internal static Task PersistAsync(string path, RuntimeHardeningReport report, bool create) =>
+        NativeWorkflow.WriteReportAsync(path, report, create);
 
     private static string RequiredPath(string name)
     {

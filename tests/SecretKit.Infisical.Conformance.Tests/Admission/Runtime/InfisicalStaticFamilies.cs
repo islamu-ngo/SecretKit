@@ -13,6 +13,8 @@ internal static class InfisicalStaticFamilies
         IReadOnlyList<NativeCaseDefinition> expected, IBulkAuxiliarySource? bulkAuxiliary = null)
     {
         InfisicalClientEffects.Register(registry, env, expected);
+        InfisicalNativeReadEffects.Register(registry, env, expected);
+        InfisicalNativeInventoryEffects.Register(registry, env, expected);
         InfisicalStaticChangesEffects.Register(registry, env, expected);
         NativeBulkEffects.Register(registry, env, expected, bulkAuxiliary);
     }
@@ -125,12 +127,13 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
     private readonly NativeCaseProbe probe;
     private readonly string scope;
     private readonly List<(string Parent, string Name, string? Id)> folders = [];
+    private bool retainForRecovery;
     internal StaticFixtureInput Input { get; }
-    internal InfisicalClient Setup { get; }
-    internal InfisicalClient Runtime { get; }
-    internal InfisicalClient Denied { get; }
-    internal InfisicalClient Administrative { get; }
-    internal InfisicalClient Observer { get; }
+    internal InfisicalConnection Setup { get; }
+    internal InfisicalConnection Runtime { get; }
+    internal InfisicalConnection Denied { get; }
+    internal InfisicalConnection Administrative { get; }
+    internal InfisicalConnection Observer { get; }
     internal string Folder { get; private set; } = "";
     internal string FolderId { get; private set; } = "";
 
@@ -156,56 +159,67 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
         Observer = env.CreateObserverClient();
     }
 
-    internal SecretReference Secret(InfisicalClient client, string key, string? folder = null,
+    internal SecretReference Secret(InfisicalConnection client, string key, string? folder = null,
         int? version = null, InfisicalResolution resolution = InfisicalResolution.Raw, bool imports = false) =>
         new(client.Authority, new InfisicalSecretAddress(Input.ProjectId, Input.Environment,
             folder ?? Folder, key, version, resolution, imports));
 
-    internal InfisicalNativeAuthority Authority(InfisicalClient client, NativeIdentityRole role,
+    internal InfisicalNativeAuthority Authority(InfisicalConnection client, NativeIdentityRole role,
         string? folder = null) => new(client.Authority, env.Tokens(role), Input.ProjectId,
             Input.Environment, folder ?? Folder);
 
-    internal async ValueTask InitializeAsync(CancellationToken token, string? folderName = null)
+    internal async ValueTask InitializeAsync(CancellationToken token, string? folderName = null, bool observerOnly = false)
     {
         (Folder, FolderId) = await AddFolderAsync(token, folderName);
         foreach (StaticSeed seed in Input.Seeds)
-            await SeedAsync(seed.Key, seed.Value, Folder, token);
+            await SeedAsync(seed.Key, seed.Value, Folder, token, observerOnly);
         // An observer fetch proves access with the selected credential, not that
         // two opaque tokens belong to different service principals.
     }
 
-    internal async ValueTask<(string Path, string Id)> AddFolderAsync(CancellationToken token, string? folderName = null)
+    internal async ValueTask<(string Path, string Id)> AddFolderAsync(CancellationToken token,
+        string? folderName = null, bool childOfRoot = false)
     {
-        string parent = Input.OwnedNamespace.TrimEnd('/');
+        string parent = childOfRoot && Folder.Length != 0 ? Folder : Input.OwnedNamespace.TrimEnd('/');
         string name = folderName ?? "sk-" + Guid.NewGuid().ToString("N");
         string path = parent + "/" + name;
         var target = new SecretReference(Setup.Authority, new InfisicalFolderAddress(
             Input.ProjectId, Input.Environment, Input.EnvironmentId, parent, name: name));
         var receipt = Setup.CreateReceipt(target);
         // Ownership is recorded before send, so a lost setup response still gets name-scoped cleanup.
-        folders.Add((parent, name, null));
-        SecretOutcome<InfisicalFolder> created = await Setup.CreateFolderAsync(target,
+        // Child cleanup must run before root deletion; sibling sources still follow the root.
+        int cleanupIndex = childOfRoot ? 0 : folders.Count;
+        folders.Insert(cleanupIndex, (parent, name, null));
+        SecretOutcome<InfisicalFolder> created = await new InfisicalPolicyClient(Setup).CreateFolderAsync(target,
             Authority(Setup, NativeIdentityRole.Setup, parent), receipt, cancellationToken: token);
         probe.Contract(created.IsSuccess && receipt.Evidence == DispatchEvidence.Applied,
             NativeFailure.MissingPrerequisite);
-        folders[^1] = (parent, name, created.Value.Id);
+        folders[cleanupIndex] = (parent, name, created.Value.Id);
         var observedTarget = new SecretReference(Observer.Authority, new InfisicalFolderAddress(
             Input.ProjectId, Input.Environment, Input.EnvironmentId, parent, created.Value.Id, name));
-        SecretOutcome<InfisicalFolder> observed = await Observer.GetFolderAsync(observedTarget, token);
+        SecretOutcome<InfisicalFolder> observed = await new InfisicalInventoryClient(Observer).GetFolderAsync(observedTarget, token);
         probe.Contract(observed.IsSuccess && observed.Value.Name == name &&
             observed.Value.Id == created.Value.Id, NativeFailure.ObserverUnavailable);
         return (path, created.Value.Id);
     }
 
-    internal async ValueTask SeedAsync(string key, string value, string folder, CancellationToken token)
+    internal async ValueTask SeedAsync(string key, string value, string folder, CancellationToken token,
+        bool observerOnly = false)
     {
         SecretReference target = Secret(Setup, key, folder);
         var receipt = Setup.CreateReceipt(target);
         using SecretMaterial material = SecretMaterial.FromText(value);
-        SecretOutcome<InfisicalStaticChange> seeded = await Setup.CreateAsync(target, material, receipt, token);
+        SecretOutcome<InfisicalStaticChange> seeded = await new InfisicalSecretClient(Setup).CreateAsync(target, material, receipt, token);
         probe.Contract(seeded.IsSuccess && seeded.Value.Disposition == InfisicalChangeDisposition.Applied &&
             receipt.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
-        await ObserveAsync([new(key, SecretStatus.Success, value, null)], token, folder, recordEffect: false);
+        if (observerOnly)
+        {
+            var observed = await new InfisicalSecretClient(Observer).ReadAsync(Secret(Observer, key, folder), token);
+            using var read = observed.IsSuccess ? observed.Value : null;
+            probe.Contract(read is not null && read.Material.Use(value, static (span, expected) => span.SequenceEqual(expected)),
+                NativeFailure.ObserverUnavailable);
+        }
+        else await ObserveAsync([new(key, SecretStatus.Success, value, null)], token, folder, recordEffect: false);
     }
 
     internal async ValueTask ObserveAsync(IReadOnlyList<StaticExpectedSecret> expected,
@@ -220,13 +234,12 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
             if (state.Status is not (SecretStatus.Success or SecretStatus.Absent) ||
                 state.Status == SecretStatus.Success && state.Value is null)
                 probe.Contract(false, NativeFailure.MissingInput);
-            SecretOutcome<SecretRead> observation = await Observer.ReadAsync(
+            SecretOutcome<SecretRead> observation = await new InfisicalSecretClient(Observer).ReadAsync(
                 Secret(Observer, state.Key, folder, version, resolution, imports), token);
             if (observation.IsSuccess)
             {
                 using SecretRead read = observation.Value;
-                Observation(state.Status == SecretStatus.Success && read.Material.Reveal() == state.Value &&
-                    (state.Version is null || read.Observation.Version == state.Version.Value.ToString(CultureInfo.InvariantCulture))
+                Observation(Matches(read, state)
                     ? NativeObservation.Matched : NativeObservation.Mismatched, recordEffect);
             }
             else if (state.Status == SecretStatus.Absent && AbsenceWitness.Concealed(observation))
@@ -238,14 +251,14 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
                 Observation(observation.Status is SecretStatus.Denied or SecretStatus.Unavailable or SecretStatus.Unknown
                     ? NativeObservation.Unavailable : NativeObservation.Mismatched, recordEffect);
 
-            InfisicalClient reader = denied ? Denied : Runtime;
-            SecretOutcome<SecretRead> delivered = await reader.ReadAsync(
+            InfisicalConnection reader = denied ? Denied : Runtime;
+            SecretOutcome<SecretRead> delivered = await new InfisicalSecretClient(reader).ReadAsync(
                 Secret(reader, state.Key, folder, version, resolution, imports), token);
             if (delivered.IsSuccess)
             {
                 using SecretRead read = delivered.Value;
-                Observation(!denied && state.Status == SecretStatus.Success &&
-                    read.Material.Reveal() == state.Value ? NativeObservation.Matched : NativeObservation.Mismatched, recordEffect);
+                Observation(!denied && Matches(read, state)
+                    ? NativeObservation.Matched : NativeObservation.Mismatched, recordEffect);
             }
             else
                 // Absence was proven by the observer above; the delivering principal must see it concealed.
@@ -253,11 +266,11 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
                     state.Status == SecretStatus.Absent && AbsenceWitness.Concealed(delivered))
                     ? NativeObservation.Matched : NativeObservation.Mismatched, recordEffect);
         }
-        // Principal identity needs its own authority-bound witness; token selection
-        // and a successful read must not be promoted into that prerequisite.
-        // The origin is immutable, redirects are disabled, and the separately credentialed
-        // folder-v2/secret-v4 reads actually fetched this fixture's owned scoped state.
-        env.ConfirmPrerequisite(scope, "owned-origin-api-revision", NativeObservation.Matched);
+
+        static bool Matches(SecretRead read, StaticExpectedSecret state) =>
+            state.Status == SecretStatus.Success && state.Value is { } value &&
+            (state.Version is null || read.Observation.Version == state.Version.Value.ToString(CultureInfo.InvariantCulture)) &&
+            read.Material.Use(value, static (span, expectedValue) => span.SequenceEqual(expectedValue));
     }
 
     private void Observation(NativeObservation observation, bool recordEffect)
@@ -267,12 +280,15 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
             NativeFailure.ObserverUnavailable : NativeFailure.MissingPrerequisite);
     }
 
+    internal void RetainForRecovery() => retainForRecovery = true;
+
     public async ValueTask DisposeAsync()
     {
-        bool clean = true;
+        bool clean = !retainForRecovery;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         try
         {
+            if (retainForRecovery) return;
             // Sibling source folders are created after the destination; remove its imports first.
             foreach (var folder in folders)
             {
@@ -282,13 +298,13 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
                         Input.ProjectId, Input.Environment, Input.EnvironmentId, folder.Parent,
                         folder.Id, folder.Name));
                     var receipt = Administrative.CreateReceipt(target);
-                    SecretOutcome<InfisicalFolder> result = await Administrative.DeleteFolderAsync(target,
+                    SecretOutcome<InfisicalFolder> result = await new InfisicalPolicyClient(Administrative).DeleteFolderAsync(target,
                         Authority(Administrative, NativeIdentityRole.Administrative, folder.Parent),
                         receipt, forceDelete: true, cancellationToken: deadline.Token);
                     var scopeTarget = new SecretReference(Observer.Authority, new InfisicalFolderAddress(
                         Input.ProjectId, Input.Environment, Input.EnvironmentId, folder.Parent));
                     SecretOutcome<InfisicalNativeList<InfisicalFolder>> remaining =
-                        await Observer.ListFoldersAsync(scopeTarget, cancellationToken: deadline.Token);
+                        await new InfisicalInventoryClient(Observer).ListFoldersAsync(scopeTarget, cancellationToken: deadline.Token);
                     clean &= (result.IsSuccess || AbsenceWitness.Concealed(result)) &&
                         remaining.IsSuccess && remaining.Value.IsComplete &&
                         !remaining.Value.Items.Any(f => f.Name == folder.Name);
@@ -298,7 +314,7 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
         }
         finally
         {
-            foreach (InfisicalClient client in new[] { Setup, Runtime, Denied, Administrative, Observer })
+            foreach (InfisicalConnection client in new[] { Setup, Runtime, Denied, Administrative, Observer })
             {
                 try { await client.DisposeAsync(); }
                 catch (Exception) { clean = false; }

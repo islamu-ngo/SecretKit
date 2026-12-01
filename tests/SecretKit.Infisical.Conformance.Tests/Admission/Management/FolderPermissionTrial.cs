@@ -56,12 +56,16 @@ internal sealed class FolderPermissionTrial : IAsyncDisposable
             var rows = issued.Rows.Where(r => r.Window == window).ToArray();
             foreach (var action in Enum.GetValues<FolderPermissionAction>())
             {
-                foreach (string control in new[] { "selected", "project", "environment", "path" })
-                    trial.Require(rows.Count(r => r.Principal == root.Authorities.Runtime && r.Control == control && r.Action == action && !r.List) == 1);
-                foreach (string principal in new[] { root.Authorities.Setup, root.Authorities.Denied,
-                    root.Authorities.Administrative, root.Authorities.Observer })
-                    trial.Require(rows.Count(r => r.Principal == principal && r.Control == "selected" &&
-                        r.Action == action && !r.List) == 1);
+                foreach (bool list in action == FolderPermissionAction.Read ? new[] { false, true } : new[] { false })
+                {
+                    foreach (string control in new[] { "selected", "project", "environment", "path" })
+                        trial.Require(rows.Count(r => r.Principal == root.Authorities.Runtime && r.Control == control &&
+                            r.Action == action && r.List == list) == 1);
+                    foreach (string principal in new[] { root.Authorities.Setup, root.Authorities.Denied,
+                        root.Authorities.Administrative, root.Authorities.Observer })
+                        trial.Require(rows.Count(r => r.Principal == principal && r.Control == "selected" &&
+                            r.Action == action && r.List == list) == 1);
+                }
             }
             trial.Require(rows.Length == 40 && rows.Count(r => r.List) == 8 &&
                 rows.Where(r => r.List).All(r => r.Action == FolderPermissionAction.Read));
@@ -224,8 +228,10 @@ internal sealed class FolderPermissionTrial : IAsyncDisposable
                     r.Environment == row.Environment && r.Path == row.Path))
                 .Select(s => s.Value!).OrderBy(v => v.Id).ToArray() :
                 [row.Action == FolderPermissionAction.Delete ? previous.Value! : expected.Value!];
+            var expectedResponse = expectedValues.Select(v => new FolderPermissionResponse(v.Id, v.EnvironmentId,
+                v.Name, v.Description, row.Action == FolderPermissionAction.Delete ? null : v.Path));
             Require(attempt.Complete && attempt.Values.Select(v => v.Id).Distinct().Count() == attempt.Values.Length &&
-                attempt.Values.OrderBy(v => v.Id).SequenceEqual(expectedValues), "effect-mismatch");
+                attempt.Values.OrderBy(v => v.Id).SequenceEqual(expectedResponse), "effect-mismatch");
             if (allowed && row.List) Require(attempt.Values.Length > 0, "effect-mismatch");
         }
         Require(ingresses.Length == attempts.Length + (activate ? 1 : 0), "effect-mismatch");

@@ -201,7 +201,7 @@ internal sealed class RotationMaterialPacket : IDisposable
         writer.WriteEndObject();
     }
 
-    internal static async ValueTask<RotationMaterialPacket> ReadAsync(InfisicalClient consumer,
+    internal static async ValueTask<RotationMaterialPacket> ReadAsync(InfisicalConnection consumer,
         RotationMaterialInput input, bool denied, CancellationToken token)
     {
         var reads = new List<SecretRead>();
@@ -211,7 +211,7 @@ internal sealed class RotationMaterialPacket : IDisposable
             for (int i = 0; i < input.Fields.Length; ++i)
             {
                 var field = input.Fields[i];
-                var result = await consumer.ReadAsync(new(consumer.Authority,
+                var result = await new InfisicalSecretClient(consumer).ReadAsync(new(consumer.Authority,
                     new InfisicalSecretAddress(input.ProjectId, input.Environment, input.Folder, field.Destination)), token);
                 if (denied)
                 {

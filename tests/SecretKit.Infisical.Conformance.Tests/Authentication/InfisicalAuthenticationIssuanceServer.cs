@@ -182,6 +182,8 @@ internal sealed class InfisicalAuthenticationIssuanceServer : IAsyncDisposable
 
     private (int Status, object Body) Handle(string verb, string path, string credential, JsonElement body, string? peer)
     {
+        if (verb == "GET" && path == "/api/v1/identities" && !Exists)
+            return (200, new { identities = Array.Empty<object>(), totalCount = 0 });
         if (path == "/api/v1/identities/" + Identity)
         {
             if (!Exists) return (404, new { });
@@ -262,6 +264,15 @@ internal sealed class InfisicalAuthenticationIssuanceServer : IAsyncDisposable
             {
                 secret = new
                 {
+                    id = key,
+                    _id = key,
+                    workspace = "project",
+                    environment = "dev",
+                    secretPath = "/",
+                    type = "shared",
+                    secretComment = "",
+                    createdAt = "2026-10-14T00:00:00Z",
+                    updatedAt = "2026-10-14T00:00:00Z",
                     secretKey = key,
                     version = 1,
                     secretValueHidden = false,

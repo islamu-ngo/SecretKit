@@ -103,7 +103,7 @@ internal static class ProjectTemplatesEffects
         ProjectTemplateSecretTags? tags = tagsIn ? new(included: ["admitted"]) :
             tagsAll ? new(all: ["admitted", "second"]) : null;
         ProjectTemplatePermission permission = v == "permissions.action.array" ?
-            new(ProjectRoleSubject.Secrets, new[] { action }, conditions: conditions, secretTags: tags) :
+            ProjectTemplatePermission.WithActions(ProjectRoleSubject.Secrets, new[] { action }, conditions: conditions, secretTags: tags) :
             new(ProjectRoleSubject.Secrets, action, conditions: conditions, secretTags: tags);
         ProjectTemplateRole[]? roles = omittedRoles ? v == "roles.empty" ? [] : null : [new(role, role, [permission])];
         string assignedRole = omittedRoles ? "viewer" : role;
@@ -233,7 +233,7 @@ internal static class ProjectTemplatesEffects
                     () => ProjectMembershipOperations.ListProjectIdentityMemberships(c.OrganizationId, project.Id, limit: 100),
                     new AbsenceTarget<ProjectIdentityMembershipSummary>(null, runtime, m => m.Id, m => m.IdentityId), ct))
                     return false;
-                await c.NeedAsync(() => MembershipOperations.AddProjectIdentity(c.OrganizationId, project.Id, runtime,
+                await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId, project.Id, runtime,
                     new MembershipRoleSelection(roles: [new(baseline ? role : assignedRole)])), NativeIdentityRole.Setup, ct);
             }
             string[]? allowedTags = null, outsideTags = null;

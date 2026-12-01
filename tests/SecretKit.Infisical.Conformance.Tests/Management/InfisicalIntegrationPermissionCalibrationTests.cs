@@ -132,8 +132,7 @@ public sealed class InfisicalIntegrationPermissionCalibrationTests
                         row.Region == (i == 0 ? "region" : null) && row.Scope == (i == 0 ? "scope" : null) &&
                         row.SecretPath == (i == 0 ? "/secrets" : null) && row.LastUsed == (i == 0 ? "2026-01-01T00:00:02Z" : null) &&
                         row.LastSyncJobId == (i == 0 ? "unqualified-job" : null) && row.IsSynced == (i == 0 ? false : (bool?)null)).IsTrue();
-                    await Assert.That(!row.HasProjectScopeAttestation && !row.HasOrganizationScopeAttestation &&
-                        !row.IncludesMetadata && !row.IncludesSyncMessage).IsTrue();
+                    await Assert.That(System.Text.Json.JsonSerializer.Serialize(row)).IsEqualTo("{}");
                 }
             }
         }

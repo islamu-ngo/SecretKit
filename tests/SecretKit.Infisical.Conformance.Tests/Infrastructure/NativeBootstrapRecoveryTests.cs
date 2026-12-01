@@ -109,8 +109,8 @@ public sealed class BootstrapRecoveryChildTests
         await using var session = new InfisicalPeriodicTokenSession(origin, issued.Token.Material,
             Evidence(issued.ExpiresIn.TotalSeconds, issued.AccessTokenMaxTtl.TotalSeconds), TimeSpan.FromSeconds(10),
             TimeSpan.FromSeconds(10), network);
-        await using var reader = new InfisicalClient(origin, session, network);
-        var result = await reader.ReadAsync(new SecretReference(reader.Authority,
+        await using var reader = new InfisicalConnection(origin, session, network);
+        var result = await new InfisicalSecretClient(reader).ReadAsync(new SecretReference(reader.Authority,
             new InfisicalSecretAddress(Required("SECRETKIT_RECOVERY_PROJECT"), "dev", "/",
                 Required("SECRETKIT_RECOVERY_KEY"))), deadline.Token);
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);

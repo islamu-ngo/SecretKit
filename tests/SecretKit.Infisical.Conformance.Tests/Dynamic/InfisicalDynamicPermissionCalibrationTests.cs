@@ -1,5 +1,5 @@
-using SecretKit.Infisical.Dynamic;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.Infisical.Management;
 using SecretKit.TestFixtures;
 
@@ -144,8 +144,8 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
                         row.Principal == root.Authorities.Denied ? NativeIdentityRole.Denied : NativeIdentityRole.Observer;
                     bool bootstrap = row.Action is DynamicPermissionAction.Edit or DynamicPermissionAction.Delete or DynamicPermissionAction.Lease;
                     using var tokens = new DynamicPermissionTokens(bootstrap ? env.Tokens(NativeIdentityRole.Setup) : null, env.Tokens(role));
-                    await using var client = new InfisicalDynamicClient(env.Origin, tokens,
-                        new(row.Slug, row.Environment, row.Path, row.Folder), new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+                    await using var clientConnection = new InfisicalConnection(env.Origin, tokens, new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
+                    await using var client = new InfisicalDynamicClient(clientConnection, new(row.Slug, row.Environment, row.Path, row.Folder));
                     var target = client.Definition(row.Name);
                     InfisicalDynamicDefinition? definition = null;
                     if (bootstrap)

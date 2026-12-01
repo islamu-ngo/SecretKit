@@ -26,6 +26,7 @@ public sealed class InfisicalIdentitySearchEffectTests
         await Assert.That(fixture.Source.SuccessfulIdentityCount).IsEqualTo(2);
         await Assert.That(fixture.LoginNamesOpposeOrder).IsTrue();
         await Assert.That(fixture.AscendingSearches > 0 && fixture.DescendingSearches > 0).IsTrue();
+        if (mode == "paged") await Assert.That(fixture.DescendingSearches > 1).IsTrue();
         await Assert.That(fixture.ProjectFallbackRows > 0).IsTrue();
         await Assert.That(fixture.Source.Sealed).IsTrue();
         await Assert.That(fixture.AllowedReads >= 2 && fixture.DeniedReads >= 2).IsTrue();
@@ -74,7 +75,7 @@ public sealed class InfisicalIdentitySearchEffectTests
         var project = await c.ExecuteAsync(() => ProjectOperations.CreateProject(Org, "fixture", "fixture",
             createDefaultEnvironments: false), NativeIdentityRole.Setup, CancellationToken.None);
         await Assert.That(project.Status).IsEqualTo(SecretStatus.Success);
-        var member = await c.ExecuteAsync(() => MembershipOperations.AddProjectIdentity(Org, project.Value.Id,
+        var member = await c.ExecuteAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(Org, project.Value.Id,
             c.Required("observerIdentityId"), new MembershipRoleSelection(roles: [new("viewer")])),
             NativeIdentityRole.Setup, CancellationToken.None);
         await Assert.That(member.Status).IsEqualTo(SecretStatus.Success);
@@ -399,7 +400,8 @@ public sealed class InfisicalIdentitySearchEffectTests
             if (path[2] != "projects") return (404, new JsonObject());
             if (path.Length == 3)
             {
-                if (method == "GET") return (200, new JsonObject { ["projects"] = new JsonArray(projects.Values.Select(p => p.DeepClone()).ToArray()) });
+                if (method == "GET")
+                    return Page("projects", projects.Values.Select(p => p.DeepClone().AsObject()).ToList());
                 string id = Guid.NewGuid().ToString();
                 projects[id] = new()
                 {
@@ -553,8 +555,9 @@ public sealed class InfisicalIdentitySearchEffectTests
                 : rows.OrderBy(r => Text(r["identity"]!.AsObject(), "name"), StringComparer.Ordinal)).ToList();
             if (Text(body, "orderDirection") == "desc") rows.Reverse();
             if (Ldap is not null) rows = Ldap.SearchRows(rows, body);
-            if (Ldap?.Mode == "paged")
-                return Page("identities", rows.Skip(body["offset"]!.GetValue<int>()).Take(2).ToList(), rows.Count);
+            if (Ldap is not null)
+                return Page("identities", rows.Skip(body["offset"]!.GetValue<int>())
+                    .Take(body["limit"]!.GetValue<int>()).ToList(), rows.Count);
             return Page("identities", rows, rows.Count + (mode == "search-incomplete" ? 1 : 0));
         }
 

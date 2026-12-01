@@ -121,7 +121,16 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
             Require(s.EventAttemptId == Root.AttemptId && s.Event == (Root.Action == InfisicalRotationAction.RotateSecrets ?
                 RotationMutationEvent.OriginalManual : RotationMutationEvent.ScheduledOpportunity), "effect-mismatch");
 
-        bool changed = s.Generation != input.Material.Generation;
+        long initialGeneration = input.Material.Generation;
+        bool changed = s.Generation != initialGeneration;
+        if (s.Outcome != RotationMutationOutcome.Partial)
+        {
+            int originalAdvance = s.Outcome == RotationMutationOutcome.Applied &&
+                Root.Action != InfisicalRotationAction.DisableAutomaticRotation ? 1 : 0;
+            int totalAdvance = s.QueuedBackendDeliveries + originalAdvance;
+            Require(initialGeneration <= long.MaxValue - totalAdvance &&
+                s.Generation == initialGeneration + totalAdvance, "effect-mismatch");
+        }
         if (s.Outcome == RotationMutationOutcome.Applied)
         {
             bool manual = Root.Action == InfisicalRotationAction.RotateSecrets;
@@ -134,17 +143,14 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
                 Require(s.Enabled == enable && s.Event == RotationMutationEvent.ScheduledOpportunity &&
                     s.QualifiedOpportunity && s.QueueTerminalBeforeOpportunity &&
                     s.InjectedClock == (Root.Material.Source == RotationMaterialSource.ControlledFixture) &&
-                    (s.Generation != s.OpportunityBaselineGeneration) == enable && (enable ? s.OriginalBackendDeliveries > 0 :
+                    s.OpportunityBaselineGeneration == initialGeneration + s.QueuedBackendDeliveries &&
+                    (enable ? s.OriginalBackendDeliveries > 0 :
                         s.OriginalBackendDeliveries == 0), "effect-mismatch");
         }
         else if (s.Outcome == RotationMutationOutcome.NonApplied)
-            Require(s.Generation == input.Material.Generation + s.QueuedBackendDeliveries &&
-                s.Event == RotationMutationEvent.None, "effect-mismatch");
+            Require(s.Event == RotationMutationEvent.None, "effect-mismatch");
         if (changed && s.Outcome != RotationMutationOutcome.Partial)
-            Require(s.Generation == input.Material.Generation + s.QueuedBackendDeliveries +
-                (s.Outcome == RotationMutationOutcome.Applied &&
-                    Root.Action != InfisicalRotationAction.DisableAutomaticRotation ? 1 : 0) &&
-                s.PreviousActiveAccepted == RotationMaterialProfile.For(Root.Material.Profile).Overlap &&
+            Require(s.PreviousActiveAccepted == RotationMaterialProfile.For(Root.Material.Profile).Overlap &&
                 s.OverwrittenRetired, "effect-mismatch");
         if (Root.Material.Profile == InfisicalRotationProfile.GcpServiceAccountKey)
         {

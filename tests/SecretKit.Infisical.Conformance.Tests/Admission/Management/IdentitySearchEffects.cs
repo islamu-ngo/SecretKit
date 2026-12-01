@@ -56,7 +56,7 @@ internal static class IdentitySearchEffects
             if (fixture.Role != role)
                 await c.NeedAsync(() => IdentityOperations.UpdateOrganizationIdentity(c.OrganizationId,
                     identity.Id, role: fixture.Role), NativeIdentityRole.Setup, token);
-            var membership = await c.NeedAsync(() => MembershipOperations.AddProjectIdentity(c.OrganizationId,
+            var membership = await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId,
                 c.ProjectId, identity.Id, new MembershipRoleSelection(roles: [new(projectRole)])),
                 NativeIdentityRole.Setup, token);
             owned.Add(new(IdentitySearchScope.Organization, null, identity.Id, "", fixture.Name, [fixture.Role]));
@@ -167,7 +167,7 @@ internal static class IdentitySearchEffects
                 c.OrganizationId, identity.Id), NativeIdentityRole.Observer, token);
             c.Probe.Contract(actual.Membership.IsPresent && !actual.Membership.IsNull,
                 NativeFailure.EffectMismatch);
-            var project = await c.NeedAsync(() => MembershipOperations.AddProjectIdentity(c.OrganizationId,
+            var project = await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId,
                 c.ProjectId, identity.Id, new MembershipRoleSelection(roles: [new(c.Required("projectIdentityRole"))])),
                 NativeIdentityRole.Setup, token);
             await trial.GrantCanaryAsync(identity.Id, token);
@@ -253,11 +253,13 @@ internal static class IdentitySearchEffects
                 e.Name == r.Name && e.Roles.SequenceEqual(r.Roles)))) return false;
             foreach (ManagementListOrder direction in Enum.GetValues<ManagementListOrder>())
             {
+                // Exercise a page boundary even in the small, deliberately owned witness set.
+                int pageSize = Math.Clamp(expected.Length - 1, 1, 100);
                 int offset = 0;
                 while (true)
                 {
                     var page = await c.NeedAsync(() => IdentitySearchOperations.SearchIdentities(c.OrganizationId,
-                        scope, filter, offset: offset, limit: 100, order: IdentitySearchOrder.LastLogin,
+                        scope, filter, offset: offset, limit: pageSize, order: IdentitySearchOrder.LastLogin,
                         direction: direction), NativeIdentityRole.Observer, ct);
                     if (!MatchesPage(page, direction, offset)) return false;
                     if (page.IsComplete) break;
@@ -303,9 +305,10 @@ internal static class IdentitySearchEffects
                 projects.Items.Any(p => p.Id == c.ProjectId), NativeFailure.EffectMismatch);
             foreach (var project in projects.Items)
             {
-                var memberships = await c.NeedAsync(() => ProjectMembershipOperations.ListProjectIdentityMemberships(
+                var result = await c.ExecuteAsync(() => ProjectMembershipOperations.ListProjectIdentityMemberships(
                     c.OrganizationId, project.Id, limit: 100), NativeIdentityRole.Observer, token);
-                c.Probe.Contract(memberships.IsComplete, NativeFailure.ObserverUnavailable);
+                c.Probe.Contract(result.IsSuccess && result.Value.IsComplete, NativeFailure.ObserverUnavailable);
+                var memberships = result.Value;
                 foreach (var item in memberships.Items)
                 {
                     var actual = await c.NeedAsync(() => MembershipOperations.GetProjectIdentityMembership(

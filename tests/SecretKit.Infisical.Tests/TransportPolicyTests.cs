@@ -107,9 +107,9 @@ public sealed class TransportPolicyTests
         switch (entrypoint)
         {
             case "read":
-                await using (var client = new InfisicalClient(backend.Origin, tokens, network))
+                await using (var client = new InfisicalConnection(backend.Origin, tokens, network))
                 {
-                    var result = await client.ReadAsync(new(client.Authority,
+                    var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
                         new InfisicalSecretAddress("project", "environment", "/", "key")), deadline.Token);
                     if (result.IsSuccess) result.Value.Dispose();
                 }
@@ -138,15 +138,14 @@ public sealed class TransportPolicyTests
                 }
                 break;
             case "dynamic":
-                await using (var client = new InfisicalDynamicClient(backend.Origin, tokens,
-                    new("project", "environment", "/", Guid.NewGuid()), network))
+                await using (var dynamicConnection = new InfisicalConnection(backend.Origin, tokens, network))
+                await using (var client = new InfisicalDynamicClient(dynamicConnection, new("project", "environment", "/", Guid.NewGuid())))
                     await client.ListDefinitionsAsync(deadline.Token);
                 break;
             case "rotation":
-                var authority = new SecretAuthority();
-                await using (var client = new InfisicalRotationClient(backend.Origin, authority,
-                    new(authority, tokens, "project"), network))
-                    await client.ListAsync(new(authority, new InfisicalRotationScope("project")),
+                await using (var rotationConnection = new InfisicalConnection(backend.Origin, tokens, network))
+                await using (var client = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "project")))
+                    await client.ListAsync(new(rotationConnection.Authority, new InfisicalRotationScope("project")),
                         cancellationToken: deadline.Token);
                 break;
         }

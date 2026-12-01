@@ -1,6 +1,4 @@
 using System.Collections.Concurrent;
-using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -20,10 +18,7 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
             "20000000-0000-0000-0000-000000000003", "20000000-0000-0000-0000-000000000004",
             "20000000-0000-0000-0000-000000000005");
     private readonly object gate = new();
-    private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-    private readonly CancellationTokenSource shutdown = new();
-    private readonly ConcurrentBag<Task> connections = [];
-    private readonly Task accept;
+    private readonly PermissionFixtureHttpServer server;
     private readonly Dictionary<ImportPermissionJournal, ImportPermissionWriter> writers = [];
     private readonly Dictionary<string, string> hostTokens = new()
     {
@@ -58,7 +53,7 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
     private int stage;
     private bool closed, closing, armed, sealedDispatch, assigned, copied;
     internal string Fault { get; }
-    internal Uri Origin { get; }
+    internal Uri Origin => server.Origin;
     internal ImportPermissionProfile Profile { get; }
     internal InfisicalImportPermissionFixtureSource Source { get; }
     internal ConcurrentBag<byte[]> Copies { get; } = [];
@@ -88,9 +83,11 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
             writers.Add(journal, new(journal, journal + "-writer"));
         Profile = new("controlled-import", "controlled-epoch", "controlled-v1",
             writers.Values.Select(w => w.Pin).ToArray());
-        listener.Start();
-        Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
-        Source = new(this); accept = AcceptAsync();
+        Source = new(this);
+        server = new((method, uri, bearer, json, bytes) =>
+        {
+            lock (gate) return Handle(method, uri, bearer, json, bytes);
+        }, Copies.Add);
     }
     internal ImportPermissionInput Input(ImportPermissionAction action) =>
         new(new(new("https://import-source.invalid/"), "coordinator-token", "import-coordinator", 30),
@@ -188,6 +185,13 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
                             envId, Guid.NewGuid(), phase, principal, boundary, probe.Item1, probe.Item2, folderId,
                             Guid.NewGuid(), Guid.NewGuid()));
                     }
+        if (Fault.StartsWith("list-principal-", StringComparison.Ordinal))
+        {
+            string selectedWindow = Fault["list-principal-".Length..];
+            int index = rows.FindIndex(r => r.Window == selectedWindow && r.List &&
+                r.Principal == Authorities.Runtime && r.Control == "project");
+            rows[index] = rows[index] with { Principal = Authorities.Denied };
+        }
         issued = new(project, slug, control, copyProject, copySlug, Guid.NewGuid().ToString(), "role" + selected.Id,
             Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), revision, rows.ToArray());
         foreach (string id in new[] { project, control, copyProject }) Enroll("project", id);
@@ -323,58 +327,33 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
         lock (gate) { closing = true; sealedDispatch = true; armed = false; }
         await DrainAsync();
     }
-    private async Task AcceptAsync()
-    {
-        try
-        {
-            while (!shutdown.IsCancellationRequested) connections.Add(ServeAsync(await listener.AcceptTcpClientAsync(shutdown.Token)));
-        }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-    }
-    private async Task ServeAsync(TcpClient socket)
-    {
-        using (socket)
-        {
-            byte[] header = new byte[32768], body = [], response = [];
-            Copies.Add(header);
-            try
-            {
-                var stream = socket.GetStream(); int count = 0;
-                while (count < header.Length)
-                {
-                    if (await stream.ReadAsync(header.AsMemory(count, 1), shutdown.Token) == 0) return;
-                    count++;
-                    if (count >= 4 && header.AsSpan(count - 4, 4).SequenceEqual("\r\n\r\n"u8)) break;
-                }
-                string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
-                string[] request = lines[0].Split(' ');
-                int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(':')[1].Trim() ?? "0");
-                ImportPermissionContract.Require(length is >= 0 and <= 131072);
-                body = new byte[length]; Copies.Add(body); await stream.ReadExactlyAsync(body, shutdown.Token);
-                string bearer = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(' ').Last() ?? "";
-                using var json = JsonDocument.Parse(length == 0 ? "{}"u8.ToArray() : body);
-                (int Status, object Body) result;
-                lock (gate) result = Handle(request[0], new Uri(Origin, request[1]), bearer, json.RootElement, body);
-                response = JsonSerializer.SerializeToUtf8Bytes(result.Body); Copies.Add(response);
-                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"), shutdown.Token);
-                await stream.WriteAsync(response, shutdown.Token);
-            }
-            catch (IOException) { }
-            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(header); CryptographicOperations.ZeroMemory(body);
-                CryptographicOperations.ZeroMemory(response);
-            }
-        }
-    }
     private (int, object) Handle(string method, Uri uri, string bearer, JsonElement body, byte[] bytes)
     {
         if (root is null || issued is null || closed || closing) return (403, new { });
         string principal = hostTokens.SingleOrDefault(p => p.Value == bearer).Key ?? "unknown";
         if (method == "GET" && uri.AbsolutePath == "/api/v4/secrets/IMPORTED") return DeliveredSecret(principal, uri);
+        if (method == "GET" && uri.AbsolutePath == "/api/v4/secrets")
+        {
+            var query = Query(uri);
+            if (principal != Authorities.Observer || query["includeImports"] != "false" ||
+                query["viewSecretValue"] != "false" || query["recursive"] != "false") return (403, new { });
+            if (!receivers.Any(r => r.Project == query["projectId"] && r.Environment == query["environment"] &&
+                r.Path == query["secretPath"])) return (404, new { });
+            return (200, new
+            {
+                secrets = sources.Where(s => s.Project == query["projectId"] &&
+                    s.Environment == query["environment"] && s.Path == query["secretPath"]).Select(s =>
+                    new
+                    {
+                        secretKey = s.Key,
+                        workspace = s.Project,
+                        environment = s.Environment,
+                        secretPath = s.Path,
+                        type = "shared",
+                        version = 1
+                    }).ToArray()
+            });
+        }
         if (uri.AbsolutePath == "/api/v2/secret-imports/secrets") return ImportedSecrets(principal, uri);
         if (uri.AbsolutePath.StartsWith("/api/v2/secret-imports", StringComparison.Ordinal))
             return Imports(method, uri, principal, bearer, body, bytes);
@@ -550,12 +529,18 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
                 case ImportPermissionAction.Read:
                     if (list)
                     {
-                        object[] items = definitions.Values.Where(v => v.Row.Project == row.Project && v.Row.Environment == row.Environment && v.Row.Path == row.Path).Select(Import).ToArray();
+                        var items = definitions.Values.Where(v => v.Row.Project == row.Project && v.Row.Environment == row.Environment && v.Row.Path == row.Path).Select(v =>
+                        {
+                            var item = Import(v);
+                            item["importEnv"]!["projectId"] = Fault == "wrong-list-project" ?
+                                Organization : v.Value.SourceProject;
+                            return item;
+                        }).ToArray();
                         if (Fault == "incomplete-list") items = items.Skip(1).ToArray();
                         if (Fault == "duplicate-list") items = items.Concat(items.Take(1)).ToArray();
-                        result = new { secretImports = items };
+                        result = new { message = "listed", secretImports = items };
                     }
-                    else result = new { secretImport = Import(definitions[row.Id]) };
+                    else result = GetImport(definitions[row.Id]);
                     break;
                 case ImportPermissionAction.Create:
                     var incoming = body.GetProperty("import");
@@ -565,7 +550,7 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
                     Create("import", row.Id.ToString());
                     definitions.Add(row.Id, new(row, new(row.Id, row.FolderId, environment, path, project, 1,
                         body.GetProperty("isReplication").GetBoolean(), false, "idle", null), 1));
-                    result = new { secretImport = Import(definitions[row.Id]) }; break;
+                    result = new { message = "created", secretImport = Import(definitions[row.Id]) }; break;
                 case ImportPermissionAction.Edit:
                     var old = definitions[row.Id]; var patch = body.GetProperty("import");
                     var next = old.Value with
@@ -578,15 +563,21 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
                     if (Fault == "ignored-source") next = next with { SourcePath = old.Value.SourcePath };
                     if (Fault == "ignored-environment") next = next with { SourceEnvironment = old.Value.SourceEnvironment };
                     definitions[row.Id] = old with { Value = next, Version = old.Version + 1 };
-                    result = new { secretImport = Import(definitions[row.Id]) }; break;
+                    result = new { message = "updated", secretImport = Import(definitions[row.Id]) }; break;
                 case ImportPermissionAction.Delete:
-                    result = new { secretImport = Import(definitions[row.Id]) };
+                    result = new { message = "deleted", secretImport = Import(definitions[row.Id]) };
                     definitions.Remove(row.Id); resources.Remove("import/" + row.Id); break;
             }
             if (Fault == "wrong-linkage" && !list)
-                result = new { secretImport = Import(definitions.Values.First(v => v.Row.Id != row.Id)) };
+            {
+                var other = definitions.Values.First(v => v.Row.Id != row.Id);
+                result = method == "GET" ? GetImport(other) : new { message = "applied", secretImport = Import(other) };
+            }
         }
-        changes.Add(Sign(ImportPermissionJournal.Resources, window, new ImportPermissionChange(request, previous, State(row.Id))));
+        var persisted = State(row.Id);
+        if (Fault == "wrong-journal-project" && allowed && action == ImportPermissionAction.Create && persisted.Value is { } created)
+            persisted = persisted with { Value = created with { SourceProject = Organization } };
+        changes.Add(Sign(ImportPermissionJournal.Resources, window, new ImportPermissionChange(request, previous, persisted)));
         return (allowed ? 200 : 403, result);
     }
     private static Dictionary<string, string> Query(Uri uri) => uri.Query.TrimStart('?').Split('&')
@@ -597,23 +588,25 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
     {
         if (principal != Authorities.Setup && principal != Authorities.Observer) return (403, new { });
         var query = Query(uri);
-        var links = definitions.Values.Where(v => v.Row.Project == query["projectId"] && v.Row.Environment == query["environment"] && v.Row.Path == query["path"]);
+        var links = definitions.Values.Where(v => v.Row.Project == query["projectId"] &&
+            v.Row.Environment == query["environment"] && v.Row.Path == query["path"]).ToArray();
+        if (Fault == "wrong-receiver")
+            links[0] = definitions.Values.First(v => v.Row.Project != query["projectId"]);
         return (200, new
         {
             secrets = links.Select(v => new
             {
                 environment = v.Value.SourceEnvironment,
+                environmentInfo = new
+                {
+                    id = v.Value.SourceProject + ":" + v.Value.SourceEnvironment,
+                    name = v.Value.SourceEnvironment,
+                    slug = v.Value.SourceEnvironment
+                },
                 secretPath = v.Value.SourcePath,
                 folderId = sources.Single(s => s.Path == v.Value.SourcePath).FolderId,
-                secrets = sources.Where(s => s.Project == v.Value.SourceProject && s.Environment == v.Value.SourceEnvironment && s.Path == v.Value.SourcePath).Select(s => new
-                {
-                    secretKey = s.Key,
-                    secretValue = Encoding.UTF8.GetString(sourceMaterial[Fault == "wrong-material" ? sources.First(t => t.Path != s.Path).Path : s.Path]),
-                    workspace = s.Project,
-                    environment = s.Environment,
-                    type = "shared",
-                    version = 1
-                }).ToArray()
+                secrets = sources.Where(s => s.Project == v.Value.SourceProject && s.Environment == v.Value.SourceEnvironment &&
+                    s.Path == v.Value.SourcePath).Select(Secret).ToArray()
             }).ToArray()
         });
     }
@@ -623,24 +616,38 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
         // permission.SecretImports.read. Neither runtime nor admin gets it.
         if (principal != Authorities.Setup && principal != Authorities.Observer) return (403, new { });
         var query = Query(uri);
-        if (query["includeImports"] != "true") return (404, new { });
-        var link = definitions.Values.Where(v => v.Row.Project == query["projectId"] &&
-            v.Row.Environment == query["environment"] && v.Row.Path == query["secretPath"])
-            .OrderByDescending(v => v.Value.Position).FirstOrDefault();
-        if (link is null) return (404, new { });
-        var source = sources.Single(s => s.Project == link.Value.SourceProject &&
-            s.Environment == link.Value.SourceEnvironment && s.Path == link.Value.SourcePath);
-        return (200, new
+        var source = sources.SingleOrDefault(s => s.Project == query["projectId"] && s.Environment == query["environment"] &&
+            s.Path == query["secretPath"] && s.Key == "IMPORTED");
+        if (source is null)
         {
-            secret = new
-            {
-                secretKey = source.Key,
-                secretValue = Encoding.UTF8.GetString(sourceMaterial[source.Path]),
-                secretValueHidden = false,
-                version = 1
-            }
-        });
+            if (query["includeImports"] != "true") return (404, new { });
+            var link = definitions.Values.Where(v => v.Row.Project == query["projectId"] &&
+                v.Row.Environment == query["environment"] && v.Row.Path == query["secretPath"])
+                .OrderByDescending(v => v.Value.Position).FirstOrDefault();
+            if (link is null) return (404, new { });
+            source = sources.Single(s => s.Project == link.Value.SourceProject &&
+                s.Environment == link.Value.SourceEnvironment && s.Path == link.Value.SourcePath);
+        }
+        var secret = Secret(source);
+        secret["secretValueHidden"] = false;
+        secret["secretPath"] = source.Path;
+        return (200, new { secret });
     }
+    private JsonObject Secret(ImportPermissionSourceState source) => new()
+    {
+        ["id"] = source.FolderId + ":" + source.Key,
+        ["_id"] = source.FolderId + ":" + source.Key,
+        ["secretKey"] = source.Key,
+        ["secretValue"] = Encoding.UTF8.GetString(sourceMaterial[Fault == "wrong-material" ?
+            sources.First(s => s.Path != source.Path).Path : source.Path]),
+        ["secretComment"] = "",
+        ["workspace"] = source.Project,
+        ["environment"] = source.Environment,
+        ["type"] = "shared",
+        ["version"] = 1,
+        ["createdAt"] = "2026-01-01T00:00:00Z",
+        ["updatedAt"] = "2026-01-01T00:00:00Z"
+    };
     private static Policy ParsePolicy(JsonElement permissions, string principal)
     {
         ImportPermissionContract.Require(permissions.GetArrayLength() == 1);
@@ -665,31 +672,42 @@ internal sealed class InfisicalImportPermissionFixture : IAsyncDisposable
     }
     private ImportPermissionState State(Guid id) => definitions.TryGetValue(id, out var value) ? State(value) : new(id, false, 0, null);
     private static ImportPermissionState State(StoredDefinition value) => new(value.Row.Id, true, value.Version, value.Value);
-    private static object Import(StoredDefinition value) => new
+    private static object GetImport(StoredDefinition value)
     {
-        id = value.Value.Id,
-        folderId = value.Value.FolderId,
-        importEnv = new { id = "source-environment", slug = value.Value.SourceEnvironment, name = value.Value.SourceEnvironment, projectId = value.Value.SourceProject },
-        importPath = value.Value.SourcePath,
-        position = value.Value.Position,
-        isReplication = value.Value.Replication,
-        isReplicationSuccess = value.Value.ReplicationSuccess,
-        replicationStatus = value.Value.ReplicationStatus,
-        lastReplicated = value.Value.LastReplicated,
-        projectId = value.Row.Project,
-        secretPath = value.Row.Path,
-        environment = new { slug = value.Row.Environment },
-        createdAt = "2026-01-01T00:00:00Z",
-        updatedAt = "2026-01-01T00:00:00Z"
+        var item = Import(value);
+        item["projectId"] = value.Row.Project;
+        item["secretPath"] = value.Row.Path;
+        item["environment"] = new JsonObject
+        { ["id"] = value.Row.EnvironmentId, ["slug"] = value.Row.Environment, ["name"] = value.Row.Environment };
+        return new { secretImport = item };
+    }
+    private static JsonObject Import(StoredDefinition value) => new()
+    {
+        ["id"] = value.Value.Id,
+        ["folderId"] = value.Value.FolderId,
+        ["importEnv"] = new JsonObject
+        {
+            ["id"] = value.Value.SourceProject + ":" + value.Value.SourceEnvironment,
+            ["slug"] = value.Value.SourceEnvironment,
+            ["name"] = value.Value.SourceEnvironment
+        },
+        ["importPath"] = value.Value.SourcePath,
+        ["position"] = value.Value.Position,
+        ["isReplication"] = value.Value.Replication,
+        ["isReplicationSuccess"] = value.Value.ReplicationSuccess,
+        ["replicationStatus"] = value.Value.ReplicationStatus,
+        ["lastReplicated"] = value.Value.LastReplicated,
+        ["createdAt"] = "2026-01-01T00:00:00Z",
+        ["updatedAt"] = "2026-01-01T00:00:00Z"
     };
-    internal Task DrainAsync() => Task.WhenAll(connections);
+    internal Task DrainAsync() => server.DrainAsync();
     public async ValueTask DisposeAsync()
     {
-        shutdown.Cancel(); listener.Stop();
-        try { await accept; } catch (SocketException) when (shutdown.IsCancellationRequested) { }
-        await Task.WhenAll(connections);
-        foreach (var bytes in sourceMaterial.Values.Concat(borrowedSources.Values)) CryptographicOperations.ZeroMemory(bytes);
-        Source.Dispose(); foreach (var writer in writers.Values) writer.Dispose();
-        shutdown.Dispose();
+        try { await server.DisposeAsync(); }
+        finally
+        {
+            foreach (var bytes in sourceMaterial.Values.Concat(borrowedSources.Values)) CryptographicOperations.ZeroMemory(bytes);
+            Source.Dispose(); foreach (var writer in writers.Values) writer.Dispose();
+        }
     }
 }

@@ -123,6 +123,25 @@ public sealed class InfisicalImportPolicyFamilyTests
     }
 
     [Test]
+    [Arguments(false, "observed")]
+    [Arguments(true, "effect-mismatch")]
+    public async Task FolderDeletionRequiresOriginalIdAndNameToBeAbsent(bool replace, string reason)
+    {
+        await using var backend = new Backend { ReplaceDeletedFolder = replace };
+        var d = await DefinitionAsync("DeleteFolderAsync", "independent-effect");
+        using NativeEnvironment env = Environment(backend.Origin,
+            Family("C08-IR-Organization", d, OrganizationInput(true)));
+
+        var result = await RunAsync(env, d);
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.Passed).IsEqualTo(!replace);
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(backend.RuntimeMutations).IsEqualTo(1);
+        await Assert.That(backend.ResourceCount).IsEqualTo(0);
+    }
+
+    [Test]
     [Arguments("GetEnvironmentAsync")]
     [Arguments("DeleteEnvironmentAsync")]
     public async Task EnvironmentCleanupRejectsRetainedLiveOrDeletedInventory(string method)
@@ -225,6 +244,42 @@ public sealed class InfisicalImportPolicyFamilyTests
     }
 
     [Test]
+    [Arguments("none", "observed")]
+    [Arguments("replacement-inventory", "effect-mismatch")]
+    [Arguments("retained-exact-read", "effect-mismatch")]
+    public async Task ImportDeletionRequiresExactAbsenceAndEmptyOwnedDestination(string fault, string reason)
+    {
+        await using var backend = new Backend
+        {
+            ReportReplacementAfterImportRemoval = fault == "replacement-inventory",
+            ReportExactReadAfterImportRemoval = fault == "retained-exact-read"
+        };
+        var d = await DefinitionAsync("DeleteImportAsync", "independent-effect", "input.target");
+        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Imports", d, ImportInput(true)));
+
+        var result = await RunAsync(env, d);
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.Passed).IsEqualTo(fault == "none");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(backend.RuntimeMutations).IsEqualTo(1);
+        await Assert.That(backend.ResourceCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task SelectedImportInventoryRejectsAConfigurationWithTheWrongImportId()
+    {
+        await using var backend = new Backend { SubstituteSelectedImportListId = true };
+        var d = await DefinitionAsync("ListImportsAsync", "independent-effect", "collection.bounded");
+        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Imports", d, ImportInput(true)));
+
+        var result = await RunAsync(env, d);
+
+        await Assert.That(result.ReasonCode).IsEqualTo("contract-mismatch");
+        await Assert.That(backend.ResourceCount).IsEqualTo(0);
+    }
+
+    [Test]
     [Arguments("groups", false)]
     [Arguments("groups", true)]
     [Arguments("items", false)]
@@ -253,7 +308,7 @@ public sealed class InfisicalImportPolicyFamilyTests
         var probe = new NativeCaseProbe();
         await using var fixture = new ImportsEffects.OwnedImports(env, ImportInput(false), probe, "local");
         await fixture.InitializeAsync(true, CancellationToken.None);
-        var result = await fixture.Destination.Runtime.ReadImportedSecretsAsync(
+        var result = await new InfisicalImportClient(fixture.Destination.Runtime).ReadImportedSecretsAsync(
             fixture.Target(fixture.Destination.Runtime));
         await Assert.That(result.IsSuccess).IsTrue();
         using var owned = result.Value;
@@ -382,6 +437,27 @@ public sealed class InfisicalImportPolicyFamilyTests
     }
 
     [Test]
+    [Arguments(false, "observed")]
+    [Arguments(true, "effect-mismatch")]
+    public async Task ValidationDeletionRejectsASameNameReplacement(bool reportReplacement, string reason)
+    {
+        await using var backend = new Backend { ReportReplacementRuleAfterRemoval = reportReplacement };
+        const string method = "DeleteValidationRuleAsync";
+        var d = await DefinitionAsync(method, "independent-effect", "kind.StaticSecrets");
+        using NativeEnvironment env = Environment(backend.Origin,
+            Family("C08-IR-ValidationPolicies", d, PolicyInput(method)));
+
+        var result = await RunAsync(env, d);
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.Passed).IsEqualTo(!reportReplacement);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(reportReplacement);
+        await Assert.That(backend.RuleDeletionCount).IsEqualTo(1);
+        await Assert.That(backend.FolderCount).IsEqualTo(reportReplacement ? 1 : 0);
+        await Assert.That(backend.ResourceCount).IsEqualTo(reportReplacement ? 1 : 0);
+    }
+
+    [Test]
     [Arguments("description.null")]
     [Arguments("environment.null")]
     [Arguments("keyConstraints.null")]
@@ -472,9 +548,18 @@ public sealed class InfisicalImportPolicyFamilyTests
         JsonNode input = family == "C08-IR-Organization" ? Node(OrganizationInput(lost)) :
             family == "C08-IR-Imports" ? Node(ImportInput(lost)) : Node(PolicyInput(method, applied: lost));
         using NativeEnvironment env = Environment(backend.Origin, Family(family, d, input));
-        await Assert.That((await RunAsync(env, d)).ReasonCode).IsEqualTo("observed");
+        var result = await RunAsync(env, d);
+        // RequestHeadersStart is after the SDK's handoff, even if the fake receives nothing.
+        bool retain = method == "CreateValidationRuleAsync";
         await Assert.That(backend.SelectedMutations).IsEqualTo(lost ? 1 : 0);
-        await Assert.That(backend.ResourceCount).IsEqualTo(0);
+        if (method == "CreateValidationRuleAsync")
+        {
+            await Assert.That(backend.RuleDeletionCount).IsEqualTo(0);
+            await Assert.That(backend.FolderCount).IsEqualTo(retain ? 1 : 0);
+        }
+        await Assert.That(result.ReasonCode).IsEqualTo(retain ? "cleanup-incomplete" : "observed");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
+        await Assert.That(backend.ResourceCount > 0).IsEqualTo(retain);
     }
 
     [Test]
@@ -501,21 +586,110 @@ public sealed class InfisicalImportPolicyFamilyTests
     }
 
     [Test]
-    [Arguments("selector.exact")]
-    [Arguments("import-visible.delivery-success")]
-    [Arguments("import-visible.delivery-denied")]
-    [Arguments("import-absent")]
-    [Arguments("destination-state.Unknown")]
-    public async Task DestinationContractGapStaysUnavailableAfterActualSdkObservation(string variant)
+    [Arguments("selector.exact", false)]
+    [Arguments("import-visible.delivery-success", false)]
+    [Arguments("import-visible.delivery-denied", false)]
+    [Arguments("import-absent", false)]
+    [Arguments("destination-state.Unknown", false)]
+    [Arguments("import-visible.delivery-success", true)]
+    public async Task DestinationContractGapStaysUnavailableAfterActualSdkObservation(string variant, bool wrongVersion)
     {
-        await using var backend = new Backend();
+        await using var backend = new Backend
+        {
+            UseDistinctDestinationVersion = true,
+            SubstituteSelectedDeliveryVersion = wrongVersion
+        };
         var d = await DefinitionAsync("ObserveImportEffectsAsync", "independent-effect", variant);
         var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true),
             variant == "import-absent", variant == "import-visible.delivery-denied");
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ImportEffectObservation", d, input));
         var result = await RunAsync(env, d);
-        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        await Assert.That(result.ReasonCode).IsEqualTo(wrongVersion ? "effect-mismatch" : "observer-unavailable");
         await Assert.That(result.Passed).IsFalse();
+        await Assert.That(backend.ResourceCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("wrong-source-project")]
+    [Arguments("duplicate-scope")]
+    [Arguments("missing-seed")]
+    public async Task ImportEffectObservationRequiresExactIndependentSeedInventory(string fault)
+    {
+        await using var backend = new Backend { ObserverImportInventoryFault = fault };
+        var d = await DefinitionAsync("ObserveImportEffectsAsync", "independent-effect", "import-visible.delivery-success");
+        var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true), false, false);
+        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ImportEffectObservation", d, input));
+
+        var result = await RunAsync(env, d);
+
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        await Assert.That(backend.SelectedImportReadCount).IsEqualTo(0);
+        await Assert.That(backend.ResourceCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ImportEffectObservationRejectsAReplacementInThePostRemovalInventory()
+    {
+        await using var backend = new Backend { ReportReplacementAfterImportRemoval = true };
+        var d = await DefinitionAsync("ObserveImportEffectsAsync", "independent-effect", "import-absent");
+        var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true), true, false);
+        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ImportEffectObservation", d, input));
+
+        var result = await RunAsync(env, d);
+
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        await Assert.That(backend.SelectedImportReadCount).IsEqualTo(0);
+        await Assert.That(backend.ResourceCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task UnacknowledgedImportRemovalRequiresConfirmedDestinationCleanup(bool deletionCommitted, bool observerStillListsDestination)
+    {
+        await using var backend = new Backend
+        {
+            RetainImportAndRejectDestinationCleanup = !deletionCommitted,
+            DropSetupImportDeletionReply = deletionCommitted,
+            ObserverStillListsDeletedImportDestination = observerStillListsDestination
+        };
+        var d = await DefinitionAsync("ObserveImportEffectsAsync", "independent-effect", "import-absent");
+        var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true), true, false);
+        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ImportEffectObservation", d, input));
+
+        var result = await RunAsync(env, d);
+
+        await Assert.That(result.Passed).IsFalse();
+        bool cleanupConfirmed = deletionCommitted && !observerStillListsDestination;
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!cleanupConfirmed);
+        await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
+        await Assert.That(backend.SelectedImportReadCount).IsEqualTo(0);
+        await Assert.That(backend.SetupImportDeletionCount).IsEqualTo(1);
+        await Assert.That(backend.ImportCount).IsEqualTo(deletionCommitted ? 0 : 1);
+        await Assert.That(backend.FolderCount).IsEqualTo(cleanupConfirmed ? 0 : deletionCommitted ? 2 : 3);
+        await Assert.That(backend.SecretCount).IsEqualTo(cleanupConfirmed ? 0 : 2);
+    }
+
+    [Test]
+    [Arguments("source-path")]
+    [Arguments("source-environment")]
+    [Arguments("replication")]
+    [Arguments("seed-replication")]
+    public async Task SelectedImportObservationRejectsContradictoryConfiguration(string contradiction)
+    {
+        await using var backend = new Backend { SelectedImportContradiction = contradiction };
+        var d = await DefinitionAsync("ObserveImportEffectsAsync", "independent-effect", "import-visible.delivery-success");
+        var input = new ImportEffectObservationEffects.EffectInput(ImportInput(true), false, false);
+        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ImportEffectObservation", d, input));
+
+        var result = await RunAsync(env, d);
+
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo(contradiction == "seed-replication"
+            ? "observer-unavailable" : "contract-mismatch");
+        if (contradiction == "seed-replication")
+            await Assert.That(backend.SelectedImportReadCount).IsEqualTo(0);
         await Assert.That(backend.ResourceCount).IsEqualTo(0);
     }
 
@@ -531,16 +705,17 @@ public sealed class InfisicalImportPolicyFamilyTests
     }
 
     [Test]
-    public async Task CredentialSelectionDoesNotCertifyPrincipalSeparation()
+    public async Task SuccessfulImportDoesNotCertifyPrincipalsOrDeployedApiRevision()
     {
         await using var backend = new Backend();
         var d = await DefinitionAsync("CreateImportAsync", "independent-effect");
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Imports", d, ImportInput(true)));
         await Assert.That((await RunAsync(env, d)).Passed).IsTrue();
-        var identities = env.PrerequisiteResults([
+        var prerequisites = env.PrerequisiteResults([
             new("Infisical", "local", "selected-runtime-identity"),
-            new("Infisical", "local", "separate-observer-identity")]);
-        await Assert.That(identities.All(i => !i.Confirmed)).IsTrue();
+            new("Infisical", "local", "separate-observer-identity"),
+            new("Infisical", "local", "owned-origin-api-revision")]);
+        await Assert.That(prerequisites.Where(p => p.Confirmed).Select(p => p.Prerequisite).ToArray()).IsEmpty();
     }
 
     private static StaticFixtureInput Fixture(params StaticSeed[] seeds) =>
@@ -639,7 +814,9 @@ public sealed class InfisicalImportPolicyFamilyTests
         internal int RequestCount => requestCount;
         internal int RuntimeMutations => runtimeMutations;
         internal int SelectedMutations => selectedMutations;
+        internal int FolderCount { get { lock (folders) return folders.Count; } }
         internal int SecretCount { get { lock (folders) return secrets.Count; } }
+        internal int ImportCount { get { lock (folders) return imports.Count; } }
         internal HashSet<string> Roles { get; } = [];
         internal int ResourceCount
         {
@@ -652,6 +829,25 @@ public sealed class InfisicalImportPolicyFamilyTests
         internal bool LoseResponse { get; init; }
         internal string? SelectedPath { get; init; }
         internal bool WrongImportedValue { get; init; }
+        internal bool UseDistinctDestinationVersion { get; init; }
+        internal bool SubstituteSelectedDeliveryVersion { get; init; }
+        private bool selectedDeliveryVersionSubstituted;
+        internal string? SelectedImportContradiction { get; init; }
+        internal bool SubstituteSelectedImportListId { get; init; }
+        internal string? ObserverImportInventoryFault { get; init; }
+        internal bool ReportReplacementAfterImportRemoval { get; init; }
+        internal bool RetainImportAndRejectDestinationCleanup { get; init; }
+        internal bool DropSetupImportDeletionReply { get; init; }
+        internal bool ObserverStillListsDeletedImportDestination { get; init; }
+        private string? setupDeletedImportDestination;
+        private JsonObject? deletedImportDestination;
+        internal int SetupImportDeletionCount { get; private set; }
+        internal bool ReportExactReadAfterImportRemoval { get; init; }
+        private JsonObject? removedImport;
+        internal bool ReportReplacementRuleAfterRemoval { get; init; }
+        internal int RuleDeletionCount { get; private set; }
+        private JsonObject? replacementRule;
+        internal int SelectedImportReadCount { get; private set; }
         internal bool IgnoreImportEnvironmentChange { get; init; }
         internal bool DeliverFromOldEnvironment { get; init; }
         internal string? DuplicateImported { get; init; }
@@ -663,6 +859,7 @@ public sealed class InfisicalImportPolicyFamilyTests
         internal bool InvalidSoftDeletedRead { get; init; }
         internal bool RetainEnvironmentOnHardDelete { get; init; }
         internal bool WrongRestorePosition { get; init; }
+        internal bool ReplaceDeletedFolder { get; init; }
         internal bool PartialBatch { get; init; }
         internal Uri Origin { get; }
 
@@ -718,6 +915,9 @@ public sealed class InfisicalImportPolicyFamilyTests
                                 if (response.Body[key] is JsonArray { Count: > 0 } items)
                                     items.Add(items[0]!.DeepClone());
                     }
+                    if (DropSetupImportDeletionReply && role == "setup" && first[0] == "DELETE" &&
+                        uri.AbsolutePath.StartsWith("/api/v2/secret-imports/", StringComparison.Ordinal))
+                        return;
                     byte[] output = JsonSerializer.SerializeToUtf8Bytes(response.Body);
                     await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {response.Code} Fixture\r\n" +
                         $"Content-Type: application/json\r\nContent-Length: {output.Length}\r\nConnection: close\r\n\r\n"), shutdown.Token);
@@ -744,7 +944,7 @@ public sealed class InfisicalImportPolicyFamilyTests
                 runtimeMutations++;
                 if (path == SelectedPath) selectedMutations++;
             }
-            if (path.StartsWith("/api/v2/folders", StringComparison.Ordinal)) return Folder(method, uri, b);
+            if (path.StartsWith("/api/v2/folders", StringComparison.Ordinal)) return Folder(method, uri, role, b);
             if (method == "GET" && path == "/api/v1/projects/project")
             {
                 if (role != "observer") return (403, new());
@@ -774,8 +974,8 @@ public sealed class InfisicalImportPolicyFamilyTests
                 return EnvironmentState(method, path, b, uri.Query.Contains("hardDelete=true", StringComparison.Ordinal));
             if (path.Contains("/tags", StringComparison.Ordinal)) return TagState(method, path, b);
             if (path.StartsWith("/api/v2/secret-imports", StringComparison.Ordinal)) return ImportState(method, uri, b, role);
-            if (path.StartsWith("/api/v1/secret-validation-rules", StringComparison.Ordinal)) return RuleState(method, uri, b);
-            if (path.StartsWith("/api/v4/secrets", StringComparison.Ordinal)) return SecretState(method, uri, b);
+            if (path.StartsWith("/api/v1/secret-validation-rules", StringComparison.Ordinal)) return RuleState(method, uri, b, role);
+            if (path.StartsWith("/api/v4/secrets", StringComparison.Ordinal)) return SecretState(method, uri, b, role);
             return (404, new());
         }
         private static JsonObject Stamp() => new()
@@ -792,7 +992,7 @@ public sealed class InfisicalImportPolicyFamilyTests
             .Select(v => v.Split('=', 2)).Where(v => v.Length == 2 && v[0] == key)
             .Select(v => Uri.UnescapeDataString(v[1])).Single();
 
-        private (int, JsonObject) Folder(string method, Uri uri, JsonObject b)
+        private (int, JsonObject) Folder(string method, Uri uri, string role, JsonObject b)
         {
             string path = uri.AbsolutePath;
             if (method == "POST" && !path.EndsWith("/move", StringComparison.Ordinal))
@@ -801,10 +1001,15 @@ public sealed class InfisicalImportPolicyFamilyTests
                 f["name"] = Text(b, "name"); f["path"] = Text(b, "path") + "/" + Text(b, "name");
                 f["envId"] = Text(b, "environment") == "env" ? EnvironmentId : ReplacementEnvironmentId;
                 f["projectId"] = Text(b, "projectId");
-                f["environment"] = new JsonObject { ["envSlug"] = Text(b, "environment") };
+                f["environment"] = new JsonObject
+                {
+                    ["envId"] = f["envId"]!.DeepClone(),
+                    ["envName"] = Text(b, "environment"),
+                    ["envSlug"] = Text(b, "environment")
+                };
                 f["description"] = b["description"]?.DeepClone();
                 folders.Add(Text(f, "id"), f);
-                return (200, Response("folder", f));
+                return (200, Response("folder", FolderProjection(f, "change")));
             }
             if (path.EndsWith("/batch", StringComparison.Ordinal))
             {
@@ -816,7 +1021,7 @@ public sealed class InfisicalImportPolicyFamilyTests
                     f["name"] = change["name"]!.DeepClone();
                     f["path"] = Text(change, "path") + "/" + Text(change, "name");
                     if (change.ContainsKey("description")) f["description"] = change["description"]?.DeepClone();
-                    results.Add(f);
+                    results.Add(FolderProjection(f, "metadata"));
                 }
                 return (200, List("folders", results));
             }
@@ -838,11 +1043,15 @@ public sealed class InfisicalImportPolicyFamilyTests
             {
                 string parent = Query(uri, "path");
                 bool recursive = uri.Query.Contains("recursive=true", StringComparison.Ordinal);
-                return (200, List("folders", folders.Values.Where(f =>
+                IEnumerable<JsonObject> observed = folders.Values;
+                if (role == "observer" && deletedImportDestination is { } deleted)
+                    observed = observed.Append(deleted);
+                return (200, List("folders", observed.Where(f =>
                     Text(f, "projectId") == Query(uri, "projectId") &&
                     Text(f["environment"]!.AsObject(), "envSlug") == Query(uri, "environment")).Where(f => recursive ?
                     Text(f, "path").StartsWith(parent + "/", StringComparison.Ordinal) :
-                    Text(f, "path")[..Text(f, "path").LastIndexOf('/')] == parent)));
+                    Text(f, "path")[..Text(f, "path").LastIndexOf('/')] == parent)
+                    .Select(f => FolderProjection(f, "list"))));
             }
             string selector = path.Split('/').Last();
             JsonObject? found = folders.Values.Where(f => method == "GET" ? Text(f, "id") == selector :
@@ -857,12 +1066,19 @@ public sealed class InfisicalImportPolicyFamilyTests
                 found["path"] = Text(b, "path") + "/" + Text(b, "name");
                 if (b.ContainsKey("description")) found["description"] = b["description"]?.DeepClone();
             }
-            JsonObject result = Response("folder", found);
+            JsonObject result = Response("folder",
+                FolderProjection(found, method == "GET" ? "get" : method == "DELETE" ? "metadata" : "change"));
             if (method == "DELETE")
             {
                 string ownedPath = Text(found, "path");
+                if (RetainImportAndRejectDestinationCleanup && role == "administrative" &&
+                    imports.Values.Any(item => Text(item, "secretPath") == ownedPath))
+                    return (403, new());
                 string environment = Text(found["environment"]!.AsObject(), "envSlug");
                 string project = Text(found, "projectId");
+                if (role == "administrative" && ObserverStillListsDeletedImportDestination &&
+                    ownedPath == setupDeletedImportDestination)
+                    deletedImportDestination = found;
                 foreach (var f in folders.Values.Where(f => Text(f, "projectId") == project &&
                     Text(f["environment"]!.AsObject(), "envSlug") == environment &&
                     (Text(f, "path") == ownedPath ||
@@ -872,8 +1088,36 @@ public sealed class InfisicalImportPolicyFamilyTests
                     (k.Folder == ownedPath || k.Folder.StartsWith(ownedPath + "/", StringComparison.Ordinal))).ToArray()) secrets.Remove(key);
                 foreach (var item in imports.Values.Where(item => Text(item, "secretPath") == ownedPath).ToArray())
                     imports.Remove(Text(item, "id"));
+                if (ReplaceDeletedFolder && role == "runtime")
+                {
+                    var replacement = (JsonObject)found.DeepClone();
+                    string replacementId = Guid.NewGuid().ToString();
+                    replacement["id"] = replacementId;
+                    folders.Add(replacementId, replacement);
+                }
             }
             return (200, result);
+        }
+        private static JsonObject FolderProjection(JsonObject stored, string shape)
+        {
+            var result = (JsonObject)stored.DeepClone();
+            if (shape == "get") return result;
+            result.Remove("projectId");
+            result.Remove("environment");
+            if (shape == "list") result["relativePath"] = result["path"]!.DeepClone();
+            if (shape is "list" or "metadata") result.Remove("path");
+            return result;
+        }
+
+        private static JsonObject EnvironmentResponse(JsonObject environment, bool mutation)
+        {
+            var result = Response("environment", environment);
+            if (mutation)
+            {
+                result["message"] = "Synthetic acknowledgement.";
+                result["projectId"] = environment["projectId"]!.DeepClone();
+            }
+            return result;
         }
         private (int, JsonObject) EnvironmentState(string method, string path, JsonObject b, bool hardDelete)
         {
@@ -885,7 +1129,7 @@ public sealed class InfisicalImportPolicyFamilyTests
                 e["projectId"] = "project"; e["name"] = b["name"]!.DeepClone();
                 e["slug"] = b["slug"]!.DeepClone(); e["position"] = b["position"]?.DeepClone() ?? JsonValue.Create(1);
                 environments.Add(Text(e, "id"), e);
-                return (200, Response("environment", e));
+                return (200, EnvironmentResponse(e, mutation: true));
             }
             JsonObject? found = environments.Values.SingleOrDefault(e => Text(e, "id") == selector || Text(e, "slug") == selector);
             if (found is null) return (404, new());
@@ -907,10 +1151,10 @@ public sealed class InfisicalImportPolicyFamilyTests
                     found["softDeletedAt"] = "2026-10-12T00:00:00Z";
                     found["deleteAfter"] = "2026-11-12T00:00:00Z";
                 }
-                result = Response("environment", found);
+                result = EnvironmentResponse(found, mutation: true);
                 if (hardDelete && !RetainEnvironmentOnHardDelete) environments.Remove(Text(found, "id"));
             }
-            else result = Response("environment", found);
+            else result = EnvironmentResponse(found, mutation: method != "GET");
             if (restore && WrongRestorePosition) result["environment"]!["position"] = 6;
             return (200, result);
         }
@@ -928,6 +1172,7 @@ public sealed class InfisicalImportPolicyFamilyTests
             if (found is null) return (404, new());
             if (method == "PATCH") { found["slug"] = b["slug"]!.DeepClone(); found["color"] = b["color"]!.DeepClone(); }
             var result = Response("tag", found);
+            if (method == "GET") result["tag"]!["name"] = found["slug"]!.DeepClone();
             if (method == "DELETE") tags.Remove(Text(found, "id"));
             return (200, result);
         }
@@ -948,12 +1193,21 @@ public sealed class InfisicalImportPolicyFamilyTests
                         Text(f["environment"]!.AsObject(), "envSlug") == environment), "id");
                     JsonObject[] values = secrets.Where(s => s.Key.Project == project &&
                         s.Key.Environment == environment && s.Key.Folder == source).Select(s =>
-                        Secret(s.Key.Key, WrongImportedValue ? "wrong" : s.Value.Value, s.Value.Version, project, environment)).ToArray();
+                        {
+                            JsonObject value = Secret(s.Key,
+                                (WrongImportedValue ? "wrong" : s.Value.Value, s.Value.Version, s.Value.Id));
+                            value.Remove("secretPath");
+                            value.Remove("secretValueHidden");
+                            return value;
+                        }).ToArray();
+                    var sourceEnvironment = (JsonObject)import["importEnv"]!.DeepClone();
+                    sourceEnvironment.Remove("projectId");
                     groups.Add(new()
                     {
                         ["environment"] = environment,
                         ["secretPath"] = source,
                         ["folderId"] = folderId,
+                        ["environmentInfo"] = sourceEnvironment,
                         ["secrets"] = new JsonArray(values.Select(v => (JsonNode)v).ToArray())
                     });
                 }
@@ -971,14 +1225,39 @@ public sealed class InfisicalImportPolicyFamilyTests
                 return (200, List("secrets", groups));
             }
             if (method == "GET" && path == "/api/v2/secret-imports")
-                return (200, List("secretImports", imports.Values.Where(i => Text(i, "secretPath") == Query(uri, "path"))));
+            {
+                var list = List("secretImports", imports.Values
+                    .Where(i => Text(i, "secretPath") == Query(uri, "path")).Select(i => ImportProjection(i, "list")));
+                if (role == "runtime" && SubstituteSelectedImportListId)
+                    list["secretImports"]!.AsArray().Single()!["id"] = Guid.NewGuid().ToString();
+                if (role == "observer" && ReportReplacementAfterImportRemoval && removedImport is { } removed &&
+                    Text(removed, "secretPath") == Query(uri, "path"))
+                {
+                    var replacement = ImportProjection(removed, "list");
+                    replacement["id"] = Guid.NewGuid().ToString();
+                    list["secretImports"]!.AsArray().Add(replacement);
+                }
+                if (role == "observer" && ObserverImportInventoryFault is not null)
+                {
+                    var rows = list["secretImports"]!.AsArray();
+                    var seed = rows.Single()!;
+                    switch (ObserverImportInventoryFault)
+                    {
+                        case "wrong-source-project": seed["importEnv"]!["projectId"] = "other-project"; break;
+                        case "duplicate-scope": rows.Add(seed.DeepClone()); break;
+                        case "missing-seed": rows.Clear(); break;
+                    }
+                }
+                list["message"] = "Synthetic acknowledgement.";
+                return (200, list);
+            }
             if (method == "POST")
             {
                 JsonObject item = Stamp();
                 string destination = Text(b, "path");
                 item["folderId"] = Text(folders.Values.Single(f => Text(f, "path") == destination), "id");
                 item["projectId"] = "project"; item["secretPath"] = destination;
-                item["environment"] = new JsonObject { ["slug"] = "env" };
+                item["environment"] = new JsonObject { ["id"] = EnvironmentId, ["name"] = "Env", ["slug"] = "env" };
                 JsonObject source = b["import"]!.AsObject();
                 item["importPath"] = source["path"]!.DeepClone();
                 item["importEnv"] = new JsonObject
@@ -990,9 +1269,17 @@ public sealed class InfisicalImportPolicyFamilyTests
                 };
                 item["position"] = imports.Count + 1; item["isReplication"] = b["isReplication"]!.DeepClone();
                 imports.Add(Text(item, "id"), item);
-                return (200, Response("secretImport", item));
+                var created = Response("secretImport", ImportProjection(item, "change"));
+                created["message"] = "Synthetic acknowledgement.";
+                return (200, created);
             }
             string id = path.Split('/').Last();
+            if (method == "GET" && role == "runtime")
+                SelectedImportReadCount++;
+            if (method == "GET" && role == "observer" && ReportExactReadAfterImportRemoval &&
+                removedImport is { } retained && Text(retained, "id") == id)
+                return (200, Response("secretImport", ImportProjection(retained, "get")));
+            if (method == "DELETE" && role == "setup") SetupImportDeletionCount++;
             if (!imports.TryGetValue(id, out JsonObject? found)) return (404, new());
             if (method == "PATCH")
             {
@@ -1002,14 +1289,52 @@ public sealed class InfisicalImportPolicyFamilyTests
                     found["importEnv"]!["slug"] = change["environment"]!.DeepClone();
                 if (change.ContainsKey("position")) found["position"] = change["position"]!.DeepClone();
             }
-            var result = Response("secretImport", found);
-            if (method == "DELETE") imports.Remove(id);
+            var projection = ImportProjection(found, method == "GET" ? "get" : "change");
+            if (method == "GET" && role == "observer" && SelectedImportContradiction == "seed-replication")
+                projection["isReplication"] = !found["isReplication"]!.GetValue<bool>();
+            if (method == "GET" && role == "runtime")
+            {
+                switch (SelectedImportContradiction)
+                {
+                    case "source-path": projection["importPath"] = "/other-source"; break;
+                    case "source-environment": projection["importEnv"]!["slug"] = "other-environment"; break;
+                    case "replication": projection["isReplication"] = !found["isReplication"]!.GetValue<bool>(); break;
+                }
+            }
+            var result = Response("secretImport", projection);
+            if (method != "GET") result["message"] = "Synthetic acknowledgement.";
+            if (method == "DELETE")
+            {
+                if (RetainImportAndRejectDestinationCleanup && role == "setup") return (500, new());
+                if (role == "setup" && ObserverStillListsDeletedImportDestination)
+                    setupDeletedImportDestination = Text(found, "secretPath");
+                if (ReportReplacementAfterImportRemoval || ReportExactReadAfterImportRemoval) removedImport = found;
+                imports.Remove(id);
+            }
             return (200, result);
         }
-        private (int, JsonObject) RuleState(string method, Uri uri, JsonObject b)
+        private static JsonObject ImportProjection(JsonObject stored, string shape)
+        {
+            var result = (JsonObject)stored.DeepClone();
+            if (shape != "get")
+            {
+                result.Remove("environment");
+                result.Remove("projectId");
+                result.Remove("secretPath");
+            }
+            if (shape != "list") result["importEnv"]!.AsObject().Remove("projectId");
+            return result;
+        }
+        private (int, JsonObject) RuleState(string method, Uri uri, JsonObject b, string role)
         {
             string path = uri.AbsolutePath;
-            if (method == "GET" && uri.Query.Length != 0) return (200, List("secretValidationRules", rules.Values));
+            if (method == "GET" && uri.Query.Length != 0)
+            {
+                var observed = List("secretValidationRules", rules.Values);
+                if (role == "observer" && replacementRule is { } replacement)
+                    observed["secretValidationRules"]!.AsArray().Add(replacement.DeepClone());
+                return (200, observed);
+            }
             if (method == "POST")
             {
                 JsonObject rule = Stamp();
@@ -1018,9 +1343,10 @@ public sealed class InfisicalImportPolicyFamilyTests
                 rule["environment"] = b["environment"] is null ? null :
                     new JsonObject { ["id"] = EnvironmentId, ["name"] = "Env", ["slug"] = Text(b, "environment") };
                 rules.Add(Text(rule, "id"), rule);
-                return (200, Response("secretValidationRule", rule));
+                return (201, Response("secretValidationRule", rule));
             }
             string id = path.Split('/').Last();
+            if (method == "DELETE") RuleDeletionCount++;
             if (!rules.TryGetValue(id, out JsonObject? found)) return (404, new());
             if (method == "PATCH")
                 foreach (var field in b)
@@ -1031,20 +1357,35 @@ public sealed class InfisicalImportPolicyFamilyTests
                     else found[field.Key] = field.Value?.DeepClone();
                 }
             var result = Response("secretValidationRule", found);
-            if (method == "DELETE") rules.Remove(id);
+            if (method == "DELETE")
+            {
+                if (role == "runtime" && ReportReplacementRuleAfterRemoval)
+                {
+                    replacementRule = found.DeepClone().AsObject();
+                    replacementRule["id"] = Guid.NewGuid().ToString();
+                }
+                rules.Remove(id);
+            }
             return (200, result);
         }
-        private static JsonObject Secret(string key, string value, int version, string project = "project", string environment = "env") => new()
-        {
-            ["secretKey"] = key,
-            ["secretValue"] = value,
-            ["secretValueHidden"] = false,
-            ["workspace"] = project,
-            ["environment"] = environment,
-            ["type"] = "shared",
-            ["version"] = version
-        };
-        private (int, JsonObject) SecretState(string method, Uri uri, JsonObject b)
+        private static JsonObject Secret((string Project, string Environment, string Folder, string Key) coordinate,
+            (string Value, int Version, string Id) value) => new()
+            {
+                ["id"] = value.Id,
+                ["_id"] = value.Id,
+                ["secretKey"] = coordinate.Key,
+                ["secretValue"] = value.Value,
+                ["secretComment"] = "",
+                ["secretValueHidden"] = false,
+                ["workspace"] = coordinate.Project,
+                ["environment"] = coordinate.Environment,
+                ["secretPath"] = coordinate.Folder,
+                ["createdAt"] = "2026-10-12T00:00:00Z",
+                ["updatedAt"] = "2026-10-12T00:00:00Z",
+                ["type"] = "shared",
+                ["version"] = value.Version
+            };
+        private (int, JsonObject) SecretState(string method, Uri uri, JsonObject b, string role)
         {
             string key = Uri.UnescapeDataString(uri.AbsolutePath.Split('/').Last());
             if (method == "GET")
@@ -1082,12 +1423,22 @@ public sealed class InfisicalImportPolicyFamilyTests
                     return (200, new JsonObject { ["secrets"] = Rows(project, environment, folder), ["imports"] = groups });
                 }
                 if (secrets.TryGetValue((project, environment, folder, key), out var value))
-                    return (200, Response("secret", Secret(key, value.Value, value.Version, project, environment)));
+                    return (200, Response("secret", Secret((project, environment, folder, key), value)));
                 foreach (JsonObject import in imports.Values.Where(i => Text(i, "secretPath") == folder))
                     if (secrets.TryGetValue((Text(import["importEnv"]!.AsObject(), "projectId"),
                         DeliverFromOldEnvironment ? "env" : Text(import["importEnv"]!.AsObject(), "slug"),
                         Text(import, "importPath"), key), out value))
-                        return (200, Response("secret", Secret(key, WrongImportedValue ? "wrong" : value.Value, value.Version, project, environment)));
+                    {
+                        bool substitute = SubstituteSelectedDeliveryVersion && !selectedDeliveryVersionSubstituted &&
+                            SelectedImportReadCount == 1 && role == "runtime";
+                        selectedDeliveryVersionSubstituted |= substitute;
+                        // The wrong selected response carries the source version, not the destination version.
+                        int projectedVersion = UseDistinctDestinationVersion && !substitute
+                            ? value.Version + 1
+                            : value.Version;
+                        return (200, Response("secret", Secret((project, environment, folder, key),
+                            (WrongImportedValue ? "wrong" : value.Value, projectedVersion, value.Id))));
+                    }
                 return (404, new());
             }
             string selectedFolder = Text(b, "secretPath");
@@ -1116,7 +1467,7 @@ public sealed class InfisicalImportPolicyFamilyTests
             var coordinate = (Text(b, "projectId"), Text(b, "environment"), selectedFolder, key);
             int version = secrets.TryGetValue(coordinate, out var old) ? old.Version + 1 : 1;
             secrets[coordinate] = (material, version, old.Id ?? Guid.NewGuid().ToString());
-            return (200, Response("secret", Secret(key, material, version, Text(b, "projectId"), Text(b, "environment"))));
+            return (200, Response("secret", Secret(coordinate, secrets[coordinate])));
         }
         public async ValueTask DisposeAsync()
         {

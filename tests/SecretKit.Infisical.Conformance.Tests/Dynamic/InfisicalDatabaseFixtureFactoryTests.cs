@@ -41,7 +41,7 @@ public sealed class InfisicalDatabaseFixtureFactoryTests
         switch (profile)
         {
             case "Postgres":
-                using (var parameters = PostgresSecretRotationsEffects.Parameters(fixture, "selector.exact"))
+                using (var parameters = SqlSecretRotationEffects.Parameters(fixture, "selector.exact"))
                     await Assert.That(parameters.RotationStatement!.Reveal()).IsEqualTo("owned-rotate");
                 break;
             case "MySql":

@@ -9,9 +9,9 @@ internal static class NativeBulkEffects
     private const string Update = "i.runtime.InfisicalClient.UpdateSecretsAsync";
     private const string Delete = "i.runtime.InfisicalClient.DeleteSecretsAsync";
     private const string Parameters = "(SecretKit.Core.SecretReference,System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalBulkSecret>,SecretKit.Infisical.InfisicalNativeAuthority,SecretKit.Infisical.InfisicalBulkReceipt,";
-    private const string CreateMember = "SecretKit.Infisical.InfisicalClient.CreateSecretsAsync" + Parameters + "System.Threading.CancellationToken)";
-    private const string UpdateMember = "SecretKit.Infisical.InfisicalClient.UpdateSecretsAsync" + Parameters + "SecretKit.Infisical.InfisicalBulkUpdateMode,System.Threading.CancellationToken)";
-    private const string DeleteMember = "SecretKit.Infisical.InfisicalClient.DeleteSecretsAsync" + Parameters + "System.Threading.CancellationToken)";
+    private const string CreateMember = "SecretKit.Infisical.InfisicalSecretClient.CreateSecretsAsync" + Parameters + "System.Threading.CancellationToken)";
+    private const string UpdateMember = "SecretKit.Infisical.InfisicalSecretClient.UpdateSecretsAsync" + Parameters + "SecretKit.Infisical.InfisicalBulkUpdateMode,System.Threading.CancellationToken)";
+    private const string DeleteMember = "SecretKit.Infisical.InfisicalSecretClient.DeleteSecretsAsync" + Parameters + "System.Threading.CancellationToken)";
 
     internal static void Register(NativeCaseRegistry registry, NativeEnvironment env,
         IReadOnlyList<NativeCaseDefinition> expected, IBulkAuxiliarySource? bulkAuxiliary = null)
@@ -39,7 +39,12 @@ internal static class NativeBulkEffects
         bool denied = definition.Key.Case == "denied-authority";
         bool interrupted = definition.Key.Case is "cancellation-boundary" or "lost-response-no-replay";
         bool rejectedPersonal = definition.Key.Operation == Create && definition.Key.Variant == "type.Personal";
-        probe.Contract(input.Items is { Length: > 0 and <= 128 } && input.ExpectedState is { Length: > 0 } &&
+        if (input.Fixture?.Seeds is not { Length: <= 128 } seeds)
+            throw new NativeCaseFailureException("missing-input");
+        probe.Contract(
+            seeds.All(seed => seed is not null && !string.IsNullOrWhiteSpace(seed.Key)) &&
+            seeds.Select(seed => seed.Key).Distinct(StringComparer.Ordinal).Count() == seeds.Length &&
+            input.Items is { Length: > 0 and <= 128 } && input.ExpectedState is { Length: > 0 } &&
             Enum.IsDefined(input.Mode) && Enum.IsDefined(input.ExpectedStatus) &&
             input.Items.Select(i => (i.NewName ?? i.Key, i.Type)).Distinct().Count() == input.Items.Length &&
             input.Items.All(i => input.ExpectedState.Any(s => s.Key == (i.NewName ?? i.Key))) &&
@@ -51,7 +56,7 @@ internal static class NativeBulkEffects
             NativeFailure.MissingInput);
         probe.Contract(VariantMatches(definition, input), NativeFailure.ContractMismatch);
         if (denied || rejectedPersonal)
-            probe.Contract(InfisicalStaticFamilies.Unchanged(input.ExpectedState, input.Fixture.Seeds),
+            probe.Contract(InfisicalStaticFamilies.Unchanged(input.ExpectedState, seeds),
                 NativeFailure.MissingInput);
         else if (!interrupted && !input.ExpectedApprovalPending)
             probe.Contract(StateMatchesIntent(definition.Key.Operation, input), NativeFailure.MissingInput);
@@ -59,9 +64,19 @@ internal static class NativeBulkEffects
         probe.Contract(!fields || input.ExpectedDetails.Length == input.Items.Length &&
             input.Items.All(i => input.ExpectedDetails.Any(d => d.Key == (i.NewName ?? i.Key))),
             NativeFailure.MissingInput);
+        var selectedKeys = input.Items.SelectMany(i => i.NewName is { } name ? new[] { i.Key, name } : [i.Key])
+            .ToHashSet(StringComparer.Ordinal);
+        StaticSeed[] unselected = seeds.Where(s => !selectedKeys.Contains(s.Key)).ToArray();
+        var explicitlyExpected = input.ExpectedState.Select(s => s.Key).ToHashSet(StringComparer.Ordinal);
+        probe.Contract(InfisicalStaticFamilies.Unchanged(input.ExpectedState.Where(s =>
+            unselected.Any(seed => seed.Key == s.Key)).ToArray(), unselected), NativeFailure.MissingInput);
+        StaticExpectedSecret[] expectedState = [.. input.ExpectedState, .. unselected
+            .Where(seed => !explicitlyExpected.Contains(seed.Key))
+            .Select(seed => new StaticExpectedSecret(seed.Key, SecretStatus.Success, seed.Value, null))];
+        probe.Contract(expectedState.Length <= 128, NativeFailure.MissingInput);
         await using var fixture = new StaticOwnedFixture(env, input.Fixture, probe, definition.Key.Scope);
         await fixture.InitializeAsync(token);
-        InfisicalClient client = denied ? fixture.Denied : fixture.Runtime;
+        InfisicalConnection client = denied ? fixture.Denied : fixture.Runtime;
         NativeIdentityRole role = denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime;
         var target = new SecretReference(client.Authority, new InfisicalBulkAddress(input.Fixture.ProjectId,
             input.Fixture.Environment, fixture.Folder, fixture.FolderId));
@@ -89,9 +104,9 @@ internal static class NativeBulkEffects
             StaticDispatch<InfisicalBulkObservation> dispatch = await InfisicalStaticFamilies.DispatchAsync(
                 env, definition, probe, ct => definition.Key.Operation switch
                 {
-                    Create => client.CreateSecretsAsync(target, items, authority, receipt, ct),
-                    Update => client.UpdateSecretsAsync(target, items, authority, receipt, input.Mode, ct),
-                    Delete => client.DeleteSecretsAsync(target, items, authority, receipt, ct),
+                    Create => new InfisicalSecretClient(client).CreateSecretsAsync(target, items, authority, receipt, ct),
+                    Update => new InfisicalSecretClient(client).UpdateSecretsAsync(target, items, authority, receipt, input.Mode, ct),
+                    Delete => new InfisicalSecretClient(client).DeleteSecretsAsync(target, items, authority, receipt, ct),
                     _ => throw new NativeCaseFailureException("contract-mismatch")
                 }, token);
             probe.Contract(receipt.Evidence == input.ExpectedReceipt, NativeFailure.ContractMismatch);
@@ -109,7 +124,7 @@ internal static class NativeBulkEffects
                         NativeFailure.ContractMismatch);
                 }
             }
-            await fixture.ObserveAsync(input.ExpectedState, token, denied: denied);
+            await fixture.ObserveAsync(expectedState, token, denied: denied);
             // Read/Inspect expose material/version only. They cannot independently witness
             // personal rows, approval records, or persisted bulk auxiliary fields.
             // No guessed JSON projection or echoed request is admitted as that witness.

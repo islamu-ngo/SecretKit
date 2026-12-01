@@ -38,7 +38,7 @@ internal sealed class SqlRotationPatchTrial(SqlRotationPatchBinding binding, ISq
         using (var before = await source.ReadAsync(binding, rotation, token))
         {
             Validate(before, rotation);
-            c.Probe.Contract(before.Configuration == plan.Seed &&
+            c.Probe.Contract(before.BorrowedStatePreserved && before.Configuration == plan.Seed &&
                 InfisicalDatabaseFamilies.SameMaterial(before.Statement, fixture.RotationStatement) &&
                 before.Attempts == 0 && before.Pending == 0 && before.Locks == 0,
                 NativeFailure.EffectMismatch);
@@ -62,7 +62,7 @@ internal sealed class SqlRotationPatchTrial(SqlRotationPatchBinding binding, ISq
             foreach (var row in controls.Rows)
             {
                 Validate(row.State, rotation);
-                c.Probe.Contract(row.Status == 400 && row.State.Configuration == plan.Seed &&
+                c.Probe.Contract(row.State.BorrowedStatePreserved && row.Status == 400 && row.State.Configuration == plan.Seed &&
                     InfisicalDatabaseFamilies.SameMaterial(row.State.Statement, fixture.RotationStatement) &&
                     row.State.Attempts == 0 && row.State.Pending == 0 && row.State.Locks == 0,
                     NativeFailure.EffectMismatch);
@@ -79,7 +79,7 @@ internal sealed class SqlRotationPatchTrial(SqlRotationPatchBinding binding, ISq
             {
                 using var committed = await source.ReadAsync(binding, rotation, ct);
                 Validate(committed, rotation);
-                if (committed.Configuration != expected ||
+                if (!committed.BorrowedStatePreserved || committed.Configuration != expected ||
                     !InfisicalDatabaseFamilies.SameMaterial(committed.Statement, expectedStatement) ||
                     committed.Attempts != (applied ? 1 : 0) || committed.Pending != 0 || committed.Locks != 0 ||
                     committed.Scheduled != (applied ? 1 : 0) || committed.TerminalAttempts != committed.Attempts) return false;
@@ -98,14 +98,18 @@ internal sealed class SqlRotationPatchTrial(SqlRotationPatchBinding binding, ISq
             {
                 using var settled = await source.CompleteAsync(binding, rotation, receipt, ct);
                 Validate(settled, rotation);
-                c.Probe.Contract(settled.TerminalAttempts == settled.Attempts && settled.Attempts == (applied ? 1 : 0) &&
-                    settled.Pending == 0 && settled.Locks == 0, NativeFailure.EffectMismatch);
+                // Establish closure before comparing effects. Outstanding original
+                // work or borrowed-state damage prevents safe fixture cleanup.
+                c.Probe.Contract(settled.TerminalAttempts == settled.Attempts &&
+                    settled.Pending == 0 && settled.Locks == 0 && settled.BorrowedStatePreserved,
+                    NativeFailure.CleanupIncomplete);
+                c.Probe.Contract(settled.Attempts == (applied ? 1 : 0), NativeFailure.EffectMismatch);
             });
     }
 
     private void Validate(SqlRotationPatchMeasurement state, string rotation) =>
         Require(state.Binding == binding && state.RotationId == rotation && state.ObservedAt != default &&
-            state.Epoch == binding.Epoch && state.BorrowedStatePreserved && state.SourceRegistrations == 1 &&
+            state.Epoch == binding.Epoch && state.SourceRegistrations == 1 &&
             state.OwnedRotations == 1 && state.Configuration.ConnectionId == binding.Coordinate.ConnectionId &&
             state.Configuration.Path == binding.SourcePath);
 

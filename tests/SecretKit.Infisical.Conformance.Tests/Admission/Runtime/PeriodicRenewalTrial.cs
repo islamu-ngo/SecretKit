@@ -125,12 +125,22 @@ internal sealed class PeriodicRenewalTrial : IAsyncDisposable
             Require((s.OriginalLifetime with { ExpiresAt = Binding.Lifetime.ExpiresAt }) == Binding.Lifetime &&
                 (s.CapturedLifetime! with { ExpiresAt = Binding.Lifetime.ExpiresAt }) == Binding.Lifetime &&
                 s.OriginalLifetime.ExpiresAt >= Binding.Lifetime.ExpiresAt &&
-                s.CapturedLifetime!.ExpiresAt >= Binding.Lifetime.ExpiresAt, "effect-mismatch");
+                s.CapturedLifetime!.ExpiresAt >= Binding.Lifetime.ExpiresAt &&
+                WithinEstablishedCeiling(Binding.Lifetime, s.OriginalLifetime.ExpiresAt) &&
+                WithinEstablishedCeiling(Binding.Lifetime, s.CapturedLifetime.ExpiresAt), "effect-mismatch");
         }
         Settlement = s;
         // Terminal Partial is recorded but never promoted into a passing effect.
         Require(s.Outcome != PeriodicRenewalOutcome.Partial, "effect-mismatch");
     }
+
+    private static bool WithinEstablishedCeiling(PeriodicRenewalLifetime baseline, DateTimeOffset expiresAt) =>
+        baseline.Lifetime switch
+        {
+            InfisicalTokenLifetime.Finite => expiresAt - baseline.OriginalIssuedAt <= baseline.ReportedMaximumTtl,
+            InfisicalTokenLifetime.Periodic => baseline.AbsoluteLifetimeLimit is not { } limit || expiresAt <= limit,
+            _ => false
+        };
 
     internal async ValueTask InspectDeliveryAsync(InfisicalAccessToken actual,
         bool renewed, CancellationToken token)
