@@ -1,0 +1,97 @@
+#nullable enable
+override SecretKit.AzureKeyVault.AzureLifecycleOperation.ToString() -> string!
+override SecretKit.AzureKeyVault.AzureLifecycleResult.ToString() -> string!
+override SecretKit.AzureKeyVault.AzureNativeInventory.ToString() -> string!
+override SecretKit.AzureKeyVault.AzurePurgeResult.ToString() -> string!
+override SecretKit.AzureKeyVault.AzureRestoreSecretRequest.ToString() -> string!
+override SecretKit.AzureKeyVault.AzureSecretBackup.ToString() -> string!
+override SecretKit.AzureKeyVault.AzureSecretMetadata.ToString() -> string!
+override SecretKit.AzureKeyVault.AzureSetSecretRequest.ToString() -> string!
+override SecretKit.AzureKeyVault.AzureSetSecretResult.ToString() -> string!
+override SecretKit.AzureKeyVault.AzureUpdatePropertiesRequest.ToString() -> string!
+SecretKit.AzureKeyVault.AzureInventoryScope
+SecretKit.AzureKeyVault.AzureInventoryScope.AzureInventoryScope(SecretKit.Core.SecretAuthority! authority, int maximumPages = 10, int maximumItems = 1000) -> void
+SecretKit.AzureKeyVault.AzureInventoryScope.MaximumItems.get -> int
+SecretKit.AzureKeyVault.AzureInventoryScope.MaximumPages.get -> int
+SecretKit.AzureKeyVault.AzureKeyVaultClient
+SecretKit.AzureKeyVault.AzureKeyVaultClient.Authority.get -> SecretKit.Core.SecretAuthority!
+SecretKit.AzureKeyVault.AzureKeyVaultClient.AzureKeyVaultClient(System.Uri! vaultUri, Azure.Core.TokenCredential! credential, Azure.Core.Pipeline.HttpPipelineTransport? transport = null, System.TimeProvider? timeProvider = null, int maximumResponseBytes = 1048576, System.TimeSpan? operationTimeout = null) -> void
+SecretKit.AzureKeyVault.AzureKeyVaultClient.BackupSecretAsync(SecretKit.Core.SecretReference! target, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.AzureSecretBackup!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.CheckLifecycleStatusAsync(SecretKit.AzureKeyVault.AzureLifecycleOperation! operation, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.AzureLifecycleResult!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.CreateReceipt(SecretKit.Core.SecretReference! target) -> SecretKit.Core.MutationReceipt!
+SecretKit.AzureKeyVault.AzureKeyVaultClient.GetDeletedSecretAsync(SecretKit.Core.SecretReference! target, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.AzureSecretMetadata!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.GetDeletedSecretsAsync(SecretKit.AzureKeyVault.AzureInventoryScope! scope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.AzureNativeInventory!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.GetSecretVersionAsync(SecretKit.Core.SecretReference! target, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Core.SecretRead!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.GetSecretVersionsAsync(SecretKit.Core.SecretReference! target, SecretKit.AzureKeyVault.AzureInventoryScope! scope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.AzureNativeInventory!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.InspectAsync(SecretKit.Core.SecretInventoryScope! scope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Core.SecretInventory!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.PurgeDeletedSecretAsync(SecretKit.Core.SecretReference! target, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.AzurePurgeResult!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.ReadAsync(SecretKit.Core.SecretReference! reference, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Core.SecretRead!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.RestoreSecretBackupAsync(SecretKit.AzureKeyVault.AzureRestoreSecretRequest! request, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.AzureSecretMetadata!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.SetSecretAsync(SecretKit.AzureKeyVault.AzureSetSecretRequest! request, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.AzureSetSecretResult!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.StartDeleteSecretAsync(SecretKit.Core.SecretReference! target, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.AzureLifecycleResult!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.StartRecoverDeletedSecretAsync(SecretKit.Core.SecretReference! target, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.AzureLifecycleResult!>!>
+SecretKit.AzureKeyVault.AzureKeyVaultClient.UpdatePropertiesAsync(SecretKit.AzureKeyVault.AzureUpdatePropertiesRequest! request, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.AzureSecretMetadata!>!>
+SecretKit.AzureKeyVault.AzureLifecycleKind
+SecretKit.AzureKeyVault.AzureLifecycleKind.Delete = 0 -> SecretKit.AzureKeyVault.AzureLifecycleKind
+SecretKit.AzureKeyVault.AzureLifecycleKind.Recover = 1 -> SecretKit.AzureKeyVault.AzureLifecycleKind
+SecretKit.AzureKeyVault.AzureLifecycleOperation
+SecretKit.AzureKeyVault.AzureLifecycleOperation.Kind.get -> SecretKit.AzureKeyVault.AzureLifecycleKind
+SecretKit.AzureKeyVault.AzureLifecycleOperation.Target.get -> SecretKit.Core.SecretReference!
+SecretKit.AzureKeyVault.AzureLifecycleResult
+SecretKit.AzureKeyVault.AzureLifecycleResult.Metadata.get -> SecretKit.AzureKeyVault.AzureSecretMetadata?
+SecretKit.AzureKeyVault.AzureLifecycleResult.Operation.get -> SecretKit.AzureKeyVault.AzureLifecycleOperation!
+SecretKit.AzureKeyVault.AzureLifecycleResult.State.get -> SecretKit.AzureKeyVault.AzureLifecycleState
+SecretKit.AzureKeyVault.AzureLifecycleState
+SecretKit.AzureKeyVault.AzureLifecycleState.Applied = 1 -> SecretKit.AzureKeyVault.AzureLifecycleState
+SecretKit.AzureKeyVault.AzureLifecycleState.Pending = 0 -> SecretKit.AzureKeyVault.AzureLifecycleState
+SecretKit.AzureKeyVault.AzureNativeInventory
+SecretKit.AzureKeyVault.AzureNativeInventory.CompletedAt.get -> System.DateTimeOffset
+SecretKit.AzureKeyVault.AzureNativeInventory.IsComplete.get -> bool
+SecretKit.AzureKeyVault.AzureNativeInventory.Items.get -> System.Collections.Generic.IReadOnlyList<SecretKit.AzureKeyVault.AzureSecretMetadata!>!
+SecretKit.AzureKeyVault.AzureNativeInventory.StartedAt.get -> System.DateTimeOffset
+SecretKit.AzureKeyVault.AzurePurgeResult
+SecretKit.AzureKeyVault.AzureRestoreSecretRequest
+SecretKit.AzureKeyVault.AzureRestoreSecretRequest.AzureRestoreSecretRequest(SecretKit.Core.SecretReference! target, SecretKit.AzureKeyVault.AzureSecretBackup! backup, SecretKit.AzureKeyVault.AzureSetSecretPrecondition precondition = SecretKit.AzureKeyVault.AzureSetSecretPrecondition.None) -> void
+SecretKit.AzureKeyVault.AzureRestoreSecretRequest.Backup.get -> SecretKit.AzureKeyVault.AzureSecretBackup!
+SecretKit.AzureKeyVault.AzureRestoreSecretRequest.Precondition.get -> SecretKit.AzureKeyVault.AzureSetSecretPrecondition
+SecretKit.AzureKeyVault.AzureRestoreSecretRequest.Target.get -> SecretKit.Core.SecretReference!
+SecretKit.AzureKeyVault.AzureSecretAddress
+SecretKit.AzureKeyVault.AzureSecretAddress.AzureSecretAddress(string! name, string? version = null) -> void
+SecretKit.AzureKeyVault.AzureSecretAddress.Name.get -> string!
+SecretKit.AzureKeyVault.AzureSecretAddress.Version.get -> string?
+SecretKit.AzureKeyVault.AzureSecretBackup
+SecretKit.AzureKeyVault.AzureSecretBackup.Copy() -> SecretKit.AzureKeyVault.AzureSecretBackup!
+SecretKit.AzureKeyVault.AzureSecretBackup.Dispose() -> void
+SecretKit.AzureKeyVault.AzureSecretBackup.Export() -> byte[]!
+SecretKit.AzureKeyVault.AzureSecretMetadata
+SecretKit.AzureKeyVault.AzureSecretMetadata.ContentType.get -> string?
+SecretKit.AzureKeyVault.AzureSecretMetadata.CreatedOn.get -> System.DateTimeOffset?
+SecretKit.AzureKeyVault.AzureSecretMetadata.DeletedOn.get -> System.DateTimeOffset?
+SecretKit.AzureKeyVault.AzureSecretMetadata.Enabled.get -> bool?
+SecretKit.AzureKeyVault.AzureSecretMetadata.ExpiresOn.get -> System.DateTimeOffset?
+SecretKit.AzureKeyVault.AzureSecretMetadata.NotBefore.get -> System.DateTimeOffset?
+SecretKit.AzureKeyVault.AzureSecretMetadata.Reference.get -> SecretKit.Core.SecretReference!
+SecretKit.AzureKeyVault.AzureSecretMetadata.ScheduledPurgeOn.get -> System.DateTimeOffset?
+SecretKit.AzureKeyVault.AzureSecretMetadata.Tags.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
+SecretKit.AzureKeyVault.AzureSecretMetadata.UpdatedOn.get -> System.DateTimeOffset?
+SecretKit.AzureKeyVault.AzureSetSecretPrecondition
+SecretKit.AzureKeyVault.AzureSetSecretPrecondition.CreateOnly = 1 -> SecretKit.AzureKeyVault.AzureSetSecretPrecondition
+SecretKit.AzureKeyVault.AzureSetSecretPrecondition.MatchVersion = 2 -> SecretKit.AzureKeyVault.AzureSetSecretPrecondition
+SecretKit.AzureKeyVault.AzureSetSecretPrecondition.None = 0 -> SecretKit.AzureKeyVault.AzureSetSecretPrecondition
+SecretKit.AzureKeyVault.AzureSetSecretRequest
+SecretKit.AzureKeyVault.AzureSetSecretRequest.AzureSetSecretRequest(SecretKit.Core.SecretReference! target, SecretKit.Core.SecretMaterial! material, SecretKit.AzureKeyVault.AzureSetSecretPrecondition precondition = SecretKit.AzureKeyVault.AzureSetSecretPrecondition.None) -> void
+SecretKit.AzureKeyVault.AzureSetSecretRequest.Material.get -> SecretKit.Core.SecretMaterial!
+SecretKit.AzureKeyVault.AzureSetSecretRequest.Precondition.get -> SecretKit.AzureKeyVault.AzureSetSecretPrecondition
+SecretKit.AzureKeyVault.AzureSetSecretRequest.Target.get -> SecretKit.Core.SecretReference!
+SecretKit.AzureKeyVault.AzureSetSecretResult
+SecretKit.AzureKeyVault.AzureSetSecretResult.Reference.get -> SecretKit.Core.SecretReference!
+SecretKit.AzureKeyVault.AzureUpdatePropertiesRequest
+SecretKit.AzureKeyVault.AzureUpdatePropertiesRequest.AzureUpdatePropertiesRequest(SecretKit.Core.SecretReference! target, bool? enabled = null, System.DateTimeOffset? notBefore = null, System.DateTimeOffset? expiresOn = null, string? contentType = null, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? tags = null, SecretKit.AzureKeyVault.AzureSetSecretPrecondition precondition = SecretKit.AzureKeyVault.AzureSetSecretPrecondition.None) -> void
+SecretKit.AzureKeyVault.AzureUpdatePropertiesRequest.ContentType.get -> string?
+SecretKit.AzureKeyVault.AzureUpdatePropertiesRequest.Enabled.get -> bool?
+SecretKit.AzureKeyVault.AzureUpdatePropertiesRequest.ExpiresOn.get -> System.DateTimeOffset?
+SecretKit.AzureKeyVault.AzureUpdatePropertiesRequest.NotBefore.get -> System.DateTimeOffset?
+SecretKit.AzureKeyVault.AzureUpdatePropertiesRequest.Precondition.get -> SecretKit.AzureKeyVault.AzureSetSecretPrecondition
+SecretKit.AzureKeyVault.AzureUpdatePropertiesRequest.Tags.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>?
+SecretKit.AzureKeyVault.AzureUpdatePropertiesRequest.Target.get -> SecretKit.Core.SecretReference!
+static SecretKit.AzureKeyVault.AzureSecretBackup.FromBytes(System.ReadOnlySpan<byte> bytes) -> SecretKit.AzureKeyVault.AzureSecretBackup!

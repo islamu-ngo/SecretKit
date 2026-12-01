@@ -1,0 +1,8 @@
+#nullable enable
+Microsoft.Extensions.DependencyInjection.SecretKitHttpClientExtensions
+SecretKit.Extensions.Hosting.SecretKitHttpPipeline
+SecretKit.Extensions.Hosting.SecretKitHttpPipeline.BorrowHandler() -> System.Net.Http.HttpMessageHandler!
+SecretKit.Extensions.Hosting.SecretKitHttpPipeline.CreateClient() -> System.Net.Http.HttpClient!
+SecretKit.Extensions.Hosting.SecretKitHttpPipeline.Dispose() -> void
+SecretKit.Extensions.Hosting.SecretKitHttpPipeline.SecretKitHttpPipeline(string! name, System.Func<System.Net.Http.HttpMessageHandler!>! createPrimary, bool retryReads = false) -> void
+static Microsoft.Extensions.DependencyInjection.SecretKitHttpClientExtensions.AddSecretKitReadRetry(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! client) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!

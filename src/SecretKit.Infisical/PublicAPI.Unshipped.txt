@@ -1,0 +1,976 @@
+#nullable enable
+override sealed SecretKit.Infisical.Dynamic.InfisicalDynamicProfile.ToString() -> string!
+override sealed SecretKit.Infisical.Dynamic.NativeProfileOptions.ToString() -> string!
+override SecretKit.Infisical.Dynamic.NativeAtlasRole.ToString() -> string!
+override SecretKit.Infisical.Dynamic.NativeAtlasScope.ToString() -> string!
+override SecretKit.Infisical.Dynamic.NativeDynamicDefinitionOptions.ToString() -> string!
+override SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.ToString() -> string!
+override SecretKit.Infisical.Dynamic.NativeDynamicMetadata.ToString() -> string!
+override SecretKit.Infisical.Dynamic.NativePasswordRequirements.ToString() -> string!
+override SecretKit.Infisical.InfisicalAccessToken.ToString() -> string!
+override SecretKit.Infisical.InfisicalBulkItemObservation.ToString() -> string!
+override SecretKit.Infisical.InfisicalBulkObservation.ToString() -> string!
+override SecretKit.Infisical.InfisicalBulkReceipt.ToString() -> string!
+override SecretKit.Infisical.InfisicalBulkSecret.ToString() -> string!
+override SecretKit.Infisical.InfisicalConnection.ToString() -> string!
+override SecretKit.Infisical.InfisicalDatabaseCredentials.ToString() -> string!
+override SecretKit.Infisical.InfisicalDatabaseLease.ToString() -> string!
+override SecretKit.Infisical.InfisicalDynamicClient.ToString() -> string!
+override SecretKit.Infisical.InfisicalDynamicDefinition.ToString() -> string!
+override SecretKit.Infisical.InfisicalDynamicDeletion.ToString() -> string!
+override SecretKit.Infisical.InfisicalDynamicMutationReceipt.ToString() -> string!
+override SecretKit.Infisical.InfisicalDynamicScope.ToString() -> string!
+override SecretKit.Infisical.InfisicalDynamicTarget.ToString() -> string!
+override SecretKit.Infisical.InfisicalEnvironment.ToString() -> string!
+override SecretKit.Infisical.InfisicalFolder.ToString() -> string!
+override SecretKit.Infisical.InfisicalFolderMove.ToString() -> string!
+override SecretKit.Infisical.InfisicalFolderUpdate.ToString() -> string!
+override SecretKit.Infisical.InfisicalImport.ToString() -> string!
+override SecretKit.Infisical.InfisicalImportedSecret.ToString() -> string!
+override SecretKit.Infisical.InfisicalImportedSecretGroup.ToString() -> string!
+override SecretKit.Infisical.InfisicalImportedSecrets.ToString() -> string!
+override SecretKit.Infisical.InfisicalImportEffectObservation.ToString() -> string!
+override SecretKit.Infisical.InfisicalImportSource.ToString() -> string!
+override SecretKit.Infisical.InfisicalInventory.ToString() -> string!
+override SecretKit.Infisical.InfisicalInventoryEntry.ToString() -> string!
+override SecretKit.Infisical.InfisicalInventoryImportGroup.ToString() -> string!
+override SecretKit.Infisical.InfisicalLeaseDuration.ToString() -> string!
+override SecretKit.Infisical.InfisicalLeaseObservation.ToString() -> string!
+override SecretKit.Infisical.InfisicalLeaseReference.ToString() -> string!
+override SecretKit.Infisical.InfisicalLoginProof.ToString() -> string!
+override SecretKit.Infisical.InfisicalMutationOperation.ToString() -> string!
+override SecretKit.Infisical.InfisicalNativeAuthority.ToString() -> string!
+override SecretKit.Infisical.InfisicalNativeList<T>.ToString() -> string!
+override SecretKit.Infisical.InfisicalNetworkOptions.ToString() -> string!
+override SecretKit.Infisical.InfisicalPeriodicTokenSession.ToString() -> string!
+override SecretKit.Infisical.InfisicalProofAuthentication.ToString() -> string!
+override SecretKit.Infisical.InfisicalProofLogin.ToString() -> string!
+override SecretKit.Infisical.InfisicalProofLoginReceipt.ToString() -> string!
+override SecretKit.Infisical.InfisicalRotationProgress.ToString() -> string!
+override SecretKit.Infisical.InfisicalRotationReceipt.ToString() -> string!
+override SecretKit.Infisical.InfisicalRuntimeOpenAttempt.ToString() -> string!
+override SecretKit.Infisical.InfisicalRuntimeOptions.ToString() -> string!
+override SecretKit.Infisical.InfisicalRuntimeSession.ToString() -> string!
+override SecretKit.Infisical.InfisicalSecretMetadata.ToString() -> string!
+override SecretKit.Infisical.InfisicalSecretRead.ToString() -> string!
+override SecretKit.Infisical.InfisicalSecretRevision.Equals(object? obj) -> bool
+override SecretKit.Infisical.InfisicalSecretRevision.GetHashCode() -> int
+override SecretKit.Infisical.InfisicalSecretRevision.ToString() -> string!
+override SecretKit.Infisical.InfisicalSecretScope.ToString() -> string!
+override SecretKit.Infisical.InfisicalStaticChange.ToString() -> string!
+override SecretKit.Infisical.InfisicalSuppliedTokenSource.ToString() -> string!
+override SecretKit.Infisical.InfisicalTag.ToString() -> string!
+override SecretKit.Infisical.InfisicalTextConstraints.ToString() -> string!
+override SecretKit.Infisical.InfisicalTokenRenewal.ToString() -> string!
+override SecretKit.Infisical.InfisicalTokenRevocationReceipt.ToString() -> string!
+override SecretKit.Infisical.InfisicalTransportOptions.ToString() -> string!
+override SecretKit.Infisical.InfisicalUniversalAuthentication.ToString() -> string!
+override SecretKit.Infisical.InfisicalUniversalLogin.ToString() -> string!
+override SecretKit.Infisical.InfisicalUniversalLoginReceipt.ToString() -> string!
+override SecretKit.Infisical.InfisicalValidationInput.ToString() -> string!
+override SecretKit.Infisical.InfisicalValidationRule.ToString() -> string!
+SecretKit.Infisical.Dynamic.InfisicalDynamicProfile
+SecretKit.Infisical.Dynamic.InfisicalDynamicProfile.Dispose() -> void
+SecretKit.Infisical.Dynamic.InfisicalDynamicProfile.Provider.get -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.Dynamic.NativeAtlasDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeAtlasDefinitionProfile.NativeAtlasDefinitionProfile(string! adminPublicKey, string! adminPrivateKey, string! groupId, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Dynamic.NativeAtlasRole!>! roles, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Dynamic.NativeAtlasScope!>! scopes) -> void
+SecretKit.Infisical.Dynamic.NativeAtlasRole
+SecretKit.Infisical.Dynamic.NativeAtlasRole.CollectionName.get -> string?
+SecretKit.Infisical.Dynamic.NativeAtlasRole.DatabaseName.get -> string!
+SecretKit.Infisical.Dynamic.NativeAtlasRole.NativeAtlasRole(string! databaseName, string! roleName, string? collectionName = null) -> void
+SecretKit.Infisical.Dynamic.NativeAtlasRole.RoleName.get -> string!
+SecretKit.Infisical.Dynamic.NativeAtlasScope
+SecretKit.Infisical.Dynamic.NativeAtlasScope.Name.get -> string!
+SecretKit.Infisical.Dynamic.NativeAtlasScope.NativeAtlasScope(string! name, string! type) -> void
+SecretKit.Infisical.Dynamic.NativeAtlasScope.Type.get -> string!
+SecretKit.Infisical.Dynamic.NativeAwsCredentialKind
+SecretKit.Infisical.Dynamic.NativeAwsCredentialKind.IamUser = 0 -> SecretKit.Infisical.Dynamic.NativeAwsCredentialKind
+SecretKit.Infisical.Dynamic.NativeAwsCredentialKind.Temporary = 1 -> SecretKit.Infisical.Dynamic.NativeAwsCredentialKind
+SecretKit.Infisical.Dynamic.NativeAwsElasticacheDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeAwsElasticacheDefinitionProfile.NativeAwsElasticacheDefinitionProfile(string! accessKeyId, string! secretAccessKey, string! region, string! clusterName, string! creation, string! revocation) -> void
+SecretKit.Infisical.Dynamic.NativeAwsIamDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeAwsIamDefinitionProfile.NativeAwsIamDefinitionProfile(string! accessKey, string! secretAccessKey, string! region, SecretKit.Infisical.Dynamic.NativeAwsCredentialKind credentialKind = SecretKit.Infisical.Dynamic.NativeAwsCredentialKind.IamUser, SecretKit.Infisical.Dynamic.NativeAwsIamOptions? options = null) -> void
+SecretKit.Infisical.Dynamic.NativeAwsIamOptions
+SecretKit.Infisical.Dynamic.NativeAwsIamOptions.NativeAwsIamOptions(string? awsPath = null, string? permissionBoundaryPolicyArn = null, string? policyArns = null, string? policyDocument = null, string? userGroups = null, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Dynamic.NativeAwsTag!>? tags = null, string? sessionPolicyArns = null, string? sessionPolicyDocument = null) -> void
+SecretKit.Infisical.Dynamic.NativeAwsMemorydbDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeAwsMemorydbDefinitionProfile.NativeAwsMemorydbDefinitionProfile(string! accessKeyId, string! secretAccessKey, string! region, string! clusterName, string! creation, string! revocation) -> void
+SecretKit.Infisical.Dynamic.NativeAwsTag
+SecretKit.Infisical.Dynamic.NativeAwsTag.NativeAwsTag(string! key, string? value = null) -> void
+SecretKit.Infisical.Dynamic.NativeAzureEntraDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeAzureEntraDefinitionProfile.NativeAzureEntraDefinitionProfile(string! tenantId, string! applicationId, string! clientSecret, string! userId, string! email) -> void
+SecretKit.Infisical.Dynamic.NativeAzureSqlDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeAzureSqlDefinitionProfile.NativeAzureSqlDefinitionProfile(string! host, int port, string! username, string! password, string! database, string! creation, string! masterCreation, string! revocation, string? masterDatabase = null, string? renewal = null, string? ca = null, SecretKit.Infisical.Dynamic.NativeGatewayOptions? gateway = null, SecretKit.Infisical.Dynamic.NativePasswordRequirements? passwordRequirements = null, bool? sslEnabled = null) -> void
+SecretKit.Infisical.Dynamic.NativeCassandraDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeCassandraDefinitionProfile.NativeCassandraDefinitionProfile(string! host, int port, string! username, string! password, string! localDataCenter, string! creation, string! revocation, string? keyspace = null, string? renewal = null, string? ca = null) -> void
+SecretKit.Infisical.Dynamic.NativeClickhouseDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeClickhouseDefinitionProfile.NativeClickhouseDefinitionProfile(string! host, int port, string! username, string! password, string! database, string! creation, string! revocation, string? renewal = null, string? ca = null, SecretKit.Infisical.Dynamic.NativeGatewayOptions? gateway = null, SecretKit.Infisical.Dynamic.NativePasswordRequirements? passwordRequirements = null) -> void
+SecretKit.Infisical.Dynamic.NativeCouchbaseBucket
+SecretKit.Infisical.Dynamic.NativeCouchbaseBucket.NativeCouchbaseBucket(string! name, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Dynamic.NativeCouchbaseScope!>? scopes = null) -> void
+SecretKit.Infisical.Dynamic.NativeCouchbaseBuckets
+SecretKit.Infisical.Dynamic.NativeCouchbaseDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeCouchbaseDefinitionProfile.NativeCouchbaseDefinitionProfile(string! url, string! apiKey, string! organizationId, string! projectId, string! clusterId, System.Collections.Generic.IReadOnlyList<string!>! roles, SecretKit.Infisical.Dynamic.NativeCouchbaseBuckets? buckets = null, SecretKit.Infisical.Dynamic.NativePasswordRequirements? passwordRequirements = null, System.Uri? trustedEndpointOrigin = null) -> void
+SecretKit.Infisical.Dynamic.NativeCouchbaseScope
+SecretKit.Infisical.Dynamic.NativeCouchbaseScope.NativeCouchbaseScope(string! name, System.Collections.Generic.IReadOnlyList<string!>? collections = null) -> void
+SecretKit.Infisical.Dynamic.NativeDatabaseDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionOptions
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionOptions.NativeDynamicDefinitionOptions(string? usernameTemplate = null, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Dynamic.NativeDynamicMetadata!>? metadata = null) -> void
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionOptions.UsernameTemplate.get -> string?
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.ClearMaximumTtl.get -> bool
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.ClearUsernameTemplate.get -> bool
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.DefaultTtl.get -> SecretKit.Infisical.InfisicalLeaseDuration?
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.Inputs.get -> SecretKit.Infisical.Dynamic.InfisicalDynamicProfile?
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.MaximumTtl.get -> SecretKit.Infisical.InfisicalLeaseDuration?
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.NativeDynamicDefinitionPatch(SecretKit.Infisical.InfisicalLeaseDuration? defaultTtl = null, SecretKit.Infisical.InfisicalLeaseDuration? maximumTtl = null, bool clearMaximumTtl = false, SecretKit.Infisical.Dynamic.InfisicalDynamicProfile? inputs = null, string? newName = null, SecretKit.Infisical.Dynamic.NativeDynamicDefinitionOptions? options = null, bool clearUsernameTemplate = false) -> void
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.NewName.get -> string?
+SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch.Options.get -> SecretKit.Infisical.Dynamic.NativeDynamicDefinitionOptions?
+SecretKit.Infisical.Dynamic.NativeDynamicMetadata
+SecretKit.Infisical.Dynamic.NativeDynamicMetadata.Key.get -> string!
+SecretKit.Infisical.Dynamic.NativeDynamicMetadata.NativeDynamicMetadata(string! key, string? value = null) -> void
+SecretKit.Infisical.Dynamic.NativeDynamicMetadata.Value.get -> string?
+SecretKit.Infisical.Dynamic.NativeElasticsearchDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeElasticsearchDefinitionProfile.NativeElasticsearchDefinitionProfile(string! host, int port, string! username, string! password, System.Collections.Generic.IReadOnlyList<string!>! roles, string? ca = null) -> void
+SecretKit.Infisical.Dynamic.NativeGatewayOptions
+SecretKit.Infisical.Dynamic.NativeGatewayOptions.NativeGatewayOptions(string? gatewayId = null, string? gatewayPoolId = null, bool clearGatewayId = false, bool clearGatewayPoolId = false) -> void
+SecretKit.Infisical.Dynamic.NativeGcpIamDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeGcpIamDefinitionProfile.NativeGcpIamDefinitionProfile(string! serviceAccountEmail, System.Collections.Generic.IReadOnlyList<string!>? tokenScopes = null) -> void
+SecretKit.Infisical.Dynamic.NativeGithubDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeGithubDefinitionProfile.NativeGithubDefinitionProfile(long applicationId, long installationId, string! privateKey) -> void
+SecretKit.Infisical.Dynamic.NativeIbmApiDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeIbmApiDefinitionProfile.NativeIbmApiDefinitionProfile(string! apiKey, string! applicationId, string! clientId, string! clientSecret, string! organizationId, string! catalogId, string! consumerOrganizationId, string! instanceUrl, SecretKit.Infisical.Dynamic.NativeGatewayOptions? gateway = null, System.Uri? trustedEndpointOrigin = null) -> void
+SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication
+SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication.Api = 0 -> SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication
+SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication.Gateway = 1 -> SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication
+SecretKit.Infisical.Dynamic.NativeKubernetesDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeKubernetesDefinitionProfile.NativeKubernetesDefinitionProfile(string! nameSpace, string! role, bool clusterRole, System.Collections.Generic.IReadOnlyList<string!>! audiences, string? clusterToken = null, string? url = null, string? ca = null, SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication? authentication = null, SecretKit.Infisical.Dynamic.NativeGatewayOptions? gateway = null, bool? sslEnabled = null, System.Uri? trustedEndpointOrigin = null) -> void
+SecretKit.Infisical.Dynamic.NativeLdapDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeLdapDefinitionProfile.NativeLdapDefinitionProfile(string! url, string! bindDn, string! bindPassword, string! creationLdif, string! revocationLdif, string? rollbackLdif = null, string? ca = null) -> void
+SecretKit.Infisical.Dynamic.NativeMilvusDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeMilvusDefinitionProfile.NativeMilvusDefinitionProfile(string! host, int port, string! username, string! password, string? database = null, string? ca = null, SecretKit.Infisical.Dynamic.NativeGatewayOptions? gateway = null, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Dynamic.NativeMilvusPrivilege!>? privileges = null) -> void
+SecretKit.Infisical.Dynamic.NativeMilvusPrivilege
+SecretKit.Infisical.Dynamic.NativeMilvusPrivilege.NativeMilvusPrivilege(string! objectType, string! privilege, string? objectName = null, string? dbName = null) -> void
+SecretKit.Infisical.Dynamic.NativeMongoDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeMongoDefinitionProfile.NativeMongoDefinitionProfile(string! host, string! username, string! password, string! database, System.Collections.Generic.IReadOnlyList<string!>! roles, int? port = null, string? ca = null, bool clearPort = false, bool clearCa = false) -> void
+SecretKit.Infisical.Dynamic.NativeOauthClientAuthentication
+SecretKit.Infisical.Dynamic.NativeOauthClientAuthentication.Basic = 0 -> SecretKit.Infisical.Dynamic.NativeOauthClientAuthentication
+SecretKit.Infisical.Dynamic.NativeOauthClientAuthentication.Post = 1 -> SecretKit.Infisical.Dynamic.NativeOauthClientAuthentication
+SecretKit.Infisical.Dynamic.NativeOauthDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeOauthDefinitionProfile.NativeOauthDefinitionProfile(string! clientId, string! clientSecret, SecretKit.Infisical.Dynamic.NativeOauthClientAuthentication method, string! tokenUrl, string! revocationUrl, string? scope = null, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Dynamic.NativeOauthExtraParameter!>? extraParameters = null, System.Uri? trustedEndpointOrigin = null) -> void
+SecretKit.Infisical.Dynamic.NativeOauthExtraParameter
+SecretKit.Infisical.Dynamic.NativeOauthExtraParameter.NativeOauthExtraParameter(string! key, string! value) -> void
+SecretKit.Infisical.Dynamic.NativePasswordRequirements
+SecretKit.Infisical.Dynamic.NativePasswordRequirements.AllowedSymbols.get -> string?
+SecretKit.Infisical.Dynamic.NativePasswordRequirements.Digits.get -> int
+SecretKit.Infisical.Dynamic.NativePasswordRequirements.Dispose() -> void
+SecretKit.Infisical.Dynamic.NativePasswordRequirements.Length.get -> int
+SecretKit.Infisical.Dynamic.NativePasswordRequirements.Lowercase.get -> int
+SecretKit.Infisical.Dynamic.NativePasswordRequirements.NativePasswordRequirements(int length, int lowercase, int uppercase, int digits, int symbols, string? allowedSymbols = null) -> void
+SecretKit.Infisical.Dynamic.NativePasswordRequirements.Symbols.get -> int
+SecretKit.Infisical.Dynamic.NativePasswordRequirements.Uppercase.get -> int
+SecretKit.Infisical.Dynamic.NativeProfileOptions
+SecretKit.Infisical.Dynamic.NativeProfileOptions.Dispose() -> void
+SecretKit.Infisical.Dynamic.NativeRabbitDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeRabbitDefinitionProfile.NativeRabbitDefinitionProfile(string! host, int port, string! username, string! password, string! virtualHost, string! configurePermission, string! writePermission, string! readPermission, System.Collections.Generic.IReadOnlyList<string!>? tags = null, string? ca = null) -> void
+SecretKit.Infisical.Dynamic.NativeRedisDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeRedisDefinitionProfile.NativeRedisDefinitionProfile(string! host, int port, string! username, string! creation, string! revocation, string? password = null, string? renewal = null, string? ca = null) -> void
+SecretKit.Infisical.Dynamic.NativeSapAseDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeSapAseDefinitionProfile.NativeSapAseDefinitionProfile(string! host, int port, string! username, string! password, string! database, string! creation, string! revocation) -> void
+SecretKit.Infisical.Dynamic.NativeSapHanaDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeSapHanaDefinitionProfile.NativeSapHanaDefinitionProfile(string! host, int port, string! username, string! password, string! creation, string! revocation, string? renewal = null, string? ca = null) -> void
+SecretKit.Infisical.Dynamic.NativeSnowflakeDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeSnowflakeDefinitionProfile.NativeSnowflakeDefinitionProfile(string! accountId, string! organizationId, string! username, string! password, string! creation, string! revocation, string? renewal = null) -> void
+SecretKit.Infisical.Dynamic.NativeSqlDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeSqlDefinitionProfile.NativeSqlDefinitionProfile(SecretKit.Infisical.Dynamic.NativeSqlEngine engine, string! host, int port, string! username, string! password, string! database, string! creationStatement, string! revocationStatement, string? renewalStatement = null, string? ca = null, bool? sslEnabled = null, string? gatewayId = null, string? gatewayPoolId = null, SecretKit.Infisical.Dynamic.NativePasswordRequirements? passwordRequirements = null, bool clearGatewayId = false, bool clearGatewayPoolId = false) -> void
+SecretKit.Infisical.Dynamic.NativeSqlEngine
+SecretKit.Infisical.Dynamic.NativeSqlEngine.Mysql = 1 -> SecretKit.Infisical.Dynamic.NativeSqlEngine
+SecretKit.Infisical.Dynamic.NativeSqlEngine.Oracle = 2 -> SecretKit.Infisical.Dynamic.NativeSqlEngine
+SecretKit.Infisical.Dynamic.NativeSqlEngine.Postgres = 0 -> SecretKit.Infisical.Dynamic.NativeSqlEngine
+SecretKit.Infisical.Dynamic.NativeSqlEngine.SapAse = 4 -> SecretKit.Infisical.Dynamic.NativeSqlEngine
+SecretKit.Infisical.Dynamic.NativeSqlEngine.SqlServer = 3 -> SecretKit.Infisical.Dynamic.NativeSqlEngine
+SecretKit.Infisical.Dynamic.NativeSqlEngine.Vertica = 5 -> SecretKit.Infisical.Dynamic.NativeSqlEngine
+SecretKit.Infisical.Dynamic.NativeSshDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeSshDefinitionProfile.NativeSshDefinitionProfile(System.Collections.Generic.IReadOnlyList<string!>! principals, SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm? keyAlgorithm = null, SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm? caKeyAlgorithm = null) -> void
+SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm
+SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm.EcPrime256v1 = 2 -> SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm
+SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm.EcSecp384r1 = 3 -> SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm
+SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm.Ed25519 = 4 -> SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm
+SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm.Rsa2048 = 0 -> SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm
+SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm.Rsa4096 = 1 -> SecretKit.Infisical.Dynamic.NativeSshKeyAlgorithm
+SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile.NativeTailscaleDefinitionProfile(string! apiKey, string? tailnet = null, bool reusable = false, bool preauthorized = false, System.Collections.Generic.IReadOnlyList<string!>? tags = null, string? description = null) -> void
+SecretKit.Infisical.Dynamic.NativeTailscaleOptions
+SecretKit.Infisical.Dynamic.NativeTailscaleOptions.NativeTailscaleOptions(string? tailnet = null, System.Collections.Generic.IReadOnlyList<string!>? tags = null, string? description = null, string? audience = null, bool? reusable = null, bool? preauthorized = null) -> void
+SecretKit.Infisical.Dynamic.NativeTotpAlgorithm
+SecretKit.Infisical.Dynamic.NativeTotpAlgorithm.Sha1 = 0 -> SecretKit.Infisical.Dynamic.NativeTotpAlgorithm
+SecretKit.Infisical.Dynamic.NativeTotpAlgorithm.Sha256 = 1 -> SecretKit.Infisical.Dynamic.NativeTotpAlgorithm
+SecretKit.Infisical.Dynamic.NativeTotpAlgorithm.Sha512 = 2 -> SecretKit.Infisical.Dynamic.NativeTotpAlgorithm
+SecretKit.Infisical.Dynamic.NativeTotpDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeTotpDefinitionProfile.NativeTotpDefinitionProfile(string! provisioningUrl) -> void
+SecretKit.Infisical.Dynamic.NativeVerticaDefinitionProfile
+SecretKit.Infisical.Dynamic.NativeVerticaDefinitionProfile.NativeVerticaDefinitionProfile(string! host, int port, string! username, string! password, string! database, string! creation, string! revocation, SecretKit.Infisical.Dynamic.NativeGatewayOptions? gateway = null, SecretKit.Infisical.Dynamic.NativePasswordRequirements? passwordRequirements = null) -> void
+SecretKit.Infisical.IInfisicalTokenSource
+SecretKit.Infisical.IInfisicalTokenSource.GetTokenAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalAccessToken!>!>
+SecretKit.Infisical.InfisicalAccessToken
+SecretKit.Infisical.InfisicalAccessToken.Dispose() -> void
+SecretKit.Infisical.InfisicalAccessToken.ExpiresAt.get -> System.DateTimeOffset?
+SecretKit.Infisical.InfisicalAccessToken.InfisicalAccessToken(SecretKit.Core.SecretMaterial! material, System.DateTimeOffset? expiresAt = null) -> void
+SecretKit.Infisical.InfisicalAccessToken.Material.get -> SecretKit.Core.SecretMaterial!
+SecretKit.Infisical.InfisicalBulkAddress
+SecretKit.Infisical.InfisicalBulkAddress.FolderId.get -> string?
+SecretKit.Infisical.InfisicalBulkAddress.InfisicalBulkAddress(string! projectId, string! environment, string! folder, string? folderId = null) -> void
+SecretKit.Infisical.InfisicalBulkItemObservation
+SecretKit.Infisical.InfisicalBulkItemObservation.Evidence.get -> SecretKit.Core.DispatchEvidence
+SecretKit.Infisical.InfisicalBulkItemObservation.InputIndex.get -> int
+SecretKit.Infisical.InfisicalBulkItemObservation.Version.get -> string?
+SecretKit.Infisical.InfisicalBulkObservation
+SecretKit.Infisical.InfisicalBulkObservation.AllApplied.get -> bool
+SecretKit.Infisical.InfisicalBulkObservation.ApprovalId.get -> string?
+SecretKit.Infisical.InfisicalBulkObservation.ApprovalPending.get -> bool
+SecretKit.Infisical.InfisicalBulkObservation.Items.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalBulkItemObservation!>!
+SecretKit.Infisical.InfisicalBulkOperation
+SecretKit.Infisical.InfisicalBulkOperation.Create = 0 -> SecretKit.Infisical.InfisicalBulkOperation
+SecretKit.Infisical.InfisicalBulkOperation.Delete = 2 -> SecretKit.Infisical.InfisicalBulkOperation
+SecretKit.Infisical.InfisicalBulkOperation.Update = 1 -> SecretKit.Infisical.InfisicalBulkOperation
+SecretKit.Infisical.InfisicalBulkReceipt
+SecretKit.Infisical.InfisicalBulkReceipt.Evidence.get -> SecretKit.Core.DispatchEvidence
+SecretKit.Infisical.InfisicalBulkReceipt.InfisicalBulkReceipt(SecretKit.Infisical.InfisicalConnection! connection, SecretKit.Core.SecretReference! target, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalBulkSecret!>! inputs, SecretKit.Infisical.InfisicalBulkOperation operation, SecretKit.Infisical.InfisicalBulkUpdateMode mode = SecretKit.Infisical.InfisicalBulkUpdateMode.FailOnNotFound) -> void
+SecretKit.Infisical.InfisicalBulkReceipt.Items.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalBulkItemObservation!>!
+SecretKit.Infisical.InfisicalBulkSecret
+SecretKit.Infisical.InfisicalBulkSecret.ClearReminderNote.get -> bool
+SecretKit.Infisical.InfisicalBulkSecret.ClearReminderRepeatDays.get -> bool
+SecretKit.Infisical.InfisicalBulkSecret.Comment.get -> string?
+SecretKit.Infisical.InfisicalBulkSecret.CreationMetadata.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>?
+SecretKit.Infisical.InfisicalBulkSecret.InfisicalBulkSecret(string! key, SecretKit.Core.SecretMaterial? material = null, string? newName = null, string? comment = null, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalSecretMetadata!>? metadata = null, System.Collections.Generic.IReadOnlyList<string!>? tagIds = null, string? secretPath = null, bool? skipMultilineEncoding = null, string? reminderNote = null, double? reminderRepeatDays = null, bool clearReminderNote = false, bool clearReminderRepeatDays = false, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? creationMetadata = null, SecretKit.Infisical.InfisicalSecretType type = SecretKit.Infisical.InfisicalSecretType.Shared) -> void
+SecretKit.Infisical.InfisicalBulkSecret.Key.get -> string!
+SecretKit.Infisical.InfisicalBulkSecret.Material.get -> SecretKit.Core.SecretMaterial?
+SecretKit.Infisical.InfisicalBulkSecret.Metadata.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalSecretMetadata!>?
+SecretKit.Infisical.InfisicalBulkSecret.NewName.get -> string?
+SecretKit.Infisical.InfisicalBulkSecret.ReminderNote.get -> string?
+SecretKit.Infisical.InfisicalBulkSecret.ReminderRepeatDays.get -> double?
+SecretKit.Infisical.InfisicalBulkSecret.SecretPath.get -> string?
+SecretKit.Infisical.InfisicalBulkSecret.SkipMultilineEncoding.get -> bool?
+SecretKit.Infisical.InfisicalBulkSecret.TagIds.get -> System.Collections.Generic.IReadOnlyList<string!>?
+SecretKit.Infisical.InfisicalBulkSecret.Type.get -> SecretKit.Infisical.InfisicalSecretType
+SecretKit.Infisical.InfisicalBulkUpdateMode
+SecretKit.Infisical.InfisicalBulkUpdateMode.FailOnNotFound = 2 -> SecretKit.Infisical.InfisicalBulkUpdateMode
+SecretKit.Infisical.InfisicalBulkUpdateMode.Ignore = 0 -> SecretKit.Infisical.InfisicalBulkUpdateMode
+SecretKit.Infisical.InfisicalBulkUpdateMode.Upsert = 1 -> SecretKit.Infisical.InfisicalBulkUpdateMode
+SecretKit.Infisical.InfisicalChangeDisposition
+SecretKit.Infisical.InfisicalChangeDisposition.Applied = 0 -> SecretKit.Infisical.InfisicalChangeDisposition
+SecretKit.Infisical.InfisicalChangeDisposition.SubmittedForApproval = 1 -> SecretKit.Infisical.InfisicalChangeDisposition
+SecretKit.Infisical.InfisicalConnection
+SecretKit.Infisical.InfisicalConnection.Authority.get -> SecretKit.Core.SecretAuthority!
+SecretKit.Infisical.InfisicalConnection.CreateReceipt(SecretKit.Core.SecretReference! target) -> SecretKit.Core.MutationReceipt!
+SecretKit.Infisical.InfisicalConnection.CreateScope(string! projectId, string! environment, string! folder = "/") -> SecretKit.Infisical.InfisicalSecretScope!
+SecretKit.Infisical.InfisicalConnection.DisposeAsync() -> System.Threading.Tasks.ValueTask
+SecretKit.Infisical.InfisicalConnection.InfisicalConnection(System.Uri! origin, SecretKit.Infisical.IInfisicalTokenSource! tokens, SecretKit.Infisical.InfisicalNetworkOptions? network = null, System.TimeProvider? timeProvider = null) -> void
+SecretKit.Infisical.InfisicalContractAvailability
+SecretKit.Infisical.InfisicalDatabaseCredentials
+SecretKit.Infisical.InfisicalDatabaseCredentials.Dispose() -> void
+SecretKit.Infisical.InfisicalDatabaseCredentials.RevealPassword() -> string!
+SecretKit.Infisical.InfisicalDatabaseCredentials.RevealUsername() -> string!
+SecretKit.Infisical.InfisicalDatabaseCredentials.UsePassword(SecretKit.Core.SecretSpanAction! action) -> void
+SecretKit.Infisical.InfisicalDatabaseCredentials.UsePassword<TResult>(SecretKit.Core.SecretSpanFunc<TResult>! function) -> TResult
+SecretKit.Infisical.InfisicalDatabaseCredentials.UsePassword<TState, TResult>(TState state, SecretKit.Core.SecretSpanFunc<TState, TResult>! function) -> TResult
+SecretKit.Infisical.InfisicalDatabaseCredentials.UsePassword<TState>(TState state, SecretKit.Core.SecretSpanAction<TState>! action) -> void
+SecretKit.Infisical.InfisicalDatabaseCredentials.UsePasswordUtf8(SecretKit.Core.SecretUtf8SpanAction! action) -> void
+SecretKit.Infisical.InfisicalDatabaseCredentials.UsePasswordUtf8<TResult>(SecretKit.Core.SecretUtf8SpanFunc<TResult>! function) -> TResult
+SecretKit.Infisical.InfisicalDatabaseCredentials.UsePasswordUtf8<TState, TResult>(TState state, SecretKit.Core.SecretUtf8SpanFunc<TState, TResult>! function) -> TResult
+SecretKit.Infisical.InfisicalDatabaseCredentials.UsePasswordUtf8<TState>(TState state, SecretKit.Core.SecretUtf8SpanAction<TState>! action) -> void
+SecretKit.Infisical.InfisicalDatabaseCredentials.UseUsername(SecretKit.Core.SecretSpanAction! action) -> void
+SecretKit.Infisical.InfisicalDatabaseCredentials.UseUsername<TResult>(SecretKit.Core.SecretSpanFunc<TResult>! function) -> TResult
+SecretKit.Infisical.InfisicalDatabaseCredentials.UseUsername<TState, TResult>(TState state, SecretKit.Core.SecretSpanFunc<TState, TResult>! function) -> TResult
+SecretKit.Infisical.InfisicalDatabaseCredentials.UseUsername<TState>(TState state, SecretKit.Core.SecretSpanAction<TState>! action) -> void
+SecretKit.Infisical.InfisicalDatabaseCredentials.UseUsernameUtf8(SecretKit.Core.SecretUtf8SpanAction! action) -> void
+SecretKit.Infisical.InfisicalDatabaseCredentials.UseUsernameUtf8<TResult>(SecretKit.Core.SecretUtf8SpanFunc<TResult>! function) -> TResult
+SecretKit.Infisical.InfisicalDatabaseCredentials.UseUsernameUtf8<TState, TResult>(TState state, SecretKit.Core.SecretUtf8SpanFunc<TState, TResult>! function) -> TResult
+SecretKit.Infisical.InfisicalDatabaseCredentials.UseUsernameUtf8<TState>(TState state, SecretKit.Core.SecretUtf8SpanAction<TState>! action) -> void
+SecretKit.Infisical.InfisicalDatabaseLease
+SecretKit.Infisical.InfisicalDatabaseLease.CopyCredentials() -> SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalDatabaseCredentials!>!
+SecretKit.Infisical.InfisicalDatabaseLease.Dispose() -> void
+SecretKit.Infisical.InfisicalDatabaseLease.Observation.get -> SecretKit.Infisical.InfisicalLeaseObservation!
+SecretKit.Infisical.InfisicalDatabaseLease.Reference.get -> SecretKit.Infisical.InfisicalLeaseReference!
+SecretKit.Infisical.InfisicalDatabaseLease.State.get -> SecretKit.Infisical.InfisicalLeaseLocalState
+SecretKit.Infisical.InfisicalDiagnostics
+SecretKit.Infisical.InfisicalDynamicClient
+SecretKit.Infisical.InfisicalDynamicClient.AcquireDatabaseAsync(SecretKit.Infisical.InfisicalDynamicDefinition! definition, SecretKit.Infisical.InfisicalDynamicMutationReceipt! receipt, SecretKit.Infisical.InfisicalLeaseDuration? ttl = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalDatabaseLease!>!>
+SecretKit.Infisical.InfisicalDynamicClient.CreateDefinitionAsync(SecretKit.Infisical.InfisicalDynamicTarget! target, SecretKit.Infisical.Dynamic.InfisicalDynamicProfile! profile, SecretKit.Infisical.InfisicalLeaseDuration! defaultTtl, SecretKit.Infisical.InfisicalLeaseDuration? maximumTtl, SecretKit.Infisical.InfisicalDynamicMutationReceipt! receipt, SecretKit.Infisical.Dynamic.NativeDynamicDefinitionOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalDynamicDefinition!>!>
+SecretKit.Infisical.InfisicalDynamicClient.Definition(string! name) -> SecretKit.Infisical.InfisicalDynamicTarget!
+SecretKit.Infisical.InfisicalDynamicClient.DeleteDefinitionAsync(SecretKit.Infisical.InfisicalDynamicDefinition! definition, SecretKit.Infisical.InfisicalDynamicMutationReceipt! receipt, bool forceRecordRemoval = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalDynamicDeletion!>!>
+SecretKit.Infisical.InfisicalDynamicClient.DisposeAsync() -> System.Threading.Tasks.ValueTask
+SecretKit.Infisical.InfisicalDynamicClient.InfisicalDynamicClient(SecretKit.Infisical.InfisicalConnection! connection, SecretKit.Infisical.InfisicalDynamicScope! scope, int maximumItems = 128) -> void
+SecretKit.Infisical.InfisicalDynamicClient.InspectDefinitionAsync(SecretKit.Infisical.InfisicalDynamicTarget! target, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalDynamicDefinition!>!>
+SecretKit.Infisical.InfisicalDynamicClient.InspectLeaseAsync(SecretKit.Infisical.InfisicalLeaseReference! reference, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalLeaseObservation!>!>
+SecretKit.Infisical.InfisicalDynamicClient.ListDefinitionsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalNativeList<SecretKit.Infisical.InfisicalDynamicDefinition!>!>!>
+SecretKit.Infisical.InfisicalDynamicClient.ListLeasesAsync(SecretKit.Infisical.InfisicalDynamicDefinition! definition, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalNativeList<SecretKit.Infisical.InfisicalLeaseObservation!>!>!>
+SecretKit.Infisical.InfisicalDynamicClient.RenewAsync(SecretKit.Infisical.InfisicalDatabaseLease! lease, SecretKit.Infisical.InfisicalDynamicMutationReceipt! receipt, SecretKit.Infisical.InfisicalLeaseDuration? ttl = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalLeaseObservation!>!>
+SecretKit.Infisical.InfisicalDynamicClient.RenewLeaseAsync(SecretKit.Infisical.InfisicalLeaseObservation! previous, SecretKit.Infisical.InfisicalDynamicMutationReceipt! receipt, SecretKit.Infisical.InfisicalLeaseDuration? ttl = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalLeaseObservation!>!>
+SecretKit.Infisical.InfisicalDynamicClient.RevokeAsync(SecretKit.Infisical.InfisicalDatabaseLease! lease, SecretKit.Infisical.InfisicalDynamicMutationReceipt! receipt, bool forceRecordRemoval = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalDynamicDeletion!>!>
+SecretKit.Infisical.InfisicalDynamicClient.RevokeLeaseAsync(SecretKit.Infisical.InfisicalLeaseReference! reference, SecretKit.Infisical.InfisicalDynamicMutationReceipt! receipt, bool forceRecordRemoval = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalDynamicDeletion!>!>
+SecretKit.Infisical.InfisicalDynamicClient.Scope.get -> SecretKit.Infisical.InfisicalDynamicScope!
+SecretKit.Infisical.InfisicalDynamicClient.UpdateDefinitionAsync(SecretKit.Infisical.InfisicalDynamicDefinition! definition, SecretKit.Infisical.Dynamic.NativeDynamicDefinitionPatch! patch, SecretKit.Infisical.InfisicalDynamicMutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalDynamicDefinition!>!>
+SecretKit.Infisical.InfisicalDynamicClient.UpdateDefinitionPolicyAsync(SecretKit.Infisical.InfisicalDynamicDefinition! definition, SecretKit.Infisical.InfisicalLeaseDuration! defaultTtl, SecretKit.Infisical.InfisicalLeaseDuration? maximumTtl, SecretKit.Infisical.InfisicalDynamicMutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalDynamicDefinition!>!>
+SecretKit.Infisical.InfisicalDynamicDefinition
+SecretKit.Infisical.InfisicalDynamicDefinition.DefaultTtl.get -> SecretKit.Infisical.InfisicalLeaseDuration!
+SecretKit.Infisical.InfisicalDynamicDefinition.Id.get -> System.Guid
+SecretKit.Infisical.InfisicalDynamicDefinition.MaximumTtl.get -> SecretKit.Infisical.InfisicalLeaseDuration?
+SecretKit.Infisical.InfisicalDynamicDefinition.Provider.get -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicDefinition.Status.get -> string?
+SecretKit.Infisical.InfisicalDynamicDefinition.Target.get -> SecretKit.Infisical.InfisicalDynamicTarget!
+SecretKit.Infisical.InfisicalDynamicDefinition.Version.get -> decimal
+SecretKit.Infisical.InfisicalDynamicDeletion
+SecretKit.Infisical.InfisicalDynamicDeletion.ForcedRecordRemoval.get -> bool
+SecretKit.Infisical.InfisicalDynamicDeletion.NativeStatus.get -> string?
+SecretKit.Infisical.InfisicalDynamicMutationReceipt
+SecretKit.Infisical.InfisicalDynamicMutationReceipt.Evidence.get -> SecretKit.Core.DispatchEvidence
+SecretKit.Infisical.InfisicalDynamicMutationReceipt.InfisicalDynamicMutationReceipt(SecretKit.Infisical.InfisicalDynamicTarget! target, SecretKit.Infisical.InfisicalDynamicOperation operation) -> void
+SecretKit.Infisical.InfisicalDynamicMutationReceipt.InfisicalDynamicMutationReceipt(SecretKit.Infisical.InfisicalLeaseReference! target, SecretKit.Infisical.InfisicalDynamicOperation operation) -> void
+SecretKit.Infisical.InfisicalDynamicMutationReceipt.Operation.get -> SecretKit.Infisical.InfisicalDynamicOperation
+SecretKit.Infisical.InfisicalDynamicOperation
+SecretKit.Infisical.InfisicalDynamicOperation.Acquire = 3 -> SecretKit.Infisical.InfisicalDynamicOperation
+SecretKit.Infisical.InfisicalDynamicOperation.CreateDefinition = 0 -> SecretKit.Infisical.InfisicalDynamicOperation
+SecretKit.Infisical.InfisicalDynamicOperation.DeleteDefinition = 2 -> SecretKit.Infisical.InfisicalDynamicOperation
+SecretKit.Infisical.InfisicalDynamicOperation.Renew = 4 -> SecretKit.Infisical.InfisicalDynamicOperation
+SecretKit.Infisical.InfisicalDynamicOperation.Revoke = 5 -> SecretKit.Infisical.InfisicalDynamicOperation
+SecretKit.Infisical.InfisicalDynamicOperation.UpdateDefinition = 1 -> SecretKit.Infisical.InfisicalDynamicOperation
+SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.AwsElasticache = 7 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.AwsIam = 4 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.AwsMemorydb = 8 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.AzureEntraId = 13 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.AzureSqlDatabase = 14 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Cassandra = 2 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Clickhouse = 1 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Couchbase = 22 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.ElasticSearch = 10 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.GcpIam = 20 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Github = 21 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.IbmApiConnect = 25 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Kubernetes = 18 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Ldap = 15 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Milvus = 23 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.MongoDb = 11 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.MongoDbAtlas = 9 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Oauth2 = 27 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.RabbitMq = 12 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Redis = 5 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.SapAse = 3 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.SapHana = 6 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Snowflake = 16 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.SqlDatabase = 0 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Ssh = 24 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Tailscale = 26 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Totp = 17 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicProvider.Vertica = 19 -> SecretKit.Infisical.InfisicalDynamicProvider
+SecretKit.Infisical.InfisicalDynamicScope
+SecretKit.Infisical.InfisicalDynamicScope.EnvironmentSlug.get -> string!
+SecretKit.Infisical.InfisicalDynamicScope.FolderId.get -> System.Guid
+SecretKit.Infisical.InfisicalDynamicScope.InfisicalDynamicScope(string! projectSlug, string! environmentSlug, string! path, System.Guid folderId) -> void
+SecretKit.Infisical.InfisicalDynamicScope.Path.get -> string!
+SecretKit.Infisical.InfisicalDynamicScope.ProjectSlug.get -> string!
+SecretKit.Infisical.InfisicalDynamicTarget
+SecretKit.Infisical.InfisicalDynamicTarget.Name.get -> string!
+SecretKit.Infisical.InfisicalEffectEvidence
+SecretKit.Infisical.InfisicalEffectEvidence.Observed = 1 -> SecretKit.Infisical.InfisicalEffectEvidence
+SecretKit.Infisical.InfisicalEffectEvidence.Unknown = 0 -> SecretKit.Infisical.InfisicalEffectEvidence
+SecretKit.Infisical.InfisicalEnvironment
+SecretKit.Infisical.InfisicalEnvironment.DeleteAfter.get -> System.DateTimeOffset?
+SecretKit.Infisical.InfisicalEnvironment.Id.get -> string!
+SecretKit.Infisical.InfisicalEnvironment.Name.get -> string!
+SecretKit.Infisical.InfisicalEnvironment.Position.get -> double
+SecretKit.Infisical.InfisicalEnvironment.ProjectId.get -> string!
+SecretKit.Infisical.InfisicalEnvironment.Slug.get -> string!
+SecretKit.Infisical.InfisicalEnvironment.SoftDeletedAt.get -> System.DateTimeOffset?
+SecretKit.Infisical.InfisicalEnvironmentAddress
+SecretKit.Infisical.InfisicalEnvironmentAddress.InfisicalEnvironmentAddress(string! projectId, string! selector, SecretKit.Infisical.InfisicalOrganizationSelector selection = SecretKit.Infisical.InfisicalOrganizationSelector.Id) -> void
+SecretKit.Infisical.InfisicalEnvironmentAddress.Selection.get -> SecretKit.Infisical.InfisicalOrganizationSelector
+SecretKit.Infisical.InfisicalEnvironmentAddress.Selector.get -> string!
+SecretKit.Infisical.InfisicalErrorResponse
+SecretKit.Infisical.InfisicalFolder
+SecretKit.Infisical.InfisicalFolder.Description.get -> string?
+SecretKit.Infisical.InfisicalFolder.EnvironmentId.get -> string!
+SecretKit.Infisical.InfisicalFolder.Id.get -> string!
+SecretKit.Infisical.InfisicalFolder.Name.get -> string!
+SecretKit.Infisical.InfisicalFolder.ParentId.get -> string?
+SecretKit.Infisical.InfisicalFolder.Path.get -> string?
+SecretKit.Infisical.InfisicalFolderAddress
+SecretKit.Infisical.InfisicalFolderAddress.EnvironmentId.get -> string!
+SecretKit.Infisical.InfisicalFolderAddress.Id.get -> string?
+SecretKit.Infisical.InfisicalFolderAddress.InfisicalFolderAddress(string! projectId, string! environment, string! environmentId, string! parentPath, string? id = null, string? name = null) -> void
+SecretKit.Infisical.InfisicalFolderAddress.Name.get -> string?
+SecretKit.Infisical.InfisicalFolderMove
+SecretKit.Infisical.InfisicalFolderMove.DestinationEnvironment.get -> string!
+SecretKit.Infisical.InfisicalFolderMove.DestinationPath.get -> string!
+SecretKit.Infisical.InfisicalFolderMove.FolderId.get -> string!
+SecretKit.Infisical.InfisicalFolderMove.SourceEnvironment.get -> string!
+SecretKit.Infisical.InfisicalFolderMove.SourcePath.get -> string!
+SecretKit.Infisical.InfisicalFolderUpdate
+SecretKit.Infisical.InfisicalFolderUpdate.ClearDescription.get -> bool
+SecretKit.Infisical.InfisicalFolderUpdate.Description.get -> string?
+SecretKit.Infisical.InfisicalFolderUpdate.Id.get -> string!
+SecretKit.Infisical.InfisicalFolderUpdate.InfisicalFolderUpdate(string! id, string! name, string? description = null, bool clearDescription = false) -> void
+SecretKit.Infisical.InfisicalFolderUpdate.Name.get -> string!
+SecretKit.Infisical.InfisicalImport
+SecretKit.Infisical.InfisicalImport.FolderId.get -> string!
+SecretKit.Infisical.InfisicalImport.Id.get -> string!
+SecretKit.Infisical.InfisicalImport.IsReplication.get -> bool?
+SecretKit.Infisical.InfisicalImport.LastReplicated.get -> System.DateTimeOffset?
+SecretKit.Infisical.InfisicalImport.Position.get -> double
+SecretKit.Infisical.InfisicalImport.ReplicationReportedSuccessful.get -> bool?
+SecretKit.Infisical.InfisicalImport.ReplicationStatus.get -> string?
+SecretKit.Infisical.InfisicalImport.SourceEnvironment.get -> string!
+SecretKit.Infisical.InfisicalImport.SourcePath.get -> string!
+SecretKit.Infisical.InfisicalImport.SourceProjectId.get -> string?
+SecretKit.Infisical.InfisicalImportAddress
+SecretKit.Infisical.InfisicalImportAddress.FolderId.get -> string!
+SecretKit.Infisical.InfisicalImportAddress.ImportId.get -> string?
+SecretKit.Infisical.InfisicalImportAddress.InfisicalImportAddress(string! projectId, string! environment, string! folder, string! folderId, string? importId = null) -> void
+SecretKit.Infisical.InfisicalImportClient
+SecretKit.Infisical.InfisicalImportClient.Authority.get -> SecretKit.Core.SecretAuthority!
+SecretKit.Infisical.InfisicalImportClient.Connection.get -> SecretKit.Infisical.InfisicalConnection!
+SecretKit.Infisical.InfisicalImportClient.CreateImportAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalImportSource! source, bool replication, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalImport!>!>
+SecretKit.Infisical.InfisicalImportClient.DeleteImportAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalImport!>!>
+SecretKit.Infisical.InfisicalImportClient.GetImportAsync(SecretKit.Core.SecretReference! target, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalImport!>!>
+SecretKit.Infisical.InfisicalImportClient.InfisicalImportClient(SecretKit.Infisical.InfisicalConnection! connection) -> void
+SecretKit.Infisical.InfisicalImportClient.ListImportsAsync(SecretKit.Core.SecretReference! target, int maximumItems = 1000, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalNativeList<SecretKit.Infisical.InfisicalImport!>!>!>
+SecretKit.Infisical.InfisicalImportClient.ObserveImportEffectsAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalSecretClient! intendedReader, SecretKit.Core.SecretReference! intendedSecret, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalImportEffectObservation!>!>
+SecretKit.Infisical.InfisicalImportClient.ReadImportedSecretsAsync(SecretKit.Core.SecretReference! target, int maximumItems = 1000, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalImportedSecrets!>!>
+SecretKit.Infisical.InfisicalImportClient.UpdateImportAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, string? sourceEnvironment = null, string? sourcePath = null, double? position = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalImport!>!>
+SecretKit.Infisical.InfisicalImportedSecret
+SecretKit.Infisical.InfisicalImportedSecret.Dispose() -> void
+SecretKit.Infisical.InfisicalImportedSecret.Environment.get -> string!
+SecretKit.Infisical.InfisicalImportedSecret.Key.get -> string!
+SecretKit.Infisical.InfisicalImportedSecret.Material.get -> SecretKit.Core.SecretMaterial!
+SecretKit.Infisical.InfisicalImportedSecret.Path.get -> string!
+SecretKit.Infisical.InfisicalImportedSecret.ProjectId.get -> string!
+SecretKit.Infisical.InfisicalImportedSecret.Version.get -> string?
+SecretKit.Infisical.InfisicalImportedSecretGroup
+SecretKit.Infisical.InfisicalImportedSecretGroup.Environment.get -> string!
+SecretKit.Infisical.InfisicalImportedSecretGroup.FolderId.get -> string!
+SecretKit.Infisical.InfisicalImportedSecretGroup.Items.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalImportedSecret!>!
+SecretKit.Infisical.InfisicalImportedSecretGroup.Path.get -> string!
+SecretKit.Infisical.InfisicalImportedSecrets
+SecretKit.Infisical.InfisicalImportedSecrets.Dispose() -> void
+SecretKit.Infisical.InfisicalImportedSecrets.Groups.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalImportedSecretGroup!>!
+SecretKit.Infisical.InfisicalImportedSecrets.IsComplete.get -> bool
+SecretKit.Infisical.InfisicalImportedSecrets.Items.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalImportedSecret!>!
+SecretKit.Infisical.InfisicalImportEffectObservation
+SecretKit.Infisical.InfisicalImportEffectObservation.DeliveredAt.get -> System.DateTimeOffset?
+SecretKit.Infisical.InfisicalImportEffectObservation.DeliveredVersion.get -> string?
+SecretKit.Infisical.InfisicalImportEffectObservation.DeliveryStatus.get -> SecretKit.Core.SecretStatus
+SecretKit.Infisical.InfisicalImportEffectObservation.FreshIntendedReadSucceeded.get -> bool
+SecretKit.Infisical.InfisicalImportEffectObservation.Import.get -> SecretKit.Infisical.InfisicalImport?
+SecretKit.Infisical.InfisicalImportEffectObservation.ImportCreated.get -> SecretKit.Infisical.InfisicalEffectEvidence
+SecretKit.Infisical.InfisicalImportEffectObservation.ReplicationReportedSuccessful.get -> bool?
+SecretKit.Infisical.InfisicalImportEffectObservation.ReplicationRequested.get -> bool?
+SecretKit.Infisical.InfisicalImportEffectObservation.VisibilityStatus.get -> SecretKit.Core.SecretStatus
+SecretKit.Infisical.InfisicalImportSource
+SecretKit.Infisical.InfisicalImportSource.Environment.get -> string!
+SecretKit.Infisical.InfisicalImportSource.InfisicalImportSource(string! environment, string! path, string? sourceProjectId = null) -> void
+SecretKit.Infisical.InfisicalImportSource.Path.get -> string!
+SecretKit.Infisical.InfisicalImportSource.ProjectId.get -> string?
+SecretKit.Infisical.InfisicalInventory
+SecretKit.Infisical.InfisicalInventory.CompletedAt.get -> System.DateTimeOffset
+SecretKit.Infisical.InfisicalInventory.Entries.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalInventoryEntry!>!
+SecretKit.Infisical.InfisicalInventory.ImportGroups.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalInventoryImportGroup!>!
+SecretKit.Infisical.InfisicalInventory.IncompleteReasons.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalInventoryIncompleteReason>!
+SecretKit.Infisical.InfisicalInventory.IsComplete.get -> bool
+SecretKit.Infisical.InfisicalInventory.Selection.get -> SecretKit.Infisical.InfisicalInventorySelection!
+SecretKit.Infisical.InfisicalInventory.StartedAt.get -> System.DateTimeOffset
+SecretKit.Infisical.InfisicalInventoryClient
+SecretKit.Infisical.InfisicalInventoryClient.Authority.get -> SecretKit.Core.SecretAuthority!
+SecretKit.Infisical.InfisicalInventoryClient.Connection.get -> SecretKit.Infisical.InfisicalConnection!
+SecretKit.Infisical.InfisicalInventoryClient.GetEnvironmentAsync(SecretKit.Core.SecretReference! target, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalEnvironment!>!>
+SecretKit.Infisical.InfisicalInventoryClient.GetFolderAsync(SecretKit.Core.SecretReference! target, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalFolder!>!>
+SecretKit.Infisical.InfisicalInventoryClient.GetTagAsync(SecretKit.Core.SecretReference! target, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalTag!>!>
+SecretKit.Infisical.InfisicalInventoryClient.InfisicalInventoryClient(SecretKit.Infisical.InfisicalConnection! connection) -> void
+SecretKit.Infisical.InfisicalInventoryClient.InspectAsync(SecretKit.Core.SecretInventoryScope! scope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Core.SecretInventory!>!>
+SecretKit.Infisical.InfisicalInventoryClient.InspectNativeAsync(SecretKit.Infisical.InfisicalInventorySelection! selection, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalInventory!>!>
+SecretKit.Infisical.InfisicalInventoryClient.ListFoldersAsync(SecretKit.Core.SecretReference! target, int maximumItems = 1000, bool recursive = false, System.DateTimeOffset? lastSecretModified = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalNativeList<SecretKit.Infisical.InfisicalFolder!>!>!>
+SecretKit.Infisical.InfisicalInventoryClient.ListTagsAsync(SecretKit.Core.SecretReference! target, int maximumItems = 1000, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalNativeList<SecretKit.Infisical.InfisicalTag!>!>!>
+SecretKit.Infisical.InfisicalInventoryEntry
+SecretKit.Infisical.InfisicalInventoryEntry.Folder.get -> string!
+SecretKit.Infisical.InfisicalInventoryEntry.IsRotatedSecret.get -> bool?
+SecretKit.Infisical.InfisicalInventoryEntry.Key.get -> string!
+SecretKit.Infisical.InfisicalInventoryEntry.ModifiedAt.get -> System.DateTimeOffset?
+SecretKit.Infisical.InfisicalInventoryEntry.ObservedAt.get -> System.DateTimeOffset
+SecretKit.Infisical.InfisicalInventoryEntry.Origin.get -> SecretKit.Infisical.InfisicalInventoryOrigin
+SecretKit.Infisical.InfisicalInventoryEntry.Reference.get -> SecretKit.Core.SecretReference?
+SecretKit.Infisical.InfisicalInventoryEntry.Revision.get -> SecretKit.Infisical.InfisicalSecretRevision?
+SecretKit.Infisical.InfisicalInventoryEntry.SourceEnvironment.get -> string?
+SecretKit.Infisical.InfisicalInventoryEntry.SourcePath.get -> string?
+SecretKit.Infisical.InfisicalInventoryEntry.TagIds.get -> System.Collections.Generic.IReadOnlyList<string!>?
+SecretKit.Infisical.InfisicalInventoryEntry.Version.get -> string?
+SecretKit.Infisical.InfisicalInventoryImportGroup
+SecretKit.Infisical.InfisicalInventoryImportGroup.DestinationPath.get -> string!
+SecretKit.Infisical.InfisicalInventoryImportGroup.Entries.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalInventoryEntry!>!
+SecretKit.Infisical.InfisicalInventoryImportGroup.IsProvenanceEstablished.get -> bool
+SecretKit.Infisical.InfisicalInventoryImportGroup.Order.get -> int
+SecretKit.Infisical.InfisicalInventoryImportGroup.SourceEnvironment.get -> string?
+SecretKit.Infisical.InfisicalInventoryImportGroup.SourcePath.get -> string?
+SecretKit.Infisical.InfisicalInventoryIncompleteReason
+SecretKit.Infisical.InfisicalInventoryIncompleteReason.AncestryUnestablished = 6 -> SecretKit.Infisical.InfisicalInventoryIncompleteReason
+SecretKit.Infisical.InfisicalInventoryIncompleteReason.ByteLimit = 3 -> SecretKit.Infisical.InfisicalInventoryIncompleteReason
+SecretKit.Infisical.InfisicalInventoryIncompleteReason.DepthLimit = 4 -> SecretKit.Infisical.InfisicalInventoryIncompleteReason
+SecretKit.Infisical.InfisicalInventoryIncompleteReason.FolderFailure = 5 -> SecretKit.Infisical.InfisicalInventoryIncompleteReason
+SecretKit.Infisical.InfisicalInventoryIncompleteReason.FolderLimit = 1 -> SecretKit.Infisical.InfisicalInventoryIncompleteReason
+SecretKit.Infisical.InfisicalInventoryIncompleteReason.ImportProvenanceUnestablished = 8 -> SecretKit.Infisical.InfisicalInventoryIncompleteReason
+SecretKit.Infisical.InfisicalInventoryIncompleteReason.ItemLimit = 0 -> SecretKit.Infisical.InfisicalInventoryIncompleteReason
+SecretKit.Infisical.InfisicalInventoryIncompleteReason.RequestLimit = 2 -> SecretKit.Infisical.InfisicalInventoryIncompleteReason
+SecretKit.Infisical.InfisicalInventoryIncompleteReason.RevisionUnestablished = 7 -> SecretKit.Infisical.InfisicalInventoryIncompleteReason
+SecretKit.Infisical.InfisicalInventoryOrigin
+SecretKit.Infisical.InfisicalInventoryOrigin.Direct = 0 -> SecretKit.Infisical.InfisicalInventoryOrigin
+SecretKit.Infisical.InfisicalInventoryOrigin.Imported = 1 -> SecretKit.Infisical.InfisicalInventoryOrigin
+SecretKit.Infisical.InfisicalInventoryScope
+SecretKit.Infisical.InfisicalInventoryScope.Environment.get -> string!
+SecretKit.Infisical.InfisicalInventoryScope.Folder.get -> string!
+SecretKit.Infisical.InfisicalInventoryScope.InfisicalInventoryScope(SecretKit.Core.SecretAuthority! authority, string! projectId, string! environment, string! folder, int maximumItems = 1000) -> void
+SecretKit.Infisical.InfisicalInventoryScope.MaximumItems.get -> int
+SecretKit.Infisical.InfisicalInventoryScope.ProjectId.get -> string!
+SecretKit.Infisical.InfisicalInventorySelection
+SecretKit.Infisical.InfisicalInventorySelection.Environment.get -> string!
+SecretKit.Infisical.InfisicalInventorySelection.EnvironmentId.get -> string?
+SecretKit.Infisical.InfisicalInventorySelection.Folder.get -> string!
+SecretKit.Infisical.InfisicalInventorySelection.IncludeImports.get -> bool
+SecretKit.Infisical.InfisicalInventorySelection.InfisicalInventorySelection(SecretKit.Core.SecretAuthority! authority, string! projectId, string! environment, string! folder, bool recursive = false, string? environmentId = null, bool includeImports = false, int maximumItems = 1000, int maximumFolders = 100, int maximumRequests = 100, int maximumResponseBytes = 1048576, int maximumDepth = 20, System.TimeSpan? timeout = null) -> void
+SecretKit.Infisical.InfisicalInventorySelection.MaximumDepth.get -> int
+SecretKit.Infisical.InfisicalInventorySelection.MaximumFolders.get -> int
+SecretKit.Infisical.InfisicalInventorySelection.MaximumItems.get -> int
+SecretKit.Infisical.InfisicalInventorySelection.MaximumRequests.get -> int
+SecretKit.Infisical.InfisicalInventorySelection.MaximumResponseBytes.get -> int
+SecretKit.Infisical.InfisicalInventorySelection.ProjectId.get -> string!
+SecretKit.Infisical.InfisicalInventorySelection.Recursive.get -> bool
+SecretKit.Infisical.InfisicalInventorySelection.Timeout.get -> System.TimeSpan?
+SecretKit.Infisical.InfisicalLeaseDuration
+SecretKit.Infisical.InfisicalLeaseDuration.Duration.get -> System.TimeSpan
+SecretKit.Infisical.InfisicalLeaseDuration.InfisicalLeaseDuration(System.TimeSpan duration) -> void
+SecretKit.Infisical.InfisicalLeaseLocalState
+SecretKit.Infisical.InfisicalLeaseLocalState.Active = 0 -> SecretKit.Infisical.InfisicalLeaseLocalState
+SecretKit.Infisical.InfisicalLeaseLocalState.Disposed = 4 -> SecretKit.Infisical.InfisicalLeaseLocalState
+SecretKit.Infisical.InfisicalLeaseLocalState.EffectUnknown = 2 -> SecretKit.Infisical.InfisicalLeaseLocalState
+SecretKit.Infisical.InfisicalLeaseLocalState.Expired = 1 -> SecretKit.Infisical.InfisicalLeaseLocalState
+SecretKit.Infisical.InfisicalLeaseLocalState.Revoked = 3 -> SecretKit.Infisical.InfisicalLeaseLocalState
+SecretKit.Infisical.InfisicalLeaseObservation
+SecretKit.Infisical.InfisicalLeaseObservation.CreatedAt.get -> System.DateTimeOffset
+SecretKit.Infisical.InfisicalLeaseObservation.ExpiresAt.get -> System.DateTimeOffset
+SecretKit.Infisical.InfisicalLeaseObservation.NativeStatus.get -> string?
+SecretKit.Infisical.InfisicalLeaseObservation.Reference.get -> SecretKit.Infisical.InfisicalLeaseReference!
+SecretKit.Infisical.InfisicalLeaseObservation.Version.get -> decimal
+SecretKit.Infisical.InfisicalLeaseReference
+SecretKit.Infisical.InfisicalLeaseReference.Definition.get -> SecretKit.Infisical.InfisicalDynamicDefinition!
+SecretKit.Infisical.InfisicalLeaseReference.Id.get -> System.Guid
+SecretKit.Infisical.InfisicalLoginProof
+SecretKit.Infisical.InfisicalLoginProof.Dispose() -> void
+SecretKit.Infisical.InfisicalMutationOperation
+SecretKit.Infisical.InfisicalMutationOperation.ExecuteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalStaticChange!>!>
+SecretKit.Infisical.InfisicalMutationOperation.Receipt.get -> SecretKit.Core.MutationReceipt!
+SecretKit.Infisical.InfisicalNativeAddress
+SecretKit.Infisical.InfisicalNativeAddress.Environment.get -> string?
+SecretKit.Infisical.InfisicalNativeAddress.Folder.get -> string?
+SecretKit.Infisical.InfisicalNativeAddress.InfisicalNativeAddress(string! projectId, string? environment = null, string? folder = null) -> void
+SecretKit.Infisical.InfisicalNativeAddress.ProjectId.get -> string!
+SecretKit.Infisical.InfisicalNativeAuthority
+SecretKit.Infisical.InfisicalNativeAuthority.InfisicalNativeAuthority(SecretKit.Core.SecretAuthority! clientAuthority, SecretKit.Infisical.IInfisicalTokenSource! tokens, string! projectId, string? environment = null, string? folder = null) -> void
+SecretKit.Infisical.InfisicalNativeList<T>
+SecretKit.Infisical.InfisicalNativeList<T>.IsComplete.get -> bool
+SecretKit.Infisical.InfisicalNativeList<T>.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
+SecretKit.Infisical.InfisicalNetworkOptions
+SecretKit.Infisical.InfisicalNetworkOptions.AllowLoopbackDevelopmentHttp.get -> bool
+SecretKit.Infisical.InfisicalNetworkOptions.AllowLoopbackDevelopmentHttp.init -> void
+SecretKit.Infisical.InfisicalNetworkOptions.CreateSafePrimaryHandler(System.Uri! origin) -> System.Net.Http.HttpMessageHandler!
+SecretKit.Infisical.InfisicalNetworkOptions.InfisicalNetworkOptions() -> void
+SecretKit.Infisical.InfisicalNetworkOptions.MaximumRequestBytes.get -> int
+SecretKit.Infisical.InfisicalNetworkOptions.MaximumRequestBytes.init -> void
+SecretKit.Infisical.InfisicalNetworkOptions.MaximumResponseBytes.get -> int
+SecretKit.Infisical.InfisicalNetworkOptions.MaximumResponseBytes.init -> void
+SecretKit.Infisical.InfisicalNetworkOptions.OperationTimeout.get -> System.TimeSpan
+SecretKit.Infisical.InfisicalNetworkOptions.OperationTimeout.init -> void
+SecretKit.Infisical.InfisicalNetworkOptions.Proxy.get -> System.Net.IWebProxy?
+SecretKit.Infisical.InfisicalNetworkOptions.Proxy.init -> void
+SecretKit.Infisical.InfisicalNetworkOptions.ShutdownTimeout.get -> System.TimeSpan
+SecretKit.Infisical.InfisicalNetworkOptions.ShutdownTimeout.init -> void
+SecretKit.Infisical.InfisicalNetworkOptions.Transport.get -> SecretKit.Infisical.InfisicalTransportOptions!
+SecretKit.Infisical.InfisicalNetworkOptions.Transport.init -> void
+SecretKit.Infisical.InfisicalOrganizationSelector
+SecretKit.Infisical.InfisicalOrganizationSelector.Id = 0 -> SecretKit.Infisical.InfisicalOrganizationSelector
+SecretKit.Infisical.InfisicalOrganizationSelector.Slug = 1 -> SecretKit.Infisical.InfisicalOrganizationSelector
+SecretKit.Infisical.InfisicalPeriodicTokenSession
+SecretKit.Infisical.InfisicalPeriodicTokenSession.DisposeAsync() -> System.Threading.Tasks.ValueTask
+SecretKit.Infisical.InfisicalPeriodicTokenSession.GetTokenAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalAccessToken!>!>
+SecretKit.Infisical.InfisicalPeriodicTokenSession.InfisicalPeriodicTokenSession(System.Uri! origin, SecretKit.Core.SecretMaterial? existingToken, SecretKit.Infisical.InfisicalTokenLifetimeEvidence! verifiedEvidence, System.TimeSpan renewBefore, System.TimeSpan requestTimeout, SecretKit.Infisical.InfisicalNetworkOptions? network = null, System.TimeProvider? timeProvider = null) -> void
+SecretKit.Infisical.InfisicalPeriodicTokenSession.LastRenewal.get -> SecretKit.Infisical.InfisicalTokenRenewal?
+SecretKit.Infisical.InfisicalPeriodicTokenSession.RenewalDueAt.get -> System.DateTimeOffset
+SecretKit.Infisical.InfisicalPeriodicTokenSession.ReportedMaximumTtl.get -> System.TimeSpan
+SecretKit.Infisical.InfisicalPeriodicTokenSession.RenewAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalTokenRenewal!>!>
+SecretKit.Infisical.InfisicalPeriodicTokenSession.State.get -> SecretKit.Infisical.InfisicalTokenSessionState
+SecretKit.Infisical.InfisicalPeriodicTokenSession.StopAsync() -> System.Threading.Tasks.Task!
+SecretKit.Infisical.InfisicalPeriodicTokenSession.TimeProvider.get -> System.TimeProvider!
+SecretKit.Infisical.InfisicalPolicyClient
+SecretKit.Infisical.InfisicalPolicyClient.Authority.get -> SecretKit.Core.SecretAuthority!
+SecretKit.Infisical.InfisicalPolicyClient.Connection.get -> SecretKit.Infisical.InfisicalConnection!
+SecretKit.Infisical.InfisicalPolicyClient.CreateEnvironmentAsync(SecretKit.Core.SecretReference! target, string! name, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, double? position = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalEnvironment!>!>
+SecretKit.Infisical.InfisicalPolicyClient.CreateFolderAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, string? description = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalFolder!>!>
+SecretKit.Infisical.InfisicalPolicyClient.CreateTagAsync(SecretKit.Core.SecretReference! target, string! color, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalTag!>!>
+SecretKit.Infisical.InfisicalPolicyClient.CreateValidationRuleAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalValidationInput! input, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalValidationRule!>!>
+SecretKit.Infisical.InfisicalPolicyClient.DeleteEnvironmentAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, bool hardDelete = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalEnvironment!>!>
+SecretKit.Infisical.InfisicalPolicyClient.DeleteFolderAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, bool forceDelete = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalFolder!>!>
+SecretKit.Infisical.InfisicalPolicyClient.DeleteTagAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalTag!>!>
+SecretKit.Infisical.InfisicalPolicyClient.DeleteValidationRuleAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalValidationRule!>!>
+SecretKit.Infisical.InfisicalPolicyClient.GetValidationRuleAsync(SecretKit.Core.SecretReference! target, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalValidationRule!>!>
+SecretKit.Infisical.InfisicalPolicyClient.InfisicalPolicyClient(SecretKit.Infisical.InfisicalConnection! connection) -> void
+SecretKit.Infisical.InfisicalPolicyClient.ListValidationRulesAsync(SecretKit.Core.SecretReference! target, int maximumItems = 1000, bool allKinds = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalNativeList<SecretKit.Infisical.InfisicalValidationRule!>!>!>
+SecretKit.Infisical.InfisicalPolicyClient.MoveFolderAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalFolderAddress! destination, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalFolderMove!>!>
+SecretKit.Infisical.InfisicalPolicyClient.RestoreEnvironmentAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalEnvironment!>!>
+SecretKit.Infisical.InfisicalPolicyClient.UpdateEnvironmentAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, string? name = null, string? slug = null, double? position = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalEnvironment!>!>
+SecretKit.Infisical.InfisicalPolicyClient.UpdateFolderAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, string? description = null, bool clearDescription = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalFolder!>!>
+SecretKit.Infisical.InfisicalPolicyClient.UpdateFoldersAsync(SecretKit.Core.SecretReference! target, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalFolderUpdate!>! updates, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalNativeList<SecretKit.Infisical.InfisicalFolder!>!>!>
+SecretKit.Infisical.InfisicalPolicyClient.UpdateTagAsync(SecretKit.Core.SecretReference! target, string! slug, string! color, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalTag!>!>
+SecretKit.Infisical.InfisicalPolicyClient.UpdateValidationRuleAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalValidationInput! input, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalValidationRule!>!>
+SecretKit.Infisical.InfisicalProofAuthentication
+SecretKit.Infisical.InfisicalProofAuthentication.CreateReceipt() -> SecretKit.Infisical.InfisicalProofLoginReceipt!
+SecretKit.Infisical.InfisicalProofAuthentication.CreateRevocationReceipt() -> SecretKit.Infisical.InfisicalTokenRevocationReceipt!
+SecretKit.Infisical.InfisicalProofAuthentication.Dispose() -> void
+SecretKit.Infisical.InfisicalProofAuthentication.InfisicalProofAuthentication(System.Uri! origin, SecretKit.Infisical.InfisicalNetworkOptions? network = null, System.TimeProvider? timeProvider = null) -> void
+SecretKit.Infisical.InfisicalProofAuthentication.LoginAsync(SecretKit.Infisical.InfisicalLoginProof! proof, SecretKit.Infisical.InfisicalProofLoginReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalProofLogin!>!>
+SecretKit.Infisical.InfisicalProofAuthentication.RevokeTokenAsync(SecretKit.Core.SecretMaterial! token, SecretKit.Infisical.InfisicalTokenRevocationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalTokenRevocationReceipt!>!>
+SecretKit.Infisical.InfisicalProofLogin
+SecretKit.Infisical.InfisicalProofLogin.AccessTokenMaxTtl.get -> System.TimeSpan
+SecretKit.Infisical.InfisicalProofLogin.Dispose() -> void
+SecretKit.Infisical.InfisicalProofLogin.ExpiresIn.get -> System.TimeSpan
+SecretKit.Infisical.InfisicalProofLogin.Token.get -> SecretKit.Infisical.InfisicalAccessToken!
+SecretKit.Infisical.InfisicalProofLoginReceipt
+SecretKit.Infisical.InfisicalProofLoginReceipt.Evidence.get -> SecretKit.Core.DispatchEvidence
+SecretKit.Infisical.InfisicalRenewalEvidence
+SecretKit.Infisical.InfisicalRenewalEvidence.Applied = 2 -> SecretKit.Infisical.InfisicalRenewalEvidence
+SecretKit.Infisical.InfisicalRenewalEvidence.NotDispatched = 0 -> SecretKit.Infisical.InfisicalRenewalEvidence
+SecretKit.Infisical.InfisicalRenewalEvidence.PossiblyDispatched = 1 -> SecretKit.Infisical.InfisicalRenewalEvidence
+SecretKit.Infisical.InfisicalRenewalEvidence.Rejected = 3 -> SecretKit.Infisical.InfisicalRenewalEvidence
+SecretKit.Infisical.InfisicalResolution
+SecretKit.Infisical.InfisicalResolution.ExpandedReferences = 1 -> SecretKit.Infisical.InfisicalResolution
+SecretKit.Infisical.InfisicalResolution.Raw = 0 -> SecretKit.Infisical.InfisicalResolution
+SecretKit.Infisical.InfisicalRotationAction
+SecretKit.Infisical.InfisicalRotationAction.DisableAutomaticRotation = 2 -> SecretKit.Infisical.InfisicalRotationAction
+SecretKit.Infisical.InfisicalRotationAction.EnableAutomaticRotation = 1 -> SecretKit.Infisical.InfisicalRotationAction
+SecretKit.Infisical.InfisicalRotationAction.RotateSecrets = 0 -> SecretKit.Infisical.InfisicalRotationAction
+SecretKit.Infisical.InfisicalRotationAddress
+SecretKit.Infisical.InfisicalRotationAddress.InfisicalRotationAddress(string! projectId, string! environment, string! path, SecretKit.Infisical.InfisicalRotationProfile profile, string! rotationId) -> void
+SecretKit.Infisical.InfisicalRotationAddress.Profile.get -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationAddress.RotationId.get -> string!
+SecretKit.Infisical.InfisicalRotationClient
+SecretKit.Infisical.InfisicalRotationClient.Authority.get -> SecretKit.Core.SecretAuthority!
+SecretKit.Infisical.InfisicalRotationClient.DisposeAsync() -> System.Threading.Tasks.ValueTask
+SecretKit.Infisical.InfisicalRotationClient.GetAsync(SecretKit.Core.SecretReference! target, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalRotationProgress!>!>
+SecretKit.Infisical.InfisicalRotationClient.InfisicalRotationClient(SecretKit.Infisical.InfisicalConnection! connection, SecretKit.Infisical.InfisicalNativeAuthority! administration) -> void
+SecretKit.Infisical.InfisicalRotationClient.ListAsync(SecretKit.Core.SecretReference! scope, int maximumItems = 128, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalNativeList<SecretKit.Infisical.InfisicalRotationProgress!>!>!>
+SecretKit.Infisical.InfisicalRotationClient.RotateSecretsAsync(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalRotationReceipt! receipt, SecretKit.Infisical.InfisicalRotationPrecondition precondition = SecretKit.Infisical.InfisicalRotationPrecondition.None, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalRotationProgress!>!>
+SecretKit.Infisical.InfisicalRotationClient.SetAutomaticRotationAsync(SecretKit.Core.SecretReference! target, bool enabled, SecretKit.Infisical.InfisicalRotationReceipt! receipt, SecretKit.Infisical.InfisicalRotationPrecondition precondition = SecretKit.Infisical.InfisicalRotationPrecondition.None, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalRotationProgress!>!>
+SecretKit.Infisical.InfisicalRotationDispatch
+SecretKit.Infisical.InfisicalRotationDispatch.NotDispatched = 0 -> SecretKit.Infisical.InfisicalRotationDispatch
+SecretKit.Infisical.InfisicalRotationDispatch.Rejected = 3 -> SecretKit.Infisical.InfisicalRotationDispatch
+SecretKit.Infisical.InfisicalRotationDispatch.ResponseObserved = 2 -> SecretKit.Infisical.InfisicalRotationDispatch
+SecretKit.Infisical.InfisicalRotationDispatch.ResponseUnknown = 1 -> SecretKit.Infisical.InfisicalRotationDispatch
+SecretKit.Infisical.InfisicalRotationEffect
+SecretKit.Infisical.InfisicalRotationEffect.AcceptedPending = 1 -> SecretKit.Infisical.InfisicalRotationEffect
+SecretKit.Infisical.InfisicalRotationEffect.AutomaticRotationSettingApplied = 2 -> SecretKit.Infisical.InfisicalRotationEffect
+SecretKit.Infisical.InfisicalRotationEffect.Unknown = 0 -> SecretKit.Infisical.InfisicalRotationEffect
+SecretKit.Infisical.InfisicalRotationPrecondition
+SecretKit.Infisical.InfisicalRotationPrecondition.None = 0 -> SecretKit.Infisical.InfisicalRotationPrecondition
+SecretKit.Infisical.InfisicalRotationPrecondition.RequireCompareAndSwap = 1 -> SecretKit.Infisical.InfisicalRotationPrecondition
+SecretKit.Infisical.InfisicalRotationPrecondition.RequireIdempotency = 2 -> SecretKit.Infisical.InfisicalRotationPrecondition
+SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.Auth0ClientSecret = 0 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.AwsIamUserSecret = 1 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.AzureClientSecret = 2 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.CloudflareApiToken = 3 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.CloudflareR2AccessKey = 4 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.ConvexAccessKey = 5 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.DatabricksServicePrincipalSecret = 6 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.DatadogApiKey = 7 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.DatadogApplicationKeySecret = 8 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.DbtServiceToken = 9 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.FireworksApiKey = 10 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.GcpServiceAccountKey = 11 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.HpIloLocalAccount = 12 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.LdapPassword = 13 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.LitellmApiKey = 14 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.MongodbCredentials = 15 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.MssqlCredentials = 16 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.MysqlCredentials = 17 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.OktaClientSecret = 18 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.OpenaiServiceAccount = 20 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.OpenRouterApiKey = 19 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.OracledbCredentials = 21 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.PostgresCredentials = 22 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.RedisCredentials = 23 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.SalesforceOauthCredentials = 24 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.SnowflakeUserKeyPair = 25 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.StripeApiKey = 26 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.SupabaseApiKey = 27 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.UnixLinuxLocalAccount = 28 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProfile.WindowsLocalAccount = 29 -> SecretKit.Infisical.InfisicalRotationProfile
+SecretKit.Infisical.InfisicalRotationProgress
+SecretKit.Infisical.InfisicalRotationProgress.Address.get -> SecretKit.Infisical.InfisicalRotationAddress!
+SecretKit.Infisical.InfisicalRotationProgress.AutoRotationEnabled.get -> bool?
+SecretKit.Infisical.InfisicalRotationProgress.LastAttemptedAt.get -> System.DateTimeOffset
+SecretKit.Infisical.InfisicalRotationProgress.LastJobId.get -> string?
+SecretKit.Infisical.InfisicalRotationProgress.LastRotatedAt.get -> System.DateTimeOffset
+SecretKit.Infisical.InfisicalRotationProgress.LastRotationManual.get -> bool?
+SecretKit.Infisical.InfisicalRotationProgress.NativeStatus.get -> string!
+SecretKit.Infisical.InfisicalRotationProgress.NextRotationAt.get -> System.DateTimeOffset?
+SecretKit.Infisical.InfisicalRotationReceipt
+SecretKit.Infisical.InfisicalRotationReceipt.Action.get -> SecretKit.Infisical.InfisicalRotationAction
+SecretKit.Infisical.InfisicalRotationReceipt.Dispatch.get -> SecretKit.Infisical.InfisicalRotationDispatch
+SecretKit.Infisical.InfisicalRotationReceipt.Effect.get -> SecretKit.Infisical.InfisicalRotationEffect
+SecretKit.Infisical.InfisicalRotationReceipt.InfisicalRotationReceipt(SecretKit.Core.SecretReference! target, SecretKit.Infisical.InfisicalRotationAction action) -> void
+SecretKit.Infisical.InfisicalRotationReceipt.ResponseProgress.get -> SecretKit.Infisical.InfisicalRotationProgress?
+SecretKit.Infisical.InfisicalRotationScope
+SecretKit.Infisical.InfisicalRotationScope.InfisicalRotationScope(string! projectId) -> void
+SecretKit.Infisical.InfisicalRuntimeOpenAttempt
+SecretKit.Infisical.InfisicalRuntimeOpenAttempt.InfisicalRuntimeOpenAttempt() -> void
+SecretKit.Infisical.InfisicalRuntimeOpenAttempt.LoginReceipt.get -> SecretKit.Infisical.InfisicalUniversalLoginReceipt?
+SecretKit.Infisical.InfisicalRuntimeOptions
+SecretKit.Infisical.InfisicalRuntimeOptions.AbsoluteLifetimeLimit.get -> System.DateTimeOffset?
+SecretKit.Infisical.InfisicalRuntimeOptions.AbsoluteLifetimeLimit.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.ClientId.get -> string!
+SecretKit.Infisical.InfisicalRuntimeOptions.ClientId.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.InfisicalRuntimeOptions() -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.Lifetime.get -> SecretKit.Infisical.InfisicalTokenLifetime
+SecretKit.Infisical.InfisicalRuntimeOptions.Lifetime.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.Network.get -> SecretKit.Infisical.InfisicalNetworkOptions!
+SecretKit.Infisical.InfisicalRuntimeOptions.Network.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.OrganizationSlug.get -> string?
+SecretKit.Infisical.InfisicalRuntimeOptions.OrganizationSlug.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.Origin.get -> System.Uri!
+SecretKit.Infisical.InfisicalRuntimeOptions.Origin.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.OriginalIssuedAt.get -> System.DateTimeOffset?
+SecretKit.Infisical.InfisicalRuntimeOptions.OriginalIssuedAt.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.Period.get -> System.TimeSpan?
+SecretKit.Infisical.InfisicalRuntimeOptions.Period.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.ProjectId.get -> string!
+SecretKit.Infisical.InfisicalRuntimeOptions.ProjectId.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.RenewBefore.get -> System.TimeSpan
+SecretKit.Infisical.InfisicalRuntimeOptions.RenewBefore.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.RequestTimeout.get -> System.TimeSpan
+SecretKit.Infisical.InfisicalRuntimeOptions.RequestTimeout.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.TimeProvider.get -> System.TimeProvider!
+SecretKit.Infisical.InfisicalRuntimeOptions.TimeProvider.init -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.ValidateForBootstrap() -> void
+SecretKit.Infisical.InfisicalRuntimeOptions.ValidateForTokenHandoff() -> void
+SecretKit.Infisical.InfisicalRuntimeSession
+SecretKit.Infisical.InfisicalRuntimeSession.Connection.get -> SecretKit.Infisical.InfisicalConnection!
+SecretKit.Infisical.InfisicalRuntimeSession.DisposeAsync() -> System.Threading.Tasks.ValueTask
+SecretKit.Infisical.InfisicalRuntimeSession.EnsureAuthenticatedAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalRuntimeSession!>!>
+SecretKit.Infisical.InfisicalRuntimeSession.IsAuthenticated.get -> bool
+SecretKit.Infisical.InfisicalRuntimeSession.OpeningAttempt.get -> SecretKit.Infisical.InfisicalRuntimeOpenAttempt!
+SecretKit.Infisical.InfisicalRuntimeSession.StopAsync() -> System.Threading.Tasks.Task!
+SecretKit.Infisical.InfisicalRuntimeSession.TokenSession.get -> SecretKit.Infisical.InfisicalPeriodicTokenSession!
+SecretKit.Infisical.InfisicalSecretAddress
+SecretKit.Infisical.InfisicalSecretAddress.Environment.get -> string!
+SecretKit.Infisical.InfisicalSecretAddress.Folder.get -> string!
+SecretKit.Infisical.InfisicalSecretAddress.IncludeImports.get -> bool
+SecretKit.Infisical.InfisicalSecretAddress.InfisicalSecretAddress(string! projectId, string! environment, string! folder, string! key, int? version = null, SecretKit.Infisical.InfisicalResolution resolution = SecretKit.Infisical.InfisicalResolution.Raw, bool includeImports = false) -> void
+SecretKit.Infisical.InfisicalSecretAddress.Key.get -> string!
+SecretKit.Infisical.InfisicalSecretAddress.ProjectId.get -> string!
+SecretKit.Infisical.InfisicalSecretAddress.Resolution.get -> SecretKit.Infisical.InfisicalResolution
+SecretKit.Infisical.InfisicalSecretAddress.Version.get -> int?
+SecretKit.Infisical.InfisicalSecretClient
+SecretKit.Infisical.InfisicalSecretClient.Authority.get -> SecretKit.Core.SecretAuthority!
+SecretKit.Infisical.InfisicalSecretClient.Connection.get -> SecretKit.Infisical.InfisicalConnection!
+SecretKit.Infisical.InfisicalSecretClient.CreateAsync(SecretKit.Core.SecretReference! target, SecretKit.Core.SecretMaterial! material, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalStaticChange!>!>
+SecretKit.Infisical.InfisicalSecretClient.CreateSecretsAsync(SecretKit.Core.SecretReference! target, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalBulkSecret!>! inputs, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Infisical.InfisicalBulkReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalBulkObservation!>!>
+SecretKit.Infisical.InfisicalSecretClient.DeleteSecretsAsync(SecretKit.Core.SecretReference! target, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalBulkSecret!>! inputs, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Infisical.InfisicalBulkReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalBulkObservation!>!>
+SecretKit.Infisical.InfisicalSecretClient.InfisicalSecretClient(SecretKit.Infisical.InfisicalConnection! connection) -> void
+SecretKit.Infisical.InfisicalSecretClient.PrepareCreate(SecretKit.Core.SecretReference! target, SecretKit.Core.SecretMaterial! material) -> SecretKit.Infisical.InfisicalMutationOperation!
+SecretKit.Infisical.InfisicalSecretClient.PrepareUpdateValue(SecretKit.Core.SecretReference! target, SecretKit.Core.SecretMaterial! material) -> SecretKit.Infisical.InfisicalMutationOperation!
+SecretKit.Infisical.InfisicalSecretClient.ReadAsync(SecretKit.Core.SecretReference! reference, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Core.SecretRead!>!>
+SecretKit.Infisical.InfisicalSecretClient.ReadNativeAsync(SecretKit.Core.SecretReference! reference, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalSecretRead!>!>
+SecretKit.Infisical.InfisicalSecretClient.UpdateSecretsAsync(SecretKit.Core.SecretReference! target, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalBulkSecret!>! inputs, SecretKit.Infisical.InfisicalNativeAuthority! authority, SecretKit.Infisical.InfisicalBulkReceipt! receipt, SecretKit.Infisical.InfisicalBulkUpdateMode mode = SecretKit.Infisical.InfisicalBulkUpdateMode.FailOnNotFound, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalBulkObservation!>!>
+SecretKit.Infisical.InfisicalSecretClient.UpdateValueAsync(SecretKit.Core.SecretReference! target, SecretKit.Core.SecretMaterial! material, SecretKit.Core.MutationReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalStaticChange!>!>
+SecretKit.Infisical.InfisicalSecretMetadata
+SecretKit.Infisical.InfisicalSecretMetadata.InfisicalSecretMetadata(string! key, string? value = null, bool encrypted = false) -> void
+SecretKit.Infisical.InfisicalSecretMetadata.IsEncrypted.get -> bool
+SecretKit.Infisical.InfisicalSecretMetadata.Key.get -> string!
+SecretKit.Infisical.InfisicalSecretMetadata.Value.get -> string?
+SecretKit.Infisical.InfisicalSecretRead
+SecretKit.Infisical.InfisicalSecretRead.Dispose() -> void
+SecretKit.Infisical.InfisicalSecretRead.Material.get -> SecretKit.Core.SecretMaterial!
+SecretKit.Infisical.InfisicalSecretRead.Observation.get -> SecretKit.Core.SecretObservation!
+SecretKit.Infisical.InfisicalSecretRead.Revision.get -> SecretKit.Infisical.InfisicalSecretRevision!
+SecretKit.Infisical.InfisicalSecretRevision
+SecretKit.Infisical.InfisicalSecretRevision.Equals(SecretKit.Infisical.InfisicalSecretRevision? other) -> bool
+SecretKit.Infisical.InfisicalSecretRevision.Version.get -> int
+SecretKit.Infisical.InfisicalSecretScope
+SecretKit.Infisical.InfisicalSecretScope.GetSecretAsync(string! key, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretRead!>
+SecretKit.Infisical.InfisicalSecretScope.InfisicalSecretScope(SecretKit.Core.ISecretReader! reader, SecretKit.Core.ISecretInventory! inventory, string! projectId, string! environment, string! folder = "/") -> void
+SecretKit.Infisical.InfisicalSecretScope.InspectAsync(string! key, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Core.SecretObservation!>!>
+SecretKit.Infisical.InfisicalSecretScope.ReadAsync(string! key, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Core.SecretRead!>!>
+SecretKit.Infisical.InfisicalSecretScope.TryGetSecretAsync(string! key, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretRead?>
+SecretKit.Infisical.InfisicalSecretType
+SecretKit.Infisical.InfisicalSecretType.Personal = 1 -> SecretKit.Infisical.InfisicalSecretType
+SecretKit.Infisical.InfisicalSecretType.Shared = 0 -> SecretKit.Infisical.InfisicalSecretType
+SecretKit.Infisical.InfisicalStaticChange
+SecretKit.Infisical.InfisicalStaticChange.ApprovalId.get -> string?
+SecretKit.Infisical.InfisicalStaticChange.Disposition.get -> SecretKit.Infisical.InfisicalChangeDisposition
+SecretKit.Infisical.InfisicalStaticChange.Version.get -> string?
+SecretKit.Infisical.InfisicalSuppliedTokenSource
+SecretKit.Infisical.InfisicalSuppliedTokenSource.Dispose() -> void
+SecretKit.Infisical.InfisicalSuppliedTokenSource.GetTokenAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalAccessToken!>!>
+SecretKit.Infisical.InfisicalSuppliedTokenSource.InfisicalSuppliedTokenSource(SecretKit.Core.SecretMaterial! material, System.DateTimeOffset? expiresAt = null, System.TimeProvider? timeProvider = null) -> void
+SecretKit.Infisical.InfisicalTag
+SecretKit.Infisical.InfisicalTag.Color.get -> string?
+SecretKit.Infisical.InfisicalTag.Id.get -> string!
+SecretKit.Infisical.InfisicalTag.Name.get -> string?
+SecretKit.Infisical.InfisicalTag.ProjectId.get -> string!
+SecretKit.Infisical.InfisicalTag.Slug.get -> string!
+SecretKit.Infisical.InfisicalTagAddress
+SecretKit.Infisical.InfisicalTagAddress.InfisicalTagAddress(string! projectId, string? selector = null, SecretKit.Infisical.InfisicalOrganizationSelector selection = SecretKit.Infisical.InfisicalOrganizationSelector.Id) -> void
+SecretKit.Infisical.InfisicalTagAddress.Selection.get -> SecretKit.Infisical.InfisicalOrganizationSelector
+SecretKit.Infisical.InfisicalTagAddress.Selector.get -> string?
+SecretKit.Infisical.InfisicalTextConstraints
+SecretKit.Infisical.InfisicalTextConstraints.InfisicalTextConstraints(int? minimumLength = null, int? maximumLength = null, string? regexPattern = null, string? requiredPrefix = null, string? requiredSuffix = null, int? uniqueAcrossLastVersions = null, bool? uniqueWithinScope = null) -> void
+SecretKit.Infisical.InfisicalTextConstraints.MaximumLength.get -> int?
+SecretKit.Infisical.InfisicalTextConstraints.MinimumLength.get -> int?
+SecretKit.Infisical.InfisicalTextConstraints.RegexPattern.get -> string?
+SecretKit.Infisical.InfisicalTextConstraints.RequiredPrefix.get -> string?
+SecretKit.Infisical.InfisicalTextConstraints.RequiredSuffix.get -> string?
+SecretKit.Infisical.InfisicalTextConstraints.UniqueAcrossLastVersions.get -> int?
+SecretKit.Infisical.InfisicalTextConstraints.UniqueWithinScope.get -> bool?
+SecretKit.Infisical.InfisicalTokenLifetime
+SecretKit.Infisical.InfisicalTokenLifetime.Finite = 1 -> SecretKit.Infisical.InfisicalTokenLifetime
+SecretKit.Infisical.InfisicalTokenLifetime.Periodic = 2 -> SecretKit.Infisical.InfisicalTokenLifetime
+SecretKit.Infisical.InfisicalTokenLifetime.Unknown = 0 -> SecretKit.Infisical.InfisicalTokenLifetime
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.AbsoluteLifetimeLimit.get -> System.DateTimeOffset?
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.AbsoluteLifetimeLimit.init -> void
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.ExpiresAt.get -> System.DateTimeOffset
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.ExpiresAt.init -> void
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.InfisicalTokenLifetimeEvidence() -> void
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.Lifetime.get -> SecretKit.Infisical.InfisicalTokenLifetime
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.Lifetime.init -> void
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.OriginalIssuedAt.get -> System.DateTimeOffset
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.OriginalIssuedAt.init -> void
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.Period.get -> System.TimeSpan?
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.Period.init -> void
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.ReportedMaximumTtl.get -> System.TimeSpan
+SecretKit.Infisical.InfisicalTokenLifetimeEvidence.ReportedMaximumTtl.init -> void
+SecretKit.Infisical.InfisicalTokenRenewal
+SecretKit.Infisical.InfisicalTokenRenewal.Evidence.get -> SecretKit.Infisical.InfisicalRenewalEvidence
+SecretKit.Infisical.InfisicalTokenRenewal.InfisicalTokenRenewal() -> void
+SecretKit.Infisical.InfisicalTokenRevocationReceipt
+SecretKit.Infisical.InfisicalTokenRevocationReceipt.Evidence.get -> SecretKit.Core.DispatchEvidence
+SecretKit.Infisical.InfisicalTokenSessionState
+SecretKit.Infisical.InfisicalTokenSessionState.Expired = 3 -> SecretKit.Infisical.InfisicalTokenSessionState
+SecretKit.Infisical.InfisicalTokenSessionState.Ready = 0 -> SecretKit.Infisical.InfisicalTokenSessionState
+SecretKit.Infisical.InfisicalTokenSessionState.RecoveryRequired = 4 -> SecretKit.Infisical.InfisicalTokenSessionState
+SecretKit.Infisical.InfisicalTokenSessionState.RenewalDue = 1 -> SecretKit.Infisical.InfisicalTokenSessionState
+SecretKit.Infisical.InfisicalTokenSessionState.Renewing = 2 -> SecretKit.Infisical.InfisicalTokenSessionState
+SecretKit.Infisical.InfisicalTokenSessionState.Stopped = 5 -> SecretKit.Infisical.InfisicalTokenSessionState
+SecretKit.Infisical.InfisicalTransportOptions
+SecretKit.Infisical.InfisicalTransportOptions.Client.get -> System.Net.Http.HttpClient?
+SecretKit.Infisical.InfisicalTransportOptions.CopyRoots() -> System.Security.Cryptography.X509Certificates.X509Certificate2![]!
+SecretKit.Infisical.InfisicalTransportOptions.Handler.get -> System.Net.Http.HttpMessageHandler?
+SecretKit.Infisical.InfisicalTransportOptions.IsHostControlled.get -> bool
+SecretKit.Infisical.InfisicalUnestablishedContract
+SecretKit.Infisical.InfisicalUnestablishedContract.AccessRequests = 1 -> SecretKit.Infisical.InfisicalUnestablishedContract
+SecretKit.Infisical.InfisicalUnestablishedContract.ApprovalAdministration = 0 -> SecretKit.Infisical.InfisicalUnestablishedContract
+SecretKit.Infisical.InfisicalUnestablishedContract.Insights = 3 -> SecretKit.Infisical.InfisicalUnestablishedContract
+SecretKit.Infisical.InfisicalUnestablishedContract.PointInTimeRecovery = 2 -> SecretKit.Infisical.InfisicalUnestablishedContract
+SecretKit.Infisical.InfisicalUnestablishedContract.WebhookAdministration = 4 -> SecretKit.Infisical.InfisicalUnestablishedContract
+SecretKit.Infisical.InfisicalUniversalAuthentication
+SecretKit.Infisical.InfisicalUniversalAuthentication.CreateReceipt() -> SecretKit.Infisical.InfisicalUniversalLoginReceipt!
+SecretKit.Infisical.InfisicalUniversalAuthentication.Dispose() -> void
+SecretKit.Infisical.InfisicalUniversalAuthentication.InfisicalUniversalAuthentication(System.Uri! origin, SecretKit.Infisical.InfisicalNetworkOptions? network = null, System.TimeProvider? timeProvider = null) -> void
+SecretKit.Infisical.InfisicalUniversalAuthentication.LoginAsync(string! clientId, SecretKit.Core.SecretMaterial! clientSecret, SecretKit.Infisical.InfisicalUniversalLoginReceipt! receipt, string? organizationSlug = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalUniversalLogin!>!>
+SecretKit.Infisical.InfisicalUniversalLogin
+SecretKit.Infisical.InfisicalUniversalLogin.AccessTokenMaxTtl.get -> System.TimeSpan
+SecretKit.Infisical.InfisicalUniversalLogin.BindLifetimeEvidence(SecretKit.Infisical.InfisicalTokenLifetimeEvidence! verifiedEvidence) -> SecretKit.Infisical.InfisicalTokenLifetimeEvidence!
+SecretKit.Infisical.InfisicalUniversalLogin.Dispose() -> void
+SecretKit.Infisical.InfisicalUniversalLogin.ExpiresIn.get -> System.TimeSpan
+SecretKit.Infisical.InfisicalUniversalLogin.RequestStartedAt.get -> System.DateTimeOffset
+SecretKit.Infisical.InfisicalUniversalLogin.Token.get -> SecretKit.Infisical.InfisicalAccessToken!
+SecretKit.Infisical.InfisicalUniversalLoginReceipt
+SecretKit.Infisical.InfisicalUniversalLoginReceipt.Evidence.get -> SecretKit.Core.DispatchEvidence
+SecretKit.Infisical.InfisicalValidationAddress
+SecretKit.Infisical.InfisicalValidationAddress.InfisicalValidationAddress(string! projectId, SecretKit.Infisical.InfisicalValidationKind kind, string? ruleId = null, string? environment = null, string? secretPath = null) -> void
+SecretKit.Infisical.InfisicalValidationAddress.Kind.get -> SecretKit.Infisical.InfisicalValidationKind
+SecretKit.Infisical.InfisicalValidationAddress.RuleId.get -> string?
+SecretKit.Infisical.InfisicalValidationInput
+SecretKit.Infisical.InfisicalValidationInput.ClearDescription.get -> bool
+SecretKit.Infisical.InfisicalValidationInput.ClearEnvironment.get -> bool
+SecretKit.Infisical.InfisicalValidationInput.ClearKeyConstraints.get -> bool
+SecretKit.Infisical.InfisicalValidationInput.ClearValueConstraints.get -> bool
+SecretKit.Infisical.InfisicalValidationInput.Description.get -> string?
+SecretKit.Infisical.InfisicalValidationInput.Environment.get -> string?
+SecretKit.Infisical.InfisicalValidationInput.InfisicalValidationInput(string? name = null, string? description = null, bool? isActive = null, SecretKit.Infisical.InfisicalTextConstraints? keyConstraints = null, SecretKit.Infisical.InfisicalTextConstraints? valueConstraints = null, SecretKit.Infisical.InfisicalTextConstraints? passwordConstraints = null, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalValidationProvider>? providers = null, string? environment = null, string? secretPath = null, bool clearDescription = false, bool clearEnvironment = false, bool clearKeyConstraints = false, bool clearValueConstraints = false) -> void
+SecretKit.Infisical.InfisicalValidationInput.IsActive.get -> bool?
+SecretKit.Infisical.InfisicalValidationInput.KeyConstraints.get -> SecretKit.Infisical.InfisicalTextConstraints?
+SecretKit.Infisical.InfisicalValidationInput.Name.get -> string?
+SecretKit.Infisical.InfisicalValidationInput.PasswordConstraints.get -> SecretKit.Infisical.InfisicalTextConstraints?
+SecretKit.Infisical.InfisicalValidationInput.Providers.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalValidationProvider>?
+SecretKit.Infisical.InfisicalValidationInput.SecretPath.get -> string?
+SecretKit.Infisical.InfisicalValidationInput.ValueConstraints.get -> SecretKit.Infisical.InfisicalTextConstraints?
+SecretKit.Infisical.InfisicalValidationKind
+SecretKit.Infisical.InfisicalValidationKind.DynamicSecrets = 1 -> SecretKit.Infisical.InfisicalValidationKind
+SecretKit.Infisical.InfisicalValidationKind.SecretRotations = 2 -> SecretKit.Infisical.InfisicalValidationKind
+SecretKit.Infisical.InfisicalValidationKind.StaticSecrets = 0 -> SecretKit.Infisical.InfisicalValidationKind
+SecretKit.Infisical.InfisicalValidationProvider
+SecretKit.Infisical.InfisicalValidationProvider.LdapPassword = 7 -> SecretKit.Infisical.InfisicalValidationProvider
+SecretKit.Infisical.InfisicalValidationProvider.Milvus = 1 -> SecretKit.Infisical.InfisicalValidationProvider
+SecretKit.Infisical.InfisicalValidationProvider.MssqlCredentials = 4 -> SecretKit.Infisical.InfisicalValidationProvider
+SecretKit.Infisical.InfisicalValidationProvider.MysqlCredentials = 3 -> SecretKit.Infisical.InfisicalValidationProvider
+SecretKit.Infisical.InfisicalValidationProvider.OracleCredentials = 5 -> SecretKit.Infisical.InfisicalValidationProvider
+SecretKit.Infisical.InfisicalValidationProvider.PostgresCredentials = 2 -> SecretKit.Infisical.InfisicalValidationProvider
+SecretKit.Infisical.InfisicalValidationProvider.SqlDatabase = 0 -> SecretKit.Infisical.InfisicalValidationProvider
+SecretKit.Infisical.InfisicalValidationProvider.UnixLinuxLocalAccount = 6 -> SecretKit.Infisical.InfisicalValidationProvider
+SecretKit.Infisical.InfisicalValidationRule
+SecretKit.Infisical.InfisicalValidationRule.Description.get -> string?
+SecretKit.Infisical.InfisicalValidationRule.Environment.get -> string?
+SecretKit.Infisical.InfisicalValidationRule.Id.get -> string!
+SecretKit.Infisical.InfisicalValidationRule.IsActive.get -> bool?
+SecretKit.Infisical.InfisicalValidationRule.KeyConstraints.get -> SecretKit.Infisical.InfisicalTextConstraints?
+SecretKit.Infisical.InfisicalValidationRule.Kind.get -> SecretKit.Infisical.InfisicalValidationKind
+SecretKit.Infisical.InfisicalValidationRule.Name.get -> string!
+SecretKit.Infisical.InfisicalValidationRule.PasswordConstraints.get -> SecretKit.Infisical.InfisicalTextConstraints?
+SecretKit.Infisical.InfisicalValidationRule.ProjectId.get -> string!
+SecretKit.Infisical.InfisicalValidationRule.Providers.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.InfisicalValidationProvider>?
+SecretKit.Infisical.InfisicalValidationRule.SecretPath.get -> string!
+SecretKit.Infisical.InfisicalValidationRule.ValueConstraints.get -> SecretKit.Infisical.InfisicalTextConstraints?
+static SecretKit.Infisical.Dynamic.NativeAwsIamDefinitionProfile.ForAssumeRole(string! roleArn, string! region, SecretKit.Infisical.Dynamic.NativeAwsCredentialKind credentialKind = SecretKit.Infisical.Dynamic.NativeAwsCredentialKind.IamUser, SecretKit.Infisical.Dynamic.NativeAwsIamOptions? options = null) -> SecretKit.Infisical.Dynamic.NativeAwsIamDefinitionProfile!
+static SecretKit.Infisical.Dynamic.NativeAwsIamDefinitionProfile.ForIrsa(string! region, SecretKit.Infisical.Dynamic.NativeAwsCredentialKind credentialKind = SecretKit.Infisical.Dynamic.NativeAwsCredentialKind.IamUser, SecretKit.Infisical.Dynamic.NativeAwsIamOptions? options = null) -> SecretKit.Infisical.Dynamic.NativeAwsIamDefinitionProfile!
+static SecretKit.Infisical.Dynamic.NativeCouchbaseBuckets.FromBuckets(System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Dynamic.NativeCouchbaseBucket!>! values) -> SecretKit.Infisical.Dynamic.NativeCouchbaseBuckets!
+static SecretKit.Infisical.Dynamic.NativeCouchbaseBuckets.FromText(string! value) -> SecretKit.Infisical.Dynamic.NativeCouchbaseBuckets!
+static SecretKit.Infisical.Dynamic.NativeElasticsearchDefinitionProfile.ForApiKey(string! host, int port, string! apiKeyId, string! apiKey, System.Collections.Generic.IReadOnlyList<string!>! roles, string? ca = null) -> SecretKit.Infisical.Dynamic.NativeElasticsearchDefinitionProfile!
+static SecretKit.Infisical.Dynamic.NativeKubernetesDefinitionProfile.ForStaticAccount(string! nameSpace, string! serviceAccountName, System.Collections.Generic.IReadOnlyList<string!>! audiences, string? clusterToken = null, string? url = null, string? ca = null, SecretKit.Infisical.Dynamic.NativeKubernetesAuthentication? authentication = null, SecretKit.Infisical.Dynamic.NativeGatewayOptions? gateway = null, bool? sslEnabled = null, System.Uri? trustedEndpointOrigin = null) -> SecretKit.Infisical.Dynamic.NativeKubernetesDefinitionProfile!
+static SecretKit.Infisical.Dynamic.NativeLdapDefinitionProfile.ForStaticAccount(string! url, string! bindDn, string! bindPassword, string! rotationLdif, string? ca = null) -> SecretKit.Infisical.Dynamic.NativeLdapDefinitionProfile!
+static SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile.ForFederatedApiKey(string! apiKey, string! issuer, string! subject, System.Collections.Generic.IReadOnlyList<string!>! scopes, SecretKit.Infisical.Dynamic.NativeTailscaleOptions? options = null) -> SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile!
+static SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile.ForFederatedOAuth(string! clientId, string! clientSecret, string! issuer, string! subject, System.Collections.Generic.IReadOnlyList<string!>! scopes, SecretKit.Infisical.Dynamic.NativeTailscaleOptions? options = null) -> SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile!
+static SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile.ForOAuthAuthority(string! clientId, string! clientSecret, SecretKit.Infisical.Dynamic.NativeTailscaleOptions? options = null) -> SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile!
+static SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile.ForOAuthKeyApiKey(string! apiKey, System.Collections.Generic.IReadOnlyList<string!>! scopes, SecretKit.Infisical.Dynamic.NativeTailscaleOptions? options = null) -> SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile!
+static SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile.ForOAuthKeyOAuth(string! clientId, string! clientSecret, System.Collections.Generic.IReadOnlyList<string!>! scopes, SecretKit.Infisical.Dynamic.NativeTailscaleOptions? options = null) -> SecretKit.Infisical.Dynamic.NativeTailscaleDefinitionProfile!
+static SecretKit.Infisical.Dynamic.NativeTotpDefinitionProfile.ForManualSecret(string! secret, SecretKit.Infisical.Dynamic.NativeTotpAlgorithm algorithm = SecretKit.Infisical.Dynamic.NativeTotpAlgorithm.Sha1, int? digits = null, int? period = null) -> SecretKit.Infisical.Dynamic.NativeTotpDefinitionProfile!
+static SecretKit.Infisical.InfisicalContractAvailability.Describe(SecretKit.Infisical.InfisicalUnestablishedContract contract) -> SecretKit.Core.SecretCapabilityEvidence!
+static SecretKit.Infisical.InfisicalDiagnostics.Defer() -> System.IDisposable!
+static SecretKit.Infisical.InfisicalDiagnostics.FatalDiagnosticFailures.get -> long
+static SecretKit.Infisical.InfisicalErrorResponse.Project<T>(System.Text.Json.JsonElement root, System.Net.HttpStatusCode statusCode, SecretKit.Core.SecretOutcome<T>! fallback) -> SecretKit.Core.SecretOutcome<T>!
+static SecretKit.Infisical.InfisicalLoginProof.AliCloud(string! identityId, SecretKit.Core.SecretMaterial! accessKeyId, SecretKit.Core.SecretMaterial! signature, SecretKit.Core.SecretMaterial! signatureNonce, string! timestamp, string! version, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
+static SecretKit.Infisical.InfisicalLoginProof.Aws(string! identityId, SecretKit.Core.SecretMaterial! iamRequestBody, SecretKit.Core.SecretMaterial! iamRequestHeaders, string? iamHttpRequestMethod = null, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
+static SecretKit.Infisical.InfisicalLoginProof.Azure(string! identityId, SecretKit.Core.SecretMaterial! jwt, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
+static SecretKit.Infisical.InfisicalLoginProof.Gcp(string! identityId, SecretKit.Core.SecretMaterial! jwt, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
+static SecretKit.Infisical.InfisicalLoginProof.Jwt(string! identityId, SecretKit.Core.SecretMaterial! jwt, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
+static SecretKit.Infisical.InfisicalLoginProof.Kubernetes(string! identityId, SecretKit.Core.SecretMaterial! jwt, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
+static SecretKit.Infisical.InfisicalLoginProof.Ldap(string! identityId, string! username, SecretKit.Core.SecretMaterial! password, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
+static SecretKit.Infisical.InfisicalLoginProof.Oci(string! identityId, string! userOcid, SecretKit.Core.SecretMaterial! authorization, string! host, string? date = null, string? xDate = null, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
+static SecretKit.Infisical.InfisicalLoginProof.Oidc(string! identityId, SecretKit.Core.SecretMaterial! jwt, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
+static SecretKit.Infisical.InfisicalLoginProof.Spiffe(string! identityId, SecretKit.Core.SecretMaterial! jwt, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
+static SecretKit.Infisical.InfisicalLoginProof.TlsCertificate(string! identityId, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
+static SecretKit.Infisical.InfisicalPeriodicTokenSession.FromLogin(SecretKit.Infisical.InfisicalUniversalLogin! login, SecretKit.Infisical.InfisicalTokenLifetimeEvidence! verifiedEvidence, System.TimeSpan renewBefore, System.TimeSpan requestTimeout, SecretKit.Infisical.InfisicalNetworkOptions? network = null, System.TimeProvider? timeProvider = null) -> SecretKit.Infisical.InfisicalPeriodicTokenSession!
+static SecretKit.Infisical.InfisicalRuntimeSession.CreateDeferred(SecretKit.Infisical.InfisicalRuntimeOptions! options, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<SecretKit.Core.SecretMaterial!>>! clientSecret) -> SecretKit.Infisical.InfisicalRuntimeSession!
+static SecretKit.Infisical.InfisicalRuntimeSession.CreateDeferred(SecretKit.Infisical.InfisicalRuntimeOptions! options, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<SecretKit.Core.SecretMaterial!>>! clientSecret, System.IDisposable? transportOwner) -> SecretKit.Infisical.InfisicalRuntimeSession!
+static SecretKit.Infisical.InfisicalRuntimeSession.CreateFromToken(SecretKit.Infisical.InfisicalRuntimeOptions! options, SecretKit.Core.SecretMaterial! token, SecretKit.Infisical.InfisicalTokenLifetimeEvidence? admittedEvidence) -> SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalRuntimeSession!>!
+static SecretKit.Infisical.InfisicalRuntimeSession.OpenUniversalAsync(SecretKit.Infisical.InfisicalRuntimeOptions! options, SecretKit.Core.SecretMaterial! clientSecret, SecretKit.Infisical.InfisicalRuntimeOpenAttempt! attempt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalRuntimeSession!>!>
+static SecretKit.Infisical.InfisicalSecretRevision.operator !=(SecretKit.Infisical.InfisicalSecretRevision? left, SecretKit.Infisical.InfisicalSecretRevision? right) -> bool
+static SecretKit.Infisical.InfisicalSecretRevision.operator ==(SecretKit.Infisical.InfisicalSecretRevision? left, SecretKit.Infisical.InfisicalSecretRevision? right) -> bool
+static SecretKit.Infisical.InfisicalTransportOptions.HostControlled(System.Net.Http.HttpClient! client) -> SecretKit.Infisical.InfisicalTransportOptions!
+static SecretKit.Infisical.InfisicalTransportOptions.HostControlled(System.Net.Http.HttpMessageHandler! handler) -> SecretKit.Infisical.InfisicalTransportOptions!
+static SecretKit.Infisical.InfisicalTransportOptions.SafeDefault.get -> SecretKit.Infisical.InfisicalTransportOptions!
+static SecretKit.Infisical.InfisicalTransportOptions.SafeWithPrivateTrust(params System.Security.Cryptography.X509Certificates.X509Certificate2![]! roots) -> SecretKit.Infisical.InfisicalTransportOptions!

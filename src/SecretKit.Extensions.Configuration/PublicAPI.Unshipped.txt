@@ -1,0 +1,108 @@
+#nullable enable
+override SecretKit.Extensions.Configuration.PreparedSecretConfiguration.ToString() -> string!
+override SecretKit.Extensions.Configuration.SecretCollectionAttempt.ToString() -> string!
+override SecretKit.Extensions.Configuration.SecretConfigurationExport.ToString() -> string!
+override SecretKit.Extensions.Configuration.SecretConfigurationMapping.ToString() -> string!
+override SecretKit.Extensions.Configuration.SecretGenerationObservation.Equals(object? obj) -> bool
+override SecretKit.Extensions.Configuration.SecretGenerationObservation.GetHashCode() -> int
+override SecretKit.Extensions.Configuration.SecretGenerationObservation.ToString() -> string!
+override SecretKit.Extensions.Configuration.SecretSelection.ToString() -> string!
+override SecretKit.Extensions.Configuration.SecretSnapshotHandle.ToString() -> string!
+override SecretKit.Extensions.Configuration.SecretSnapshotLoader.ToString() -> string!
+SecretKit.Extensions.Configuration.PreparedSecretConfiguration
+SecretKit.Extensions.Configuration.PreparedSecretConfiguration.Dispose() -> void
+SecretKit.Extensions.Configuration.PreparedSecretConfiguration.Export(System.Collections.Generic.IEnumerable<SecretKit.Extensions.Configuration.SecretConfigurationMapping!>! mapping) -> Microsoft.Extensions.Configuration.IConfigurationRoot!
+SecretKit.Extensions.Configuration.PreparedSecretConfiguration.Read(string! consumerKey) -> SecretKit.Core.SecretRead!
+SecretKit.Extensions.Configuration.PreparedSecretConfiguration.ReadOutcome(string! consumerKey) -> SecretKit.Core.SecretOutcome<SecretKit.Core.SecretRead!>!
+SecretKit.Extensions.Configuration.SecretCollectionAttempt
+SecretKit.Extensions.Configuration.SecretCollectionAttempt.CompletedAt.get -> System.DateTimeOffset
+SecretKit.Extensions.Configuration.SecretCollectionAttempt.Reason.get -> SecretKit.Core.SecretFailureReason
+SecretKit.Extensions.Configuration.SecretCollectionAttempt.RetryAfter.get -> System.TimeSpan?
+SecretKit.Extensions.Configuration.SecretCollectionAttempt.StartedAt.get -> System.DateTimeOffset
+SecretKit.Extensions.Configuration.SecretCollectionAttempt.Status.get -> SecretKit.Core.SecretStatus
+SecretKit.Extensions.Configuration.SecretCollectionAttempt.WasCanceled.get -> bool
+SecretKit.Extensions.Configuration.SecretCollectionOptions
+SecretKit.Extensions.Configuration.SecretCollectionOptions.CollectionTimeout.get -> System.TimeSpan
+SecretKit.Extensions.Configuration.SecretCollectionOptions.MaximumConcurrency.get -> int
+SecretKit.Extensions.Configuration.SecretCollectionOptions.MaximumMaterialBytes.get -> int
+SecretKit.Extensions.Configuration.SecretCollectionOptions.MaximumSelections.get -> int
+SecretKit.Extensions.Configuration.SecretCollectionOptions.SecretCollectionOptions(int maximumConcurrency = 1, int maximumSelections = 1000, int maximumMaterialBytes = 16777216, System.TimeSpan? collectionTimeout = null) -> void
+SecretKit.Extensions.Configuration.SecretConfigurationExport
+SecretKit.Extensions.Configuration.SecretConfigurationExport.Build(Microsoft.Extensions.Configuration.IConfigurationBuilder! builder) -> Microsoft.Extensions.Configuration.IConfigurationProvider!
+SecretKit.Extensions.Configuration.SecretConfigurationExport.Dispose() -> void
+SecretKit.Extensions.Configuration.SecretConfigurationExport.GetRedactedDebugView() -> string!
+SecretKit.Extensions.Configuration.SecretConfigurationExport.Replace(SecretKit.Extensions.Configuration.SecretSnapshotHandle! generation) -> void
+SecretKit.Extensions.Configuration.SecretConfigurationMapping
+SecretKit.Extensions.Configuration.SecretConfigurationMapping.ConfigurationKey.get -> string!
+SecretKit.Extensions.Configuration.SecretConfigurationMapping.ConsumerKey.get -> string!
+SecretKit.Extensions.Configuration.SecretConfigurationMapping.SecretConfigurationMapping(string! consumerKey, string! configurationKey) -> void
+SecretKit.Extensions.Configuration.SecretGenerationCoordinator<TClient>
+SecretKit.Extensions.Configuration.SecretGenerationCoordinator<TClient>.Acquire() -> SecretKit.Extensions.Configuration.SecretGenerationLease<TClient!>?
+SecretKit.Extensions.Configuration.SecretGenerationCoordinator<TClient>.CheckAgainAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Extensions.Configuration.SecretGenerationObservation!>
+SecretKit.Extensions.Configuration.SecretGenerationCoordinator<TClient>.DisableAsync() -> System.Threading.Tasks.ValueTask<SecretKit.Extensions.Configuration.SecretGenerationObservation!>
+SecretKit.Extensions.Configuration.SecretGenerationCoordinator<TClient>.DisposeAsync() -> System.Threading.Tasks.ValueTask
+SecretKit.Extensions.Configuration.SecretGenerationCoordinator<TClient>.EnableAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Extensions.Configuration.SecretGenerationObservation!>
+SecretKit.Extensions.Configuration.SecretGenerationCoordinator<TClient>.Observe() -> SecretKit.Extensions.Configuration.SecretGenerationObservation!
+SecretKit.Extensions.Configuration.SecretGenerationCoordinator<TClient>.SecretGenerationCoordinator(SecretKit.Core.ISecretReader! intendedReader, System.Collections.Generic.IReadOnlyDictionary<string!, SecretKit.Core.SecretReference!>! requiredKeys, System.Func<SecretKit.Extensions.Configuration.SecretSnapshotHandle!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<TClient!>!>>! validate, SecretKit.Extensions.Configuration.SecretGenerationStalePolicy stalePolicy, System.TimeSpan maximumAge, System.TimeProvider! clock, SecretKit.Extensions.Configuration.SecretCollectionOptions? collectionOptions = null) -> void
+SecretKit.Extensions.Configuration.SecretGenerationFreshness
+SecretKit.Extensions.Configuration.SecretGenerationFreshness.DeadlineElapsed = 3 -> SecretKit.Extensions.Configuration.SecretGenerationFreshness
+SecretKit.Extensions.Configuration.SecretGenerationFreshness.Fresh = 1 -> SecretKit.Extensions.Configuration.SecretGenerationFreshness
+SecretKit.Extensions.Configuration.SecretGenerationFreshness.None = 0 -> SecretKit.Extensions.Configuration.SecretGenerationFreshness
+SecretKit.Extensions.Configuration.SecretGenerationFreshness.Stale = 2 -> SecretKit.Extensions.Configuration.SecretGenerationFreshness
+SecretKit.Extensions.Configuration.SecretGenerationLease<TClient>
+SecretKit.Extensions.Configuration.SecretGenerationLease<TClient>.DisposeAsync() -> System.Threading.Tasks.ValueTask
+SecretKit.Extensions.Configuration.SecretGenerationLease<TClient>.ExecuteAsync<TResult>(System.Func<TClient!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<TResult>>! action, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TResult>
+SecretKit.Extensions.Configuration.SecretGenerationLease<TClient>.Revision.get -> long
+SecretKit.Extensions.Configuration.SecretGenerationObservation
+SecretKit.Extensions.Configuration.SecretGenerationObservation.<Clone>$() -> SecretKit.Extensions.Configuration.SecretGenerationObservation!
+SecretKit.Extensions.Configuration.SecretGenerationObservation.Active.get -> bool
+SecretKit.Extensions.Configuration.SecretGenerationObservation.Active.init -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.CollectedAt.get -> System.DateTimeOffset?
+SecretKit.Extensions.Configuration.SecretGenerationObservation.CollectedAt.init -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.Deconstruct(out long DesiredRevision, out long ObservedRevision, out bool DesiredEnabled, out bool Active, out SecretKit.Core.SecretStatus LastStatus, out SecretKit.Extensions.Configuration.SecretGenerationFreshness Freshness, out System.DateTimeOffset? CollectedAt, out System.DateTimeOffset? UsableUntil) -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.DesiredEnabled.get -> bool
+SecretKit.Extensions.Configuration.SecretGenerationObservation.DesiredEnabled.init -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.DesiredRevision.get -> long
+SecretKit.Extensions.Configuration.SecretGenerationObservation.DesiredRevision.init -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.Equals(SecretKit.Extensions.Configuration.SecretGenerationObservation? other) -> bool
+SecretKit.Extensions.Configuration.SecretGenerationObservation.Freshness.get -> SecretKit.Extensions.Configuration.SecretGenerationFreshness
+SecretKit.Extensions.Configuration.SecretGenerationObservation.Freshness.init -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.LastStatus.get -> SecretKit.Core.SecretStatus
+SecretKit.Extensions.Configuration.SecretGenerationObservation.LastStatus.init -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.ObservedRevision.get -> long
+SecretKit.Extensions.Configuration.SecretGenerationObservation.ObservedRevision.init -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.SecretGenerationObservation(long DesiredRevision, long ObservedRevision, bool DesiredEnabled, bool Active, SecretKit.Core.SecretStatus LastStatus, SecretKit.Extensions.Configuration.SecretGenerationFreshness Freshness, System.DateTimeOffset? CollectedAt, System.DateTimeOffset? UsableUntil) -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.UsableUntil.get -> System.DateTimeOffset?
+SecretKit.Extensions.Configuration.SecretGenerationObservation.UsableUntil.init -> void
+SecretKit.Extensions.Configuration.SecretGenerationStalePolicy
+SecretKit.Extensions.Configuration.SecretGenerationStalePolicy.BoundedLastKnown = 1 -> SecretKit.Extensions.Configuration.SecretGenerationStalePolicy
+SecretKit.Extensions.Configuration.SecretGenerationStalePolicy.FailClosed = 0 -> SecretKit.Extensions.Configuration.SecretGenerationStalePolicy
+SecretKit.Extensions.Configuration.SecretPresencePolicy
+SecretKit.Extensions.Configuration.SecretPresencePolicy.Optional = 1 -> SecretKit.Extensions.Configuration.SecretPresencePolicy
+SecretKit.Extensions.Configuration.SecretPresencePolicy.Required = 0 -> SecretKit.Extensions.Configuration.SecretPresencePolicy
+SecretKit.Extensions.Configuration.SecretSelection
+SecretKit.Extensions.Configuration.SecretSelection.ConsumerKey.get -> string!
+SecretKit.Extensions.Configuration.SecretSelection.PresencePolicy.get -> SecretKit.Extensions.Configuration.SecretPresencePolicy
+SecretKit.Extensions.Configuration.SecretSelection.Reader.get -> SecretKit.Core.ISecretReader!
+SecretKit.Extensions.Configuration.SecretSelection.Reference.get -> SecretKit.Core.SecretReference!
+SecretKit.Extensions.Configuration.SecretSelection.SecretSelection(string! consumerKey, SecretKit.Core.ISecretReader! reader, SecretKit.Core.SecretReference! reference, SecretKit.Extensions.Configuration.SecretPresencePolicy presencePolicy = SecretKit.Extensions.Configuration.SecretPresencePolicy.Required) -> void
+SecretKit.Extensions.Configuration.SecretSnapshotHandle
+SecretKit.Extensions.Configuration.SecretSnapshotHandle.CollectionCompletedAt.get -> System.DateTimeOffset
+SecretKit.Extensions.Configuration.SecretSnapshotHandle.CollectionStartedAt.get -> System.DateTimeOffset
+SecretKit.Extensions.Configuration.SecretSnapshotHandle.Count.get -> int
+SecretKit.Extensions.Configuration.SecretSnapshotHandle.Dispose() -> void
+SecretKit.Extensions.Configuration.SecretSnapshotHandle.Generation.get -> long
+SecretKit.Extensions.Configuration.SecretSnapshotHandle.Read(string! consumerKey) -> SecretKit.Core.SecretRead!
+SecretKit.Extensions.Configuration.SecretSnapshotHandle.ReadOutcome(string! consumerKey) -> SecretKit.Core.SecretOutcome<SecretKit.Core.SecretRead!>!
+SecretKit.Extensions.Configuration.SecretSnapshotHandle.SelectionCount.get -> int
+SecretKit.Extensions.Configuration.SecretSnapshotHandle.TryGetObservation(string! consumerKey, out SecretKit.Core.SecretObservation? observation) -> bool
+SecretKit.Extensions.Configuration.SecretSnapshotLoader
+SecretKit.Extensions.Configuration.SecretSnapshotLoader.Acquire() -> SecretKit.Extensions.Configuration.SecretSnapshotHandle!
+SecretKit.Extensions.Configuration.SecretSnapshotLoader.Dispose() -> void
+SecretKit.Extensions.Configuration.SecretSnapshotLoader.LastAttempt.get -> SecretKit.Extensions.Configuration.SecretCollectionAttempt?
+SecretKit.Extensions.Configuration.SecretSnapshotLoader.RefreshAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<long>!>
+SecretKit.Extensions.Configuration.SecretSnapshotLoader.SecretSnapshotLoader(System.Collections.Generic.IEnumerable<SecretKit.Extensions.Configuration.SecretSelection!>! selections, System.TimeProvider? timeProvider = null, SecretKit.Extensions.Configuration.SecretCollectionOptions? options = null) -> void
+static SecretKit.Extensions.Configuration.PreparedSecretConfiguration.PrepareAsync(System.Collections.Generic.IEnumerable<SecretKit.Extensions.Configuration.SecretSelection!>! selections, System.TimeProvider? timeProvider = null, SecretKit.Extensions.Configuration.SecretCollectionOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Extensions.Configuration.PreparedSecretConfiguration!>!>
+static SecretKit.Extensions.Configuration.SecretConfigurationExport.Create(SecretKit.Extensions.Configuration.SecretSnapshotHandle! generation, System.Collections.Generic.IEnumerable<SecretKit.Extensions.Configuration.SecretConfigurationMapping!>! mapping) -> SecretKit.Extensions.Configuration.SecretConfigurationExport!
+static SecretKit.Extensions.Configuration.SecretGenerationObservation.operator !=(SecretKit.Extensions.Configuration.SecretGenerationObservation? left, SecretKit.Extensions.Configuration.SecretGenerationObservation? right) -> bool
+static SecretKit.Extensions.Configuration.SecretGenerationObservation.operator ==(SecretKit.Extensions.Configuration.SecretGenerationObservation? left, SecretKit.Extensions.Configuration.SecretGenerationObservation? right) -> bool
