@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Refit;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -55,142 +55,134 @@ public static class IdentityAuthenticationOperations
     /// <summary>Builds Universal Auth attachment, not login or token acquisition.</summary>
     public static ManagementRequest<IdentityAuthenticationConfiguration> AttachUniversalAuth(string organizationId,
         string identityId, UniversalAuthConfigurationInput input) =>
-        Configuration(organizationId, identityId, true, HttpMethod.Post,
-            (apis, body, token) => apis.IdentityAuthentication.AttachUniversal(identityId, body!, token),
-            UniversalAuthConfigurationTarget(organizationId, identityId, input), input.Write);
+        Configuration<AttachUniversalAuthEvidence>(identityId, true, HttpMethod.Post,
+            body => ManagementWire.AttachUniversalAuth(identityId, body!),
+            UniversalAuthConfigurationTarget(organizationId, identityId, input), input.Write, wire => new(wire.Require(identityId).IdentityUniversalAuth));
     /// <summary>Builds a Universal Auth configuration update with omitted fields preserved.</summary>
     public static ManagementRequest<IdentityAuthenticationConfiguration> UpdateUniversalAuth(string organizationId,
         string identityId, UniversalAuthConfigurationInput input) =>
-        Configuration(organizationId, identityId, true, HttpMethod.Patch,
-            (apis, body, token) => apis.IdentityAuthentication.UpdateUniversal(identityId, body!, token),
-            UniversalAuthConfigurationTarget(organizationId, identityId, input, true), input.Write);
+        Configuration<UpdateUniversalAuthEvidence>(identityId, true, HttpMethod.Patch,
+            body => ManagementWire.UpdateUniversalAuth(identityId, body!),
+            UniversalAuthConfigurationTarget(organizationId, identityId, input, true), input.Write, wire => new(wire.Require(identityId).IdentityUniversalAuth));
     /// <summary>Builds Universal Auth configuration inspection without granting runtime access.</summary>
     public static ManagementRequest<IdentityAuthenticationConfiguration> GetUniversalAuth(string organizationId, string identityId) =>
-        Configuration(organizationId, identityId, true, HttpMethod.Get,
-            (apis, body, token) => apis.IdentityAuthentication.Universal(identityId, token),
-            new(organizationId, resourceId: identityId), null);
+        Configuration<GetUniversalAuthEvidence>(identityId, true, HttpMethod.Get,
+            _ => ManagementWire.GetUniversalAuth(identityId),
+            new(organizationId, resourceId: identityId), null, wire => new(wire.Require(identityId).IdentityUniversalAuth));
     /// <summary>Deletes the identity's Universal Auth configuration, not an individual client secret.</summary>
     public static ManagementRequest<IdentityAuthenticationConfiguration> DeleteUniversalAuth(string organizationId, string identityId) =>
-        Configuration(organizationId, identityId, true, HttpMethod.Delete,
-            (apis, body, token) => apis.IdentityAuthentication.DeleteUniversal(identityId, token),
-            new(organizationId, resourceId: identityId), null);
+        Configuration<DeleteUniversalAuthEvidence>(identityId, true, HttpMethod.Delete,
+            _ => ManagementWire.DeleteUniversalAuth(identityId),
+            new(organizationId, resourceId: identityId), null, wire => new(wire.Require(identityId).IdentityUniversalAuth));
 
     /// <summary>Builds Token Auth attachment for the selected identity.</summary>
     public static ManagementRequest<IdentityAuthenticationConfiguration> AttachTokenAuth(string organizationId,
         string identityId, TokenAuthConfigurationInput input) =>
-        Configuration(organizationId, identityId, false, HttpMethod.Post,
-            (apis, body, token) => apis.IdentityAuthentication.AttachToken(identityId, body!, token),
-            TokenAuthConfigurationTarget(organizationId, identityId, input), input.Write);
+        Configuration<AttachTokenAuthEvidence>(identityId, false, HttpMethod.Post,
+            body => ManagementWire.AttachTokenAuth(identityId, body!),
+            TokenAuthConfigurationTarget(organizationId, identityId, input), input.Write, wire => new(wire.Require(identityId).IdentityTokenAuth));
     /// <summary>Builds a Token Auth configuration update preserving native zero and omitted fields.</summary>
     public static ManagementRequest<IdentityAuthenticationConfiguration> UpdateTokenAuth(string organizationId,
         string identityId, TokenAuthConfigurationInput input) =>
-        Configuration(organizationId, identityId, false, HttpMethod.Patch,
-            (apis, body, token) => apis.IdentityAuthentication.UpdateToken(identityId, body!, token),
-            TokenAuthConfigurationTarget(organizationId, identityId, input, true), input.Write);
+        Configuration<UpdateTokenAuthEvidence>(identityId, false, HttpMethod.Patch,
+            body => ManagementWire.UpdateTokenAuth(identityId, body!),
+            TokenAuthConfigurationTarget(organizationId, identityId, input, true), input.Write, wire => new(wire.Require(identityId).IdentityTokenAuth));
     /// <summary>Builds Token Auth configuration inspection, not a usable-token export.</summary>
     public static ManagementRequest<IdentityAuthenticationConfiguration> GetTokenAuth(string organizationId, string identityId) =>
-        Configuration(organizationId, identityId, false, HttpMethod.Get,
-            (apis, body, token) => apis.IdentityAuthentication.Token(identityId, token),
-            new(organizationId, resourceId: identityId), null);
+        Configuration<GetTokenAuthEvidence>(identityId, false, HttpMethod.Get,
+            _ => ManagementWire.GetTokenAuth(identityId),
+            new(organizationId, resourceId: identityId), null, wire => new(wire.Require(identityId).IdentityTokenAuth));
     /// <summary>Deletes the identity's Token Auth configuration, not an individual token.</summary>
     public static ManagementRequest<IdentityAuthenticationConfiguration> DeleteTokenAuth(string organizationId, string identityId) =>
-        Configuration(organizationId, identityId, false, HttpMethod.Delete,
-            (apis, body, token) => apis.IdentityAuthentication.DeleteToken(identityId, token),
-            new(organizationId, resourceId: identityId), null);
+        Configuration<DeleteTokenAuthEvidence>(identityId, false, HttpMethod.Delete,
+            _ => ManagementWire.DeleteTokenAuth(identityId),
+            new(organizationId, resourceId: identityId), null, wire => new(wire.Require(identityId).IdentityTokenAuth));
 
     /// <summary>Builds client-secret issuance; dispose the successful material-bearing result and retain the mutation receipt.</summary>
     public static ManagementRequest<UniversalAuthClientSecretCreation> CreateUniversalClientSecret(string organizationId,
         string identityId, string? description = null, double? numUsesLimit = null, double? ttl = null) =>
-        new("infisical.post." + UniversalId + ".client.secrets",
-            (apis, body, token) => apis.IdentityAuthentication.CreateSecret(identityId, body!, token),
+        ManagementRequest<UniversalAuthClientSecretCreation>.Create<CreateUniversalAuthClientSecretResult>("infisical.post." + UniversalId + ".client.secrets",
+            body => ManagementWire.CreateUniversalAuthClientSecret(identityId, body!),
             HttpMethod.Post, IdentityPath(Universal, identityId) + "/client-secrets",
             ClientSecretCreateTarget(organizationId, identityId, description, numUsesLimit, ttl),
-            writer => SecretCreate(writer, description, numUsesLimit, ttl), root => new(root));
+            writer => SecretCreate(writer, description, numUsesLimit, ttl), (wire, scope) => new(wire, scope));
     /// <summary>Builds bounded client-secret metadata inventory without usable secret material.</summary>
     public static ManagementRequest<ManagementPage<UniversalAuthClientSecret>> ListUniversalClientSecrets(
         string organizationId, string identityId) =>
-        new("infisical.get." + UniversalId + ".client.secrets",
-            (apis, body, token) => apis.IdentityAuthentication.Secrets(identityId, token),
+        ManagementRequest<ManagementPage<UniversalAuthClientSecret>>.Create<ListUniversalAuthClientSecretsResult>("infisical.get." + UniversalId + ".client.secrets",
+            _ => ManagementWire.ListUniversalAuthClientSecrets(identityId),
             HttpMethod.Get, IdentityPath(Universal, identityId) + "/client-secrets",
             new(organizationId, resourceId: identityId), null,
-            root =>
-            {
-                AuthenticationJson.ClosedObject(root, "clientSecretData");
-                return new(ManagementJson.Array(root, "clientSecretData").Select(value => new UniversalAuthClientSecret(value)), true);
-            }, false);
+            static (wire, _) => new(AuthenticationJson.Page(wire.ClientSecretData, static row => new UniversalAuthClientSecret(row)), true), mutation: false);
     /// <summary>Builds exact client-secret metadata lookup scoped to the selected identity.</summary>
     public static ManagementRequest<UniversalAuthClientSecret> GetUniversalClientSecret(string organizationId,
-        string identityId, string clientSecretId) => ClientSecret(organizationId, identityId, clientSecretId, false,
-            (apis, body, token) => apis.IdentityAuthentication.Secret(identityId, clientSecretId, token));
+        string identityId, string clientSecretId) => ClientSecret<GetUniversalAuthClientSecretEvidence>(organizationId, identityId, clientSecretId, false,
+            _ => ManagementWire.GetUniversalAuthClientSecret(identityId, clientSecretId), wire => new(wire.Require(clientSecretId).ClientSecretData, clientSecretId));
     /// <summary>Builds revocation of one client secret; uncertain execution is retained in the caller receipt.</summary>
     public static ManagementRequest<UniversalAuthClientSecret> RevokeUniversalClientSecret(string organizationId,
-        string identityId, string clientSecretId) => ClientSecret(organizationId, identityId, clientSecretId, true,
-            (apis, body, token) => apis.IdentityAuthentication.RevokeSecret(identityId, clientSecretId, token));
+        string identityId, string clientSecretId) => ClientSecret<RevokeUniversalAuthClientSecretEvidence>(organizationId, identityId, clientSecretId, true,
+            _ => ManagementWire.RevokeUniversalAuthClientSecret(identityId, clientSecretId), wire => new(wire.Require(clientSecretId).ClientSecretData, clientSecretId));
     /// <summary>Builds lockout clearing for the selected identity; no automatic retry or login follows.</summary>
     public static ManagementRequest<IdentityAuthenticationAcknowledgement> ClearUniversalAuthLockouts(
         string organizationId, string identityId) =>
-        new("infisical.post." + UniversalId + ".clear.lockouts",
-            (apis, body, token) => apis.IdentityAuthentication.ClearLockouts(identityId, token),
+        ManagementRequest<IdentityAuthenticationAcknowledgement>.Create<ClearUniversalAuthLockoutsResult>(
+            "infisical.post." + UniversalId + ".clear.lockouts",
+            _ => ManagementWire.ClearUniversalAuthLockouts(identityId),
             HttpMethod.Post, IdentityPath(Universal, identityId) + "/clear-lockouts",
-            new(organizationId, resourceId: identityId), null, root => new(root, true));
+            new(organizationId, resourceId: identityId), null, static (wire, _) => new(wire.Deleted));
 
     /// <summary>Builds token issuance; successful results own disposable material and deliberate reveal creates plaintext.</summary>
     public static ManagementRequest<TokenAuthTokenCreation> CreateToken(string organizationId, string identityId,
         string? name = null, string? organizationSlug = null) =>
-        new("infisical.post." + TokenId + ".tokens",
-            (apis, body, token) => apis.IdentityAuthentication.CreateAccessToken(identityId, body!, token),
+        ManagementRequest<TokenAuthTokenCreation>.Create<CreateTokenAuthTokenEvidence>("infisical.post." + TokenId + ".tokens",
+            body => ManagementWire.CreateTokenAuthToken(identityId, body!),
             HttpMethod.Post, IdentityPath(Token, identityId) + "/tokens",
             TokenCreateTarget(organizationId, identityId, name, organizationSlug),
-            writer => TokenCreate(writer, name, organizationSlug), root => new(root, identityId));
+            writer => TokenCreate(writer, name, organizationSlug), (wire, scope) => new(wire.Require(identityId), identityId, scope));
     /// <summary>Builds token metadata inventory for the selected identity, not token-material retrieval.</summary>
     public static ManagementRequest<ManagementPage<TokenAuthToken>> ListTokens(string organizationId, string identityId) =>
-        new("infisical.get." + TokenId + ".tokens",
-            (apis, body, token) => apis.IdentityAuthentication.AccessTokens(identityId, token),
+        ManagementRequest<ManagementPage<TokenAuthToken>>.Create<GetTokenAuthTokensEvidence>("infisical.get." + TokenId + ".tokens",
+            _ => ManagementWire.GetTokenAuthTokens(identityId, null, null),
             HttpMethod.Get, IdentityPath(Token, identityId) + "/tokens",
             new(organizationId, resourceId: identityId), null,
-            root =>
-            {
-                AuthenticationJson.ClosedObject(root, "tokens");
-                return new(ManagementJson.Array(root, "tokens").Select(value => new TokenAuthToken(value, identityId)), true);
-            }, false);
+            (wire, _) => new(AuthenticationJson.Page(wire.Require(identityId).Tokens, row => new TokenAuthToken(row, identityId)), true), mutation: false);
     /// <summary>Builds metadata lookup of one token, not an export of its bearer material.</summary>
     public static ManagementRequest<TokenAuthToken> GetToken(string organizationId, string tokenId) =>
-        new("infisical.get.v1.auth.token.auth.tokens.by.tokenId",
-            (apis, body, token) => apis.IdentityAuthentication.AccessToken(tokenId, token),
+        ManagementRequest<TokenAuthToken>.Create<GetTokenAuthTokenByIdEvidence>("infisical.get.v1.auth.token.auth.tokens.by.tokenId",
+            _ => ManagementWire.GetTokenAuthTokenById(tokenId),
             HttpMethod.Get, TokenPath(tokenId),
             new(organizationId, resourceId: tokenId), null,
-            root => new(AuthenticationJson.Object(root, "token"), tokenId: tokenId), false);
+            (wire, _) => new(wire.Require(tokenId).Token, tokenId: tokenId), mutation: false);
     /// <summary>Native metadata PATCH; an omitted name emits an empty object, not an explicit null or a persistence promise.</summary>
     public static ManagementRequest<TokenAuthToken> RenameToken(string organizationId, string tokenId, string? name = null) =>
-        new("infisical.patch.v1.auth.token.auth.tokens.by.tokenId",
-            (apis, body, token) => apis.IdentityAuthentication.RenameAccessToken(tokenId, body!, token),
+        ManagementRequest<TokenAuthToken>.Create<UpdateTokenAuthTokenEvidence>("infisical.patch.v1.auth.token.auth.tokens.by.tokenId",
+            body => ManagementWire.UpdateTokenAuthToken(tokenId, body!),
             HttpMethod.Patch, TokenPath(tokenId),
             TokenRenameTarget(organizationId, tokenId, name), writer => Rename(writer, name),
-            root => new(AuthenticationJson.Object(root, "token"), tokenId: tokenId));
+            (wire, _) => new(wire.Require(tokenId).Token, tokenId: tokenId));
     /// <summary>Builds explicit token revocation; retain the receipt when cancellation or a lost response leaves uncertainty.</summary>
     public static ManagementRequest<IdentityAuthenticationAcknowledgement> RevokeToken(string organizationId, string tokenId) =>
-        new("infisical.post.v1.auth.token.auth.tokens.by.tokenId.revoke",
-            (apis, body, token) => apis.IdentityAuthentication.RevokeAccessToken(tokenId, token),
+        ManagementRequest<IdentityAuthenticationAcknowledgement>.Create<RevokeTokenAuthTokenResult>(
+            "infisical.post.v1.auth.token.auth.tokens.by.tokenId.revoke",
+            _ => ManagementWire.RevokeTokenAuthToken(tokenId),
             HttpMethod.Post, TokenPath(tokenId) + "/revoke",
-            new(organizationId, resourceId: tokenId), null, root => new(root, false));
+            new(organizationId, resourceId: tokenId), null, static (wire, _) => new(wire.Message));
 
-    private static ManagementRequest<IdentityAuthenticationConfiguration> Configuration(string organizationId, string identityId,
-        bool universal, HttpMethod method,
-        Func<ManagementRequestBuilder, HttpContent?, CancellationToken, Task<HttpRequestMessage>> build,
-        ManagementTarget target, Action<Utf8JsonWriter>? fields) =>
-        new("infisical." + method.Method.ToLowerInvariant() + "." + (universal ? UniversalId : TokenId),
+    private static ManagementRequest<IdentityAuthenticationConfiguration> Configuration<TWire>(string identityId,
+        bool universal, HttpMethod method, Func<HttpContent?, HttpRequestMessage> build,
+        ManagementTarget target, Action<Utf8JsonWriter>? fields, Func<TWire, IdentityAuthenticationConfiguration> project)
+        where TWire : class, IWireResponse => ManagementRequest<IdentityAuthenticationConfiguration>.Create<TWire>(
+            "infisical." + method.Method.ToLowerInvariant() + "." + (universal ? UniversalId : TokenId),
             build, method, IdentityPath(universal ? Universal : Token, identityId), target,
-            fields is null ? null : writer => Write(writer, fields),
-            root => new(AuthenticationJson.Object(root, universal ? "identityUniversalAuth" : "identityTokenAuth"), identityId, universal),
-            method != HttpMethod.Get);
-    private static ManagementRequest<UniversalAuthClientSecret> ClientSecret(string organizationId, string identityId,
-        string clientSecretId, bool revoke,
-        Func<ManagementRequestBuilder, HttpContent?, CancellationToken, Task<HttpRequestMessage>> build) =>
-        new("infisical." + (revoke ? "post" : "get") + "." + UniversalId + ".client.secrets.by.clientSecretId" + (revoke ? ".revoke" : ""),
+            fields is null ? null : writer => Write(writer, fields), (wire, _) => project(wire), mutation: method != HttpMethod.Get);
+
+    private static ManagementRequest<UniversalAuthClientSecret> ClientSecret<TWire>(string organizationId, string identityId,
+        string clientSecretId, bool revoke, Func<HttpContent?, HttpRequestMessage> build, Func<TWire, UniversalAuthClientSecret> project)
+        where TWire : class, IWireResponse => ManagementRequest<UniversalAuthClientSecret>.Create<TWire>(
+            "infisical." + (revoke ? "post" : "get") + "." + UniversalId + ".client.secrets.by.clientSecretId" + (revoke ? ".revoke" : ""),
             build, revoke ? HttpMethod.Post : HttpMethod.Get, IdentityPath(Universal, identityId) + "/client-secrets/" +
                 ManagementJson.Escape(clientSecretId) + (revoke ? "/revoke" : ""),
-            new(organizationId, resourceId: identityId, secondaryId: clientSecretId), null,
-            root => new(AuthenticationJson.Object(root, "clientSecretData"), clientSecretId), revoke);
+            new(organizationId, resourceId: identityId, secondaryId: clientSecretId), null, (wire, _) => project(wire), mutation: revoke);
     private static string IdentityPath(string strategy, string identityId) => strategy + "/identities/" + ManagementJson.Escape(identityId);
     private static string TokenPath(string tokenId) => Token + "/tokens/" + ManagementJson.Escape(tokenId);
     private static void Write(Utf8JsonWriter writer, Action<Utf8JsonWriter> fields)
@@ -227,45 +219,4 @@ public static class IdentityAuthenticationOperations
     {
         if (name is not null) json.WriteString("name", name);
     });
-}
-
-// Handwritten native routes. Only request construction, never dispatch.
-internal interface IIdentityAuthenticationAdministrationApi
-{
-    [Post("/api/v1/auth/universal-auth/identities/{identityId}")]
-    Task<HttpRequestMessage> AttachUniversal(string identityId, [Body] HttpContent body, CancellationToken cancellationToken);
-    [Patch("/api/v1/auth/universal-auth/identities/{identityId}")]
-    Task<HttpRequestMessage> UpdateUniversal(string identityId, [Body] HttpContent body, CancellationToken cancellationToken);
-    [Get("/api/v1/auth/universal-auth/identities/{identityId}")]
-    Task<HttpRequestMessage> Universal(string identityId, CancellationToken cancellationToken);
-    [Delete("/api/v1/auth/universal-auth/identities/{identityId}")]
-    Task<HttpRequestMessage> DeleteUniversal(string identityId, CancellationToken cancellationToken);
-    [Post("/api/v1/auth/universal-auth/identities/{identityId}/client-secrets")]
-    Task<HttpRequestMessage> CreateSecret(string identityId, [Body] HttpContent body, CancellationToken cancellationToken);
-    [Get("/api/v1/auth/universal-auth/identities/{identityId}/client-secrets")]
-    Task<HttpRequestMessage> Secrets(string identityId, CancellationToken cancellationToken);
-    [Get("/api/v1/auth/universal-auth/identities/{identityId}/client-secrets/{clientSecretId}")]
-    Task<HttpRequestMessage> Secret(string identityId, string clientSecretId, CancellationToken cancellationToken);
-    [Post("/api/v1/auth/universal-auth/identities/{identityId}/client-secrets/{clientSecretId}/revoke")]
-    Task<HttpRequestMessage> RevokeSecret(string identityId, string clientSecretId, CancellationToken cancellationToken);
-    [Post("/api/v1/auth/universal-auth/identities/{identityId}/clear-lockouts")]
-    Task<HttpRequestMessage> ClearLockouts(string identityId, CancellationToken cancellationToken);
-    [Post("/api/v1/auth/token-auth/identities/{identityId}")]
-    Task<HttpRequestMessage> AttachToken(string identityId, [Body] HttpContent body, CancellationToken cancellationToken);
-    [Patch("/api/v1/auth/token-auth/identities/{identityId}")]
-    Task<HttpRequestMessage> UpdateToken(string identityId, [Body] HttpContent body, CancellationToken cancellationToken);
-    [Get("/api/v1/auth/token-auth/identities/{identityId}")]
-    Task<HttpRequestMessage> Token(string identityId, CancellationToken cancellationToken);
-    [Delete("/api/v1/auth/token-auth/identities/{identityId}")]
-    Task<HttpRequestMessage> DeleteToken(string identityId, CancellationToken cancellationToken);
-    [Post("/api/v1/auth/token-auth/identities/{identityId}/tokens")]
-    Task<HttpRequestMessage> CreateAccessToken(string identityId, [Body] HttpContent body, CancellationToken cancellationToken);
-    [Get("/api/v1/auth/token-auth/identities/{identityId}/tokens")]
-    Task<HttpRequestMessage> AccessTokens(string identityId, CancellationToken cancellationToken);
-    [Get("/api/v1/auth/token-auth/tokens/{tokenId}")]
-    Task<HttpRequestMessage> AccessToken(string tokenId, CancellationToken cancellationToken);
-    [Patch("/api/v1/auth/token-auth/tokens/{tokenId}")]
-    Task<HttpRequestMessage> RenameAccessToken(string tokenId, [Body] HttpContent body, CancellationToken cancellationToken);
-    [Post("/api/v1/auth/token-auth/tokens/{tokenId}/revoke")]
-    Task<HttpRequestMessage> RevokeAccessToken(string tokenId, CancellationToken cancellationToken);
 }

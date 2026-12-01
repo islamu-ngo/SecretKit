@@ -91,10 +91,11 @@ clamped between zero and 24 hours. Token-source failure reasons and advice also
 survive execution. Advice is scheduling metadata: consumed mutation receipts
 remain consumed and the SDK never resends the operation.
 
-The host owns the token source. Internal handwritten
-Refit bindings construct fixed requests; the controlled client owns dispatch,
-cancellation and bounded raw response parsing. There is no arbitrary HTTP/JSON
-executor, vendor-generated schema client, fallback principal or hidden cache.
+The host owns the token source. Internal generated factories construct fixed
+requests; the controlled transport independently validates their origin, method,
+path and query before credential attachment. Source-generated JSON readers and
+domain validators handle bounded responses and clearable material ownership.
+There is no arbitrary HTTP/JSON executor, fallback principal or hidden cache.
 Copied sensitive inputs/results are disposable and excluded from ordinary
 formatting/serialization. Explicit strings and host instrumentation remain
 separate plaintext boundaries.

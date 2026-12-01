@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -192,9 +193,9 @@ public sealed class GatewayUpdate
 /// <summary>Independently published success configuration. Open response strings remain strings, not input enums.</summary>
 public sealed class GatewayAuthenticationSummary
 {
-    internal GatewayAuthenticationSummary(JsonElement value)
+    internal GatewayAuthenticationSummary(GatewayResponseFields value)
     {
-        Method = ManagementJson.Required(value, "method") switch
+        Method = value.Method.Required switch
         {
             "aws" => GatewayAuthenticationMethod.Aws,
             "gcp" => GatewayAuthenticationMethod.Gcp,
@@ -203,42 +204,42 @@ public sealed class GatewayAuthenticationSummary
             "identity" => GatewayAuthenticationMethod.Identity,
             _ => throw new ManagementContractException(SecretStatus.Unknown)
         };
-        JsonElement config = ManagementJson.Object(value, "config");
+        GatewayResponseFields config = value.Config.Required;
         if (Method is GatewayAuthenticationMethod.Aws or GatewayAuthenticationMethod.Gcp or GatewayAuthenticationMethod.Kubernetes)
         {
-            Id = GatewayJson.Uuid(config, "id");
-            CreatedAt = GatewayJson.Timestamp(config, "createdAt");
-            UpdatedAt = GatewayJson.Timestamp(config, "updatedAt");
+            Id = GatewayJson.Uuid(config.Id);
+            CreatedAt = GatewayJson.Timestamp(config.CreatedAt);
+            UpdatedAt = GatewayJson.Timestamp(config.UpdatedAt);
         }
         if (Method == GatewayAuthenticationMethod.Aws)
         {
-            AllowedAccountIds = ManagementJson.Required(config, "allowedAccountIds");
-            AllowedPrincipalArns = ManagementJson.Required(config, "allowedPrincipalArns");
+            AllowedAccountIds = config.AllowedAccountIds.Required;
+            AllowedPrincipalArns = config.AllowedPrincipalArns.Required;
         }
         if (Method == GatewayAuthenticationMethod.Gcp)
         {
-            AllowedProjects = ManagementJson.Required(config, "allowedProjects");
-            AllowedServiceAccounts = ManagementJson.Required(config, "allowedServiceAccounts");
-            AllowedZones = ManagementJson.Required(config, "allowedZones");
-            Type = ManagementJson.Required(config, "type");
+            AllowedProjects = config.AllowedProjects.Required;
+            AllowedServiceAccounts = config.AllowedServiceAccounts.Required;
+            AllowedZones = config.AllowedZones.Required;
+            Type = config.Type.Required;
         }
         if (Method == GatewayAuthenticationMethod.Identity)
         {
-            IdentityId = ManagementJson.Required(config, "identityId");
-            IdentityName = GatewayJson.Text(config, "identityName", true);
+            IdentityId = config.IdentityId.Required;
+            IdentityName = GatewayJson.Text(config.IdentityName, true);
         }
         if (Method == GatewayAuthenticationMethod.Kubernetes)
         {
-            AllowedAudience = ManagementJson.Required(config, "allowedAudience");
-            AllowedNames = ManagementJson.Required(config, "allowedNames");
-            AllowedNamespaces = ManagementJson.Required(config, "allowedNamespaces");
-            CaCertificate = ManagementJson.Required(config, "caCertificate");
-            GatewayId = GatewayJson.Text(config, "gatewayId", true);
-            GatewayPoolId = GatewayJson.Text(config, "gatewayPoolId", true);
-            HasTokenReviewerJwt = ManagementJson.Boolean(config, "hasTokenReviewerJwt");
-            KubernetesHost = ManagementJson.Required(config, "kubernetesHost");
-            TokenReviewMode = ManagementJson.Required(config, "tokenReviewMode");
-            VerifyTlsCertificate = ManagementJson.Boolean(config, "verifyTlsCertificate");
+            AllowedAudience = config.AllowedAudience.Required;
+            AllowedNames = config.AllowedNames.Required;
+            AllowedNamespaces = config.AllowedNamespaces.Required;
+            CaCertificate = config.CaCertificate.Required;
+            GatewayId = GatewayJson.Text(config.GatewayId, true);
+            GatewayPoolId = GatewayJson.Text(config.GatewayPoolId, true);
+            HasTokenReviewerJwt = config.HasTokenReviewerJwt.Required;
+            KubernetesHost = config.KubernetesHost.Required;
+            TokenReviewMode = config.TokenReviewMode.Required;
+            VerifyTlsCertificate = config.VerifyTlsCertificate.Required;
         }
     }
     /// <summary>Gets the native returned authentication branch.</summary>
@@ -292,33 +293,28 @@ public sealed class GatewayAuthenticationSummary
 /// <summary>Returned gateway configuration and heartbeat metadata, not deployment or current connectivity proof.</summary>
 public sealed class GatewaySummary
 {
-    internal GatewaySummary(JsonElement value, string? id = null, string? name = null)
+    internal GatewaySummary(GatewayResponseFields value, string? id = null, string? name = null)
     {
-        if (id is not null) ManagementJson.RequireEqual(value, "id", id);
-        if (name is not null) ManagementJson.RequireEqual(value, "name", name);
-        Id = GatewayJson.Uuid(value, "id");
-        Name = ManagementJson.Required(value, "name");
-        CreatedAt = GatewayJson.Timestamp(value, "createdAt")!;
-        UpdatedAt = GatewayJson.Timestamp(value, "updatedAt")!;
-        CanRevoke = ManagementJson.Boolean(value, "canRevoke");
-        Authentication = new(ManagementJson.Object(value, "authMethod"));
-        HasDirectAddress = value.TryGetProperty("directAddress", out _);
-        DirectAddress = GatewayJson.Text(value, "directAddress");
-        HasDirectHeartbeat = value.TryGetProperty("directHeartbeat", out _);
-        DirectHeartbeat = GatewayJson.Timestamp(value, "directHeartbeat", false, true);
-        HasHeartbeat = value.TryGetProperty("heartbeat", out _);
-        Heartbeat = GatewayJson.Timestamp(value, "heartbeat", false, true);
-        HasHeartbeatTTL = value.TryGetProperty("heartbeatTTL", out var ttl);
-        if (HasHeartbeatTTL && ttl.ValueKind != JsonValueKind.Null)
-        {
-            if (ttl.ValueKind != JsonValueKind.Number || !ttl.TryGetDouble(out double number) || !double.IsFinite(number))
-                throw new ManagementContractException(SecretStatus.Unknown);
-            HeartbeatTTL = number;
-        }
-        HasIdentityId = value.TryGetProperty("identityId", out _);
-        IdentityId = GatewayJson.OptionalUuid(value, "identityId");
-        HasRelayId = value.TryGetProperty("relayId", out _);
-        RelayId = GatewayJson.OptionalUuid(value, "relayId");
+        if (id is not null) MembershipWireRow.Equal(value.Id, id);
+        if (name is not null) MembershipWireRow.Equal(value.Name, name);
+        Id = GatewayJson.Uuid(value.Id);
+        Name = value.Name.Required;
+        CreatedAt = GatewayJson.Timestamp(value.CreatedAt)!;
+        UpdatedAt = GatewayJson.Timestamp(value.UpdatedAt)!;
+        CanRevoke = value.CanRevoke.Required;
+        Authentication = new(value.AuthMethod.Required);
+        HasDirectAddress = value.DirectAddress.Present;
+        DirectAddress = GatewayJson.Text(value.DirectAddress);
+        HasDirectHeartbeat = value.DirectHeartbeat.Present;
+        DirectHeartbeat = GatewayJson.Timestamp(value.DirectHeartbeat, false, true);
+        HasHeartbeat = value.Heartbeat.Present;
+        Heartbeat = GatewayJson.Timestamp(value.Heartbeat, false, true);
+        HasHeartbeatTTL = value.HeartbeatTTL.Present;
+        if (HasHeartbeatTTL && !value.HeartbeatTTL.IsNull) HeartbeatTTL = value.HeartbeatTTL.Required;
+        HasIdentityId = value.IdentityId.Present;
+        IdentityId = GatewayJson.OptionalUuid(value.IdentityId);
+        HasRelayId = value.RelayId.Present;
+        RelayId = GatewayJson.OptionalUuid(value.RelayId);
     }
     /// <summary>Gets the returned gateway UUID matched to selection when requested.</summary>
     [JsonIgnore] public string Id { get; }
@@ -363,10 +359,10 @@ public sealed class GatewaySummary
 /// <summary>Caller-owned enrollment material; disposal does not revoke it or enroll an agent.</summary>
 public sealed class GatewayEnrollmentToken : IDisposable
 {
-    internal GatewayEnrollmentToken(JsonElement value)
+    internal GatewayEnrollmentToken(GatewayResponseFields value)
     {
-        ExpiresAt = GatewayJson.Timestamp(value, "expiresAt")!;
-        Material = SecretMaterial.FromText(ManagementJson.Required(value, "token"));
+        ExpiresAt = GatewayJson.Timestamp(value.ExpiresAt)!;
+        Material = value.Token.Required;
     }
     /// <summary>Gets the provider-reported enrollment expiry timestamp.</summary>
     [JsonIgnore] public string ExpiresAt { get; }

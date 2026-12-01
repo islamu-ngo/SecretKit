@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -25,8 +27,96 @@ public sealed class IdentityAttribute
 }
 
 /// <summary>Identity metadata projection, not authentication material or permission evidence.</summary>
-public sealed class IdentitySummary
+public sealed partial class IdentitySummary
 {
+    internal IdentitySummary(CreateProjectMachineIdentityResultIdentity row)
+    {
+        Id = IdentityMetadataWire.Checked(row.Id);
+        Name = IdentityMetadataWire.Checked(row.Name);
+        OrganizationIdField = IdentityMetadataWire.TextField(row.OrgId);
+        ProjectIdField = IdentityMetadataWire.TextField(row.ProjectId);
+        ProjectId = ProjectIdField.IsPresent && !ProjectIdField.IsNull ? ProjectIdField.Value : null;
+        CreatedAt = IdentityMetadataWire.TextField(row.CreatedAt);
+        UpdatedAt = IdentityMetadataWire.TextField(row.UpdatedAt);
+        HasDeleteProtection = IdentityMetadataWire.AsField(row.HasDeleteProtection);
+        ActiveLockoutAuthMethods = IdentityMetadataWire.Array(row.ActiveLockoutAuthMethods, IdentityMetadataWire.Checked);
+        AuthMethods = IdentityMetadataWire.Array(row.AuthMethods, IdentityMetadataWire.Checked);
+        Metadata = IdentityMetadataWire.Array(row.Metadata, static v => new IdentityMetadataEntry(v.Id, v.Key, v.Value));
+    }
+
+    internal IdentitySummary(CreateMachineIdentityResultIdentity row)
+    {
+        Id = IdentityMetadataWire.Checked(row.Id);
+        Name = IdentityMetadataWire.Checked(row.Name);
+        AuthMethod = IdentityMetadataWire.TextField(row.AuthMethod);
+        CreatedAt = IdentityMetadataWire.TextField(row.CreatedAt);
+        UpdatedAt = IdentityMetadataWire.TextField(row.UpdatedAt);
+        HasDeleteProtection = IdentityMetadataWire.AsField(row.HasDeleteProtection);
+        OrganizationIdField = IdentityMetadataWire.TextField(row.OrgId);
+        ProjectIdField = IdentityMetadataWire.TextField(row.ProjectId);
+        ProjectId = ProjectIdField.IsPresent && !ProjectIdField.IsNull ? ProjectIdField.Value : null;
+        AuthMethods = IdentityMetadataWire.Array(row.AuthMethods, IdentityMetadataWire.Checked);
+        Metadata = IdentityMetadataWire.Array(row.Metadata, static v => new IdentityMetadataEntry(v.Id, v.Key, v.Value));
+    }
+
+    internal IdentitySummary(ListMachineIdentitiesResultIdentitiesItemIdentity row)
+    {
+        Id = IdentityMetadataWire.Checked(row.Id);
+        Name = IdentityMetadataWire.Checked(row.Name);
+        HasDeleteProtection = IdentityMetadataWire.AsField(row.HasDeleteProtection);
+        AuthMethods = IdentityMetadataWire.Array(row.AuthMethods, IdentityMetadataWire.Checked);
+    }
+
+    internal IdentitySummary(GetMachineIdentityByIdResultIdentityIdentity row)
+    {
+        Id = IdentityMetadataWire.Checked(row.Id);
+        Name = IdentityMetadataWire.Checked(row.Name);
+        HasDeleteProtection = IdentityMetadataWire.AsField(row.HasDeleteProtection);
+        OrganizationIdField = IdentityMetadataWire.TextField(row.OrgId);
+        AuthMethods = IdentityMetadataWire.Array(row.AuthMethods, IdentityMetadataWire.Checked);
+        ActiveLockoutAuthMethods = IdentityMetadataWire.Array(row.ActiveLockoutAuthMethods, IdentityMetadataWire.Checked);
+    }
+
+    internal IdentitySummary(UpdateMachineIdentityResultIdentity row)
+    {
+        Id = IdentityMetadataWire.Checked(row.Id);
+        Name = IdentityMetadataWire.Checked(row.Name);
+        OrganizationIdField = IdentityMetadataWire.TextField(row.OrgId);
+        ProjectIdField = IdentityMetadataWire.TextField(row.ProjectId);
+        ProjectId = ProjectIdField.IsPresent && !ProjectIdField.IsNull ? ProjectIdField.Value : null;
+        AuthMethod = IdentityMetadataWire.TextField(row.AuthMethod);
+        CreatedAt = IdentityMetadataWire.TextField(row.CreatedAt);
+        UpdatedAt = IdentityMetadataWire.TextField(row.UpdatedAt);
+        HasDeleteProtection = IdentityMetadataWire.AsField(row.HasDeleteProtection);
+        Metadata = IdentityMetadataWire.Array(row.Metadata, static v => new IdentityMetadataEntry(v.Id, v.Key, v.Value));
+    }
+
+    internal IdentitySummary(DeleteMachineIdentityResultIdentity row)
+    {
+        Id = IdentityMetadataWire.Checked(row.Id);
+        Name = IdentityMetadataWire.Checked(row.Name);
+        OrganizationIdField = IdentityMetadataWire.TextField(row.OrgId);
+        ProjectIdField = IdentityMetadataWire.TextField(row.ProjectId);
+        ProjectId = ProjectIdField.IsPresent && !ProjectIdField.IsNull ? ProjectIdField.Value : null;
+        AuthMethod = IdentityMetadataWire.TextField(row.AuthMethod);
+        CreatedAt = IdentityMetadataWire.TextField(row.CreatedAt);
+        UpdatedAt = IdentityMetadataWire.TextField(row.UpdatedAt);
+        HasDeleteProtection = IdentityMetadataWire.AsField(row.HasDeleteProtection);
+    }
+
+    internal IdentitySummary(ListMachineIdentitiesResultIdentitiesItem row) : this(row.Identity)
+    {
+        Membership = IdentityField<IdentityMembershipMetadata>.Present(new(row.Id, row.IdentityId, row.CreatedAt, row.UpdatedAt,
+            row.Role, row.RoleId, row.LastLoginAuthMethod, row.LastLoginTime, row.CustomRole));
+    }
+
+    internal IdentitySummary(GetMachineIdentityByIdResultIdentity row) : this(row.Identity)
+    {
+        Metadata = IdentityMetadataWire.Array(row.Metadata, static v => new IdentityMetadataEntry(v.Id, v.Key, v.Value, true));
+        Membership = IdentityField<IdentityMembershipMetadata>.Present(new(row.Id, row.IdentityId, row.CreatedAt, row.UpdatedAt,
+            row.Role, row.RoleId, row.LastLoginAuthMethod, row.LastLoginTime, row.CustomRole));
+    }
+
     internal IdentitySummary(JsonElement value, string organizationId, string? projectId = null, string? id = null,
         bool organizationEchoRequired = true, JsonElement? membership = null, bool metadataNonempty = true,
         bool requireTimestamps = false, bool requireAuthMethods = false, bool requireMetadata = false,
@@ -98,13 +188,11 @@ public sealed class IdentitySummary
 /// <summary>Organization metadata returned for the selected identity; does not establish token-to-principal binding.</summary>
 public sealed class IdentityOrganization
 {
-    internal IdentityOrganization(JsonElement root, string org)
+    internal IdentityOrganization(GetMachineIdentityDetailsResultIdentityDetails row)
     {
-        JsonElement value = ManagementJson.Object(ManagementJson.Object(root, "identityDetails"), "organization");
-        ManagementJson.RequireEqual(value, "id", org);
-        Id = org;
-        Name = ManagementJson.Required(value, "name");
-        Slug = ManagementJson.Required(value, "slug");
+        Id = IdentityMetadataWire.Checked(row.Organization.Id);
+        Name = IdentityMetadataWire.Checked(row.Organization.Name);
+        Slug = IdentityMetadataWire.Checked(row.Organization.Slug);
     }
     /// <summary>Gets the returned organization identifier matched to the selection.</summary>
     [JsonIgnore] public string Id { get; }
@@ -121,54 +209,29 @@ public static class IdentityOperations
 {
     /// <summary>Builds an organization identity-list request; count evidence may mark the unpaged result incomplete.</summary>
     public static ManagementRequest<ManagementPage<IdentitySummary>> ListOrganizationIdentities(string organizationId) =>
-        new("infisical.get.v1.identities",
-            (apis, body, token) => apis.Identities.List(organizationId, token),
-            HttpMethod.Get,
+        ManagementRequest<ManagementPage<IdentitySummary>>.Create<ListMachineIdentitiesEvidence>("infisical.get.v1.identities",
+            _ => ManagementWire.ListMachineIdentities(organizationId), HttpMethod.Get,
             "/api/v1/identities?orgId=" + ManagementJson.Escape(organizationId), new(organizationId), null,
-            root =>
-            {
-                IdentitySummary[] identities = ManagementJson.Array(root, "identities").Select(value =>
-                {
-                    ManagementJson.RequireEqual(value, "orgId", organizationId);
-                    string identityId = ManagementJson.Required(value, "identityId");
-                    return new IdentitySummary(ManagementJson.Object(value, "identity"), organizationId,
-                        id: identityId, organizationEchoRequired: false, membership: value, requireAuthMethods: true);
-                }).ToArray();
-                int total = ManagementJson.Integer(root, "totalCount");
-                if (total < identities.Length || total < 0)
-                    throw new ManagementContractException(Core.SecretStatus.Unknown);
-                // The endpoint exposes no paging inputs. Do not invent a continuation.
-                return new(identities, total == identities.Length);
-            }, false);
+            (wire, _) => wire.Body.Page(new(organizationId, Mode: IdentityRowMode.Listed), static row => new IdentitySummary(row)), mutation: false);
 
     /// <summary>Builds an exact organization identity lookup request with membership correspondence checks.</summary>
     public static ManagementRequest<IdentitySummary> GetOrganizationIdentity(string organizationId, string identityId) =>
-        new("infisical.get.v1.identities.by.identityId",
-            (apis, body, token) => apis.Identities.Get(identityId, token),
-            HttpMethod.Get,
-            "/api/v1/identities/" + ManagementJson.Escape(identityId), new(organizationId, resourceId: identityId), null,
-            root =>
-            {
-                JsonElement membership = ManagementJson.Object(root, "identity");
-                ManagementJson.RequireEqual(membership, "orgId", organizationId);
-                ManagementJson.RequireEqual(membership, "identityId", identityId);
-                return new(ManagementJson.Object(membership, "identity"), organizationId, id: identityId,
-                    membership: membership, metadataNonempty: true, requireAuthMethods: true,
-                    requireLockoutMethods: true);
-            }, false);
+        ManagementRequest<IdentitySummary>.Create<GetMachineIdentityByIdEvidence>("infisical.get.v1.identities.by.identityId",
+            _ => ManagementWire.GetMachineIdentityById(identityId), HttpMethod.Get, "/api/v1/identities/" + ManagementJson.Escape(identityId),
+            new(organizationId, resourceId: identityId), null, (wire, _) => wire.Body.Single(new(organizationId, Id: identityId, Mode: IdentityRowMode.Detail), static row => new IdentitySummary(row)), mutation: false);
 
     /// <summary>Builds organization identity creation with copied optional metadata; null omits metadata.</summary>
     public static ManagementRequest<IdentitySummary> CreateOrganizationIdentity(string organizationId, string name,
         string role, bool deleteProtection = false, IReadOnlyList<IdentityAttribute>? metadata = null) =>
-        IdentityChange(organizationId, null, null, name, role, deleteProtection, metadata,
-            (apis, body, token) => apis.Identities.Create(body!, token));
+        IdentityChange<CreateMachineIdentityEvidence>(organizationId, null, null, name, role, deleteProtection, metadata,
+            body => ManagementWire.CreateMachineIdentity(body!), (wire, selection) => wire.Body.Single(selection, static row => new IdentitySummary(row)));
 
     /// <summary>Builds an organization identity change; null omits a field while empty metadata explicitly replaces it.</summary>
     public static ManagementRequest<IdentitySummary> UpdateOrganizationIdentity(string organizationId, string identityId,
         string? name = null, string? role = null, bool? deleteProtection = null, IReadOnlyList<IdentityAttribute>? metadata = null) =>
-        IdentityChange(organizationId, null, identityId ?? throw new ArgumentNullException(nameof(identityId)),
+        IdentityChange<UpdateMachineIdentityEvidence>(organizationId, null, identityId ?? throw new ArgumentNullException(nameof(identityId)),
             name, role, deleteProtection, metadata,
-            (apis, body, token) => apis.Identities.Update(identityId, body!, token));
+            body => ManagementWire.UpdateMachineIdentity(identityId, body!), (wire, selection) => wire.Body.Single(selection, static row => new IdentitySummary(row)));
 
     /// <summary>Independently approved complete organization identity creation body.</summary>
     public static ManagementTarget OrganizationIdentityCreateTarget(string organizationId, string name,
@@ -184,33 +247,27 @@ public static class IdentityOperations
 
     /// <summary>Builds deletion of one organization identity; retain a client receipt across uncertain execution.</summary>
     public static ManagementRequest<IdentitySummary> DeleteOrganizationIdentity(string organizationId, string identityId) =>
-        new("infisical.delete.v1.identities.by.identityId",
-            (apis, body, token) => apis.Identities.Delete(identityId, token),
-            HttpMethod.Delete,
-            "/api/v1/identities/" + ManagementJson.Escape(identityId), new(organizationId, resourceId: identityId), null,
-            root => new(ManagementJson.Object(root, "identity"), organizationId, id: identityId,
-                metadataNonempty: false, requireTimestamps: true));
+        ManagementRequest<IdentitySummary>.Create<DeleteMachineIdentityEvidence>("infisical.delete.v1.identities.by.identityId",
+            _ => ManagementWire.DeleteMachineIdentity(identityId), HttpMethod.Delete, "/api/v1/identities/" + ManagementJson.Escape(identityId), new(organizationId, resourceId: identityId), null,
+            (wire, _) => wire.Body.Single(new(organizationId, Id: identityId), static row => new IdentitySummary(row)), mutation: true);
 
     /// <summary>Builds the selected identity organization lookup; returned metadata is not principal attestation.</summary>
     public static ManagementRequest<IdentityOrganization> GetSelectedIdentityOrganization(string organizationId) =>
-        new("infisical.get.v1.identities.details",
-            (apis, body, token) => apis.Identities.Organization(token),
-            HttpMethod.Get, "/api/v1/identities/details", new(organizationId),
-            null, root => new(root, organizationId), false);
+        ManagementRequest<IdentityOrganization>.Create<GetMachineIdentityDetailsEvidence>("infisical.get.v1.identities.details",
+            _ => ManagementWire.GetMachineIdentityDetails(), HttpMethod.Get, "/api/v1/identities/details", new(organizationId), null,
+            (wire, _) => wire.Body.Single(new(organizationId, Mode: IdentityRowMode.Organization), static row => new IdentityOrganization(row)), mutation: false);
 
     /// <summary>Builds a bounded project identity inventory request with exact paging and optional search intent.</summary>
     public static ManagementRequest<ManagementPage<IdentitySummary>> ListProjectIdentities(string organizationId,
         string projectId, int offset = 0, int limit = 100, string? search = null)
     {
         string query = ProjectIdentityQuery(offset, limit, search);
-        return new("infisical.get.v1.projects.by.projectId.identities",
-            (apis, body, token) => apis.Identities.ProjectIdentities(projectId, offset, limit, search, token),
-            HttpMethod.Get,
-            ProjectOperations.ProjectPath(projectId) + "/identities?" + query,
+        return ManagementRequest<ManagementPage<IdentitySummary>>.Create<ListProjectMachineIdentitiesEvidence>("infisical.get.v1.projects.by.projectId.identities",
+            _ => ManagementWire.ListProjectMachineIdentities(projectId, offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture), search),
+            HttpMethod.Get, ProjectOperations.ProjectPath(projectId) + "/identities?" + query,
             InventorySelectorWire.Intent(organizationId, projectId, query), null,
-            root => ScopedAccessOperations.CountedPage(root, "identities",
-                value => new IdentitySummary(value, organizationId, projectId, metadataNonempty: false,
-                    requireTimestamps: true), offset, limit), false);
+            (wire, _) => wire.Body.Page(new(organizationId, projectId), static row => new IdentitySummary(row), offset, limit),
+            mutation: false, reader: new ListProjectMachineIdentitiesEvidence.Reader(offset, limit));
     }
 
     /// <summary>Independently selected complete inventory intent, including paging and omitted search.</summary>
@@ -228,12 +285,9 @@ public static class IdentityOperations
 
     /// <summary>Builds a lookup for the exact project identity, not an organization-wide fallback.</summary>
     public static ManagementRequest<IdentitySummary> GetProjectIdentity(string organizationId, string projectId, string identityId) =>
-        new("infisical.get.v1.projects.by.projectId.identities.by.identityId",
-            (apis, body, token) => apis.Identities.ProjectIdentity(projectId, identityId, token),
-            HttpMethod.Get,
-            IdentityPath(projectId, identityId), new(organizationId, projectId, identityId), null,
-            root => new(ManagementJson.Object(root, "identity"), organizationId, projectId, identityId,
-                metadataNonempty: false, requireTimestamps: true), false);
+        ManagementRequest<IdentitySummary>.Create<GetProjectMachineIdentityByIdEvidence>("infisical.get.v1.projects.by.projectId.identities.by.identityId",
+            _ => ManagementWire.GetProjectMachineIdentityById(projectId, identityId), HttpMethod.Get, IdentityPath(projectId, identityId), new(organizationId, projectId, identityId), null,
+            (wire, _) => wire.Body.Single(new(organizationId, projectId, identityId), static row => new IdentitySummary(row)), mutation: false);
 
     /// <summary>Builds project identity creation; null roles or metadata omit those fields, while empty collections are explicit.</summary>
     public static ManagementRequest<IdentitySummary> CreateProjectIdentity(string organizationId, string projectId,
@@ -241,13 +295,10 @@ public static class IdentityOperations
         IReadOnlyList<IdentityAttribute>? metadata = null)
     {
         Action<Utf8JsonWriter> write = ProjectIdentityCreateBody(name, roles, deleteProtection, metadata);
-        return new("infisical.post.v1.projects.by.projectId.identities",
-            (apis, body, token) => apis.Identities.CreateProjectIdentity(projectId, body!, token),
-            HttpMethod.Post,
-            ProjectOperations.ProjectPath(projectId) + "/identities",
-            MembershipRoleWire.Intent(organizationId, projectId, name, write), write,
-            root => new(ManagementJson.Object(root, "identity"), organizationId, projectId,
-                metadataNonempty: false, requireTimestamps: true));
+        return ManagementRequest<IdentitySummary>.Create<CreateProjectMachineIdentityEvidence>("infisical.post.v1.projects.by.projectId.identities",
+            body => ManagementWire.CreateProjectMachineIdentity(projectId, body!), HttpMethod.Post,
+            ProjectOperations.ProjectPath(projectId) + "/identities", MembershipRoleWire.Intent(organizationId, projectId, name, write), write,
+            (wire, _) => wire.Body.Single(new(organizationId, projectId), static row => new IdentitySummary(row)));
     }
 
     /// <summary>Complete independently approved project identity creation fields.</summary>
@@ -290,9 +341,9 @@ public static class IdentityOperations
     /// <summary>Builds a project identity change preserving omitted fields and explicit empty metadata.</summary>
     public static ManagementRequest<IdentitySummary> UpdateProjectIdentity(string organizationId, string projectId,
         string identityId, string? name = null, bool? deleteProtection = null, IReadOnlyList<IdentityAttribute>? metadata = null) =>
-        IdentityChange(organizationId, projectId ?? throw new ArgumentNullException(nameof(projectId)),
+        IdentityChange<UpdateProjectMachineIdentityEvidence>(organizationId, projectId ?? throw new ArgumentNullException(nameof(projectId)),
             identityId ?? throw new ArgumentNullException(nameof(identityId)), name, null, deleteProtection, metadata,
-            (apis, body, token) => apis.Identities.UpdateProjectIdentity(projectId, identityId, body!, token));
+            body => ManagementWire.UpdateProjectMachineIdentity(projectId, identityId, body!), (wire, selection) => wire.Body.Single(selection, static row => new IdentitySummary(row)));
 
     /// <summary>Independently approved complete project identity change.</summary>
     public static ManagementTarget ProjectIdentityUpdateTarget(string organizationId, string projectId,
@@ -303,27 +354,22 @@ public static class IdentityOperations
 
     /// <summary>Builds deletion of the exact project identity; execution requires a fresh mutation receipt.</summary>
     public static ManagementRequest<IdentitySummary> DeleteProjectIdentity(string organizationId, string projectId, string identityId) =>
-        new("infisical.delete.v1.projects.by.projectId.identities.by.identityId",
-            (apis, body, token) => apis.Identities.DeleteProjectIdentity(projectId, identityId, token),
-            HttpMethod.Delete,
-            IdentityPath(projectId, identityId), new(organizationId, projectId, identityId), null,
-            root => new(ManagementJson.Object(root, "identity"), organizationId, projectId, identityId,
-                metadataNonempty: false, requireTimestamps: true));
+        ManagementRequest<IdentitySummary>.Create<DeleteProjectMachineIdentityEvidence>("infisical.delete.v1.projects.by.projectId.identities.by.identityId",
+            _ => ManagementWire.DeleteProjectMachineIdentity(projectId, identityId), HttpMethod.Delete, IdentityPath(projectId, identityId), new(organizationId, projectId, identityId), null,
+            (wire, _) => wire.Body.Single(new(organizationId, projectId, identityId), static row => new IdentitySummary(row)), mutation: true);
 
-    private static ManagementRequest<IdentitySummary> IdentityChange(string org, string? project, string? identity,
+    private static ManagementRequest<IdentitySummary> IdentityChange<TWire>(string org, string? project, string? identity,
         string? name, string? role, bool? deleteProtection, IReadOnlyList<IdentityAttribute>? metadata,
-        Func<ManagementRequestBuilder, HttpContent?, CancellationToken, Task<HttpRequestMessage>> build)
+        Func<HttpContent?, HttpRequestMessage> build, Func<TWire, IdentitySelection, IdentitySummary> projectRow) where TWire : class, IWireResponse
     {
         Action<Utf8JsonWriter> write = IdentityChangeBody(org, project, identity, name, role, deleteProtection, metadata);
         string prefix = project is null ? "v1.identities" : "v1.projects.by.projectId.identities";
         string path = project is null ? "/api/v1/identities" : ProjectOperations.ProjectPath(project) + "/identities";
-        return new($"infisical.{(identity is null ? "post" : "patch")}.{prefix}" +
+        return ManagementRequest<IdentitySummary>.Create<TWire>($"infisical.{(identity is null ? "post" : "patch")}.{prefix}" +
             (identity is null ? "" : ".by.identityId"), build, identity is null ? HttpMethod.Post : HttpMethod.Patch,
             path + (identity is null ? "" : "/" + ManagementJson.Escape(identity)),
             MembershipRoleWire.Intent(org, project, identity ?? name!, write), write,
-            root => new(ManagementJson.Object(root, "identity"), org, project, identity,
-                metadataNonempty: false, requireTimestamps: true,
-                requireAuthMethods: project is null && identity is null, requireMetadata: project is null));
+            (wire, _) => projectRow(wire, new(org, project, identity)));
     }
 
     private static Action<Utf8JsonWriter> IdentityChangeBody(string org, string? project, string? identity,

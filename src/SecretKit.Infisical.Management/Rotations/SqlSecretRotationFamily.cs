@@ -1,5 +1,6 @@
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -37,29 +38,28 @@ internal sealed class SqlSecretRotationFamily
     internal string OptionName { get; }
     internal string Path { get; }
 
-    internal ManagementRequest<SqlSecretRotationList> List(string organizationId, string projectId)
+    internal ManagementRequest<SqlSecretRotationList> List<TWire>(Func<string, HttpRequestMessage> build, string organizationId, string projectId) where TWire : class, ISqlRotationEvidence
     {
         ManagementJson.Text(projectId);
-        return new(IdPrefix + "get." + _operationProfile,
-            (apis, _, token) => apis.SqlRotations.List(CredentialType, projectId, token),
+        return Request<SqlSecretRotationList, TWire>(IdPrefix + "get." + _operationProfile,
+            _ => build(projectId),
             HttpMethod.Get, Path + "?projectId=" + Uri.EscapeDataString(projectId),
             new(organizationId, projectId), null, root => ReadList(root, projectId, false), false);
     }
 
-    internal ManagementRequest<SqlSecretRotationSummary> Get(string organizationId, InfisicalRotationAddress address) =>
-        new(IdPrefix + "get." + _operationProfile + ".by.rotationId",
-            (apis, _, token) => apis.SqlRotations.Get(CredentialType, address.RotationId, token),
+    internal ManagementRequest<SqlSecretRotationSummary> Get<TWire>(Func<string, HttpRequestMessage> build, string organizationId, InfisicalRotationAddress address) where TWire : class, ISqlRotationEvidence =>
+        Request<SqlSecretRotationSummary, TWire>(IdPrefix + "get." + _operationProfile + ".by.rotationId",
+            _ => build(address.RotationId),
             HttpMethod.Get, RotationPath(address),
             SelectionTarget(organizationId, address), null,
             root => Read(root, address), false);
 
-    internal ManagementRequest<SqlSecretRotationSummary> GetByName(string organizationId, string projectId,
-        string environment, string secretPath, string rotationName)
+    internal ManagementRequest<SqlSecretRotationSummary> GetByName<TWire>(Func<string, string, string, string, HttpRequestMessage> build, string organizationId, string projectId,
+        string environment, string secretPath, string rotationName) where TWire : class, ISqlRotationEvidence
     {
         string query = NameQuery(projectId, environment, secretPath);
-        return new(IdPrefix + "get." + _operationProfile + ".rotation.name.by.rotationName",
-            (apis, _, token) => apis.SqlRotations.GetByName(CredentialType, rotationName, projectId, environment,
-                secretPath, token),
+        return Request<SqlSecretRotationSummary, TWire>(IdPrefix + "get." + _operationProfile + ".rotation.name.by.rotationName",
+            _ => build(rotationName, projectId, environment, secretPath),
             HttpMethod.Get,
             Path + "/rotation-name/" + ManagementJson.Escape(rotationName) + query,
             NameTarget(organizationId, projectId, environment, secretPath, rotationName), null,
@@ -71,11 +71,11 @@ internal sealed class SqlSecretRotationFamily
         string secretPath, string rotationName) =>
         new(organizationId, projectId, rotationName, NameQuery(projectId, environment, secretPath));
 
-    internal ManagementRequest<SqlSecretRotationSummary> Create(string organizationId, SqlSecretRotationCreation creation)
+    internal ManagementRequest<SqlSecretRotationSummary> Create<TWire>(Func<HttpContent, HttpRequestMessage> build, string organizationId, SqlSecretRotationCreation creation) where TWire : class, ISqlRotationEvidence
     {
         ArgumentNullException.ThrowIfNull(creation);
-        return new(IdPrefix + "post." + _operationProfile,
-            (apis, body, token) => apis.SqlRotations.Create(CredentialType, body!, token),
+        return Request<SqlSecretRotationSummary, TWire>(IdPrefix + "post." + _operationProfile,
+            body => build(body!),
             HttpMethod.Post, Path, CreationTarget(organizationId, creation), creation.Write,
             root => new(RotationObject(root), this, creation.ProjectId, name: creation.Name,
                 environment: creation.Environment, secretPath: creation.SecretPath, connectionId: creation.ConnectionId));
@@ -87,12 +87,12 @@ internal sealed class SqlSecretRotationFamily
         return BodyTarget(organizationId, creation.ProjectId, creation.Name, "", creation.Write);
     }
 
-    internal ManagementRequest<SqlSecretRotationSummary> Update(string organizationId, InfisicalRotationAddress address,
-        SqlSecretRotationUpdate update)
+    internal ManagementRequest<SqlSecretRotationSummary> Update<TWire>(Func<string, HttpContent, HttpRequestMessage> build, string organizationId, InfisicalRotationAddress address,
+        SqlSecretRotationUpdate update) where TWire : class, ISqlRotationEvidence
     {
         ArgumentNullException.ThrowIfNull(update);
-        return new(IdPrefix + "patch." + _operationProfile + ".by.rotationId",
-            (apis, body, token) => apis.SqlRotations.Update(CredentialType, address.RotationId, body!, token),
+        return Request<SqlSecretRotationSummary, TWire>(IdPrefix + "patch." + _operationProfile + ".by.rotationId",
+            body => build(address.RotationId, body!),
             HttpMethod.Patch, RotationPath(address),
             UpdateTarget(organizationId, address, update), update.Write, root => Read(root, address));
     }
@@ -105,11 +105,10 @@ internal sealed class SqlSecretRotationFamily
         return BodyTarget(organizationId, address.ProjectId, address.RotationId, Coordinates(address), update.Write);
     }
 
-    internal ManagementRequest<SqlSecretRotationSummary> Delete(string organizationId, InfisicalRotationAddress address,
-        bool? deleteSecrets, bool? revokeGeneratedCredentials) =>
-        new(IdPrefix + "delete." + _operationProfile + ".by.rotationId",
-            (apis, _, token) => apis.SqlRotations.Delete(CredentialType, address.RotationId,
-                Flag(deleteSecrets), Flag(revokeGeneratedCredentials), token),
+    internal ManagementRequest<SqlSecretRotationSummary> Delete<TWire>(Func<string, string?, string?, HttpRequestMessage> build, string organizationId, InfisicalRotationAddress address,
+        bool? deleteSecrets, bool? revokeGeneratedCredentials) where TWire : class, ISqlRotationEvidence =>
+        Request<SqlSecretRotationSummary, TWire>(IdPrefix + "delete." + _operationProfile + ".by.rotationId",
+            _ => build(address.RotationId, Flag(deleteSecrets), Flag(revokeGeneratedCredentials)),
             HttpMethod.Delete,
             RotationPath(address) + DeleteQuery(deleteSecrets, revokeGeneratedCredentials),
             DeletionTarget(organizationId, address, deleteSecrets, revokeGeneratedCredentials), null,
@@ -124,28 +123,41 @@ internal sealed class SqlSecretRotationFamily
     }
 
     internal ManagementRequest<SqlCredentialCheckAcknowledgement> CheckCredentials(string organizationId,
-        InfisicalRotationAddress address) =>
-        new(IdPrefix + "post." + _operationProfile + ".by.rotationId.check.credentials",
-            (apis, _, token) => apis.SqlRotations.CheckCredentials(CredentialType, address.RotationId, token),
-            HttpMethod.Post,
-            RotationPath(address) + "/check-credentials", SelectionTarget(organizationId, address), null,
-            static root => root.ValueKind == JsonValueKind.String && root.GetString() == ""
-                ? new() : throw new ManagementContractException(SecretStatus.Unknown));
+        InfisicalRotationAddress address)
+    {
+        return _profile switch
+        {
+            InfisicalRotationProfile.PostgresCredentials =>
+                Create<CheckPostgreSQLCredentialsRotationCredentialsResult>(ManagementWire.CheckPostgreSQLCredentialsRotationCredentials),
+            InfisicalRotationProfile.MysqlCredentials =>
+                Create<CheckMySQLCredentialsRotationCredentialsResult>(ManagementWire.CheckMySQLCredentialsRotationCredentials),
+            InfisicalRotationProfile.MssqlCredentials =>
+                Create<CheckMicrosoftSQLServerCredentialsRotationCredentialsResult>(ManagementWire.CheckMicrosoftSQLServerCredentialsRotationCredentials),
+            _ => throw new InvalidOperationException("Unsupported SQL rotation family.")
+        };
 
-    internal ManagementRequest<SqlGeneratedCredentials> GetGeneratedCredentials(string organizationId,
-        InfisicalRotationAddress address) =>
-        new(IdPrefix + "get." + _operationProfile + ".by.rotationId.generated.credentials",
-            (apis, _, token) => apis.SqlRotations.GeneratedCredentials(CredentialType, address.RotationId, token),
+        ManagementRequest<SqlCredentialCheckAcknowledgement> Create<TWire>(Func<string, HttpRequestMessage> build)
+            where TWire : class, IWireResponse =>
+            ManagementRequest<SqlCredentialCheckAcknowledgement>.CreateNoContent<TWire>(
+                IdPrefix + "post." + _operationProfile + ".by.rotationId.check.credentials",
+                () => build(address.RotationId), HttpMethod.Post,
+                RotationPath(address) + "/check-credentials", SelectionTarget(organizationId, address), static () => new());
+    }
+
+    internal ManagementRequest<SqlGeneratedCredentials> GetGeneratedCredentials<TWire>(Func<string, HttpRequestMessage> build, string organizationId,
+        InfisicalRotationAddress address) where TWire : class, ISqlRotationEvidence =>
+        Request<SqlGeneratedCredentials, TWire>(IdPrefix + "get." + _operationProfile + ".by.rotationId.generated.credentials",
+            _ => build(address.RotationId),
             HttpMethod.Get,
             RotationPath(address) + "/generated-credentials", SelectionTarget(organizationId, address), null,
             root => new(root, this, address.RotationId), false);
 
-    internal ManagementRequest<SqlSecretRotationSummary> Move(string organizationId, InfisicalRotationAddress address,
-        SqlSecretRotationMove move)
+    internal ManagementRequest<SqlSecretRotationSummary> Move<TWire>(Func<string, HttpContent, HttpRequestMessage> build, string organizationId, InfisicalRotationAddress address,
+        SqlSecretRotationMove move) where TWire : class, ISqlRotationEvidence
     {
         ArgumentNullException.ThrowIfNull(move);
-        return new(IdPrefix + "post." + _operationProfile + ".by.rotationId.move",
-            (apis, body, token) => apis.SqlRotations.Move(CredentialType, address.RotationId, body!, token),
+        return Request<SqlSecretRotationSummary, TWire>(IdPrefix + "post." + _operationProfile + ".by.rotationId.move",
+            body => build(address.RotationId, body!),
             HttpMethod.Post, RotationPath(address) + "/move",
             MoveTarget(organizationId, address, move), move.Write,
             root => new(RotationObject(root), this, address.ProjectId, address.RotationId,
@@ -168,52 +180,64 @@ internal sealed class SqlSecretRotationFamily
     internal ManagementRequest<SqlSecretRotationList> ListSubset(string organizationId, string projectId)
     {
         ManagementJson.Text(projectId);
-        return new("infisical.get.v2.secret.rotations",
-            (apis, _, token) => apis.SqlRotations.ListCatalog(projectId, token),
+        return Request<SqlSecretRotationList, ListSecretRotationsEvidence>("infisical.get.v2.secret.rotations",
+            _ => ManagementWire.ListSecretRotations(projectId),
             HttpMethod.Get,
             "/api/v2/secret-rotations?projectId=" + Uri.EscapeDataString(projectId),
             new(organizationId, projectId, secondaryId: CredentialType + "-subset"), null,
-            root => ReadList(root, projectId, true), false);
+            root => ReadList(root, projectId, true), false, new ListSecretRotationsEvidence.Reader(CredentialType));
     }
 
     internal ManagementRequest<SqlSecretRotationOptions> OptionsSubset(string organizationId) =>
-        new("infisical.get.v2.secret.rotations.options", static (apis, _, token) => apis.SqlRotations.Options(token),
+        Request<SqlSecretRotationOptions, ListSecretRotationOptionsEvidence>("infisical.get.v2.secret.rotations.options",
+            static _ => ManagementWire.ListSecretRotationOptions(),
             HttpMethod.Get, "/api/v2/secret-rotations/options",
             new(organizationId, secondaryId: CredentialType + "-subset"), null, root =>
             {
-                SqlSecretRotationShared.Only(root, "secretRotationOptions");
+                root.RequireClosed();
                 var result = new List<SqlSecretRotationOption>();
                 try
                 {
-                    foreach (var item in ManagementJson.Array(root, "secretRotationOptions"))
-                        if (ManagementJson.Required(item, "type") == CredentialType) result.Add(new(item, this));
-                    return new(result);
+                    foreach (var item in root.SecretRotationOptions.Required)
+                        if (item.Type.Required == CredentialType) result.Add(new(item, this));
+                    return new(_profile, result);
                 }
                 catch { foreach (var item in result) item.Dispose(); throw; }
-            }, false);
+            }, false, new ListSecretRotationOptionsEvidence.Reader(CredentialType));
 
-    private SqlSecretRotationList ReadList(JsonElement root, string projectId, bool subset)
+    private SqlSecretRotationList ReadList(SqlRotationWire root, string projectId, bool subset)
     {
-        SqlSecretRotationShared.Only(root, "secretRotations");
+        root.RequireClosed();
         var result = new List<SqlSecretRotationSummary>();
         try
         {
-            foreach (var item in ManagementJson.Array(root, "secretRotations"))
-                if (!subset || ManagementJson.Required(item, "type") == CredentialType) result.Add(new(item, this, projectId));
+            foreach (var item in root.SecretRotations.Required)
+                if (!subset || item.Type.Required == CredentialType) result.Add(new(item, this, projectId));
             return new(result, !subset);
         }
         catch { foreach (var item in result) item.Dispose(); throw; }
     }
 
-    private SqlSecretRotationSummary Read(JsonElement root, InfisicalRotationAddress address) =>
+    private SqlSecretRotationSummary Read(SqlRotationWire root, InfisicalRotationAddress address) =>
         new(RotationObject(root), this, address.ProjectId, address.RotationId,
             environment: address.Environment, secretPath: address.Folder);
 
-    private static JsonElement RotationObject(JsonElement root)
+    private static SqlRotationWire RotationObject(SqlRotationWire root)
     {
-        SqlSecretRotationShared.Only(root, "secretRotation");
-        return ManagementJson.Object(root, "secretRotation");
+        root.RequireClosed();
+        return root.SecretRotation.Required;
     }
+
+    private static ManagementRequest<T> Request<T, TWire>(string id, Func<HttpContent?, HttpRequestMessage> build,
+        HttpMethod method, string path, ManagementTarget target, Action<Utf8JsonWriter>? write,
+        Func<SqlRotationWire, T> project, bool mutation = true, System.Text.Json.Serialization.JsonConverter<TWire>? reader = null)
+        where T : class, IDisposable where TWire : class, ISqlRotationEvidence =>
+        ManagementRequest<T>.Create<TWire>(id, build, method, path, target, write, (wire, scope) =>
+        {
+            T result = project(wire.Body);
+            scope.Transfer();
+            return result;
+        }, mutation, reader: reader);
 
     private string RotationPath(InfisicalRotationAddress address)
     {

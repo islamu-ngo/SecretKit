@@ -14,6 +14,22 @@ public sealed class OrganizationMembershipTests
     private const string Path = "/api/v2/organizations/" + Org + "/memberships";
 
     [Test]
+    [Arguments("2026-01-01T12:00:00", SecretStatus.Unknown)]
+    [Arguments("2026-01-01T12:00:00.1200+00:00", SecretStatus.Invalid)]
+    public async Task LoginDateIsValidatedBeforeNestedUserCorrespondence(string login, SecretStatus expected)
+    {
+        var row = Row(list: true);
+        row["lastLoginTime"] = login;
+        row["userId"] = Membership;
+        using var transport = Transport(new Wire("GET", Path, ListBody(row)));
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
+        using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
+        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, new(Org)));
+        await Assert.That(result.Status).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task ListUsesNativeUnpaginatedWireAndProtectedUserProjection()
     {
         var wire = new Wire("GET", Path, ListBody(Row(list: true)));
@@ -35,8 +51,7 @@ public sealed class OrganizationMembershipTests
         await Assert.That(summary.User.Username).IsEqualTo("private-user");
         await Assert.That(summary.IsActive).IsFalse();
         await Assert.That(summary.Role).IsEqualTo("member");
-        await Assert.That(summary.IncludesPermissions).IsFalse();
-        await Assert.That(JsonSerializer.Serialize(summary)).IsEqualTo("""{"IncludesPermissions":false}""");
+        await Assert.That(JsonSerializer.Serialize(summary)).IsEqualTo("{}");
         await Assert.That(JsonSerializer.Serialize(summary.User)).IsEqualTo("{}");
         await Assert.That(summary.ToString().Contains(Membership, StringComparison.Ordinal)).IsFalse();
         await Assert.That(summary.User.ToString().Contains("private", StringComparison.Ordinal)).IsFalse();

@@ -51,9 +51,9 @@ public sealed class ManagementSerializationTests
         string canary = "body-canary" + new string('x', ManagementJson.BodyBudget);
 
         var error = await Assert.That(() => new ManagementRequest<GroupMetadata>("infisical.post.v1.groups",
-                static (_, _, _) => throw new InvalidOperationException(), HttpMethod.Post, "/api/v1/groups",
+                static (_, _) => throw new InvalidOperationException(), HttpMethod.Post, "/api/v1/groups",
                 new(Organization), writer => writer.WriteStringValue(canary),
-                static _ => throw new InvalidOperationException()))
+                static (_, _, _) => throw new InvalidOperationException(), successStatus: 200, mutation: true, repeatedQueryKeys: null))
             .Throws<ArgumentException>();
 
         await Assert.That(error!.Message).IsEqualTo("The management input exceeds its byte budget.");

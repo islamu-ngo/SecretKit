@@ -58,7 +58,7 @@ public sealed class OrganizationBulkMetadataTests
             await Assert.That(value.ProjectFavorites.Value.Count).IsEqualTo(shape == "empty" ? 0 : 1);
             if (shape == "value") await Assert.That(value.ProjectFavorites.Value[0]).IsEqualTo("private-project");
         }
-        await Assert.That(JsonSerializer.Serialize(value)).IsEqualTo("""{"IncludesPermissions":false}""");
+        await Assert.That(JsonSerializer.Serialize(value)).IsEqualTo("{}");
         await Assert.That(value.ToString().Contains("private", StringComparison.Ordinal)).IsFalse();
     }
 

@@ -2,8 +2,9 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Refit;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
+using SecretKit.Internal;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -95,6 +96,121 @@ public sealed class CloudIdentityAuthenticationTests
     }
 
     [Test]
+    [Arguments("aws", "GET")]
+    [Arguments("aws", "POST")]
+    [Arguments("aws", "PATCH")]
+    [Arguments("aws", "DELETE")]
+    [Arguments("azure", "GET")]
+    [Arguments("azure", "POST")]
+    [Arguments("azure", "PATCH")]
+    [Arguments("azure", "DELETE")]
+    [Arguments("gcp", "GET")]
+    [Arguments("gcp", "POST")]
+    [Arguments("gcp", "PATCH")]
+    [Arguments("gcp", "DELETE")]
+    [Arguments("alicloud", "GET")]
+    [Arguments("alicloud", "POST")]
+    [Arguments("alicloud", "PATCH")]
+    [Arguments("alicloud", "DELETE")]
+    public async Task MalformedForeignIdentityEchoIsInvalidBeforeUuidValidation(string strategy, string method)
+    {
+        var root = JsonNode.Parse(Response(strategy))!.AsObject();
+        root.First().Value!["identityId"] = "not-a-uuid";
+        var wire = new Wire(root.ToJsonString());
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
+        var target = Approved(strategy, method);
+
+        switch (strategy)
+        {
+            case "aws":
+                using (var request = Aws(method)) await AssertInvalid(request);
+                break;
+            case "azure":
+                using (var request = Azure(method)) await AssertInvalid(request);
+                break;
+            case "gcp":
+                using (var request = Gcp(method)) await AssertInvalid(request);
+                break;
+            default:
+                using (var request = AliCloud(method)) await AssertInvalid(request);
+                break;
+        }
+
+        async Task AssertInvalid<T>(ManagementRequest<T> request) where T : notnull
+        {
+            var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
+            var result = await client.ExecuteAsync(request, authority,
+                authority.IssueGrant(request.OperationId, target), receipt);
+            await Assert.That(wire.Observed).IsTrue();
+            await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+            if (receipt is not null)
+                await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+        }
+    }
+
+    [Test]
+    [Arguments("root-extra", SecretStatus.Unknown)]
+    [Arguments("row-extra", SecretStatus.Unknown)]
+    [Arguments("createdAt-kind", SecretStatus.Unknown)]
+    [Arguments("updatedAt-missing", SecretStatus.Unknown)]
+    [Arguments("createdAt-format", SecretStatus.Invalid)]
+    [Arguments("number-kind", SecretStatus.Invalid)]
+    public async Task ForeignCloudIdentityOnlyWinsAfterClosureAndTimestampStringPresence(string defect, SecretStatus expected)
+    {
+        var root = JsonNode.Parse(Response("aws"))!.AsObject();
+        var row = root["identityAwsAuth"]!.AsObject();
+        row["identityId"] = ForeignIdentityId;
+        switch (defect)
+        {
+            case "root-extra": root["extra"] = true; break;
+            case "row-extra": row["extra"] = true; break;
+            case "createdAt-kind": row["createdAt"] = false; break;
+            case "updatedAt-missing": row.Remove("updatedAt"); break;
+            case "createdAt-format": row["createdAt"] = "not-a-date"; break;
+            case "number-kind": row["accessTokenTTL"] = false; break;
+        }
+        using var request = Aws("GET");
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false,
+            new Wire(root.ToJsonString()));
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
+        var result = await client.ExecuteAsync(request, authority,
+            authority.IssueGrant(request.OperationId, Approved("aws", "GET")));
+        await Assert.That(result.Status).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(30, true)]
+    [Arguments(31, false)]
+    public async Task GeneratedCloudReaderEnforcesDepth32InsideOpaqueTrustedIps(int arrayDepth, bool accepted)
+    {
+        // The envelope and configuration objects contribute two levels before the opaque arrays.
+        string ips = new string('[', arrayDepth) + "false" + new string(']', arrayDepth);
+        string json = Response("aws").Replace("\"accessTokenTrustedIps\":false",
+            "\"accessTokenTrustedIps\":" + ips, StringComparison.Ordinal);
+        using var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json")
+        };
+        using var request = ManagementRequest<GetAwsAuthResult>.Create<GetAwsAuthResult>(
+            "infisical.get.v1.auth.aws.auth.identities.by.identityId", _ => ManagementWire.GetAwsAuth(IdentityId),
+            HttpMethod.Get, $"/api/v1/auth/aws-auth/identities/{IdentityId}",
+            new("org", resourceId: IdentityId), null, static (wire, _) => wire, mutation: false);
+
+        if (!accepted)
+        {
+            await Assert.That(async () => await request.ReadAsync(response, 1024 * 1024, CancellationToken.None))
+                .Throws<StructuralJsonException>();
+            return;
+        }
+
+        var result = await request.ReadAsync(response, 1024 * 1024, CancellationToken.None);
+        await Assert.That(result.IdentityAwsAuth.AccessTokenTrustedIps.Value.Value.GetRawText()).IsEqualTo(ips);
+    }
+
+    [Test]
     [Arguments("identity")]
     [Arguments("{11111111-1111-4111-8111-111111111111}")]
     [Arguments("11111111111141118111111111111111")]
@@ -127,10 +243,10 @@ public sealed class CloudIdentityAuthenticationTests
         using var azureDocument = JsonDocument.Parse(Response("azure"));
         using var gcpDocument = JsonDocument.Parse(Response("gcp"));
         using var aliDocument = JsonDocument.Parse(Response("alicloud"));
-        var awsResult = aws.Parse(awsDocument.RootElement);
-        var azureResult = azure.Parse(azureDocument.RootElement);
-        var gcpResult = gcp.Parse(gcpDocument.RootElement);
-        var aliResult = ali.Parse(aliDocument.RootElement);
+        var awsResult = await aws.ReadFixtureAsync(awsDocument.RootElement);
+        var azureResult = await azure.ReadFixtureAsync(azureDocument.RootElement);
+        var gcpResult = await gcp.ReadFixtureAsync(gcpDocument.RootElement);
+        var aliResult = await ali.ReadFixtureAsync(aliDocument.RootElement);
         await Assert.That(awsResult.Type).IsEqualTo("returned-aws");
         await Assert.That(awsResult.AllowedAccountIds).IsEqualTo("");
         await Assert.That(awsResult.AllowedPrincipalArns).IsEqualTo("returned-principals");
@@ -363,14 +479,14 @@ public sealed class CloudIdentityAuthenticationTests
         })
         {
             using var document = JsonDocument.Parse(response);
-            await Assert.That(() => Parse(strategy, document.RootElement)).Throws<ManagementContractException>();
+            await Assert.That(async () => await ReadConfigurationAsync(strategy, document.RootElement)).Throws<ManagementContractException>();
         }
         string valid = Response(strategy);
         using var absent = JsonDocument.Parse(valid.Replace("\"accessTokenTrustedIps\":false,", "", StringComparison.Ordinal)
             .Replace("\"accessTokenTTL\":0.5,", "", StringComparison.Ordinal)
             .Replace("\"accessTokenMaxTTL\":1.5,", "", StringComparison.Ordinal)
             .Replace("\"accessTokenNumUsesLimit\":0,", "", StringComparison.Ordinal));
-        var result = Parse(strategy, absent.RootElement);
+        var result = await ReadConfigurationAsync(strategy, absent.RootElement);
         await Assert.That(result.AccessTokenTrustedIps.IsPresent).IsFalse();
         await Assert.That(result.AccessTokenTTL is null).IsTrue();
         await Assert.That(result.AccessTokenMaxTTL is null).IsTrue();
@@ -378,7 +494,7 @@ public sealed class CloudIdentityAuthenticationTests
         foreach (string unknown in new[] { "null", "[]", "{}", "\"opaque\"", "42" })
         {
             using var document = JsonDocument.Parse(valid.Replace("\"accessTokenTrustedIps\":false", "\"accessTokenTrustedIps\":" + unknown, StringComparison.Ordinal));
-            await Assert.That(Parse(strategy, document.RootElement).AccessTokenTrustedIps.IsPresent).IsTrue();
+            await Assert.That((await ReadConfigurationAsync(strategy, document.RootElement)).AccessTokenTrustedIps.IsPresent).IsTrue();
         }
     }
 
@@ -390,7 +506,7 @@ public sealed class CloudIdentityAuthenticationTests
             foreach (string node in new[] { "", ",\"" + field + "\":null", ",\"" + field + "\":\"\"" })
             {
                 using var document = JsonDocument.Parse("{\"identityGcpAuth\":{" + Common + ",\"type\":\"gce\"" + node + "}}");
-                var result = request.Parse(document.RootElement);
+                var result = await request.ReadFixtureAsync(document.RootElement);
                 var value = field == "allowedProjects" ? result.AllowedProjects : field == "allowedServiceAccounts" ? result.AllowedServiceAccounts : result.AllowedZones;
                 await Assert.That(value.IsPresent).IsEqualTo(node.Length != 0);
                 if (node.EndsWith("null", StringComparison.Ordinal)) await Assert.That(value.IsNull).IsTrue();
@@ -418,12 +534,12 @@ public sealed class CloudIdentityAuthenticationTests
         {
             string old = "\"" + field + "\":" + inner.GetProperty(field).GetRawText();
             using var malformed = JsonDocument.Parse(Response(strategy).Replace(old, "\"" + field + "\":false", StringComparison.Ordinal));
-            await Assert.That(() => Parse(strategy, malformed.RootElement)).Throws<ManagementContractException>();
+            await Assert.That(async () => await ReadConfigurationAsync(strategy, malformed.RootElement)).Throws<ManagementContractException>();
         }
         if (strategy != "alicloud")
         {
             using var absent = JsonDocument.Parse(Response(strategy).Replace(",\"accessTokenPeriod\":1.25", "", StringComparison.Ordinal));
-            var result = Parse(strategy, absent.RootElement);
+            var result = await ReadConfigurationAsync(strategy, absent.RootElement);
             ManagementNumber? period = result switch
             {
                 AwsAuthConfiguration aws => aws.AccessTokenPeriod,
@@ -452,38 +568,31 @@ public sealed class CloudIdentityAuthenticationTests
     [Arguments("alicloud", "POST")]
     [Arguments("alicloud", "PATCH")]
     [Arguments("alicloud", "DELETE")]
-    public async Task HandwrittenRefitRoutesConstructWithoutDispatch(string strategy, string method)
+    public async Task GeneratedRoutesConstructWithoutDispatch(string strategy, string method)
     {
         var wire = new Wire("{}");
-        using var client = new HttpClient(wire) { BaseAddress = new("https://management.test") };
-        var api = RestService.For<ICloudIdentityAuthenticationApi>(client,
-            new RefitSettings { ExceptionFactory = _ => ValueTask.FromResult<Exception?>(null) });
+        var origin = new Uri("https://management.test");
+        using var transport = new ManagementTransport(origin, 1024 * 1024, null, false, wire);
         using var body = new StringContent("""{"canary":false}""", Encoding.UTF8, "application/json");
-        using var request = await ((strategy, method) switch
+        using var request = await (strategy switch
         {
-            ("aws", "GET") => api.GetAws(IdentityId, default),
-            ("aws", "POST") => api.AttachAws(IdentityId, body, default),
-            ("aws", "PATCH") => api.UpdateAws(IdentityId, body, default),
-            ("aws", "DELETE") => api.DeleteAws(IdentityId, default),
-            ("azure", "GET") => api.GetAzure(IdentityId, default),
-            ("azure", "POST") => api.AttachAzure(IdentityId, body, default),
-            ("azure", "PATCH") => api.UpdateAzure(IdentityId, body, default),
-            ("azure", "DELETE") => api.DeleteAzure(IdentityId, default),
-            ("gcp", "GET") => api.GetGcp(IdentityId, default),
-            ("gcp", "POST") => api.AttachGcp(IdentityId, body, default),
-            ("gcp", "PATCH") => api.UpdateGcp(IdentityId, body, default),
-            ("gcp", "DELETE") => api.DeleteGcp(IdentityId, default),
-            ("alicloud", "GET") => api.GetAliCloud(IdentityId, default),
-            ("alicloud", "POST") => api.AttachAliCloud(IdentityId, body, default),
-            ("alicloud", "PATCH") => api.UpdateAliCloud(IdentityId, body, default),
-            _ => api.DeleteAliCloud(IdentityId, default)
+            "aws" => Build(Aws(method)),
+            "azure" => Build(Azure(method)),
+            "gcp" => Build(Gcp(method)),
+            _ => Build(AliCloud(method))
         });
         await Assert.That(request.Method.Method).IsEqualTo(method);
-        await Assert.That(new Uri(client.BaseAddress, request.RequestUri!).AbsolutePath).IsEqualTo($"/api/v1/auth/{strategy}-auth/identities/{IdentityId}");
+        await Assert.That(new Uri(origin, request.RequestUri!).AbsolutePath).IsEqualTo($"/api/v1/auth/{strategy}-auth/identities/{IdentityId}");
         if (method is "POST" or "PATCH")
             await Assert.That(await request.Content!.ReadAsStringAsync()).IsEqualTo("""{"canary":false}""");
         else await Assert.That(request.Content is null).IsTrue();
         await Assert.That(wire.Observed).IsFalse();
+
+        async Task<HttpRequestMessage> Build<T>(ManagementRequest<T> operation) where T : notnull
+        {
+            using (operation)
+                return await transport.BuildAsync(operation, body, CancellationToken.None);
+        }
     }
 
     private static ManagementRequest<AwsAuthConfiguration> Aws(string method) => method switch
@@ -522,14 +631,14 @@ public sealed class CloudIdentityAuthenticationTests
             "gcp" => CloudIdentityAuthenticationOperations.GcpAuthConfigurationTarget("org", IdentityId, new(GcpAuthConfigurationType.Iam), method == "PATCH"),
             _ => CloudIdentityAuthenticationOperations.AliCloudAuthConfigurationTarget("org", IdentityId, new("arns"), method == "PATCH")
         };
-    private static WorkloadAuthConfiguration Parse(string strategy, JsonElement root)
+    private static async ValueTask<WorkloadAuthConfiguration> ReadConfigurationAsync(string strategy, JsonElement root)
     {
         switch (strategy)
         {
-            case "aws": using (var request = Aws("GET")) return request.Parse(root);
-            case "azure": using (var request = Azure("GET")) return request.Parse(root);
-            case "gcp": using (var request = Gcp("GET")) return request.Parse(root);
-            default: using (var request = AliCloud("GET")) return request.Parse(root);
+            case "aws": using (var request = Aws("GET")) return await request.ReadFixtureAsync(root);
+            case "azure": using (var request = Azure("GET")) return await request.ReadFixtureAsync(root);
+            case "gcp": using (var request = Gcp("GET")) return await request.ReadFixtureAsync(root);
+            default: using (var request = AliCloud("GET")) return await request.ReadFixtureAsync(root);
         }
     }
     private static JsonDocument Body<T>(ManagementRequest<T> request) where T : notnull

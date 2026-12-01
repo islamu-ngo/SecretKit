@@ -77,7 +77,7 @@ public sealed class PermissionContractVariantTests
     [Test]
     public async Task EmptyShapesDoNotRelaxSubjectOperatorActionOrBudgetConstraints()
     {
-        await Assert.That(() => new ProjectRolePermission(ProjectRoleSubject.Secrets, Array.Empty<ProjectRoleAction>())).Throws<ArgumentException>();
+        await Assert.That(() => ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, Array.Empty<ProjectRoleAction>())).Throws<ArgumentException>();
         await Assert.That(() => new ProjectRolePermission(ProjectRoleSubject.Role, ProjectRoleAction.Read, conditions: [])).Throws<ArgumentException>();
         await Assert.That(() => new OrganizationRolePermission(OrganizationRoleSubject.Role, OrganizationRoleAction.Read, conditions: [])).Throws<ArgumentException>();
         await Assert.That(() => new ProjectRolePermission(ProjectRoleSubject.SecretFolders, ProjectRoleAction.Read, secretTags: new())).Throws<ArgumentException>();
@@ -183,12 +183,25 @@ public sealed class PermissionContractVariantTests
             using var document = JsonDocument.Parse(json);
             await Assert.That(() => new RolePermissionSummary(document.RootElement)).Throws<ManagementContractException>();
         }
-        using var absent = JsonDocument.Parse("{}");
-        using var empty = JsonDocument.Parse("""{"permissions":[]}""");
-        using var unknown = JsonDocument.Parse("""{"permissions":null}""");
-        await Assert.That(RolePermissionSummary.Read(absent.RootElement)).IsNull();
-        await Assert.That(RolePermissionSummary.Read(empty.RootElement)!.Count).IsEqualTo(0);
-        await Assert.That(() => RolePermissionSummary.Read(unknown.RootElement)).Throws<ManagementContractException>();
+        using var request = ScopedAccessOperations.GetOrganizationRole(Org, Role);
+        var role = new JsonObject
+        {
+            ["id"] = Role,
+            ["orgId"] = Org,
+            ["name"] = "role-private",
+            ["slug"] = "role-private",
+            ["createdAt"] = "2026-01-01T00:00:00Z",
+            ["updatedAt"] = "2026-01-01T00:00:00Z"
+        };
+        var envelope = new JsonObject { ["role"] = role };
+        ValueTask<RoleSummary> Read() => request.ReadFixtureAsync(JsonSerializer.SerializeToElement(envelope));
+
+        await Assert.That((await Read()).Permissions).IsNull();
+        role["permissions"] = new JsonArray();
+        await Assert.That((await Read()).Permissions!.Count).IsEqualTo(0);
+        role["permissions"] = null;
+        var error = await Assert.That(async () => await Read()).Throws<ManagementContractException>();
+        await Assert.That(error!.Status).IsEqualTo(SecretStatus.Unknown);
     }
 
     [Test]

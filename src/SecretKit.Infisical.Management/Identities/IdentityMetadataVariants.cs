@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -31,6 +32,14 @@ public readonly struct IdentityField<T> where T : notnull
 /// <summary>Returned metadata entry, independently copied from the response, not request metadata.</summary>
 public sealed class IdentityMetadataEntry
 {
+    internal IdentityMetadataEntry(string id, string key, string value, bool nonempty = false)
+    {
+        Id = IdentityMetadataWire.Checked(id);
+        Key = IdentityMetadataWire.Checked(key);
+        Value = IdentityMetadataWire.Checked(value);
+        if (nonempty && (Id.Length == 0 || Key.Length == 0 || Value.Length == 0))
+            throw new ManagementContractException(SecretStatus.Unknown);
+    }
     internal IdentityMetadataEntry(JsonElement value, bool nonempty)
     {
         Id = IdentityMetadataWire.RequiredString(value, "id", nonempty);
@@ -50,6 +59,15 @@ public sealed class IdentityMetadataEntry
 /// <summary>Known custom-role metadata. The unspecified permissions node is deliberately unexported.</summary>
 public sealed class IdentityCustomRoleMetadata
 {
+    internal IdentityCustomRoleMetadata(ListMachineIdentitiesResultIdentitiesItemCustomRole row)
+    {
+        Id = IdentityMetadataWire.Checked(row.Id);
+        Name = IdentityMetadataWire.Checked(row.Name);
+        Slug = IdentityMetadataWire.Checked(row.Slug);
+        Description = IdentityMetadataWire.TextField(row.Description);
+        HasPermissions = row.Permissions.HasValue || row.Permissions.IsNull;
+        PermissionsIsNull = row.Permissions.IsNull;
+    }
     internal IdentityCustomRoleMetadata(JsonElement value)
     {
         Id = IdentityMetadataWire.RequiredString(value, "id");
@@ -71,10 +89,6 @@ public sealed class IdentityCustomRoleMetadata
     public bool HasPermissions { get; }
     /// <summary>Gets whether the returned permissions node was explicitly null.</summary>
     public bool PermissionsIsNull { get; }
-    /// <summary>Always false: permission-node values are deliberately not projected.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned role metadata explicitly withholds permission values.")]
-    public bool IncludesPermissionValues => false;
     /// <summary>Returns a marker without role metadata.</summary>
     public override string ToString() => "[IdentityCustomRoleMetadata]";
 }
@@ -82,6 +96,20 @@ public sealed class IdentityCustomRoleMetadata
 /// <summary>Outer membership metadata kept separate from the nested identity.</summary>
 public sealed class IdentityMembershipMetadata
 {
+    internal IdentityMembershipMetadata(string id, string identity, string created, string updated, string role,
+        WireOptional<string> roleId, WireOptional<string> method, WireOptional<string> login,
+        WireOptional<ListMachineIdentitiesResultIdentitiesItemCustomRole> custom)
+    {
+        Id = IdentityMetadataWire.Checked(id);
+        IdentityId = identity;
+        CreatedAt = IdentityMetadataWire.TextField(created);
+        UpdatedAt = IdentityMetadataWire.TextField(updated);
+        Role = IdentityMetadataWire.TextField(role);
+        RoleId = IdentityMetadataWire.TextField(roleId);
+        LastLoginAuthMethod = IdentityMetadataWire.TextField(method);
+        LastLoginTime = IdentityMetadataWire.TextField(login);
+        CustomRole = custom.HasValue ? IdentityField<IdentityCustomRoleMetadata>.Present(new(custom.Value)) : default;
+    }
     internal IdentityMembershipMetadata(JsonElement value, string identityId)
     {
         Id = IdentityMetadataWire.RequiredString(value, "id");
@@ -114,16 +142,24 @@ public sealed class IdentityMembershipMetadata
     [JsonIgnore] public IdentityField<string> LastLoginTime { get; }
     /// <summary>Gets custom-role metadata when returned; absence is retained.</summary>
     [JsonIgnore] public IdentityField<IdentityCustomRoleMetadata> CustomRole { get; }
-    /// <summary>Always false: this metadata does not export effective permissions.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned membership metadata does not establish effective permissions.")]
-    public bool IncludesPermissions => false;
     /// <summary>Returns a marker without membership or identity coordinates.</summary>
     public override string ToString() => "[IdentityMembershipMetadata]";
 }
 
 internal static class IdentityMetadataWire
 {
+    internal static string Checked(string value) => value is { Length: <= 16384 } ? value :
+        throw new ManagementContractException(SecretStatus.Unknown);
+    internal static IdentityField<T> AsField<T>(WireOptional<T> value) where T : notnull =>
+        value.HasValue ? IdentityField<T>.Present(value.Value) : value.IsNull ? IdentityField<T>.Null() : default;
+    internal static IdentityField<string> TextField(string value) => IdentityField<string>.Present(Checked(value));
+    internal static IdentityField<string> TextField(WireOptional<string> value) =>
+        value.HasValue ? TextField(value.Value) : value.IsNull ? IdentityField<string>.Null() : default;
+    internal static IdentityField<IReadOnlyList<T>> Array<TWire, T>(WireOptional<TWire[]> values, Func<TWire, T> convert)
+        where TWire : class => values.HasValue ? Array(values.Value, convert) : default;
+    internal static IdentityField<IReadOnlyList<T>> Array<TWire, T>(TWire[] values, Func<TWire, T> convert) where TWire : class =>
+        IdentityField<IReadOnlyList<T>>.Present(System.Array.AsReadOnly(System.Array.ConvertAll(values, value =>
+            value is null ? throw new ManagementContractException(SecretStatus.Unknown) : convert(value))));
     internal static IdentityField<T> Field<T>(JsonElement value, string field, Func<JsonElement, T> parse,
         bool nullable = false) where T : notnull
     {
@@ -152,5 +188,5 @@ internal static class IdentityMetadataWire
     internal static IdentityField<IReadOnlyList<T>> Collection<T>(JsonElement value, string field,
         Func<JsonElement, T> parse) where T : notnull =>
         Field<IReadOnlyList<T>>(value, field,
-            child => Array.AsReadOnly(ManagementJson.Array(child).Select(parse).ToArray()));
+            child => System.Array.AsReadOnly(ManagementJson.Array(child).Select(parse).ToArray()));
 }

@@ -26,7 +26,7 @@ public sealed class ManagementUuidFormatTests
     public async Task DeclaredInputUuidFormatsRejectBeforeDispatch(string operation)
     {
         using var valid = Request(Id);
-        foreach (string invalid in new[] { "not-a-uuid", Id.Replace("-", ""), "{" + Id + "}" })
+        foreach (string invalid in new[] { "not-a-uuid", Id.Replace("-", ""), "{" + Id + "}", " " + Id + " " })
             await Assert.That(() =>
             {
                 using var request = Request(invalid);
@@ -58,7 +58,7 @@ public sealed class ManagementUuidFormatTests
     [Arguments("project-template", "orgId")]
     public async Task MatchingSelectedCoordinatesDoNotReplaceDeclaredUuidValidation(string family, string field)
     {
-        foreach (string invalid in new[] { "not-a-uuid", Id.Replace("-", ""), "{" + Id + "}" })
+        foreach (string invalid in new[] { "not-a-uuid", Id.Replace("-", ""), "{" + Id + "}", " " + Id + " " })
         {
             string selectedOrg = field == "orgId" ? invalid : Org;
             string selectedId = field == "id" ? invalid : Id;

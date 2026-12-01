@@ -214,8 +214,7 @@ public sealed class GovernanceContractVariantTests
         }
         await Assert.That(metadata.OrganizationName.IsPresent).IsEqualTo(operation == "access");
         if (operation == "access") await Assert.That(metadata.OrganizationName.Value).IsEqualTo("private-org");
-        await Assert.That(metadata.IncludesRecipientPolicy).IsFalse();
-        await Assert.That(JsonSerializer.Serialize(metadata).Contains("private", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(JsonSerializer.Serialize(metadata)).IsEqualTo("{}");
         await Assert.That(metadata.ToString().Contains("private", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -301,8 +300,6 @@ public sealed class GovernanceContractVariantTests
                 if (value != "null") await Assert.That(field.Value).IsEqualTo("private-metadata");
             }
             await Assert.That(entry.UpdatedAt.Value).IsEqualTo("2026-01-02T00:00:00Z");
-            await Assert.That(entry.IncludesActorMetadata).IsFalse();
-            await Assert.That(entry.IncludesEventMetadata).IsFalse();
             await Assert.That(JsonSerializer.Serialize(entry).Contains("private", StringComparison.Ordinal)).IsFalse();
         }
     }

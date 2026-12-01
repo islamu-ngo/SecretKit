@@ -16,7 +16,7 @@ public sealed class ManagementTransport : IDisposable
 {
     private readonly HttpClient _http;
     private readonly HttpTransportBinding _binding;
-    private readonly ManagementRequestBuilder _requests;
+    private readonly Uri _origin;
     internal int ResponseLimit { get; }
     internal int RequestLimit { get; }
     internal TimeSpan OperationTimeout { get; }
@@ -55,12 +55,64 @@ public sealed class ManagementTransport : IDisposable
         OperationTimeout = network.OperationTimeout;
         _binding = new(origin, selection, handler);
         _http = _binding.Client;
-        _requests = new ManagementRequestBuilder(_binding.Requests);
+        _origin = _binding.Requests.BaseAddress!;
     }
 
-    internal Task<HttpRequestMessage> BuildAsync<T>(ManagementRequest<T> request,
-        HttpContent? body, CancellationToken cancellationToken) where T : notnull =>
-        _requests.BuildAsync(request, body, cancellationToken);
+    internal async Task<HttpRequestMessage> BuildAsync<T>(ManagementRequest<T> request,
+        HttpContent? body, CancellationToken cancellationToken) where T : notnull
+    {
+        Uri expected = new(_origin, request.Path);
+        Dictionary<string, List<string>> repeatedValues = request.RepeatedQueryKeys.ToDictionary(
+            key => key, _ => new List<string>(), StringComparer.Ordinal);
+        Dictionary<string, string> query = Query(expected, repeatedValues);
+        HttpRequestMessage message = await request.Build(body, cancellationToken).ConfigureAwait(false);
+
+        // Independently verify typed construction before the selected credential is attached.
+        try
+        {
+            Uri? actual = message.RequestUri;
+            if (actual is not null && !actual.IsAbsoluteUri)
+            {
+                actual = new Uri(_origin, actual);
+                message.RequestUri = actual;
+            }
+            Dictionary<string, List<string>> actualRepeatedValues = request.RepeatedQueryKeys.ToDictionary(
+                key => key, _ => new List<string>(), StringComparer.Ordinal);
+            if (actual is null || expected.Scheme != _origin.Scheme || expected.Authority != _origin.Authority ||
+                expected.UserInfo.Length != 0 || expected.Fragment.Length != 0 ||
+                actual.Scheme != _origin.Scheme || actual.Authority != _origin.Authority ||
+                actual.AbsolutePath != expected.AbsolutePath || actual.UserInfo.Length != 0 ||
+                actual.Fragment.Length != 0 || message.Method != request.Method ||
+                !Query(actual, actualRepeatedValues).OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .SequenceEqual(query.OrderBy(pair => pair.Key, StringComparer.Ordinal)) ||
+                repeatedValues.Any(pair => !pair.Value.SequenceEqual(actualRepeatedValues[pair.Key])))
+                throw new ManagementContractException(SecretStatus.Invalid);
+            return message;
+        }
+        catch
+        {
+            message.Dispose();
+            throw;
+        }
+    }
+
+    private static Dictionary<string, string> Query(Uri uri, Dictionary<string, List<string>> repeatedValues)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string component in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] pair = component.Split('=', 2);
+            string key = Uri.UnescapeDataString(pair[0]);
+            string value = pair.Length == 2 ? Uri.UnescapeDataString(pair[1]) : "";
+            if (repeatedValues.TryGetValue(key, out List<string>? repeated))
+            {
+                repeated.Add(value);
+                continue;
+            }
+            if (!values.TryAdd(key, value)) throw new ManagementContractException(SecretStatus.Invalid);
+        }
+        return values;
+    }
 
     internal Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
         _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
@@ -185,25 +237,13 @@ public sealed class ManagementClient
                 return SecretOutcome<T>.Failure(SecretStatus.Invalid);
             }
             using HttpResponseMessage response = await _transport.SendAsync(message, cancellationToken).ConfigureAwait(false);
-            bool credentialCheck = request.OperationId is
-                "infisical.post.v2.secret.rotations.postgres.credentials.by.rotationId.check.credentials" or
-                "infisical.post.v2.secret.rotations.mysql.credentials.by.rotationId.check.credentials" or
-                "infisical.post.v2.secret.rotations.mssql.credentials.by.rotationId.check.credentials";
-            if (credentialCheck && response.StatusCode == HttpStatusCode.NoContent)
-            {
-                using JsonDocument acknowledgementBody = JsonDocument.Parse("\"\"");
-                T acknowledgement = request.Parse(acknowledgementBody.RootElement);
-                receipt?.Record(DispatchEvidence.Applied);
-                cancellationToken.ThrowIfCancellationRequested();
-                return SecretOutcome<T>.Success(acknowledgement);
-            }
             if (response.StatusCode == HttpStatusCode.Accepted)
             {
                 receipt?.Record(DispatchEvidence.Pending);
                 cancellationToken.ThrowIfCancellationRequested();
                 return SecretOutcome<T>.Failure(SecretStatus.Pending);
             }
-            if (response.StatusCode != HttpStatusCode.OK || credentialCheck)
+            if ((int)response.StatusCode != request.SuccessStatus)
             {
                 SecretStatus status = response.StatusCode switch
                 {
@@ -228,14 +268,7 @@ public sealed class ManagementClient
                 return await HttpFailureResponse.ReadAsync<T>(response, _transport.ResponseLimit, _time,
                     status, InfisicalErrorResponse.Project<T>, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
-            using JsonDocument? document = await BoundedJson.ReadJsonAsync(
-                response, _transport.ResponseLimit, 64, allowDuplicateProperties: false, cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (document is null)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                return SecretOutcome<T>.Failure(SecretStatus.Unknown);
-            }
-            T result = request.Parse(document.RootElement);
+            T result = await request.ReadAsync(response, _transport.ResponseLimit, cancellationToken).ConfigureAwait(false);
             receipt?.Record(DispatchEvidence.Applied);
             // If cancellation wins after a complete response, preserve its known receipt,
             // but do not leak an owned material result that the caller cannot receive.

@@ -30,6 +30,32 @@ public sealed class ProjectTemplateTests
     }
 
     [Test]
+    public async Task ExactDateTextSurvivesTheCompletedReadWithoutInventingType()
+    {
+        const string created = "2026-01-01T00:00:00.1200+00:00";
+        const string updated = "2026-01-02T08:00:00.0000000-04:00";
+        var row = Template(type: null).Replace("2026-01-01T00:00:00Z", created, StringComparison.Ordinal)
+            .Replace("2026-01-02T00:00:00Z", updated, StringComparison.Ordinal);
+        using var request = ProjectTemplateOperations.GetProjectTemplate(Org, TemplateId);
+        var result = await Read(request, "{\"projectTemplate\":" + row + "}");
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.Value.CreatedAt).IsEqualTo(created);
+        await Assert.That(result.Value.UpdatedAt).IsEqualTo(updated);
+        await Assert.That(result.Value.Type).IsNull();
+    }
+
+    [Test]
+    [Arguments(false, SecretStatus.Invalid)]
+    [Arguments(true, SecretStatus.Unknown)]
+    public async Task EarlierForeignTemplateWinsOnlyOnACompleteDocument(bool invalidTail, SecretStatus expected)
+    {
+        var foreign = Template(OtherOrg).Replace("\"roles\":[]", "\"roles\":false", StringComparison.Ordinal);
+        using var request = ProjectTemplateOperations.ListProjectTemplates(Org, ProjectTemplateType.SecretManager);
+        var result = await Read(request, "{\"projectTemplates\":[" + foreign + "]}" + (invalidTail ? "!" : ""));
+        await Assert.That(result.Status).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task IndependentDescriptionIntentRejectsDifferentWholeChange()
     {
         var approved = ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "private-template",
@@ -97,9 +123,9 @@ public sealed class ProjectTemplateTests
         await Assert.That(summary.OrganizationId).IsEqualTo(Org);
         await Assert.That(summary.Name).IsEqualTo("private-template");
         await Assert.That(summary.Type).IsEqualTo("secret-manager");
-        await Assert.That(summary.IncludesConfiguration).IsTrue();
+        await Assert.That(summary.Roles.Count).IsEqualTo(0);
         await Assert.That(summary.IncludesPermissionConditionValues).IsFalse();
-        await Assert.That(JsonSerializer.Serialize(summary)).IsEqualTo("""{"IncludesConfiguration":true,"IncludesPermissionConditionValues":false}""");
+        await Assert.That(JsonSerializer.Serialize(summary)).IsEqualTo("""{"IncludesPermissionConditionValues":false}""");
         await Assert.That(summary.ToString().Contains("private", StringComparison.Ordinal)).IsFalse();
         if (method is "POST" or "PATCH")
         {

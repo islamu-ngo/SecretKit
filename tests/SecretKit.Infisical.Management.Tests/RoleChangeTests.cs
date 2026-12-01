@@ -322,7 +322,7 @@ public sealed class RoleChangeTests
         OrganizationRoleAction[] actions = [OrganizationRoleAction.Connect];
         string[] selectors = ["original-private"];
         RoleCondition[] conditions = [new(RoleConditionField.ConnectionId, RoleStringClause.Compare(included: selectors))];
-        OrganizationRolePermission[] permissions = [new(OrganizationRoleSubject.AppConnections, actions, conditions: conditions)];
+        OrganizationRolePermission[] permissions = [OrganizationRolePermission.WithActions(OrganizationRoleSubject.AppConnections, actions, conditions: conditions)];
         var change = new OrganizationRoleChange("Original role", Slug, permissions: permissions);
         using var request = RoleChangeOperations.CreateOrganizationRole(Org, change);
         var target = RoleChangeOperations.OrganizationCreationTarget(Org, change);
@@ -369,7 +369,7 @@ public sealed class RoleChangeTests
             conditions: [new(RoleConditionField.Name, RoleStringClause.Compare(notEqual: "unselected"))])).Throws<ArgumentException>();
         await Assert.That(() => new ProjectRolePermission(ProjectRoleSubject.SecretFolders, ProjectRoleAction.Read,
             secretTags: new(all: ["tag"]))).Throws<ArgumentException>();
-        await Assert.That(() => new ProjectRolePermission(ProjectRoleSubject.Secrets, Array.Empty<ProjectRoleAction>())).Throws<ArgumentException>();
+        await Assert.That(() => ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, Array.Empty<ProjectRoleAction>())).Throws<ArgumentException>();
         await Assert.That(() => new OrganizationRoleChange()).Throws<ArgumentException>();
         await Assert.That(() => new OrganizationRoleChange(slug: new string('x', 65))).Throws<ArgumentException>();
         await Assert.That(() => RoleChangeOperations.CreateOrganizationRole(Org, new(name: "missing fields"))).Throws<ArgumentException>();
@@ -519,13 +519,13 @@ public sealed class RoleChangeTests
     private static OrganizationRoleChange OrganizationChange(string? defect = null) =>
         new(defect == "intent" ? "Other role" : "Reviewed role", Slug,
             defect == "description" ? new(null) : new("Reviewed description"),
-            [new(OrganizationRoleSubject.AppConnections, new[] { OrganizationRoleAction.Read, OrganizationRoleAction.Connect },
+            [OrganizationRolePermission.WithActions(OrganizationRoleSubject.AppConnections, new[] { OrganizationRoleAction.Read, OrganizationRoleAction.Connect },
                 inverted: defect != "inversion", conditions: [new(RoleConditionField.ConnectionId,
                     defect == "condition" ? RoleStringClause.Literal("broader") : Clause())])]);
     private static ProjectRoleChange ProjectChange(string? defect = null) =>
         new(defect == "intent" ? "Other role" : "Reviewed role", Slug,
             defect == "description" ? new(null) : new("Reviewed description"),
-            [new(ProjectRoleSubject.Secrets, new[] { ProjectRoleAction.DescribeSecret, ProjectRoleAction.ReadValue },
+            [ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, new[] { ProjectRoleAction.DescribeSecret, ProjectRoleAction.ReadValue },
                 inverted: defect != "inversion", conditions:
                 [new(RoleConditionField.Environment, defect == "condition" ? RoleStringClause.Literal("broader") : Clause()),
                 new(RoleConditionField.SecretPath, RoleStringClause.Compare(glob: "/reviewed/**"))],

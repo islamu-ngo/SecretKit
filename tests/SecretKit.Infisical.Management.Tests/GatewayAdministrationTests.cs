@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Refit;
 using SecretKit.Core;
 
 namespace SecretKit.Infisical.Management.Tests;
@@ -74,25 +73,38 @@ public sealed class GatewayAdministrationTests
     [Arguments(1)]
     [Arguments(2)]
     [Arguments(3)]
-    public async Task HandwrittenBuildersUseExactRoutes(int route)
+    public async Task ManagementRoutesConstructWithoutDispatch(int route)
     {
-        using var http = new HttpClient { BaseAddress = new("https://management.test") };
-        var api = RestService.For<IGatewayAdministrationApi>(http);
+        using var wire = new Wire("{}");
+        var origin = new Uri("https://management.test");
+        using var transport = new ManagementTransport(origin, 65536, null, false, wire);
+        using var auth = GatewayAuthenticationInput.Token();
         using var body = new StringContent("{}");
         using var message = await (route switch
         {
-            0 => api.Create(body, default),
-            1 => api.Get(Id, default),
-            2 => api.Update(Id, body, default),
-            _ => api.GenerateEnrollmentToken(Id, default)
+            0 => Build(GatewayAdministrationOperations.Create(Org, new(Name, auth)), body),
+            1 => Build(GatewayAdministrationOperations.Get(Org, Id), null),
+            2 => Build(GatewayAdministrationOperations.Update(Org, Id, new(Name, auth)), body),
+            _ => Build(GatewayAdministrationOperations.GenerateEnrollmentToken(Org, Id), null)
         });
         await Assert.That(message.Method).IsEqualTo(route switch { 1 => HttpMethod.Get, 2 => HttpMethod.Patch, _ => HttpMethod.Post });
-        await Assert.That(new Uri(http.BaseAddress!, message.RequestUri!).PathAndQuery).IsEqualTo(route switch
+        await Assert.That(new Uri(origin, message.RequestUri!).PathAndQuery).IsEqualTo(route switch
         {
             0 => "/api/v3/gateways",
             3 => "/api/v3/gateways/" + Id + "/token-auth/generate-enrollment-token",
             _ => "/api/v3/gateways/" + Id
         });
+        if (route is 0 or 2)
+            await Assert.That(await message.Content!.ReadAsStringAsync()).IsEqualTo("{}");
+        else
+            await Assert.That(message.Content is null).IsTrue();
+        await Assert.That(wire.LastPath).IsNull();
+
+        async Task<HttpRequestMessage> Build<T>(ManagementRequest<T> operation, HttpContent? content) where T : notnull
+        {
+            using (operation)
+                return await transport.BuildAsync(operation, content, CancellationToken.None);
+        }
     }
 
     [Test]
@@ -106,7 +118,7 @@ public sealed class GatewayAdministrationTests
         JsonObject fixture = Metadata(method);
         using var request = GatewayAdministrationOperations.Get(Org, Id);
         using var json = JsonDocument.Parse(fixture.ToJsonString());
-        var result = request.Parse(json.RootElement);
+        var result = await request.ReadFixtureAsync(json.RootElement);
         await Assert.That(result.Id).IsEqualTo(Id);
         await Assert.That(result.Authentication.Method.ToString().ToLowerInvariant()).IsEqualTo(method);
         await Assert.That(result.HeartbeatTTL).IsEqualTo(2.5);
@@ -121,10 +133,10 @@ public sealed class GatewayAdministrationTests
         }
         fixture["heartbeatTTL"] = null;
         using var nullable = JsonDocument.Parse(fixture.ToJsonString());
-        await Assert.That(request.Parse(nullable.RootElement).HasHeartbeatTTL).IsTrue();
+        await Assert.That((await request.ReadFixtureAsync(nullable.RootElement)).HasHeartbeatTTL).IsTrue();
         fixture.Remove("heartbeatTTL");
         using var omitted = JsonDocument.Parse(fixture.ToJsonString());
-        await Assert.That(request.Parse(omitted.RootElement).HasHeartbeatTTL).IsFalse();
+        await Assert.That((await request.ReadFixtureAsync(omitted.RootElement)).HasHeartbeatTTL).IsFalse();
         foreach (object value in new object[] { result, result.Authentication, request })
         {
             await Assert.That(value.ToString()!.Contains("private", StringComparison.Ordinal)).IsFalse();
@@ -241,7 +253,39 @@ public sealed class GatewayAdministrationTests
         }
         using var request = GatewayAdministrationOperations.Get(Org, Id);
         using var json = JsonDocument.Parse(fixture.ToJsonString());
-        await Assert.That(() => request.Parse(json.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(json.RootElement)).Throws<ManagementContractException>();
+    }
+
+    [Test]
+    [Arguments(false, SecretStatus.Unknown)]
+    [Arguments(true, SecretStatus.Invalid)]
+    public async Task GatewaySelectionPrecedesUnsupportedAuthentication(bool foreign, SecretStatus expected)
+    {
+        var row = Metadata("token");
+        if (foreign) row["id"] = Guid.Empty.ToString();
+        row["authMethod"]!["method"] = "not-established";
+        using var wire = new Wire(row.ToJsonString());
+        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, false, wire);
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
+        using var request = GatewayAdministrationOperations.Get(Org, Id);
+        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, new(Org, resourceId: Id)));
+        await Assert.That(result.Status).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task EnrollmentWithMaterialButInvalidExpiryCannotSettleReceipt()
+    {
+        using var wire = new Wire("""{"token":"synthetic-token","expiresAt":"not-a-date"}""");
+        using var transport = new ManagementTransport(new("https://management.test"), 65536, null, false, wire);
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
+        using var request = GatewayAdministrationOperations.GenerateEnrollmentToken(Org, Id);
+        var receipt = client.CreateReceipt(request);
+        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, new(Org, resourceId: Id)), receipt);
+        if (result.IsSuccess) result.Value.Dispose();
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
     [Test]
@@ -249,7 +293,7 @@ public sealed class GatewayAdministrationTests
     {
         using var request = GatewayAdministrationOperations.GenerateEnrollmentToken(Org, Id);
         using var json = JsonDocument.Parse("""{"token":"enrollment-private","expiresAt":"2026-10-10T00:00:00Z"}""");
-        using var result = request.Parse(json.RootElement);
+        using var result = await request.ReadFixtureAsync(json.RootElement);
         json.Dispose();
         await Assert.That(result.Material.Reveal()).IsEqualTo("enrollment-private");
         await Assert.That(JsonSerializer.Serialize(result)).IsEqualTo("{}");
@@ -277,7 +321,7 @@ public sealed class GatewayAdministrationTests
         }
         using var request = GatewayAdministrationOperations.Get(Org, Id);
         using var json = JsonDocument.Parse(metadata.ToJsonString());
-        var value = request.Parse(json.RootElement);
+        var value = await request.ReadFixtureAsync(json.RootElement);
         await Assert.That(value.HasDirectAddress).IsEqualTo(variant > 0);
         await Assert.That(value.HasDirectHeartbeat).IsEqualTo(variant > 0);
         await Assert.That(value.HasHeartbeat).IsEqualTo(variant > 0);

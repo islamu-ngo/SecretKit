@@ -155,7 +155,7 @@ public sealed class ManagementNumberTests
         using var request = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts("org", IdentityId);
         ManagementNumber number;
         using (var document = JsonDocument.Parse("""{"deleted":1234567890.123400e+002}"""))
-            number = request.Parse(document.RootElement).Deleted;
+            number = (await request.ReadFixtureAsync(document.RootElement)).Deleted;
 
         await Assert.That(number.Export()).IsEqualTo("1234567890.123400e+002");
         await Assert.That(number.GetDecimal()).IsEqualTo(123456789012.34m);

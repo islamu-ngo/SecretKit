@@ -114,10 +114,11 @@ public sealed class ManagementBoundaryTests
         var client = new ManagementClient(transport);
         var tokens = new Tokens { Forbidden = true };
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
+        using var established = ScopedAccessOperations.GetGroup(OrgId, GroupId);
         using var request = new ManagementRequest<GroupMetadata>(operationId,
-            (apis, _, token) => apis.Groups.Get(GroupId, token), HttpMethod.Get, path,
-            new(OrgId), null, _ => throw new InvalidOperationException("Retired routes must not parse responses."),
-            mutation: false);
+            established.Build, HttpMethod.Get, path,
+            new(OrgId), null, static (_, _, _) => throw new InvalidOperationException("Retired routes must not parse responses."),
+            established.SuccessStatus, mutation: false, repeatedQueryKeys: null);
 
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(operationId, new(OrgId)));

@@ -98,10 +98,10 @@ public static class RoleChangeOperations
     {
         ArgumentNullException.ThrowIfNull(change);
         if (!change.CanCreate) throw new ArgumentException("Creation requires name, slug and permissions.");
-        return new("infisical.post.v1.organization.roles",
-            static (apis, body, token) => apis.Groups.CreateRole(body!, token), HttpMethod.Post, "/api/v1/organization/roles",
+        return ManagementRequest<RoleSummary>.Create<SecretKit.Infisical.Wire.CreateOrganizationRoleEvidence>("infisical.post.v1.organization.roles",
+            static body => SecretKit.Infisical.Wire.ManagementWire.CreateOrganizationRole(body!), HttpMethod.Post, "/api/v1/organization/roles",
             OrganizationCreationTarget(organizationId, change), change.Write,
-            root => Response(root, organizationId, null, null, change.Slug));
+            (wire, _) => new(wire.Body, organizationId, slug: change.Slug, change: true));
     }
 
     /// <summary>Builds organization-role update bound to exact role identity and complete change intent.</summary>
@@ -109,11 +109,11 @@ public static class RoleChangeOperations
         OrganizationRoleChange change)
     {
         ArgumentNullException.ThrowIfNull(change);
-        return new("infisical.patch.v1.organization.roles.by.roleId",
-            (apis, body, token) => apis.Groups.UpdateRole(roleId, body!, token), HttpMethod.Patch,
+        return ManagementRequest<RoleSummary>.Create<SecretKit.Infisical.Wire.UpdateOrganizationRoleEvidence>("infisical.patch.v1.organization.roles.by.roleId",
+            body => SecretKit.Infisical.Wire.ManagementWire.UpdateOrganizationRole(roleId, body!), HttpMethod.Patch,
             "/api/v1/organization/roles/" + ManagementJson.Escape(roleId),
             OrganizationUpdateTarget(organizationId, roleId, change), change.Write,
-            root => Response(root, organizationId, null, roleId, change.Slug));
+            (wire, _) => new(wire.Body, organizationId, roleId, change.Slug, change: true));
     }
 
     /// <summary>Builds project-role creation requiring name, slug and explicit permissions.</summary>
@@ -122,11 +122,11 @@ public static class RoleChangeOperations
     {
         ArgumentNullException.ThrowIfNull(change);
         if (!change.CanCreate) throw new ArgumentException("Creation requires name, slug and permissions.");
-        return new("infisical.post.v1.projects.by.projectId.roles",
-            (apis, body, token) => apis.Projects.CreateRole(projectId, body!, token), HttpMethod.Post,
+        return ManagementRequest<RoleSummary>.Create<SecretKit.Infisical.Wire.CreateProjectRoleV1Evidence>("infisical.post.v1.projects.by.projectId.roles",
+            body => SecretKit.Infisical.Wire.ManagementWire.CreateProjectRoleV1(projectId, body!), HttpMethod.Post,
             ProjectOperations.ProjectPath(projectId) + "/roles",
             ProjectCreationTarget(organizationId, projectId, change), change.Write,
-            root => Response(root, organizationId, projectId, null, change.Slug));
+            (wire, _) => new(wire, organizationId, projectId, slug: change.Slug, change: true));
     }
 
     /// <summary>Builds project-role update; omitted permission fields differ from an explicit empty permission list.</summary>
@@ -134,11 +134,11 @@ public static class RoleChangeOperations
         string roleId, ProjectRoleChange change)
     {
         ArgumentNullException.ThrowIfNull(change);
-        return new("infisical.patch.v1.projects.by.projectId.roles.by.roleId",
-            (apis, body, token) => apis.Projects.UpdateRole(projectId, roleId, body!, token), HttpMethod.Patch,
+        return ManagementRequest<RoleSummary>.Create<SecretKit.Infisical.Wire.UpdateProjectRoleV1Evidence>("infisical.patch.v1.projects.by.projectId.roles.by.roleId",
+            body => SecretKit.Infisical.Wire.ManagementWire.UpdateProjectRoleV1(projectId, roleId, body!), HttpMethod.Patch,
             ProjectOperations.ProjectPath(projectId) + "/roles/" + ManagementJson.Escape(roleId),
             ProjectUpdateTarget(organizationId, projectId, roleId, change), change.Write,
-            root => Response(root, organizationId, projectId, roleId, change.Slug));
+            (wire, _) => new(wire.Body, organizationId, projectId, roleId, change.Slug, change: true));
     }
 
     /// <summary>Host intent from independent scope and changes, never from an incoming request target.</summary>
@@ -178,16 +178,6 @@ public static class RoleChangeOperations
     private static ManagementTarget Intent(string org, string? project, string role, Action<Utf8JsonWriter> write) =>
         new(org, project, role, ManagementJson.IntentFingerprint(write, "role"));
 
-    private static RoleSummary Response(JsonElement root, string org, string? project, string? role, string? slug)
-    {
-        JsonElement value = ManagementJson.Object(root, "role");
-        if (project is not null && ManagementJson.Optional(value, "orgId") is { } returnedOrg && returnedOrg != org)
-            throw new ManagementContractException(SecretStatus.Invalid);
-        _ = ManagementJson.Required(value, "createdAt");
-        _ = ManagementJson.Required(value, "updatedAt");
-        _ = ManagementJson.Array(value, "permissions");
-        return new(value, project is null ? "orgId" : "projectId", project ?? org, role, slug);
-    }
 
     internal static void Fields(string? name, string? slug, RoleDescription? description, bool permissions)
     {

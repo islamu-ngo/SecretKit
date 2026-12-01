@@ -3,7 +3,9 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
 namespace SecretKit.Infisical.Management;
@@ -19,8 +21,9 @@ public sealed class ManagementRequest<T> : IDisposable where T : notnull
     private bool _disposed;
     internal HttpMethod Method { get; }
     internal string Path { get; }
-    internal Func<JsonElement, T> Parse { get; }
-    internal Func<ManagementRequestBuilder, HttpContent?, CancellationToken, Task<HttpRequestMessage>> Build { get; }
+    private readonly Func<HttpResponseMessage, int, CancellationToken, ValueTask<T>> _read;
+    internal int SuccessStatus { get; }
+    internal Func<HttpContent?, CancellationToken, Task<HttpRequestMessage>> Build { get; }
     internal IReadOnlyList<string> RepeatedQueryKeys { get; }
     /// <summary>Gets the exact protected target and intent that a host grant must independently approve.</summary>
     [JsonIgnore] public ManagementTarget Target { get; }
@@ -29,10 +32,12 @@ public sealed class ManagementRequest<T> : IDisposable where T : notnull
     /// <summary>Gets whether execution requires caller-held pre-dispatch mutation evidence.</summary>
     public bool IsMutation { get; }
 
+
     internal ManagementRequest(string operationId,
-        Func<ManagementRequestBuilder, HttpContent?, CancellationToken, Task<HttpRequestMessage>> build,
+        Func<HttpContent?, CancellationToken, Task<HttpRequestMessage>> build,
         HttpMethod method, string path, ManagementTarget target, Action<Utf8JsonWriter>? writeBody,
-        Func<JsonElement, T> parse, bool mutation = true, string[]? repeatedQueryKeys = null)
+        Func<HttpResponseMessage, int, CancellationToken, ValueTask<T>> read, int successStatus,
+        bool mutation, string[]? repeatedQueryKeys)
     {
         ArgumentNullException.ThrowIfNull(build);
         Build = build;
@@ -41,20 +46,8 @@ public sealed class ManagementRequest<T> : IDisposable where T : notnull
         Method = method;
         Path = path;
         Target = target;
-        Parse = root =>
-        {
-            T result = parse(root);
-            try
-            {
-                ManagementResponseContracts.Validate(operationId, root);
-                return result;
-            }
-            catch
-            {
-                (result as IDisposable)?.Dispose();
-                throw;
-            }
-        };
+        _read = read;
+        SuccessStatus = successStatus;
         IsMutation = mutation;
         if (writeBody is not null)
         {
@@ -62,6 +55,41 @@ public sealed class ManagementRequest<T> : IDisposable where T : notnull
             _body = ManagementJson.Serialize(writeBody, "management");
         }
     }
+
+    internal ValueTask<T> ReadAsync(HttpResponseMessage response, int maximumResponseBytes,
+        CancellationToken cancellationToken) => _read(response, maximumResponseBytes, cancellationToken);
+
+    internal static ManagementRequest<T> Create<TWire>(string operationId,
+        Func<HttpContent?, HttpRequestMessage> build, HttpMethod method, string path,
+        ManagementTarget target, Action<Utf8JsonWriter>? writeBody,
+        Func<TWire, WireMaterialScope, T> project, bool mutation = true, string[]? repeatedQueryKeys = null,
+        JsonConverter<TWire>? reader = null)
+        where TWire : class, IWireResponse =>
+        new(operationId, (body, _) => Task.FromResult(build(body)), method, path, target, writeBody,
+            async (response, maximum, token) =>
+            {
+                using var scope = new WireMaterialScope(32);
+                if (reader is not null) scope.Options.Converters.Add(reader);
+                var context = InfisicalManagementJsonContext.WithCustody(scope);
+                var metadata = (JsonTypeInfo<TWire>)context.GetTypeInfo(typeof(TWire))!;
+                TWire? wire = mutation
+                    ? await WireMaterialScope.ReadAcknowledgementAsync(response, maximum, metadata, token).ConfigureAwait(false)
+                    : await WireMaterialScope.ReadAsync(response, maximum, metadata, token).ConfigureAwait(false);
+                if (wire is null) throw new ManagementContractException(SecretStatus.Unknown);
+                // A projection transfers only material owned by its completed result.
+                // It must dispose that result if a later projection step fails.
+                return project(wire, scope);
+            }, TWire.SuccessStatus, mutation, repeatedQueryKeys);
+
+    internal static ManagementRequest<T> CreateNoContent<TWire>(string operationId,
+        Func<HttpRequestMessage> build, HttpMethod method, string path, ManagementTarget target,
+        Func<T> project) where TWire : class, IWireResponse =>
+        new(operationId, (_, _) => Task.FromResult(build()), method, path, target, null,
+            (response, _, _) => (int)response.StatusCode == TWire.SuccessStatus
+                ? ValueTask.FromResult(project())
+                : throw new ManagementContractException(SecretStatus.Unknown),
+            TWire.SuccessStatus, true, null);
+
 
     internal byte[]? CopyBody(int maximum = int.MaxValue)
     {
@@ -174,7 +202,7 @@ internal static class ManagementJson
 
     internal static string UuidInput(string value)
     {
-        if (!Guid.TryParseExact(value, "D", out _))
+        if (value is not { Length: 36 } || !Guid.TryParseExact(value, "D", out _))
             throw new ArgumentException("Invalid management UUID coordinate.");
         return value;
     }

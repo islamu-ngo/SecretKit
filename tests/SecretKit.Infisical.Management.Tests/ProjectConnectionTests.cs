@@ -34,10 +34,7 @@ public sealed class ProjectConnectionTests
         await Assert.That(row.AccountId).IsEqualTo("private-account");
         await Assert.That(row.CreatedAt).IsEqualTo("2026-01-01T00:00:00Z");
         await Assert.That(row.UpdatedAt).IsEqualTo(row.CreatedAt);
-        await Assert.That(row.HasProjectScopeAttestation).IsTrue();
-        await Assert.That(row.HasOrganizationScopeAttestation).IsFalse();
-        await Assert.That(row.IncludesMetadata).IsFalse();
-        await Assert.That(JsonSerializer.Serialize(row).Contains("private", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(JsonSerializer.Serialize(row)).IsEqualTo("{}");
         await Assert.That(row.ToString().Contains("project", StringComparison.Ordinal)).IsFalse();
         await Assert.That(() => client.CreateReceipt(request)).Throws<ArgumentException>();
     }
@@ -76,11 +73,7 @@ public sealed class ProjectConnectionTests
         await Assert.That(row.SecretPath).IsEqualTo("/private-secrets");
         await Assert.That(row.LastUsed).IsEqualTo(row.CreatedAt);
         await Assert.That(row.LastSyncJobId).IsEqualTo("job");
-        await Assert.That(row.HasProjectScopeAttestation).IsFalse();
-        await Assert.That(row.HasOrganizationScopeAttestation).IsFalse();
-        await Assert.That(row.IncludesMetadata).IsFalse();
-        await Assert.That(row.IncludesSyncMessage).IsFalse();
-        await Assert.That(JsonSerializer.Serialize(row).Contains("private", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(JsonSerializer.Serialize(row)).IsEqualTo("{}");
         await Assert.That(JsonSerializer.Serialize(row.Environment)).IsEqualTo("{}");
         await Assert.That(() => client.CreateReceipt(request)).Throws<ArgumentException>();
     }

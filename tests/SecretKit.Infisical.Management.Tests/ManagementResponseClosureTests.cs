@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -128,7 +129,9 @@ public sealed class ManagementResponseClosureTests
     }
 
     [Test]
-    public async Task ForeignRoleWithAnExtraMemberRetainsInvalidClassification()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ForeignRoleWithAnExtraMemberRetainsInvalidClassification(bool extraFirst)
     {
         var root = new JsonObject
         {
@@ -144,9 +147,38 @@ public sealed class ManagementResponseClosureTests
             },
             ["undeclared-private"] = true
         };
+        if (extraFirst)
+        {
+            root.Remove("undeclared-private");
+            root.Insert(0, "undeclared-private", true);
+        }
         using var request = ScopedAccessOperations.GetOrganizationRole(Org, Id);
         await Assert.That((await Execute(request, new(Org, resourceId: Id), root,
             "/api/v1/organization/roles/" + Id)).Status).IsEqualTo(SecretStatus.Invalid);
+    }
+
+    [Test]
+    [Arguments(",\"role\":{\"orgId\":\"" + Principal + "\"}}")]
+    [Arguments("} trailing")]
+    public async Task ForeignRoleCannotOverrideAnInvalidDocument(string tail)
+    {
+        string response = "{\"role\":{\"id\":\"" + Principal + "\",\"orgId\":\"" + Org + "\"}" + tail;
+        using var request = ScopedAccessOperations.GetOrganizationRole(Org, Id);
+        var result = await ExecuteRaw(request, new(Org, resourceId: Id), response, "/api/v1/organization/roles/" + Id);
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+    }
+
+    [Test]
+    public async Task RoleLookupDoesNotInventOmittedPermissions()
+    {
+        using var request = ScopedAccessOperations.GetOrganizationRole(Org, Id);
+        string response = $$$"""
+            {"role":{"id":"{{{Id}}}","orgId":"{{{Org}}}","name":"reader","slug":"reader",
+                     "createdAt":"{{{Time}}}","updatedAt":"{{{Time}}}"}}
+            """;
+        var result = await ExecuteRaw(request, new(Org, resourceId: Id), response, "/api/v1/organization/roles/" + Id);
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.Value.Permissions).IsNull();
     }
 
     [Test]
@@ -166,9 +198,9 @@ public sealed class ManagementResponseClosureTests
             }
         };
         using var request = ScopedAccessOperations.GetOrganizationRole(Org, Id);
-        await Assert.That(request.Parse(JsonSerializer.SerializeToElement(root)).Id).IsEqualTo(Id);
+        await Assert.That((await request.ReadFixtureAsync(JsonSerializer.SerializeToElement(root))).Id).IsEqualTo(Id);
         root["Role"] = new JsonObject();
-        await Assert.That(() => request.Parse(JsonSerializer.SerializeToElement(root)))
+        await Assert.That(async () => await request.ReadFixtureAsync(JsonSerializer.SerializeToElement(root)))
             .Throws<ManagementContractException>();
     }
 
@@ -209,20 +241,20 @@ public sealed class ManagementResponseClosureTests
     }
 
     [Test]
-    public async Task PostParseClosureFailureDisposesConstructedMaterialAndRetainsDispatchUncertainty()
+    public async Task ClosureFailureDisposesScopeOwnedMaterialAndRetainsDispatchUncertainty()
     {
         using var input = SecretMaterial.FromText("private-input");
         using var native = SharingOperations.CreateShare(Org, "private-share", input, 5, ShareAudience.Organization);
         byte[] body = native.CopyBody()!;
-        using var document = JsonDocument.Parse(body);
-        CreatedShare? captured = null;
+        SecretMaterial? captured = null;
         var target = SharingOperations.CreateShareTarget(Org, "private-share", input, 5, ShareAudience.Organization);
-        using var request = new ManagementRequest<CreatedShare>(
-            "infisical.post.v1.shared.secrets", static (apis, content, token) => apis.Governance.CreateShare(content!, token),
-            HttpMethod.Post, "/api/v1/shared-secrets", target,
-            writer => document.RootElement.WriteTo(writer),
-            value => captured = new CreatedShare(new SharedSecretMetadata(value, Org),
-                AuthenticationJson.Material(value, "sharedSecretLink")));
+        using var request = ManagementRequest<CreatedShare>.Create<CreateSharedSecretEvidence>(native.OperationId,
+            static content => ManagementWire.CreateSharedSecret(content!), native.Method, native.Path, target,
+            writer => writer.WriteRawValue(body), (wire, scope) =>
+            {
+                captured = ShareCustodyWitness.SingleOwner(scope);
+                return wire.Body.Created(Org, scope);
+            });
         Array.Clear(body);
         var root = new JsonObject
         {
@@ -245,15 +277,18 @@ public sealed class ManagementResponseClosureTests
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(wire.Observed).IsTrue();
         await Assert.That(captured).IsNotNull();
-        await Assert.That(() => captured!.Link.Reveal()).Throws<ObjectDisposedException>();
+        await Assert.That(() => captured!.Reveal()).Throws<ObjectDisposedException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(JsonSerializer.Serialize(result).Contains("private", StringComparison.Ordinal)).IsFalse();
     }
 
-    private static async Task<SecretOutcome<T>> Execute<T>(ManagementRequest<T> request, ManagementTarget target,
-        JsonNode response, string path) where T : notnull
+    private static Task<SecretOutcome<T>> Execute<T>(ManagementRequest<T> request, ManagementTarget target,
+        JsonNode response, string path) where T : notnull => ExecuteRaw(request, target, response.ToJsonString(), path);
+
+    private static async Task<SecretOutcome<T>> ExecuteRaw<T>(ManagementRequest<T> request, ManagementTarget target,
+        string response, string path) where T : notnull
     {
-        var wire = new Wire(response.ToJsonString(), path);
+        var wire = new Wire(response, path);
         using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, wire);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, target.ProjectId);

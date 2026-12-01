@@ -51,7 +51,7 @@ public sealed class MembershipMutationTests
             await Assert.That(body.RootElement.GetProperty("membershipIds")[0].GetString()).IsEqualTo(Member);
             var page = (ManagementPage<OrganizationMembershipSummary>)result.Value;
             await Assert.That(page.Items[0].Id).IsEqualTo(Member);
-            await Assert.That(JsonSerializer.Serialize(page.Items[0])).IsEqualTo("""{"IncludesPermissions":false}""");
+            await Assert.That(JsonSerializer.Serialize(page.Items[0])).IsEqualTo("{}");
         }
         else
         {

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -35,16 +36,16 @@ public sealed class MembershipPrincipals
 /// <summary>Native changed project membership metadata; no returned selector or assigned-role attestation.</summary>
 public sealed class ProjectMembershipMutationSummary
 {
-    internal ProjectMembershipMutationSummary(JsonElement value, string organizationId, string projectId)
+    internal ProjectMembershipMutationSummary(MembershipWireRow value, string organizationId, string projectId)
     {
-        ManagementJson.RequireEqual(value, "projectId", projectId);
-        string? org = ManagementJson.Optional(value, "orgId");
+        MembershipWireRow.Equal(value.ProjectId, projectId);
+        string? org = MembershipWireRow.Optional(value.OrgId);
         if (org is not null && org != organizationId) throw new ManagementContractException(SecretStatus.Invalid);
-        Id = ManagementJson.Required(value, "id");
-        UserId = ManagementJson.Required(value, "userId");
+        Id = value.Id.Required;
+        UserId = value.UserId.Required;
         ProjectId = projectId;
-        CreatedAt = ManagementJson.Required(value, "createdAt");
-        UpdatedAt = ManagementJson.Required(value, "updatedAt");
+        CreatedAt = value.CreatedAt.Required;
+        UpdatedAt = value.UpdatedAt.Required;
     }
 
     /// <summary>Gets the returned changed membership identifier.</summary>
@@ -70,12 +71,12 @@ public static class MembershipMutationOperations
     {
         ArgumentNullException.ThrowIfNull(principals);
         string[]? roles = Roles(roleSlugs);
-        return new("infisical.post.v1.projects.by.projectId.memberships",
-            (apis, body, token) => apis.Memberships.InviteProjectMembers(projectId, body!, token), HttpMethod.Post,
+        return ManagementRequest<ManagementPage<ProjectMembershipMutationSummary>>.Create<InviteProjectMembersEvidence>("infisical.post.v1.projects.by.projectId.memberships",
+            body => ManagementWire.InviteProjectMembers(projectId, body!), HttpMethod.Post,
             ProjectOperations.ProjectPath(projectId) + "/memberships",
             ProjectTarget(organizationId, projectId, principals, roles),
             writer => WritePrincipals(writer, principals, roles),
-            root => ProjectResponse(root, organizationId, projectId));
+            (wire, _) => ProjectResponse(wire.Body, organizationId, projectId));
     }
 
     /// <summary>Builds removal of explicitly selected project principals; returned rows are not per-input success guarantees.</summary>
@@ -83,12 +84,12 @@ public static class MembershipMutationOperations
         string organizationId, string projectId, MembershipPrincipals principals)
     {
         ArgumentNullException.ThrowIfNull(principals);
-        return new("infisical.delete.v1.projects.by.projectId.memberships",
-            (apis, body, token) => apis.Memberships.RemoveProjectMembers(projectId, body!, token), HttpMethod.Delete,
+        return ManagementRequest<ManagementPage<ProjectMembershipMutationSummary>>.Create<RemoveProjectMembersEvidence>("infisical.delete.v1.projects.by.projectId.memberships",
+            body => ManagementWire.RemoveProjectMembers(projectId, body!), HttpMethod.Delete,
             ProjectOperations.ProjectPath(projectId) + "/memberships",
             ProjectTarget(organizationId, projectId, principals, null),
             writer => WritePrincipals(writer, principals, null),
-            root => ProjectResponse(root, organizationId, projectId));
+            (wire, _) => ProjectResponse(wire.Body, organizationId, projectId));
     }
 
     /// <summary>Bounded native bulk deletion, not a transaction or per-input success guarantee.</summary>
@@ -96,25 +97,15 @@ public static class MembershipMutationOperations
         string organizationId, IReadOnlyList<string> membershipIds)
     {
         string[] ids = Ids(membershipIds);
-        return new("infisical.delete.v2.organizations.by.organizationId.memberships",
-            (apis, body, token) => apis.Memberships.DeleteOrganizationMemberships(organizationId, body!, token), HttpMethod.Delete,
+        return ManagementRequest<ManagementPage<OrganizationMembershipSummary>>.Create<BulkDeleteOrgMembershipsEvidence>("infisical.delete.v2.organizations.by.organizationId.memberships",
+            body => ManagementWire.BulkDeleteOrgMemberships(organizationId, body!), HttpMethod.Delete,
             "/api/v2/organizations/" + ManagementJson.Escape(organizationId) + "/memberships",
             OrganizationTarget(organizationId, ids), writer =>
             {
                 writer.WriteStartObject();
                 WriteStrings(writer, "membershipIds", ids);
                 writer.WriteEndObject();
-            }, root =>
-            {
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                return new(ManagementJson.Array(root, "memberships").Select(value =>
-                {
-                    string id = ManagementJson.Required(value, "id");
-                    if (!ids.Contains(id, StringComparer.Ordinal) || !seen.Add(id))
-                        throw new ManagementContractException(SecretStatus.Invalid);
-                    return new OrganizationMembershipSummary(value, organizationId, id);
-                }), true);
-            });
+            }, (wire, _) => BulkResponse(wire.Body, organizationId, ids));
     }
 
     /// <summary>
@@ -199,16 +190,27 @@ public static class MembershipMutationOperations
         return roles;
     }
 
-    private static ManagementPage<ProjectMembershipMutationSummary> ProjectResponse(JsonElement root,
+    private static ManagementPage<ProjectMembershipMutationSummary> ProjectResponse(MembershipWireResponse root,
         string organizationId, string projectId)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        return new(ManagementJson.Array(root, "memberships").Select(value =>
+        return root.Page(value =>
         {
             var row = new ProjectMembershipMutationSummary(value, organizationId, projectId);
             if (!seen.Add(row.Id)) throw new ManagementContractException(SecretStatus.Invalid);
             return row;
-        }), true);
+        });
+    }
+
+    private static ManagementPage<OrganizationMembershipSummary> BulkResponse(MembershipWireResponse response, string org, string[] ids)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return response.Page(value =>
+        {
+            string id = value.Id.Required;
+            if (!ids.Contains(id, StringComparer.Ordinal) || !seen.Add(id)) throw new ManagementContractException(SecretStatus.Invalid);
+            return new OrganizationMembershipSummary(value, org, id);
+        });
     }
 
     private static void WritePrincipals(Utf8JsonWriter writer, MembershipPrincipals principals, string[]? roles)

@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Refit;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -10,23 +10,22 @@ public enum OrganizationIdentityOrder { /** <summary>Sorts by identity display n
 /// <summary>Organization membership metadata, not authentication material or effective permissions.</summary>
 public sealed class OrganizationIdentityMembershipSummary
 {
-    internal OrganizationIdentityMembershipSummary(JsonElement value, string organizationId)
+    internal OrganizationIdentityMembershipSummary(MembershipWireRow value, string organizationId)
     {
-        ManagementJson.RequireEqual(value, "orgId", organizationId);
-        Id = ManagementJson.Required(value, "id");
-        IdentityId = ManagementJson.Required(value, "identityId");
-        Role = ManagementJson.Required(value, "role");
-        RoleId = ManagementJson.Optional(value, "roleId");
-        CreatedAt = ManagementJson.Required(value, "createdAt");
-        UpdatedAt = ManagementJson.Required(value, "updatedAt");
-        LastLoginAuthMethod = ManagementJson.Optional(value, "lastLoginAuthMethod");
-        LastLoginTime = ManagementJson.Optional(value, "lastLoginTime");
-        RoleIdField = IdentityMetadataWire.StringField(value, "roleId", nullable: true);
-        LastLoginAuthMethodField = IdentityMetadataWire.StringField(value, "lastLoginAuthMethod", nullable: true);
-        LastLoginTimeField = IdentityMetadataWire.StringField(value, "lastLoginTime", nullable: true);
-        CustomRole = IdentityMetadataWire.Field(value, "customRole", child => new IdentityCustomRoleMetadata(child));
-        Identity = new IdentitySummary(ManagementJson.Object(value, "identity"), organizationId, id: IdentityId,
-            requireAuthMethods: true);
+        MembershipWireRow.Equal(value.OrgId, organizationId);
+        Id = value.Id.Required;
+        IdentityId = value.IdentityId.Required;
+        Role = value.Role.Required;
+        RoleId = MembershipWireRow.Optional(value.RoleId);
+        CreatedAt = value.CreatedAt.Required;
+        UpdatedAt = value.UpdatedAt.Required;
+        LastLoginAuthMethod = MembershipWireRow.Optional(value.LastLoginAuthMethod);
+        LastLoginTime = MembershipWireRow.Optional(value.LastLoginTime);
+        RoleIdField = value.RoleId.IdentityField(nullable: true);
+        LastLoginAuthMethodField = value.LastLoginAuthMethod.IdentityField(nullable: true);
+        LastLoginTimeField = value.LastLoginTime.IdentityField(nullable: true);
+        CustomRole = value.CustomRole.Present ? IdentityField<IdentityCustomRoleMetadata>.Present(value.CustomRole.Required.CustomRoleMetadata()) : default;
+        Identity = new IdentitySummary(value.Identity.Required, organizationId, null, IdentityId, requireAuthMethods: true);
     }
 
     /// <summary>Gets the returned organization membership identifier.</summary>
@@ -55,10 +54,6 @@ public sealed class OrganizationIdentityMembershipSummary
     [JsonIgnore] public IdentityField<IdentityCustomRoleMetadata> CustomRole { get; }
     /// <summary>Gets identity metadata whose identifier matches this membership.</summary>
     [JsonIgnore] public IdentitySummary Identity { get; }
-    /// <summary>Always false: membership inventory does not export effective permissions.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned membership inventory does not establish effective permissions.")]
-    public bool IncludesPermissions => false;
     /// <summary>Returns a marker without membership or identity details.</summary>
     public override string ToString() => "[OrganizationIdentityMembershipSummary]";
 }
@@ -73,15 +68,12 @@ public static class OrganizationIdentityMembershipOperations
         ManagementListOrder order = ManagementListOrder.Ascending, string? search = null)
     {
         string query = OrganizationIdentityMembershipQuery(offset, limit, orderBy, order, search);
-        return new("infisical.get.v2.organizations.by.orgId.identity.memberships",
-            (apis, body, token) => apis.OrganizationIdentityMemberships.List(organizationId, offset, limit,
-                orderBy == OrganizationIdentityOrder.Name ? "name" : "role",
-                order == ManagementListOrder.Ascending ? "asc" : "desc", search, token),
+        return ManagementRequest<ManagementPage<OrganizationIdentityMembershipSummary>>.Create<ListOrgIdentityMembershipsEvidence>("infisical.get.v2.organizations.by.orgId.identity.memberships",
+            _ => ManagementWire.ListOrgIdentityMemberships(organizationId, offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit.ToString(System.Globalization.CultureInfo.InvariantCulture), orderBy == OrganizationIdentityOrder.Name ? "name" : "role", order == ManagementListOrder.Ascending ? "asc" : "desc", search),
             HttpMethod.Get,
             "/api/v2/organizations/" + ManagementJson.Escape(organizationId) + "/identity-memberships?" + query,
             InventorySelectorWire.Intent(organizationId, null, query), null,
-            root => ScopedAccessOperations.CountedPage(root, "identityMemberships",
-                value => new OrganizationIdentityMembershipSummary(value, organizationId), offset, limit), false);
+            (wire, _) => wire.Body.Page(value => new OrganizationIdentityMembershipSummary(value, organizationId), offset, limit), mutation: false, reader: new ListOrgIdentityMembershipsEvidence.Reader(offset, limit));
     }
 
     /// <summary>Independently select the organization and every paging, search and order input.</summary>
@@ -111,13 +103,6 @@ public static class OrganizationIdentityMembershipOperations
         if (search is not null) query += "&search=" + InventorySelectorWire.Escape(search);
         return query;
     }
-}
-
-internal interface IOrganizationIdentityMembershipApi
-{
-    [Get("/api/v2/organizations/{orgId}/identity-memberships")]
-    Task<HttpRequestMessage> List(string orgId, int offset, int limit, string orderBy,
-        string orderDirection, string? search, CancellationToken cancellationToken);
 }
 
 internal static class InventorySelectorWire

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -49,11 +50,11 @@ public readonly struct ProjectField<T> where T : notnull
 /// <summary>Project-embedded environment coordinates, not the richer environment endpoint schema.</summary>
 public sealed class ProjectEnvironmentReference
 {
-    internal ProjectEnvironmentReference(JsonElement value)
+    internal ProjectEnvironmentReference(CreateProjectPublicRowEnvironmentsItem row)
     {
-        Id = ManagementJson.Required(value, "id");
-        Name = ManagementJson.Required(value, "name");
-        Slug = ManagementJson.Required(value, "slug");
+        Id = CloudAuthJson.Text(row.Id);
+        Name = CloudAuthJson.Text(row.Name);
+        Slug = CloudAuthJson.Text(row.Slug);
     }
     /// <summary>Gets the returned embedded environment identifier.</summary>
     [JsonIgnore] public string Id { get; }
@@ -71,23 +72,24 @@ public enum ProjectDeletedByType { /** <summary>A user performed the deletion.</
 /// <summary>Returned deletion actor metadata; optional fields depend on the native actor kind.</summary>
 public sealed class ProjectDeletedBy
 {
-    internal ProjectDeletedBy(JsonElement value)
+    internal ProjectDeletedBy(CreateProjectPublicRowDeletedEnvironmentsItemDeletedBy row)
     {
-        Type = ManagementJson.Required(value, "type") switch
+        if (row.Variant1 is { } user)
         {
-            "user" => ProjectDeletedByType.User,
-            "identity" => ProjectDeletedByType.Identity,
-            _ => throw new ManagementContractException(SecretStatus.Unknown)
-        };
-        Id = ManagementJson.Required(value, "id");
-        if (Type == ProjectDeletedByType.Identity) Name = ManagementJson.Required(value, "name");
-        else
-        {
-            Email = ProjectWire.RequiredNullableString(value, "email");
-            Username = ProjectWire.RequiredNullableString(value, "username");
-            FirstName = ProjectWire.RequiredNullableString(value, "firstName");
-            LastName = ProjectWire.RequiredNullableString(value, "lastName");
+            Type = ProjectDeletedByType.User;
+            Id = CloudAuthJson.Text(user.Id);
+            Email = ProjectWire.Optional(user.Email);
+            Username = ProjectWire.Optional(user.Username);
+            FirstName = ProjectWire.Optional(user.FirstName);
+            LastName = ProjectWire.Optional(user.LastName);
         }
+        else if (row.Variant2 is { } identity)
+        {
+            Type = ProjectDeletedByType.Identity;
+            Id = CloudAuthJson.Text(identity.Id);
+            Name = CloudAuthJson.Text(identity.Name);
+        }
+        else throw new ManagementContractException(SecretStatus.Unknown);
     }
     /// <summary>Gets the returned actor kind.</summary>
     public ProjectDeletedByType Type { get; }
@@ -110,16 +112,14 @@ public sealed class ProjectDeletedBy
 /// <summary>Returned soft-deleted environment metadata, not a deletion command or recovery guarantee.</summary>
 public sealed class DeletedProjectEnvironment
 {
-    internal DeletedProjectEnvironment(JsonElement value)
+    internal DeletedProjectEnvironment(CreateProjectPublicRowDeletedEnvironmentsItem row)
     {
-        Id = ManagementJson.Required(value, "id");
-        Name = ManagementJson.Required(value, "name");
-        Slug = ManagementJson.Required(value, "slug");
-        DeleteAfter = ManagementJson.Required(value, "deleteAfter");
-        SoftDeletedAt = ManagementJson.Required(value, "softDeletedAt");
-        if (!value.TryGetProperty("deletedBy", out var actor))
-            throw new ManagementContractException(SecretStatus.Unknown);
-        if (actor.ValueKind != JsonValueKind.Null) DeletedBy = new(actor);
+        Id = CloudAuthJson.Text(row.Id);
+        Name = CloudAuthJson.Text(row.Name);
+        Slug = CloudAuthJson.Text(row.Slug);
+        DeleteAfter = CloudAuthJson.Text(row.DeleteAfter);
+        SoftDeletedAt = CloudAuthJson.Text(row.SoftDeletedAt);
+        DeletedBy = row.DeletedBy is null ? null : new(row.DeletedBy);
     }
     /// <summary>Gets the returned environment identifier.</summary>
     [JsonIgnore] public string Id { get; }
@@ -140,18 +140,18 @@ public sealed class DeletedProjectEnvironment
 /// <summary>List-embedded role metadata. The published permissions node has no established value schema.</summary>
 public sealed class ProjectRoleMetadata
 {
-    internal ProjectRoleMetadata(JsonElement value, string projectId)
+    internal ProjectRoleMetadata(ListProjectsPublicRowRolesItem row, string project)
     {
-        ManagementJson.RequireEqual(value, "projectId", projectId);
-        Id = ManagementJson.Required(value, "id");
-        Name = ManagementJson.Required(value, "name");
-        Slug = ManagementJson.Required(value, "slug");
-        Description = ProjectWire.StringField(value, "description", nullable: true);
-        CreatedAt = ManagementJson.Required(value, "createdAt");
-        UpdatedAt = ManagementJson.Required(value, "updatedAt");
-        Version = ProjectWire.NumberField(value, "version");
-        HasPermissions = value.TryGetProperty("permissions", out var permissions);
-        PermissionsIsNull = HasPermissions && permissions.ValueKind == JsonValueKind.Null;
+        GroupText.Compare(row.ProjectId, project);
+        Id = CloudAuthJson.Text(row.Id);
+        Name = CloudAuthJson.Text(row.Name);
+        Slug = CloudAuthJson.Text(row.Slug);
+        CreatedAt = CloudAuthJson.Text(row.CreatedAt);
+        UpdatedAt = CloudAuthJson.Text(row.UpdatedAt);
+        Description = ProjectWire.Text(row.Description);
+        Version = ProjectWire.Number(row.Version);
+        HasPermissions = row.Permissions.HasValue || row.Permissions.IsNull;
+        PermissionsIsNull = row.Permissions.IsNull;
     }
     /// <summary>Gets the returned embedded role identifier.</summary>
     [JsonIgnore] public string Id { get; }
@@ -171,16 +171,25 @@ public sealed class ProjectRoleMetadata
     public bool HasPermissions { get; }
     /// <summary>Gets whether the returned permissions node was explicitly null.</summary>
     public bool PermissionsIsNull { get; }
-    /// <summary>Always false: embedded permission-node values are deliberately not exported.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned role metadata explicitly withholds embedded permission-node values.")]
-    public bool IncludesPermissionValues => false;
     /// <summary>Returns a marker without role metadata.</summary>
     public override string ToString() => "[ProjectRoleMetadata]";
 }
 
 internal static class ProjectWire
 {
+    internal static string? Optional(string? value) => value is null ? null : CloudAuthJson.Text(value);
+    internal static ProjectField<string> Text(WireOptional<string> value) => CloudAuthJson.NullableText(value);
+    internal static ProjectField<string> Text(string value) => ProjectField<string>.Present(CloudAuthJson.Text(value));
+    internal static ProjectField<bool> Flag(WireOptional<bool> value) => value.HasValue ? ProjectField<bool>.Present(value.Value) :
+        value.IsNull ? ProjectField<bool>.Null() : default;
+    internal static ProjectField<double> Number(WireOptional<ManagementNumber> value) => value.HasValue ? ProjectField<double>.Present(value.Value.FiniteDouble()) :
+        value.IsNull ? ProjectField<double>.Null() : default;
+    internal static ProjectField<IReadOnlyList<T>> Collection<TWire, T>(WireOptional<TWire[]> values, Func<TWire, T> map) where TWire : class =>
+        values.HasValue ? Collection(values.Value, map) : values.IsNull ? ProjectField<IReadOnlyList<T>>.Null() : default;
+    internal static ProjectField<IReadOnlyList<T>> Collection<TWire, T>(TWire[] values, Func<TWire, T> map) where TWire : class =>
+        ProjectField<IReadOnlyList<T>>.Present(Array.AsReadOnly(Array.ConvertAll(values, value =>
+            value is null ? throw new ManagementContractException(SecretStatus.Unknown) : map(value))));
+
     internal static string TypeName(ProjectType type) => type switch
     {
         ProjectType.SecretManager => "secret-manager",

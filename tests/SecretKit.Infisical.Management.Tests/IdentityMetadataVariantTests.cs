@@ -309,14 +309,13 @@ public sealed class IdentityMetadataVariantTests
         await Assert.That(role.Description.IsNull).IsTrue();
         await Assert.That(role.HasPermissions).IsTrue();
         await Assert.That(role.PermissionsIsNull).IsFalse();
-        await Assert.That(role.IncludesPermissionValues).IsFalse();
         await Assert.That(result.Value.Metadata.Value.Single().Value).IsEqualTo("metadata-canary");
         await Assert.That(result.Value.ActiveLockoutAuthMethods.Value.Single()).IsEqualTo("token-auth");
         await Assert.That(result.Value.CreatedAt.IsPresent).IsFalse();
         await Protected(result.Value);
-        await Assert.That(JsonSerializer.Serialize(membership)).IsEqualTo("""{"IncludesPermissions":false}""");
+        await Assert.That(JsonSerializer.Serialize(membership)).IsEqualTo("{}");
         await Assert.That(JsonSerializer.Serialize(role))
-            .IsEqualTo("""{"HasPermissions":true,"PermissionsIsNull":false,"IncludesPermissionValues":false}""");
+            .IsEqualTo("""{"HasPermissions":true,"PermissionsIsNull":false}""");
     }
 
     [Test]
@@ -339,6 +338,33 @@ public sealed class IdentityMetadataVariantTests
         await Assert.That(result.Value.IsComplete).IsEqualTo(complete);
         await Assert.That(result.Value.NextOffset).IsNull();
         await Protected(identity);
+    }
+
+    [Test]
+    public async Task NewlyIssuedWhitespacePaddedUuidCannotConfirmProjectIdentityCreation()
+    {
+        using var request = ProjectRequest("create");
+        var body = new JsonObject
+        {
+            ["identity"] = new JsonObject
+            {
+                ["id"] = " " + Identity + " ",
+                ["orgId"] = Org,
+                ["projectId"] = "project",
+                ["name"] = "service",
+                ["createdAt"] = Time,
+                ["updatedAt"] = Time
+            }
+        };
+        using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024,
+            null, false, new Wire(body.ToJsonString()));
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
+        var receipt = client.CreateReceipt(request);
+        var result = await client.ExecuteAsync(request, authority,
+            authority.IssueGrant(request.OperationId, ProjectTarget("create")), receipt);
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
     [Test]
@@ -396,7 +422,7 @@ public sealed class IdentityMetadataVariantTests
             await Assert.That(membership.CustomRole.Value.Description.Value).IsEqualTo("");
             await Assert.That(membership.CustomRole.Value.HasPermissions).IsFalse();
         }
-        await Assert.That(JsonSerializer.Serialize(membership)).IsEqualTo("""{"IncludesPermissions":false}""");
+        await Assert.That(JsonSerializer.Serialize(membership)).IsEqualTo("{}");
     }
 
     [Test]

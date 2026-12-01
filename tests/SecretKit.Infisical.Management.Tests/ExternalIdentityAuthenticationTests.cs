@@ -202,10 +202,10 @@ public sealed class ExternalIdentityAuthenticationTests
         using var od = JsonDocument.Parse(Response("oci", method));
         using var sd = JsonDocument.Parse(Response("spiffe", method));
         using var td = JsonDocument.Parse(Response("tls-cert", method));
-        using var lr = ldap.Parse(ld.RootElement);
-        var or = oci.Parse(od.RootElement);
-        using var sr = spiffe.Parse(sd.RootElement);
-        using var tr = tls.Parse(td.RootElement);
+        using var lr = await ldap.ReadFixtureAsync(ld.RootElement);
+        var or = await oci.ReadFixtureAsync(od.RootElement);
+        using var sr = await spiffe.ReadFixtureAsync(sd.RootElement);
+        using var tr = await tls.ReadFixtureAsync(td.RootElement);
         foreach (WorkloadAuthConfiguration result in new WorkloadAuthConfiguration[] { lr, or, sr, tr })
         {
             await Assert.That(result.Id).IsEqualTo(ConfigurationId);
@@ -423,12 +423,12 @@ public sealed class ExternalIdentityAuthenticationTests
     {
         using var clear = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts("org", IdentityId);
         using var deleted = JsonDocument.Parse("""{"deleted":1.5}""");
-        await Assert.That(clear.Parse(deleted.RootElement).Deleted.GetDecimal()).IsEqualTo(1.5m);
+        await Assert.That((await clear.ReadFixtureAsync(deleted.RootElement)).Deleted.GetDecimal()).IsEqualTo(1.5m);
         using var refresh = ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle("org", IdentityId);
         using var document = JsonDocument.Parse(Response("spiffe").Replace(
             """{"profile":"https_web_bundle","endpointUrl":"","caCert":"ca-canary","refreshHintSeconds":0.5,"cachedBundleLastRefreshedAt":null}""",
             """{"profile":"static","bundle":"bundle-canary"}""", StringComparison.Ordinal));
-        using var result = refresh.Parse(document.RootElement);
+        using var result = await refresh.ReadFixtureAsync(document.RootElement);
         using var copy = result.TrustBundleDistribution.Bundle!.Copy();
         result.Dispose();
         await Assert.That(copy.Reveal()).IsEqualTo("bundle-canary");
@@ -448,10 +448,10 @@ public sealed class ExternalIdentityAuthenticationTests
             $"\"identityId\":\"{ForeignIdentityId}\"", StringComparison.Ordinal));
         switch (strategy)
         {
-            case "ldap": using (var r = Ldap("GET")) await Assert.That(() => r.Parse(document.RootElement)).Throws<ManagementContractException>(); break;
-            case "oci": using (var r = Oci("GET")) await Assert.That(() => r.Parse(document.RootElement)).Throws<ManagementContractException>(); break;
-            case "spiffe": using (var r = Spiffe("GET")) await Assert.That(() => r.Parse(document.RootElement)).Throws<ManagementContractException>(); break;
-            default: using (var r = Tls("GET")) await Assert.That(() => r.Parse(document.RootElement)).Throws<ManagementContractException>(); break;
+            case "ldap": using (var r = Ldap("GET")) await Assert.That(async () => await r.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>(); break;
+            case "oci": using (var r = Oci("GET")) await Assert.That(async () => await r.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>(); break;
+            case "spiffe": using (var r = Spiffe("GET")) await Assert.That(async () => await r.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>(); break;
+            default: using (var r = Tls("GET")) await Assert.That(async () => await r.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>(); break;
         }
     }
 
@@ -464,7 +464,7 @@ public sealed class ExternalIdentityAuthenticationTests
     {
         using var request = Tls("GET");
         using var document = JsonDocument.Parse(Response("tls-cert").Replace(oldValue, newValue, StringComparison.Ordinal));
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -476,7 +476,7 @@ public sealed class ExternalIdentityAuthenticationTests
     {
         using var request = Spiffe("GET");
         using var document = JsonDocument.Parse(Response("spiffe").Replace(oldValue, newValue, StringComparison.Ordinal));
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -571,10 +571,10 @@ public sealed class ExternalIdentityAuthenticationTests
         using var document = JsonDocument.Parse(response);
         switch (strategy)
         {
-            case "ldap": using (var r = Ldap("GET")) using (var v = r.Parse(document.RootElement)) await Absent(v); break;
-            case "oci": using (var r = Oci("GET")) await Absent(r.Parse(document.RootElement)); break;
-            case "spiffe": using (var r = Spiffe("GET")) using (var v = r.Parse(document.RootElement)) await Absent(v); break;
-            default: using (var r = Tls("GET")) using (var v = r.Parse(document.RootElement)) await Absent(v); break;
+            case "ldap": using (var r = Ldap("GET")) using (var v = await r.ReadFixtureAsync(document.RootElement)) await Absent(v); break;
+            case "oci": using (var r = Oci("GET")) await Absent(await r.ReadFixtureAsync(document.RootElement)); break;
+            case "spiffe": using (var r = Spiffe("GET")) using (var v = await r.ReadFixtureAsync(document.RootElement)) await Absent(v); break;
+            default: using (var r = Tls("GET")) using (var v = await r.ReadFixtureAsync(document.RootElement)) await Absent(v); break;
         }
     }
     private static async Task Absent(WorkloadAuthConfiguration value)
@@ -590,11 +590,11 @@ public sealed class ExternalIdentityAuthenticationTests
     {
         using var tls = Tls("GET");
         using var hugeText = JsonDocument.Parse(Response("tls-cert").Replace("ca-canary", new string('x', 16385), StringComparison.Ordinal));
-        await Assert.That(() => tls.Parse(hugeText.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await tls.ReadFixtureAsync(hugeText.RootElement)).Throws<ManagementContractException>();
         string hugeArray = "[" + string.Join(",", Enumerable.Repeat("\"name\"", 101)) + "]";
         using var hugeNames = JsonDocument.Parse(Response("tls-cert").Replace("\"allowedSubjectAltNames\":null",
             "\"allowedSubjectAltNames\":" + hugeArray, StringComparison.Ordinal));
-        await Assert.That(() => tls.Parse(hugeNames.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await tls.ReadFixtureAsync(hugeNames.RootElement)).Throws<ManagementContractException>();
         await Assert.That(() => TlsAuthSubjectAltNames.FromValues(Enumerable.Repeat("name", 101))).Throws<ArgumentException>();
         await Assert.That(() => new LdapAuthSettings(allowedFields: Enumerable.Repeat(new LdapAuthAllowedField("", ""), 101)))
             .Throws<ArgumentException>();

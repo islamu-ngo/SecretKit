@@ -2,7 +2,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Refit;
 using SecretKit.Core;
 
 namespace SecretKit.Infisical.Management.Tests;
@@ -145,6 +144,38 @@ public sealed class WorkloadIdentityAuthenticationTests
     }
 
     [Test]
+    [Arguments("date-kind", SecretStatus.Invalid)]
+    [Arguments("missing-date", SecretStatus.Invalid)]
+    [Arguments("extra", SecretStatus.Unknown)]
+    [Arguments("flag-false", SecretStatus.Unknown)]
+    [Arguments("flag-null", SecretStatus.Unknown)]
+    public async Task WorkloadClosureButNotTimestampKindPrecedesIdentity(string defect, SecretStatus expected)
+    {
+        var root = JsonNode.Parse(Response("kubernetes"))!.AsObject();
+        var row = root["identityKubernetesAuth"]!.AsObject();
+        row["identityId"] = ForeignIdentityId;
+        switch (defect)
+        {
+            case "date-kind": row["createdAt"] = false; break;
+            case "missing-date": row.Remove("updatedAt"); break;
+            case "extra": root["extra"] = true; break;
+            case "flag-false": row["hasTokenReviewerJwt"] = false; break;
+            case "flag-null": row["hasTokenReviewerJwt"] = null; break;
+        }
+        using var request = Kubernetes("PATCH");
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024,
+            null, false, new Wire(root.ToJsonString()));
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
+        var receipt = client.CreateReceipt(request);
+        var result = await client.ExecuteAsync(request, authority,
+            authority.IssueGrant(request.OperationId, Approved("kubernetes", "PATCH")), receipt);
+        if (result.IsSuccess) result.Value.Dispose();
+        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+    }
+
+    [Test]
     public async Task EstablishedEmptyTrustedIpInputRemainsExplicit()
     {
         // The workload contract allows an empty array, unlike the older policy helper.
@@ -165,9 +196,9 @@ public sealed class WorkloadIdentityAuthenticationTests
         using var jwtDocument = JsonDocument.Parse(Response("jwt", method));
         using var oidcDocument = JsonDocument.Parse(Response("oidc", method));
         using var kubernetesDocument = JsonDocument.Parse(Response("kubernetes", method));
-        var jwtResult = jwt.Parse(jwtDocument.RootElement);
-        var oidcResult = oidc.Parse(oidcDocument.RootElement);
-        using var kubernetesResult = kubernetes.Parse(kubernetesDocument.RootElement);
+        var jwtResult = await jwt.ReadFixtureAsync(jwtDocument.RootElement);
+        var oidcResult = await oidc.ReadFixtureAsync(oidcDocument.RootElement);
+        using var kubernetesResult = await kubernetes.ReadFixtureAsync(kubernetesDocument.RootElement);
         foreach (WorkloadAuthConfiguration result in new WorkloadAuthConfiguration[] { jwtResult, oidcResult, kubernetesResult })
         {
             await Assert.That(result.Id).IsEqualTo(ConfigurationId);
@@ -441,11 +472,12 @@ public sealed class WorkloadIdentityAuthenticationTests
         foreach (var document in new[] { foreign, number, missing })
         {
             if (request is ManagementRequest<JwtAuthConfiguration> jwt)
-                await Assert.That(() => jwt.Parse(document.RootElement)).Throws<ManagementContractException>();
+                await Assert.That(async () => await jwt.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
             else if (request is ManagementRequest<OidcAuthConfiguration> oidc)
-                await Assert.That(() => oidc.Parse(document.RootElement)).Throws<ManagementContractException>();
+                await Assert.That(async () => await oidc.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
             else
-                await Assert.That(() => ((ManagementRequest<KubernetesAuthConfiguration>)request).Parse(document.RootElement)).Throws<ManagementContractException>();
+                await Assert.That(async () => await ((ManagementRequest<KubernetesAuthConfiguration>)request)
+                    .ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
         }
     }
 
@@ -456,17 +488,17 @@ public sealed class WorkloadIdentityAuthenticationTests
         foreach (string replacement in new[] { "\"boundSubject\":\"\",", "", "\"boundSubject\":null," })
         {
             using var document = JsonDocument.Parse(Response("oidc").Replace("\"boundSubject\":null,", replacement, StringComparison.Ordinal));
-            var result = oidc.Parse(document.RootElement);
+            var result = await oidc.ReadFixtureAsync(document.RootElement);
             await Assert.That(result.BoundSubject.IsPresent).IsEqualTo(replacement.Length != 0);
             if (replacement.Contains("\"\",", StringComparison.Ordinal))
                 await Assert.That(result.BoundSubject.Value).IsEqualTo("");
         }
         using var kubernetes = Kubernetes("GET");
         using var nullable = JsonDocument.Parse(Response("kubernetes").Replace("\"tokenReviewerJwt\":\"reviewer-canary\"", "\"tokenReviewerJwt\":null", StringComparison.Ordinal));
-        using var resultNull = kubernetes.Parse(nullable.RootElement);
+        using var resultNull = await kubernetes.ReadFixtureAsync(nullable.RootElement);
         await Assert.That(resultNull.TokenReviewerJwt.IsNull).IsTrue();
         using var absent = JsonDocument.Parse(Response("kubernetes").Replace("\"tokenReviewerJwt\":\"reviewer-canary\",", "", StringComparison.Ordinal));
-        using var resultAbsent = kubernetes.Parse(absent.RootElement);
+        using var resultAbsent = await kubernetes.ReadFixtureAsync(absent.RootElement);
         await Assert.That(resultAbsent.TokenReviewerJwt.IsPresent).IsFalse();
     }
 
@@ -483,35 +515,30 @@ public sealed class WorkloadIdentityAuthenticationTests
     [Arguments("kubernetes", "POST")]
     [Arguments("kubernetes", "PATCH")]
     [Arguments("kubernetes", "DELETE")]
-    public async Task HandwrittenRefitRoutesConstructWithoutDispatch(string strategy, string method)
+    public async Task GeneratedRoutesConstructWithoutDispatch(string strategy, string method)
     {
         var wire = new Wire("{}");
-        using var client = new HttpClient(wire) { BaseAddress = new("https://management.test") };
-        var api = RestService.For<IWorkloadIdentityAuthenticationApi>(client,
-            new RefitSettings { ExceptionFactory = _ => ValueTask.FromResult<Exception?>(null) });
+        var origin = new Uri("https://management.test");
+        using var transport = new ManagementTransport(origin, 1024 * 1024, null, false, wire);
         using var body = new StringContent("""{"canary":false}""", Encoding.UTF8, "application/json");
-        string identity = IdentityId;
-        using var request = await ((strategy, method) switch
+        using var request = await (strategy switch
         {
-            ("jwt", "GET") => api.GetJwt(identity, default),
-            ("jwt", "POST") => api.AttachJwt(identity, body, default),
-            ("jwt", "PATCH") => api.UpdateJwt(identity, body, default),
-            ("jwt", "DELETE") => api.DeleteJwt(identity, default),
-            ("oidc", "GET") => api.GetOidc(identity, default),
-            ("oidc", "POST") => api.AttachOidc(identity, body, default),
-            ("oidc", "PATCH") => api.UpdateOidc(identity, body, default),
-            ("oidc", "DELETE") => api.DeleteOidc(identity, default),
-            ("kubernetes", "GET") => api.GetKubernetes(identity, default),
-            ("kubernetes", "POST") => api.AttachKubernetes(identity, body, default),
-            ("kubernetes", "PATCH") => api.UpdateKubernetes(identity, body, default),
-            _ => api.DeleteKubernetes(identity, default)
+            "jwt" => Build(Jwt(method)),
+            "oidc" => Build(Oidc(method)),
+            _ => Build(Kubernetes(method))
         });
         await Assert.That(request.Method.Method).IsEqualTo(method);
-        await Assert.That(new Uri(client.BaseAddress, request.RequestUri!).AbsolutePath).IsEqualTo($"/api/v1/auth/{strategy}-auth/identities/{IdentityId}");
+        await Assert.That(new Uri(origin, request.RequestUri!).AbsolutePath).IsEqualTo($"/api/v1/auth/{strategy}-auth/identities/{IdentityId}");
         if (method is "POST" or "PATCH")
             await Assert.That(await request.Content!.ReadAsStringAsync()).IsEqualTo("""{"canary":false}""");
         else await Assert.That(request.Content is null).IsTrue();
         await Assert.That(wire.Observed).IsFalse();
+
+        async Task<HttpRequestMessage> Build<T>(ManagementRequest<T> operation) where T : notnull
+        {
+            using (operation)
+                return await transport.BuildAsync(operation, body, CancellationToken.None);
+        }
     }
 
     private static JsonDocument Body<T>(ManagementRequest<T> request) where T : notnull

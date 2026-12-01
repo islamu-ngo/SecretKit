@@ -2,7 +2,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Refit;
 using SecretKit.Core;
 
 namespace SecretKit.Infisical.Management.Tests;
@@ -14,7 +13,6 @@ public sealed class MsSqlSecretRotationTests
     private const string Id = "7b15ac64-78ee-4fa5-a7b4-eb2da9ac5796";
     private const string Prefix = "infisical.";
     private const string Path = "/api/v2/secret-rotations/mssql-credentials";
-    private const string CredentialType = "mssql-credentials";
 
     [Test]
     [Arguments("root")]
@@ -45,7 +43,7 @@ public sealed class MsSqlSecretRotationTests
         selected["unlisted"] = "withheld-private";
         using var document = JsonDocument.Parse(root.ToJsonString());
         using var request = MsSqlSecretRotationOperations.Get(Org, Address());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -77,7 +75,7 @@ public sealed class MsSqlSecretRotationTests
         else value[parts[0]]!.AsObject().Remove(parts[1]);
         using var document = JsonDocument.Parse(new JsonObject { ["secretRotation"] = value }.ToJsonString());
         using var request = MsSqlSecretRotationOperations.Get(Org, Address());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -109,7 +107,7 @@ public sealed class MsSqlSecretRotationTests
         }
         using var document = JsonDocument.Parse(value.ToJsonString());
         using var request = MsSqlSecretRotationOperations.MsSqlOptionsSubset(Org);
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -200,17 +198,17 @@ public sealed class MsSqlSecretRotationTests
         {
             using var wire = new NativeWire();
             using var http = new HttpClient(wire);
-            var clientAuthority = new SecretAuthority();
-            await using var native = new InfisicalRotationClient(new Uri("https://management.test"),
-                clientAuthority, new(clientAuthority, new Tokens(), Project, "dev", "/"),
-                new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+
+            var nativeTokens = new Tokens();
+            await using var nativeConnection = new InfisicalConnection(new Uri("https://management.test"), nativeTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+            var clientAuthority = nativeConnection.Authority;
+            await using var native = new InfisicalRotationClient(nativeConnection, new(clientAuthority, nativeTokens, Project, "dev", "/"));
             var target = new SecretReference(clientAuthority, Address());
             var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
             var outcome = await native.RotateSecretsAsync(target, receipt);
             await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Success);
             await Assert.That(receipt.Effect).IsEqualTo(InfisicalRotationEffect.AcceptedPending);
-            await Assert.That(outcome.Value.ConsumerDeliveryVerified).IsFalse();
-            await Assert.That(outcome.Value.FleetConvergenceVerified).IsFalse();
+            await Assert.That(outcome.Value.NativeStatus).IsEqualTo("pending");
             await Assert.That((await native.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
             await Assert.That(wire.Commits).IsEqualTo(1);
             return;
@@ -419,7 +417,7 @@ public sealed class MsSqlSecretRotationTests
         }
         using var document = JsonDocument.Parse(new JsonObject { ["secretRotation"] = value }.ToJsonString());
         using var request = MsSqlSecretRotationOperations.Get(Org, Address());
-        using var result = request.Parse(document.RootElement);
+        using var result = await request.ReadFixtureAsync(document.RootElement);
         await Assert.That(result.Id).IsEqualTo(Id);
         await Assert.That(result.ProjectId).IsEqualTo(Project);
         await Assert.That(result.Name).IsEqualTo("rotation-private");
@@ -468,7 +466,7 @@ public sealed class MsSqlSecretRotationTests
         JsonObject value = Generated(count);
         using var request = MsSqlSecretRotationOperations.GetGeneratedCredentials(Org, Address());
         SqlGeneratedCredentials result;
-        using (var document = JsonDocument.Parse(value.ToJsonString())) result = request.Parse(document.RootElement);
+        using (var document = JsonDocument.Parse(value.ToJsonString())) result = await request.ReadFixtureAsync(document.RootElement);
         await Assert.That(result.RotationId).IsEqualTo(Id);
         await Assert.That(result.ActiveIndex).IsEqualTo(1.5);
         await Assert.That(result.Items.Count).IsEqualTo(count);
@@ -489,7 +487,7 @@ public sealed class MsSqlSecretRotationTests
     {
         using var request = MsSqlSecretRotationOperations.GetGeneratedCredentials(Org, Address());
         using var document = JsonDocument.Parse(Generated(count).ToJsonString());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -501,13 +499,13 @@ public sealed class MsSqlSecretRotationTests
             ["secretRotations"] =
             new JsonArray(new JsonObject { ["type"] = "redis-credentials" }, Metadata())
         }.ToJsonString());
-        using var result = request.Parse(document.RootElement);
+        using var result = await request.ReadFixtureAsync(document.RootElement);
         await Assert.That(result.Items.Count).IsEqualTo(1);
         await Assert.That(result.IsComplete).IsFalse();
         using var options = MsSqlSecretRotationOperations.MsSqlOptionsSubset(Org);
         using var optionDocument = JsonDocument.Parse(Options().ToJsonString());
-        using var optionResult = options.Parse(optionDocument.RootElement);
-        await Assert.That(optionResult.IsComplete).IsFalse();
+        using var optionResult = await options.ReadFixtureAsync(optionDocument.RootElement);
+        await Assert.That(optionResult.Profile).IsEqualTo(InfisicalRotationProfile.MssqlCredentials);
         await Assert.That(optionResult.Items.Count).IsEqualTo(1);
         var option = optionResult.Items.Single();
         await Assert.That(option.CreateUserStatement.Reveal()).IsEqualTo("create-private");
@@ -538,7 +536,7 @@ public sealed class MsSqlSecretRotationTests
         value[field] = null;
         using var request = MsSqlSecretRotationOperations.Get(Org, Address());
         using var document = JsonDocument.Parse(new JsonObject { ["secretRotation"] = value }.ToJsonString());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -559,7 +557,7 @@ public sealed class MsSqlSecretRotationTests
         if (field == "date") value["nextRotationAt"] = "";
         using var request = MsSqlSecretRotationOperations.Get(Org, Address());
         using var document = JsonDocument.Parse(new JsonObject { ["secretRotation"] = value }.ToJsonString());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -618,14 +616,15 @@ public sealed class MsSqlSecretRotationTests
     }
 
     [Test]
-    public async Task ContractHandwrittenApiBuildsExactEscapedQueriesWithoutDispatch()
+    public async Task ContractManagementRoutesBuildExactEscapedQueriesWithoutDispatch()
     {
         using var handler = new BuildOnly();
-        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://management.test") };
-        var api = RestService.For<ISqlSecretRotationApi>(http);
-        using var byName = await api.GetByName(CredentialType, "name?private", Project, "dev&private", "/private?x", default);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, handler);
+        using var byNameOperation = MsSqlSecretRotationOperations.GetByName(Org, Project, "dev&private", "/private?x", "name?private");
+        using var byName = await transport.BuildAsync(byNameOperation, null, CancellationToken.None);
         await Assert.That(byName.RequestUri!.ToString().Contains("environment=dev%26private", StringComparison.Ordinal)).IsTrue();
-        using var deletion = await api.Delete(CredentialType, Id, "false", "true", default);
+        using var deletionOperation = MsSqlSecretRotationOperations.Delete(Org, Address(), false, true);
+        using var deletion = await transport.BuildAsync(deletionOperation, null, CancellationToken.None);
         await Assert.That(deletion.RequestUri!.ToString().EndsWith("?deleteSecrets=false&revokeGeneratedCredentials=true", StringComparison.Ordinal)).IsTrue();
     }
 
@@ -633,10 +632,9 @@ public sealed class MsSqlSecretRotationTests
     public async Task ContractCredentialCheckRequiresExactEmptyAcknowledgement()
     {
         using var request = MsSqlSecretRotationOperations.CheckCredentials(Org, Address());
-        using var empty = JsonDocument.Parse("\"\"");
-        await Assert.That(request.Parse(empty.RootElement)).IsNotNull();
+        await Assert.That(await request.ReadFixtureAsync(null, HttpStatusCode.NoContent)).IsNotNull();
         using var wrong = JsonDocument.Parse("{}");
-        await Assert.That(() => request.Parse(wrong.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(wrong.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -769,7 +767,7 @@ public sealed class MsSqlSecretRotationTests
             "bb4b7959-a8ef-493f-a2c1-807b3be3aa71" : null;
         using var document = JsonDocument.Parse(value.ToJsonString());
         using var request = MsSqlSecretRotationOperations.GetGeneratedCredentials(Org, Address());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -784,29 +782,40 @@ public sealed class MsSqlSecretRotationTests
     [Arguments(9)]
     [Arguments(10)]
     [Arguments(11)]
-    public async Task ContractEveryHandwrittenApiBuildsExactMethodAndPath(int route)
+    public async Task ContractEveryManagementRouteBuildsExactMethodAndPath(int route)
     {
         using var handler = new BuildOnly();
-        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://management.test") };
-        var api = RestService.For<ISqlSecretRotationApi>(http);
+        var origin = new Uri("https://management.test");
+        using var transport = new ManagementTransport(origin, 1024 * 1024, null, false, handler);
+        using var parameters = new SqlRotationParameters("first-private", "second-private");
         using var body = new StringContent("{}");
-        using var request = route switch
+        using var request = await (route switch
         {
-            0 => await api.List(CredentialType, Project, default),
-            1 => await api.Create(CredentialType, body, default),
-            2 => await api.Delete(CredentialType, Id, null, null, default),
-            3 => await api.Get(CredentialType, Id, default),
-            4 => await api.Update(CredentialType, Id, body, default),
-            5 => await api.CheckCredentials(CredentialType, Id, default),
-            6 => await api.GeneratedCredentials(CredentialType, Id, default),
-            7 => await api.Move(CredentialType, Id, body, default),
-            9 => await api.GetByName(CredentialType, "rotation-private", Project, "dev", "/", default),
-            10 => await api.ListCatalog(Project, default),
-            _ => await api.Options(default)
-        };
+            0 => Build(MsSqlSecretRotationOperations.List(Org, Project), null),
+            1 => Build(MsSqlSecretRotationOperations.Create(Org, Creation(parameters)), body),
+            2 => Build(MsSqlSecretRotationOperations.Delete(Org, Address()), null),
+            3 => Build(MsSqlSecretRotationOperations.Get(Org, Address()), null),
+            4 => Build(MsSqlSecretRotationOperations.Update(Org, Address(), new()), body),
+            5 => Build(MsSqlSecretRotationOperations.CheckCredentials(Org, Address()), null),
+            6 => Build(MsSqlSecretRotationOperations.GetGeneratedCredentials(Org, Address()), null),
+            7 => Build(MsSqlSecretRotationOperations.Move(Org, Address(), new("next", "/next")), body),
+            9 => Build(MsSqlSecretRotationOperations.GetByName(Org, Project, "dev", "/", "rotation-private"), null),
+            10 => Build(MsSqlSecretRotationOperations.ListMsSqlSubset(Org, Project), null),
+            _ => Build(MsSqlSecretRotationOperations.MsSqlOptionsSubset(Org), null)
+        });
         var (_, method, path) = Route(route);
         await Assert.That(request.Method).IsEqualTo(method);
-        await Assert.That(new Uri(http.BaseAddress!, request.RequestUri!).PathAndQuery).IsEqualTo(path);
+        await Assert.That(new Uri(origin, request.RequestUri!).PathAndQuery).IsEqualTo(path);
+        if (route is 1 or 4 or 7)
+            await Assert.That(await request.Content!.ReadAsStringAsync()).IsEqualTo("{}");
+        else
+            await Assert.That(request.Content is null).IsTrue();
+
+        async Task<HttpRequestMessage> Build<T>(ManagementRequest<T> operation, HttpContent? content) where T : notnull
+        {
+            using (operation)
+                return await transport.BuildAsync(operation, content, CancellationToken.None);
+        }
     }
 
     [Test]
@@ -829,7 +838,7 @@ public sealed class MsSqlSecretRotationTests
             field == "connection" ? "bb4b7959-a8ef-493f-a2c1-807b3be3aa71" : "other";
         using var document = JsonDocument.Parse(new JsonObject { ["secretRotation"] = value }.ToJsonString());
         using var request = MsSqlSecretRotationOperations.Get(Org, Address());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     private static (string Operation, HttpMethod Method, string Path) Route(int route) => route switch
@@ -871,7 +880,7 @@ public sealed class MsSqlSecretRotationTests
         selected["unlisted"] = "withheld-private";
         using var document = JsonDocument.Parse(value.ToJsonString());
         using var request = MsSqlSecretRotationOperations.GetGeneratedCredentials(Org, Address());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     private sealed class Wire(HttpMethod method, string path) : HttpMessageHandler

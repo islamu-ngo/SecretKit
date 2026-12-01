@@ -61,6 +61,9 @@ public sealed class AuditFilterTests
         await Assert.That(query.Contains("eventType=", StringComparison.Ordinal)).IsEqualTo(shape is "scalar" or "array");
         if (shape == "array")
         {
+            string keys = string.Join(',', query.TrimStart('?').Split('&').Select(part => part.Split('=')[0]));
+            await Assert.That(keys).IsEqualTo("offset,limit,startDate,endDate,actor,actorType,environment,eventClass,eventClass," +
+                "eventMetadata,eventType,eventType,secretKey,secretPath,userAgentType");
             await Assert.That(query.Contains("&eventClass=management&eventClass=authentication", StringComparison.Ordinal)).IsTrue();
             await Assert.That(query.Contains("&eventType=get-secrets&eventType=create-secret", StringComparison.Ordinal)).IsTrue();
         }

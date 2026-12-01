@@ -164,6 +164,25 @@ public sealed class IdentitySearchTests
     }
 
     [Test]
+    [Arguments("1.0")]
+    [Arguments("1e0")]
+    [Arguments("2147483648")]
+    [Arguments("-1")]
+    [Arguments("null")]
+    [Arguments("\"1\"")]
+    public async Task CountRejectsValuesOutsideItsLexicalInt32Domain(string number)
+    {
+        using var request = IdentitySearchOperations.CountIdentities(Org, IdentitySearchScope.Organization);
+        using var transport = Transport(new Wire(true, "{\"counts\":{\"organization\":" + number + "}}"));
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
+        var result = await client.ExecuteAsync(request, authority,
+            authority.IssueGrant(request.OperationId,
+                IdentitySearchOperations.IdentityCountTarget(Org, IdentitySearchScope.Organization)));
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+    }
+
+    [Test]
     [Arguments(IdentitySearchScope.Organization)]
     [Arguments(IdentitySearchScope.Projects)]
     [Arguments(IdentitySearchScope.Organization | IdentitySearchScope.Projects)]

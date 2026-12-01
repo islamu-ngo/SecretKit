@@ -229,9 +229,71 @@ public sealed class GovernanceAuditWitnessTests
         await Assert.That(value.UpdatedAt.Value).IsEqualTo(Time);
         await Assert.That(value.UserAgent.Value).IsEqualTo("private-agent");
         await Assert.That(value.UserAgentType.IsNull).IsTrue();
-        await Assert.That(value.IncludesActorMetadata).IsFalse();
-        await Assert.That(value.IncludesEventMetadata).IsFalse();
         await Assert.That(JsonSerializer.Serialize(value).Contains("private", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [Test]
+    [Arguments(true, SecretStatus.Invalid)]
+    [Arguments(false, SecretStatus.Unknown)]
+    public async Task ShareCorrespondencePrecedesInconsistentCountButCannotAdmitPage(bool foreign, SecretStatus expected)
+    {
+        var row = Share(0);
+        row["orgId"] = foreign ? Project : Org;
+        using var transport = Transport(new JsonObject { ["secrets"] = new JsonArray(row), ["totalCount"] = 0 });
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
+        using var request = SharingOperations.ListShares(Org);
+        var outcome = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, SharingOperations.ListSharesTarget(Org)));
+        await Assert.That(outcome.Status).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(false, false, SecretStatus.Denied)]
+    [Arguments(true, false, SecretStatus.Invalid)]
+    [Arguments(false, true, SecretStatus.Unknown)]
+    public async Task AccessSeparatesMissingMaterialFromFinalDateAndScopeChecks(bool foreign, bool supplied, SecretStatus expected)
+    {
+        var row = Share(4);
+        row["orgId"] = foreign ? Project : Org;
+        row["updatedAt"] = "not-a-date";
+        if (!supplied) row.Remove("secretValue");
+        using var transport = Transport(row);
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
+        using var request = SharingOperations.AccessShare(Org, "share");
+        var receipt = client.CreateReceipt(request);
+        var outcome = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
+            SharingOperations.AccessShareTarget(Org, "share")), receipt);
+        if (outcome.IsSuccess) outcome.Value.Dispose();
+        await Assert.That(outcome.Status).IsEqualTo(expected);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+    }
+
+    [Test]
+    public async Task ForeignAndMalformedAuditRowsRemainInFullPageContinuation()
+    {
+        var rows = new JsonArray(new JsonObject { ["orgId"] = Project, ["updatedAt"] = false }, false,
+            new JsonObject
+            {
+                ["id"] = Project,
+                ["orgId"] = Org,
+                ["updatedAt"] = Time,
+                ["createdAt"] = Time,
+                ["actor"] = new JsonObject { ["type"] = "user" },
+                ["event"] = new JsonObject { ["class"] = "authentication", ["type"] = "login" }
+            });
+        using var transport = Transport(new JsonObject { ["auditLogs"] = rows });
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
+        var from = DateTimeOffset.UnixEpoch;
+        using var request = GovernanceOperations.ReadAudit(Org, from, from.AddDays(1), offset: 7, limit: 3);
+        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
+            GovernanceOperations.AuditReadTarget(Org, from, from.AddDays(1), offset: 7, limit: 3)));
+        await Assert.That(result.Value.NextOffset).IsEqualTo(10);
+        await Assert.That(result.Value.Items.Select(item => item.Ordinal).ToArray()).IsEquivalentTo(new[] { 7, 8, 9 });
+        await Assert.That(result.Value.Items[0].Outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Value.Items[1].Outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Value.Items[2].Outcome.Status).IsEqualTo(SecretStatus.Success);
     }
 
     private static ManagementTransport Transport(JsonObject root) =>

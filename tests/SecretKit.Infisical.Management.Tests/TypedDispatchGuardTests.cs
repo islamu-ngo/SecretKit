@@ -40,9 +40,10 @@ public sealed class TypedDispatchGuardTests
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, "organization-fixture");
         using var request = new ManagementRequest<string>("infisical.get.v1.projects",
-            (_, _, _) => Task.FromResult(outgoing), HttpMethod.Get,
+            (_, _) => Task.FromResult(outgoing), HttpMethod.Get,
             mismatch == "expected-origin" ? destination : "/api/v1/projects?type=secret-manager",
-            new("organization-fixture"), null, _ => "accepted", mutation: false);
+            new("organization-fixture"), null, static (_, _, _) => ValueTask.FromResult("accepted"),
+            successStatus: 200, mutation: false, repeatedQueryKeys: null);
 
         SecretOutcome<string> result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new("organization-fixture")));
@@ -63,12 +64,14 @@ public sealed class TypedDispatchGuardTests
         var tokens = new Tokens();
         var authority = new ManagementAuthority(client.Authority, tokens, "organization-fixture");
         bool constructed = false;
+        using var established = ProjectOperations.ListProjects("organization-fixture", null, null);
         using var request = new ManagementRequest<string>("infisical.get.v1.projects",
-            (apis, _, token) =>
+            (body, token) =>
             {
                 constructed = true;
-                return apis.Projects.List(null, null, token);
-            }, HttpMethod.Get, "/api/v1/projects", new("organization-fixture"), null, _ => "accepted", mutation: false);
+                return established.Build(body, token);
+            }, HttpMethod.Get, "/api/v1/projects", new("organization-fixture"), null, static (_, _, _) => ValueTask.FromResult("accepted"),
+            successStatus: 200, mutation: false, repeatedQueryKeys: null);
 
         SecretOutcome<string> result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant("infisical.delete.v1.projects.by.projectId", new("organization-fixture")));
@@ -80,14 +83,16 @@ public sealed class TypedDispatchGuardTests
     }
 
     [Test]
-    public async Task TypedRefitConstructionDoesNotSend()
+    public async Task TypedConstructionDoesNotSend()
     {
         using var cannotSend = new CannotSend();
-        using var http = new HttpClient(cannotSend) { BaseAddress = new Uri("https://management.test") };
-        var builders = new ManagementRequestBuilder(http);
-        using HttpRequestMessage message = await builders.Projects.Get("project/with space", CancellationToken.None);
+        var origin = new Uri("https://management.test");
+        using var transport = new ManagementTransport(origin,
+            new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(cannotSend) });
+        using var request = ProjectOperations.GetProject("organization-fixture", "project/with space");
+        using HttpRequestMessage message = await transport.BuildAsync(request, null, CancellationToken.None);
         await Assert.That(message.Method).IsEqualTo(HttpMethod.Get);
-        await Assert.That(new Uri(http.BaseAddress, message.RequestUri!).AbsolutePath)
+        await Assert.That(new Uri(origin, message.RequestUri!).AbsolutePath)
             .IsEqualTo("/api/v1/projects/project%2Fwith%20space");
     }
 

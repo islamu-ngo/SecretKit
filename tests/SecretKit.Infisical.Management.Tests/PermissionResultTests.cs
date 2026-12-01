@@ -101,8 +101,8 @@ public sealed class PermissionResultTests
         using (var roleDocument = JsonDocument.Parse(roleBytes.AsMemory()))
         using (var templateDocument = JsonDocument.Parse(templateBytes.AsMemory()))
         {
-            role = roleRequest.Parse(roleDocument.RootElement).Permissions![0];
-            template = templateRequest.Parse(templateDocument.RootElement).Roles[0].Permissions[0];
+            role = (await roleRequest.ReadFixtureAsync(roleDocument.RootElement)).Permissions![0];
+            template = (await templateRequest.ReadFixtureAsync(templateDocument.RootElement)).Roles[0].Permissions[0];
         }
         Array.Clear(roleBytes);
         Array.Clear(templateBytes);

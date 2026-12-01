@@ -2,7 +2,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Refit;
 using SecretKit.Core;
 
 namespace SecretKit.Infisical.Management.Tests;
@@ -74,28 +73,40 @@ public sealed class ProxiedServiceAdministrationTests
     [Arguments(3)]
     [Arguments(4)]
     [Arguments(5)]
-    public async Task HandwrittenBuildersKeepNativeRoutesAndOmission(int route)
+    public async Task ManagementRoutesKeepNativeQueriesWithoutDispatch(int route)
     {
-        using var http = new HttpClient { BaseAddress = new("https://management.test") };
-        var api = RestService.For<IProxiedServiceAdministrationApi>(http);
+        using var wire = new Wire("{}");
+        var origin = new Uri("https://management.test");
+        using var transport = Transport(wire);
+        using var credential = new ProxiedServiceCredentialInput(ProxiedServiceCredentialRole.HeaderRewrite);
+        using var creation = new ProxiedServiceCreation(Project, EnvironmentName, Name, "host-private", [credential]);
+        using var update = new ProxiedServiceUpdate(isEnabled: false);
         using var body = new StringContent("{}");
         using var message = await (route switch
         {
-            0 => api.List(Project, EnvironmentName, null, default),
-            1 => api.Create(body, default),
-            2 => api.Get(Id, default),
-            3 => api.Update(Id, body, default),
-            4 => api.Delete(Id, default),
-            _ => api.GetByName(Name, Project, EnvironmentName, "", default)
+            0 => Build(ProxiedServiceAdministrationOperations.List(Org, Project, EnvironmentName), null),
+            5 => Build(ProxiedServiceAdministrationOperations.GetByName(Org, Project, EnvironmentName, Name, ""), null),
+            _ => Build(Request(route, creation, update), route is 1 or 3 ? body : null)
         });
         await Assert.That(message.Method).IsEqualTo(route switch { 1 => HttpMethod.Post, 3 => HttpMethod.Patch, 4 => HttpMethod.Delete, _ => HttpMethod.Get });
-        await Assert.That(new Uri(http.BaseAddress!, message.RequestUri!).PathAndQuery).IsEqualTo(route switch
+        await Assert.That(new Uri(origin, message.RequestUri!).PathAndQuery).IsEqualTo(route switch
         {
             0 => "/api/v1/proxied-services?projectId=" + Project + "&environment=" + EnvironmentName,
             1 => "/api/v1/proxied-services",
             5 => "/api/v1/proxied-services/slug/" + Name + "?projectId=" + Project + "&environment=" + EnvironmentName + "&secretPath=",
             _ => "/api/v1/proxied-services/" + Id
         });
+        if (route is 1 or 3)
+            await Assert.That(await message.Content!.ReadAsStringAsync()).IsEqualTo("{}");
+        else
+            await Assert.That(message.Content is null).IsTrue();
+        await Assert.That(wire.Path).IsNull();
+
+        async Task<HttpRequestMessage> Build<T>(ManagementRequest<T> operation, HttpContent? content) where T : notnull
+        {
+            using (operation)
+                return await transport.BuildAsync(operation, content, CancellationToken.None);
+        }
     }
 
     [Test]
@@ -116,14 +127,14 @@ public sealed class ProxiedServiceAdministrationTests
         if (route == 0)
         {
             using var request = ProxiedServiceAdministrationOperations.List(Org, Project, EnvironmentName);
-            list = request.Parse(json.RootElement);
+            list = await request.ReadFixtureAsync(json.RootElement);
             service = list.Services.Single();
             await Assert.That(list.ProjectSlug).IsEqualTo("slug-private");
         }
         else
         {
             using var request = Request(route, creation, update);
-            service = request.Parse(json.RootElement);
+            service = await request.ReadFixtureAsync(json.RootElement);
         }
         using var owned = service;
         using var ownedList = list;
@@ -245,13 +256,40 @@ public sealed class ProxiedServiceAdministrationTests
         }
         using var request = ProxiedServiceAdministrationOperations.Get(Org, Project, Id);
         using var json = JsonDocument.Parse(new JsonObject { ["service"] = service }.ToJsonString());
-        using var result = request.Parse(json.RootElement);
+        using var result = await request.ReadFixtureAsync(json.RootElement);
         var value = result.Credentials.Single();
         foreach (bool present in new[] { value.HasDynamicSecretField, value.HasDynamicSecretName, value.HasHeaderName,
             value.HasHeaderPrefix, value.HasHeaderPurpose, value.HasPlaceholderKey, value.HasPlaceholderValue,
             value.HasSecretKey, value.HasSubstitutionSurfaces }) await Assert.That(present).IsEqualTo(variant > 0);
         await Assert.That(value.SubstitutionSurfaces?.Count).IsEqualTo(variant == 2 ? 0 : null);
         await Assert.That(value.PlaceholderValue?.Reveal()).IsEqualTo(variant == 2 ? "" : null);
+    }
+
+    [Test]
+    [Arguments(true, SecretStatus.Invalid)]
+    [Arguments(false, SecretStatus.Unknown)]
+    public async Task CredentialRowsKeepCorrespondenceAndMaterialFailureInResponseOrder(bool foreignFirst, SecretStatus expected)
+    {
+        var row = Metadata(true, false);
+        var credentials = row["credentials"]!.AsArray();
+        var foreign = credentials[0]!.DeepClone();
+        foreign["serviceId"] = Guid.Empty.ToString();
+        var malformed = credentials[0]!.DeepClone();
+        malformed["placeholderValue"] = false;
+        credentials.Add(foreignFirst ? foreign : malformed);
+        credentials.Add(foreignFirst ? malformed : foreign);
+        using var wire = new Wire(new JsonObject { ["service"] = row }.ToJsonString());
+        using var transport = Transport(wire);
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
+        using var update = new ProxiedServiceUpdate();
+        using var request = ProxiedServiceAdministrationOperations.Update(Org, Project, Id, update);
+        var receipt = client.CreateReceipt(request);
+        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
+            ProxiedServiceAdministrationOperations.UpdateTarget(Org, Project, Id, update)), receipt);
+        if (result.IsSuccess) result.Value.Dispose();
+        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
     [Test]
@@ -278,7 +316,7 @@ public sealed class ProxiedServiceAdministrationTests
         };
         using var list = ProxiedServiceAdministrationOperations.List(Org, Project, EnvironmentName);
         using var json = JsonDocument.Parse(root.ToJsonString());
-        await Assert.That(() => list.Parse(json.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await list.ReadFixtureAsync(json.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -343,7 +381,7 @@ public sealed class ProxiedServiceAdministrationTests
         }
         using var request = ProxiedServiceAdministrationOperations.Get(Org, Project, Id);
         using var json = JsonDocument.Parse(new JsonObject { ["service"] = service }.ToJsonString());
-        await Assert.That(() => request.Parse(json.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(json.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]

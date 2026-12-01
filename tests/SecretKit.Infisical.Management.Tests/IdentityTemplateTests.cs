@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -12,6 +14,42 @@ public sealed class IdentityTemplateTests
     private const string Template = "10000000-0000-0000-0000-000000000001";
     private const string Identity = "20000000-0000-0000-0000-000000000002";
     private const string BasePath = "/api/v1/identity-templates";
+
+    [Test]
+    [Arguments(1000, true)]
+    [Arguments(1001, false)]
+    public async Task TemplateArrayBoundIsCheckedBeforeCertificateConversion(int count, bool accepted)
+    {
+        var row = Row();
+        row["templateFields"] = new { oidcDiscoveryUrl = "https://id.test", boundIssuer = "issuer", caCert = "certificate-canary" };
+        using var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(Enumerable.Repeat(row, count)), Encoding.UTF8, "application/json")
+        };
+        using var scope = new WireMaterialScope(32);
+        var conversion = new TemplateCertificates(scope);
+        scope.Options.Converters.Insert(0, conversion);
+        var context = InfisicalManagementJsonContext.WithCustody(scope);
+        var evidence = await WireMaterialScope.ReadAsync(response, 1024 * 1024,
+            context.ListIdentityAuthTemplatesEvidence, CancellationToken.None);
+        if (accepted)
+            await Assert.That(evidence!.Body.List(Org, "oidc").Items.Count).IsEqualTo(count);
+        else
+            await Assert.That(() => evidence!.Body.List(Org, "oidc")).Throws<ManagementContractException>();
+        await Assert.That(conversion.Count).IsEqualTo(accepted ? count : 0);
+    }
+
+    private sealed class TemplateCertificates(WireMaterialScope scope) : JsonConverter<SecretMaterial>
+    {
+        internal int Count { get; private set; }
+        public override SecretMaterial Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            Count++;
+            return scope.Read(ref reader, type, options);
+        }
+        public override void Write(Utf8JsonWriter writer, SecretMaterial value, JsonSerializerOptions options) =>
+            scope.Write(writer, value, options);
+    }
 
     [Test]
     [Arguments("oidc")]
@@ -53,7 +91,6 @@ public sealed class IdentityTemplateTests
         using var request = IdentityTemplateOperations.GetIdentityTemplate(Org, Template);
         var result = await Execute(request, Fixture("get", JsonSerializer.Serialize(row)));
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
-        await Assert.That(result.Value.IncludesConfiguration).IsTrue();
         var settings = result.Value.Configuration;
         await Assert.That(JsonSerializer.Serialize(settings)).IsEqualTo("{}");
         await Assert.That(settings.ToString().Contains("private", StringComparison.Ordinal)).IsFalse();
@@ -331,6 +368,34 @@ public sealed class IdentityTemplateTests
         }
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Observed).IsFalse();
+    }
+
+    [Test]
+    [Arguments("2026-01-01T00:00:00Z", "2026-01-02T12:30:00.1200+02:30")]
+    [Arguments("2026-01-01T00:00:00.0000000-04:00", "2026-01-02T00:00:00+00:00")]
+    public async Task TemplateMetadataRetainsOriginalDateTextAfterRead(string created, string updated)
+    {
+        var row = Row();
+        row["createdAt"] = created;
+        row["updatedAt"] = updated;
+        using var request = Single("get");
+        var result = await Execute(request, Fixture("get", JsonSerializer.Serialize(row)));
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.Value.CreatedAt).IsEqualTo(created);
+        await Assert.That(result.Value.UpdatedAt).IsEqualTo(updated);
+    }
+
+    [Test]
+    [Arguments(false, SecretStatus.Invalid)]
+    [Arguments(true, SecretStatus.Unknown)]
+    public async Task InvalidBranchCannotHideForeignScopeButMalformedDocumentCan(bool brokenTail, SecretStatus expected)
+    {
+        var row = Row();
+        row["orgId"] = OtherOrg;
+        row["templateFields"] = new { hasBindPass = true };
+        using var request = Single("get");
+        var result = await Execute(request, Fixture("get", JsonSerializer.Serialize(row) + (brokenTail ? "!" : "")));
+        await Assert.That(result.Status).IsEqualTo(expected);
     }
 
     [Test]
@@ -665,13 +730,50 @@ public sealed class IdentityTemplateTests
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
     }
 
+    [Test]
+    [Arguments("""{}""")]
+    [Arguments("""{"message":null}""")]
+    [Arguments("""{"message":false}""")]
+    [Arguments("""{"message":"ack","unexpected":true}""")]
+    [Arguments("""{"message":"ack","message":"other"}""")]
+    [Arguments("""{"message":"ack"} {}""")]
+    [Arguments("""null""")]
+    [Arguments("""[]""")]
+    public async Task MalformedDeletionCannotPromoteTheOriginalReceipt(string response)
+    {
+        using var request = IdentityTemplateOperations.DeleteIdentityTemplate(Org, Template);
+        using var transport = Transport(Fixture("delete", response));
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
+        var receipt = client.CreateReceipt(request);
+        var result = await client.ExecuteAsync(request, authority,
+            authority.IssueGrant(request.OperationId, new(Org, resourceId: Template)), receipt);
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+    }
+
+    [Test]
+    [Arguments(16384, SecretStatus.Success)]
+    [Arguments(16385, SecretStatus.Unknown)]
+    public async Task DeletionRetainsTheDomainMessageBudget(int length, SecretStatus expected)
+    {
+        using var request = IdentityTemplateOperations.DeleteIdentityTemplate(Org, Template);
+        var result = await Execute(request, Fixture("delete",
+            JsonSerializer.Serialize(new { message = new string('x', length) })));
+        await Assert.That(result.Status).IsEqualTo(expected);
+        if (result.IsSuccess)
+        {
+            await Assert.That(result.Value.Message.Length).IsEqualTo(length);
+            await Assert.That(JsonSerializer.Serialize(result.Value)).IsEqualTo("{}");
+        }
+    }
+
     private static async Task Protected(IdentityTemplateSummary summary)
     {
         await Assert.That(summary.Id).IsEqualTo(Template);
         await Assert.That(summary.OrganizationId).IsEqualTo(Org);
         await Assert.That(summary.Name).IsEqualTo("private-template");
-        await Assert.That(summary.IncludesConfiguration).IsTrue();
-        await Assert.That(JsonSerializer.Serialize(summary)).IsEqualTo("""{"IncludesConfiguration":true}""");
+        await Assert.That(JsonSerializer.Serialize(summary)).IsEqualTo("{}");
         await Assert.That(summary.ToString().Contains("private", StringComparison.Ordinal)).IsFalse();
     }
 

@@ -27,7 +27,7 @@ public sealed class OrganizationIdentityMembershipTests
         await Assert.That(outcome.Value.Items[0].IdentityId).IsEqualTo(Identity);
         await Assert.That(outcome.Value.Items[0].Identity.Id).IsEqualTo(Identity);
         await Assert.That(JsonSerializer.Serialize(outcome.Value.Items[0]))
-            .IsEqualTo("""{"IncludesPermissions":false}""");
+            .IsEqualTo("{}");
     }
 
     [Test]
@@ -40,6 +40,21 @@ public sealed class OrganizationIdentityMembershipTests
         var outcome = await Execute(request, Response(defect),
             OrganizationIdentityMembershipOperations.OrganizationIdentityMembershipListTarget(Org, limit: 1));
         await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+    }
+
+    [Test]
+    [Arguments(null, SecretStatus.Unknown)]
+    [Arguments("outer-org", SecretStatus.Invalid)]
+    [Arguments("nested-org", SecretStatus.Invalid)]
+    [Arguments("identity", SecretStatus.Invalid)]
+    public async Task RowCorrespondencePrecedesInvalidPageCount(string? defect, SecretStatus expected)
+    {
+        var response = System.Text.Json.Nodes.JsonNode.Parse(Response(defect))!.AsObject();
+        response["totalCount"] = 0;
+        using var request = OrganizationIdentityMembershipOperations.ListOrganizationIdentityMemberships(Org, limit: 1);
+        var outcome = await Execute(request, response.ToJsonString(),
+            OrganizationIdentityMembershipOperations.OrganizationIdentityMembershipListTarget(Org, limit: 1));
+        await Assert.That(outcome.Status).IsEqualTo(expected);
     }
 
     [Test]

@@ -35,7 +35,7 @@ public sealed class MembershipMetadataVariantTests
         row[route == "org-group-delete" ? "orgId" : "projectId"] = route == "org-group-delete" ? Org : "project";
         using var request = route switch
         {
-            "identity-add" => MembershipOperations.AddProjectIdentity(Org, "project", IdentityId, new MembershipRoleSelection()),
+            "identity-add" => MembershipOperations.AddProjectIdentityWithRoleSelection(Org, "project", IdentityId, new MembershipRoleSelection()),
             "identity-update" => MembershipOperations.UpdateProjectIdentityRoles(Org, "project", IdentityId, [new("viewer")]),
             "identity-delete" => MembershipOperations.RemoveProjectIdentity(Org, "project", IdentityId),
             "group-delete" => MembershipOperations.RemoveProjectGroup(Org, "project", GroupId),
@@ -206,7 +206,7 @@ public sealed class MembershipMetadataVariantTests
         using var request = route switch
         {
             "project-get" => MembershipOperations.GetProjectGroup(Org, "project", GroupId),
-            "project-add" => MembershipOperations.AddProjectGroup(Org, "project", GroupId, new MembershipRoleSelection()),
+            "project-add" => MembershipOperations.AddProjectGroupWithRoleSelection(Org, "project", GroupId, new MembershipRoleSelection()),
             "org-get" => MembershipOperations.GetOrganizationGroup(Org, GroupId),
             "org-add" => MembershipOperations.AddOrganizationGroup(Org, GroupId, [new("viewer")]),
             _ => MembershipOperations.UpdateOrganizationGroupRoles(Org, GroupId, [new("viewer")])
@@ -357,7 +357,7 @@ public sealed class MembershipMetadataVariantTests
             await Assert.That(JsonSerializer.Serialize(attribute)).IsEqualTo("{}");
         }
         await Assert.That(JsonSerializer.Serialize(returned.IdentityMetadata)).IsEqualTo("{}");
-        await Assert.That(JsonSerializer.Serialize(returned)).IsEqualTo("""{"IncludesPermissions":false}""");
+        await Assert.That(JsonSerializer.Serialize(returned)).IsEqualTo("{}");
     }
 
     [Test]

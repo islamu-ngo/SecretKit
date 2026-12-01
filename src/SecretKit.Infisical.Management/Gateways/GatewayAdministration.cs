@@ -1,7 +1,7 @@
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -15,10 +15,11 @@ public static class GatewayAdministrationOperations
     public static ManagementRequest<GatewaySummary> Create(string organizationId, GatewayCreation creation)
     {
         ArgumentNullException.ThrowIfNull(creation);
-        return new("infisical.post.v3.gateways", static (apis, body, token) => apis.Gateways.Create(body!, token),
+        return ManagementRequest<GatewaySummary>.Create<CreateGatewayEvidence>("infisical.post.v3.gateways",
+            static body => ManagementWire.CreateGateway(body!),
             HttpMethod.Post, Path,
             CreationTarget(organizationId, creation), creation.Write,
-            root => new(root, name: creation.Name));
+            (wire, _) => new(wire.Body, name: creation.Name));
     }
 
     /// <summary>Builds independently approved gateway name and complete authentication-body intent.</summary>
@@ -30,18 +31,19 @@ public static class GatewayAdministrationOperations
 
     /// <summary>Builds lookup of one exact gateway UUID without performing agent health checks.</summary>
     public static ManagementRequest<GatewaySummary> Get(string organizationId, string gatewayId) =>
-        new("infisical.get.v3.gateways.by.gatewayId", (apis, _, token) => apis.Gateways.Get(gatewayId, token),
+        ManagementRequest<GatewaySummary>.Create<GetGatewayEvidence>("infisical.get.v3.gateways.by.gatewayId",
+            _ => ManagementWire.GetGateway(gatewayId),
             HttpMethod.Get, GatewayPath(gatewayId),
-            new(organizationId, resourceId: gatewayId), null, root => new(root, gatewayId), false);
+            new(organizationId, resourceId: gatewayId), null, (wire, _) => new(wire.Body, gatewayId), false);
 
     /// <summary>Known PATCH inputs/results, not a merge, clearing or persistence guarantee.</summary>
     public static ManagementRequest<GatewaySummary> Update(string organizationId, string gatewayId, GatewayUpdate update)
     {
         ArgumentNullException.ThrowIfNull(update);
-        return new("infisical.patch.v3.gateways.by.gatewayId",
-            (apis, body, token) => apis.Gateways.Update(gatewayId, body!, token),
+        return ManagementRequest<GatewaySummary>.Create<UpdateGatewayEvidence>("infisical.patch.v3.gateways.by.gatewayId",
+            body => ManagementWire.UpdateGateway(gatewayId, body!),
             HttpMethod.Patch, GatewayPath(gatewayId),
-            UpdateTarget(organizationId, gatewayId, update), update.Write, root => new(root, gatewayId));
+            UpdateTarget(organizationId, gatewayId, update), update.Write, (wire, _) => new(wire.Body, gatewayId));
     }
 
     /// <summary>Builds independent approval intent for the exact gateway and complete patch body.</summary>
@@ -54,11 +56,16 @@ public static class GatewayAdministrationOperations
 
     /// <summary>Builds receipt-bearing enrollment-token issuance; dispose returned material after use and retain uncertainty evidence.</summary>
     public static ManagementRequest<GatewayEnrollmentToken> GenerateEnrollmentToken(string organizationId, string gatewayId) =>
-        new("infisical.post.v3.gateways.by.gatewayId.token.auth.generate.enrollment.token",
-            (apis, _, token) => apis.Gateways.GenerateEnrollmentToken(gatewayId, token),
+        ManagementRequest<GatewayEnrollmentToken>.Create<MintGatewayEnrollmentTokenEvidence>("infisical.post.v3.gateways.by.gatewayId.token.auth.generate.enrollment.token",
+            _ => ManagementWire.MintGatewayEnrollmentToken(gatewayId),
             HttpMethod.Post,
             GatewayPath(gatewayId) + "/token-auth/generate-enrollment-token",
-            new(organizationId, resourceId: gatewayId), null, root => new(root));
+            new(organizationId, resourceId: gatewayId), null, static (wire, custody) =>
+            {
+                var token = new GatewayEnrollmentToken(wire.Body);
+                custody.Transfer(token.Material);
+                return token;
+            });
 
     private static string GatewayPath(string id)
     {
@@ -85,32 +92,30 @@ internal static class GatewayJson
         if (!Guid.TryParseExact(id, "D", out _)) throw new ArgumentException("Invalid protected resource ID.");
     }
 
-    internal static string Uuid(JsonElement value, string field)
+    internal static string Uuid(MembershipField<string> field)
     {
-        string id = ManagementJson.Required(value, field);
+        string id = field.Required;
         if (!Guid.TryParseExact(id, "D", out _)) throw new ManagementContractException(SecretStatus.Unknown);
         return id;
     }
 
-    internal static string? Text(JsonElement value, string field, bool required = false, bool nullable = true)
+    internal static string? Text(MembershipField<string> field, bool required = false, bool nullable = true)
     {
-        bool present = value.TryGetProperty(field, out var child);
-        if (required && !present || present && !nullable && child.ValueKind == JsonValueKind.Null)
-            throw new ManagementContractException(SecretStatus.Unknown);
-        return ManagementJson.Optional(value, field);
+        if (required && !field.Present || !nullable && field.IsNull) throw new ManagementContractException(SecretStatus.Unknown);
+        return MembershipWireRow.Optional(field);
     }
 
-    internal static string? Timestamp(JsonElement value, string field, bool required = true, bool nullable = false)
+    internal static string? Timestamp(MembershipField<string> field, bool required = true, bool nullable = false)
     {
-        string? text = Text(value, field, required, nullable);
+        string? text = Text(field, required, nullable);
         if (text is not null && !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
             DateTimeStyles.RoundtripKind, out _)) throw new ManagementContractException(SecretStatus.Unknown);
         return text;
     }
 
-    internal static string? OptionalUuid(JsonElement value, string field)
+    internal static string? OptionalUuid(MembershipField<string> field)
     {
-        string? id = Text(value, field);
+        string? id = Text(field);
         if (id is not null && !Guid.TryParseExact(id, "D", out _)) throw new ManagementContractException(SecretStatus.Unknown);
         return id;
     }

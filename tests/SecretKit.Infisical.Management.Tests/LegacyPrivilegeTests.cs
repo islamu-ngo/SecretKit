@@ -86,6 +86,28 @@ public sealed class LegacyPrivilegeTests
     }
 
     [Test]
+    [Arguments("closure", SecretStatus.Invalid)]
+    [Arguments("date", SecretStatus.Invalid)]
+    [Arguments("action", SecretStatus.Unknown)]
+    public async Task InventoryRetainsPermissionProjectionBeforeDuplicateAndFinalValidation(string defect, SecretStatus expected)
+    {
+        string permission = defect switch
+        {
+            "closure" => "{\"action\":\"read\",\"unexpected\":true}",
+            "action" => "{\"action\":false}",
+            _ => "{\"action\":\"read\"}"
+        };
+        string first = Row().Replace("[]", "[" + permission + "]", StringComparison.Ordinal);
+        if (defect == "date") first = first.Replace("2026-01-01T00:00:00Z", "not-a-date", StringComparison.Ordinal);
+        using var request = LegacyIdentityPrivilegeOperations.ListPrivileges(Selection());
+        using var transport = Transport(new Wire("list", "{\"privileges\":[" + first + "," + Row() + "]}"));
+        var client = new ManagementClient(transport);
+        var authority = Authority(client);
+        var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, Selection().GrantTarget()));
+        await Assert.That(result.Status).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task NativeSlugMustMatchIndependentGrantBeforeTokens()
     {
         using var request = LegacyIdentityPrivilegeOperations.ListPrivileges(Selection());

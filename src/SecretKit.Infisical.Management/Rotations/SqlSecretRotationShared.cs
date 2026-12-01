@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -36,7 +38,7 @@ public sealed class SqlRotationPasswordRequirements
         Uppercase = uppercase;
         AllowedSymbols = allowedSymbols;
     }
-    internal SqlRotationPasswordRequirements(JsonElement value)
+    internal SqlRotationPasswordRequirements(SqlRotationWire value)
     {
         (Length, Digits, Lowercase, Symbols, Uppercase, AllowedSymbols) = SqlSecretRotationShared.Read(value);
     }
@@ -69,11 +71,11 @@ public sealed class SqlRotationTime
         Hours = hours;
         Minutes = minutes;
     }
-    internal SqlRotationTime(JsonElement value, bool strictFields = false)
+    internal SqlRotationTime(SqlRotationWire value, bool strictFields = false)
     {
-        if (strictFields) SqlSecretRotationShared.Only(value, "hours", "minutes");
-        Hours = SqlSecretRotationShared.Number(value, "hours", 0, 23);
-        Minutes = SqlSecretRotationShared.Number(value, "minutes", 0, 59);
+        if (strictFields) value.RequireClosed();
+        Hours = SqlSecretRotationShared.Number(value.Hours, 0, 23);
+        Minutes = SqlSecretRotationShared.Number(value.Minutes, 0, 59);
     }
     /// <summary>Gets the native UTC hour value.</summary>
     [JsonIgnore] public double Hours { get; }
@@ -101,11 +103,11 @@ public sealed class SqlRotationSecretsMapping
         Username = username;
         Password = password;
     }
-    internal SqlRotationSecretsMapping(JsonElement value, bool nonempty = true, bool strictFields = false)
+    internal SqlRotationSecretsMapping(SqlRotationWire value, bool nonempty = true, bool strictFields = false)
     {
-        if (strictFields) SqlSecretRotationShared.Only(value, "username", "password");
-        Username = nonempty ? ManagementJson.Nonempty(value, "username") : ManagementJson.Required(value, "username");
-        Password = nonempty ? ManagementJson.Nonempty(value, "password") : ManagementJson.Required(value, "password");
+        if (strictFields) value.RequireClosed();
+        Username = nonempty ? SqlSecretRotationShared.Nonempty(value.Username) : value.Username.Required;
+        Password = nonempty ? SqlSecretRotationShared.Nonempty(value.Password) : value.Password.Required;
     }
     /// <summary>Gets the destination key name for generated usernames.</summary>
     [JsonIgnore] public string Username { get; }
@@ -146,17 +148,17 @@ internal static partial class SqlSecretRotationShared
     }
 
     internal static (double Length, double Digits, double Lowercase, double Symbols, double Uppercase,
-        string? AllowedSymbols) Read(JsonElement value)
+        string? AllowedSymbols) Read(SqlRotationWire value)
     {
-        Only(value, "length", "required", "allowedSymbols");
-        JsonElement required = ManagementJson.Object(value, "required");
-        Only(required, "digits", "lowercase", "symbols", "uppercase");
-        double length = Number(value, "length", 1, 250);
-        double digits = Number(required, "digits", 0);
-        double lowercase = Number(required, "lowercase", 0);
-        double symbols = Number(required, "symbols", 0);
-        double uppercase = Number(required, "uppercase", 0);
-        string? allowedSymbols = ManagementJson.Optional(value, "allowedSymbols", nullable: false);
+        value.RequireClosed();
+        SqlRotationWire required = value.Required.Required;
+        required.RequireClosed();
+        double length = Number(value.Length, 1, 250);
+        double digits = Number(required.Digits, 0);
+        double lowercase = Number(required.Lowercase, 0);
+        double symbols = Number(required.Symbols, 0);
+        double uppercase = Number(required.Uppercase, 0);
+        string? allowedSymbols = value.AllowedSymbols.Present ? value.AllowedSymbols.Required : null;
         if (allowedSymbols is not null && !ValidSymbols(allowedSymbols))
             throw new ManagementContractException(SecretStatus.Unknown);
         return (length, digits, lowercase, symbols, uppercase, allowedSymbols);
@@ -185,25 +187,29 @@ internal static partial class SqlSecretRotationShared
         if (!Guid.TryParseExact(value, "D", out _)) throw new ArgumentException("Invalid SQL rotation UUID.");
     }
 
-    internal static string Uuid(JsonElement value, string field)
+    internal static string Uuid(MembershipField<string> field)
     {
-        string text = ManagementJson.Required(value, field);
+        string text = field.Required;
         return Guid.TryParseExact(text, "D", out _) ? text : throw new ManagementContractException(SecretStatus.Unknown);
     }
 
-    internal static double Number(JsonElement value, string field,
+    internal static double Number(MembershipField<double> field,
         double minimum = -double.MaxValue, double maximum = double.MaxValue)
     {
-        double result = ManagementJson.Number(value, field);
+        double result = field.Required;
         return InRange(result, minimum, maximum) ? result : throw new ManagementContractException(SecretStatus.Unknown);
     }
 
     private static bool ValidSymbols(string value) => value.Length <= 16384 && SymbolRegex().IsMatch(value);
 
-    internal static void Only(JsonElement value, params string[] fields)
+    internal static string Nonempty(MembershipField<string> field) => field.Required is { Length: > 0 } text
+        ? text : throw new ManagementContractException(SecretStatus.Unknown);
+
+    internal static string? Timestamp(MembershipField<string> field, bool required)
     {
-        if (value.ValueKind != JsonValueKind.Object ||
-            value.EnumerateObject().Any(property => !fields.Contains(property.Name, StringComparer.Ordinal)))
+        string? text = required ? field.Required : MembershipWireRow.Optional(field);
+        if (text is not null && !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
             throw new ManagementContractException(SecretStatus.Unknown);
+        return text;
     }
 }

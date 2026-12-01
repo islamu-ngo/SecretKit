@@ -34,7 +34,7 @@ public sealed class ProjectMembershipTests
         await Assert.That(row.UserId).IsEqualTo(User);
         await Assert.That(row.User.Username).IsEqualTo(Username);
         await Assert.That(row.Roles[0].Role).IsEqualTo("viewer");
-        await Assert.That(JsonSerializer.Serialize(row)).IsEqualTo("""{"IncludesPermissions":false}""");
+        await Assert.That(JsonSerializer.Serialize(row)).IsEqualTo("{}");
         await Assert.That(JsonSerializer.Serialize(row.User)).IsEqualTo("{}");
         await Assert.That(JsonSerializer.Serialize(row.Roles[0])).IsEqualTo("{}");
         await Assert.That(row.ToString().Contains(Member, StringComparison.Ordinal)).IsFalse();
@@ -150,7 +150,7 @@ public sealed class ProjectMembershipTests
         await Assert.That(row.Identity.Id).IsEqualTo(Identity);
         await Assert.That(row.Identity.ProjectId).IsEqualTo(owner);
         await Assert.That(row.Roles[0].Role).IsEqualTo("viewer");
-        await Assert.That(JsonSerializer.Serialize(row)).IsEqualTo("""{"IncludesPermissions":false}""");
+        await Assert.That(JsonSerializer.Serialize(row)).IsEqualTo("{}");
     }
 
     [Test]

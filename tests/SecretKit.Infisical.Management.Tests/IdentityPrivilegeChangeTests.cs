@@ -436,7 +436,7 @@ public sealed class IdentityPrivilegeChangeTests
         ProjectRoleAction[] actions = [ProjectRoleAction.ReadValue];
         string[] included = ["dev-private"];
         RoleCondition[] conditions = [new(RoleConditionField.Environment, RoleStringClause.Compare(included: included))];
-        ProjectRolePermission[] permissions = [new(ProjectRoleSubject.Secrets, actions, conditions: conditions)];
+        ProjectRolePermission[] permissions = [ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, actions, conditions: conditions)];
         var legacyChange = new LegacyPrivilegeChange(Slug, legacy);
         var modernChange = new ProjectPrivilegeChange(permissions, PrivilegeLifetime.Permanent(), Slug);
         using var request = route == 0 ? LegacyRequest(0, legacyChange) :
@@ -514,7 +514,7 @@ public sealed class IdentityPrivilegeChangeTests
             temporaryRange: route == 0 ? defect == "validity" ? "2h" : "1h" : null,
             temporaryAccessStartTime: route == 0 ? Start : null);
     private static ProjectPrivilegeChange ModernChange(string? defect = null) =>
-        new([new(ProjectRoleSubject.Secrets, new[] { ProjectRoleAction.DescribeSecret, defect == "intent" ? ProjectRoleAction.Delete : ProjectRoleAction.ReadValue },
+        new([ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, new[] { ProjectRoleAction.DescribeSecret, defect == "intent" ? ProjectRoleAction.Delete : ProjectRoleAction.ReadValue },
             inverted: false, conditions: [new(RoleConditionField.Environment, RoleStringClause.Compare(equal: "dev-private")),
                 new(RoleConditionField.SecretPath, RoleStringClause.Compare(glob: "/reviewed/**"))], secretTags: new(all: ["reviewed"]))],
             Lifetime(3, defect), Slug);

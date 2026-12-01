@@ -131,7 +131,7 @@ public sealed class ProjectTemplateVariantTests
         string[] included = ["development"];
         ProjectTemplateCondition[] conditions = [new(RoleConditionField.Environment,
             ProjectTemplateStringClause.Compare(included: included))];
-        var permissions = new[] { new ProjectTemplatePermission(ProjectRoleSubject.Secrets, actions, conditions: conditions) };
+        var permissions = new[] { ProjectTemplatePermission.WithActions(ProjectRoleSubject.Secrets, actions, conditions: conditions) };
         var roles = new[] { new ProjectTemplateRole("private-role", "reader", permissions) };
         var configuration = new ProjectTemplateConfiguration(roles, users: selectedUsers);
         roleNames[0] = "owner";
@@ -167,7 +167,7 @@ public sealed class ProjectTemplateVariantTests
         ProjectTemplatePermission[] permissions = [
             new(ProjectRoleSubject.Secrets, ProjectRoleAction.ReadValue),
             new(ProjectRoleSubject.Secrets, ProjectRoleAction.ReadValue, inverted: false, conditions: []),
-            new(ProjectRoleSubject.Secrets, [ProjectRoleAction.ReadValue], conditions:
+            ProjectTemplatePermission.WithActions(ProjectRoleSubject.Secrets, [ProjectRoleAction.ReadValue], conditions:
                 [new(RoleConditionField.Environment, ProjectTemplateStringClause.Compare()),
                  new(RoleConditionField.SecretPath, ProjectTemplateStringClause.Compare(included: [])),
                  new(RoleConditionField.SecretName, ProjectTemplateStringClause.Literal(""))],
@@ -434,7 +434,7 @@ public sealed class ProjectTemplateVariantTests
             };
             using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "template",
                 configuration: new(roles: [new("role", "role",
-                    [new(subject, action), new(subject, new[] { action })])]));
+                    [new(subject, action), ProjectTemplatePermission.WithActions(subject, new[] { action })])]));
             byte[] body = request.CopyBody()!;
             try
             {
@@ -459,7 +459,7 @@ public sealed class ProjectTemplateVariantTests
         await Assert.That(() => new ProjectTemplateIdentity("not-uuid", ["reader"])).Throws<ArgumentException>();
         await Assert.That(() => new ProjectTemplateUser("user", [])).Throws<ArgumentException>();
         await Assert.That(() => new ProjectTemplateRole("role", new string('x', 65), [])).Throws<ArgumentException>();
-        await Assert.That(() => new ProjectTemplatePermission(ProjectRoleSubject.Secrets, Array.Empty<ProjectRoleAction>()))
+        await Assert.That(() => ProjectTemplatePermission.WithActions(ProjectRoleSubject.Secrets, Array.Empty<ProjectRoleAction>()))
             .Throws<ArgumentException>();
         await Assert.That(() => new ProjectTemplatePermission(ProjectRoleSubject.DynamicSecrets, ProjectRoleAction.Read))
             .Throws<ArgumentException>();
@@ -503,7 +503,7 @@ public sealed class ProjectTemplateVariantTests
         ProjectRoleAction action = changed == "permission" ? ProjectRoleAction.Delete : ProjectRoleAction.ReadValue;
         var permission = changed == "scalar"
             ? new ProjectTemplatePermission(ProjectRoleSubject.Secrets, action, false, conditions)
-            : new ProjectTemplatePermission(ProjectRoleSubject.Secrets, new[] { action }, changed == "inversion", conditions);
+            : ProjectTemplatePermission.WithActions(ProjectRoleSubject.Secrets, new[] { action }, changed == "inversion", conditions);
         return new(
             roles: [new(changed == "roles" ? "other-role" : "private-role", "reader", [permission])],
             environments: changed == "null" ? ProjectTemplateCollection<ProjectTemplateEnvironment>.Null() :

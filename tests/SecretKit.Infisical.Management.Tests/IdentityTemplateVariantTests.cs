@@ -72,9 +72,9 @@ public sealed class IdentityTemplateVariantTests
                 break;
         }
         await Assert.That(config[method == "ldap" ? "ldapCaCertificate" : "caCert"]!.GetValue<string>()).IsEqualTo("cert\nprivate");
-        await Assert.That(result.Value.IncludesConfiguration).IsTrue();
+        await Assert.That(result.Value.Configuration.OidcDiscoveryUrl).IsEqualTo(method == "oidc" ? "https://issuer.test" : null);
         await Assert.That(result.Value.HasStoredCredential).IsEqualTo(method == "oidc" ? (bool?)null : true);
-        await Assert.That(JsonSerializer.Serialize(result.Value)).IsEqualTo("""{"IncludesConfiguration":true}""");
+        await Assert.That(JsonSerializer.Serialize(result.Value)).IsEqualTo("{}");
         await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(wire.Revision).IsEqualTo(1);
         await Assert.That(request.ToString().Contains("private", StringComparison.Ordinal)).IsFalse();

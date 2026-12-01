@@ -2,7 +2,9 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -114,34 +116,36 @@ public sealed class UniversalAuthConfigurationInput
 /// <summary>Protected native configuration metadata, not an effective permission or lifetime proof.</summary>
 public sealed class IdentityAuthenticationConfiguration
 {
-    internal IdentityAuthenticationConfiguration(JsonElement value, string identityId, bool universal)
+    internal IdentityAuthenticationConfiguration(AttachUniversalAuthResultIdentityUniversalAuth value)
     {
-        string[] members = universal
-            ? ["id", "identityId", "createdAt", "updatedAt", "accessTokenTTL", "accessTokenMaxTTL",
-                "accessTokenNumUsesLimit", "accessTokenPeriod", "accessTokenTrustedIps", "clientId",
-                "clientSecretTrustedIps", "lockoutEnabled", "lockoutThreshold", "lockoutDurationSeconds",
-                "lockoutCounterResetSeconds"]
-            : ["id", "identityId", "createdAt", "updatedAt", "accessTokenTTL", "accessTokenMaxTTL",
-                "accessTokenNumUsesLimit", "accessTokenPeriod", "accessTokenTrustedIps"];
-        AuthenticationJson.ClosedObject(value, members);
-        ManagementJson.RequireEqual(value, "identityId", identityId);
-        Id = ManagementJson.Required(value, "id");
-        IdentityId = identityId;
-        AuthenticationJson.Uuid(Id);
-        AuthenticationJson.Uuid(IdentityId);
-        ClientId = universal ? ManagementJson.Required(value, "clientId") : null;
-        CreatedAt = AuthenticationJson.Date(value, "createdAt")!.Value;
-        UpdatedAt = AuthenticationJson.Date(value, "updatedAt")!.Value;
-        AccessTokenTTL = AuthenticationJson.OptionalNumber(value, "accessTokenTTL");
-        AccessTokenMaxTTL = AuthenticationJson.OptionalNumber(value, "accessTokenMaxTTL");
-        AccessTokenNumUsesLimit = AuthenticationJson.OptionalNumber(value, "accessTokenNumUsesLimit");
-        AccessTokenPeriod = AuthenticationJson.OptionalNumber(value, "accessTokenPeriod");
-        LockoutEnabled = universal ? AuthenticationJson.OptionalBoolean(value, "lockoutEnabled") : null;
-        LockoutThreshold = universal ? AuthenticationJson.OptionalNumber(value, "lockoutThreshold") : null;
-        LockoutDurationSeconds = universal ? AuthenticationJson.OptionalNumber(value, "lockoutDurationSeconds") : null;
-        LockoutCounterResetSeconds = universal ? AuthenticationJson.OptionalNumber(value, "lockoutCounterResetSeconds") : null;
-        AccessTokenTrustedIps = AuthenticationJson.JsonField(value, "accessTokenTrustedIps");
-        ClientSecretTrustedIps = universal ? AuthenticationJson.JsonField(value, "clientSecretTrustedIps") : default;
+        Id = value.Id;
+        IdentityId = value.IdentityId;
+        CreatedAt = value.CreatedAt;
+        UpdatedAt = value.UpdatedAt;
+        AccessTokenTTL = AuthenticationJson.Nonnegative(value.AccessTokenTTL);
+        AccessTokenMaxTTL = AuthenticationJson.Nonnegative(value.AccessTokenMaxTTL);
+        AccessTokenNumUsesLimit = AuthenticationJson.Nonnegative(value.AccessTokenNumUsesLimit);
+        AccessTokenPeriod = AuthenticationJson.Nonnegative(value.AccessTokenPeriod);
+        AccessTokenTrustedIps = CloudAuthJson.TrustedIps(value.AccessTokenTrustedIps);
+        ClientId = CloudAuthJson.Text(value.ClientId);
+        LockoutEnabled = value.LockoutEnabled.HasValue ? value.LockoutEnabled.Value : null;
+        LockoutThreshold = AuthenticationJson.Nonnegative(value.LockoutThreshold);
+        LockoutDurationSeconds = AuthenticationJson.Nonnegative(value.LockoutDurationSeconds);
+        LockoutCounterResetSeconds = AuthenticationJson.Nonnegative(value.LockoutCounterResetSeconds);
+        ClientSecretTrustedIps = CloudAuthJson.TrustedIps(value.ClientSecretTrustedIps);
+    }
+
+    internal IdentityAuthenticationConfiguration(AttachTokenAuthResultIdentityTokenAuth value)
+    {
+        Id = value.Id;
+        IdentityId = value.IdentityId;
+        CreatedAt = value.CreatedAt;
+        UpdatedAt = value.UpdatedAt;
+        AccessTokenTTL = AuthenticationJson.Nonnegative(value.AccessTokenTTL);
+        AccessTokenMaxTTL = AuthenticationJson.Nonnegative(value.AccessTokenMaxTTL);
+        AccessTokenNumUsesLimit = AuthenticationJson.Nonnegative(value.AccessTokenNumUsesLimit);
+        AccessTokenPeriod = AuthenticationJson.Nonnegative(value.AccessTokenPeriod);
+        AccessTokenTrustedIps = CloudAuthJson.TrustedIps(value.AccessTokenTrustedIps);
     }
     /// <summary>Gets the returned authentication-configuration identifier.</summary>
     [JsonIgnore] public string Id { get; }
@@ -182,23 +186,19 @@ public sealed class IdentityAuthenticationConfiguration
 /// <summary>Client-secret metadata never contains usable credential material.</summary>
 public sealed class UniversalAuthClientSecret
 {
-    internal UniversalAuthClientSecret(JsonElement value, string? secretId = null)
+    internal UniversalAuthClientSecret(CreateUniversalAuthClientSecretResultClientSecretData value, string? secretId = null)
     {
-        AuthenticationJson.ClosedObject(value, "id", "identityUAId", "description", "clientSecretPrefix",
-            "createdAt", "updatedAt", "clientSecretNumUses", "clientSecretNumUsesLimit", "clientSecretTTL",
-            "isClientSecretRevoked");
-        if (secretId is not null) ManagementJson.RequireEqual(value, "id", secretId);
-        Id = ManagementJson.Required(value, "id");
-        IdentityUAId = ManagementJson.Required(value, "identityUAId");
-        AuthenticationJson.Uuid(IdentityUAId);
-        Description = ManagementJson.Required(value, "description");
-        ClientSecretPrefix = ManagementJson.Required(value, "clientSecretPrefix");
-        CreatedAt = AuthenticationJson.Date(value, "createdAt")!.Value;
-        UpdatedAt = AuthenticationJson.Date(value, "updatedAt")!.Value;
-        ClientSecretNumUses = AuthenticationJson.OptionalNumber(value, "clientSecretNumUses");
-        ClientSecretNumUsesLimit = AuthenticationJson.OptionalNumber(value, "clientSecretNumUsesLimit");
-        ClientSecretTTL = AuthenticationJson.OptionalNumber(value, "clientSecretTTL");
-        IsClientSecretRevoked = AuthenticationJson.OptionalBoolean(value, "isClientSecretRevoked");
+        Id = CloudAuthJson.Text(value.Id);
+        if (secretId is not null && secretId != Id) throw new ManagementContractException(SecretStatus.Invalid);
+        IdentityUAId = value.IdentityUAId;
+        Description = CloudAuthJson.Text(value.Description);
+        ClientSecretPrefix = CloudAuthJson.Text(value.ClientSecretPrefix);
+        CreatedAt = value.CreatedAt;
+        UpdatedAt = value.UpdatedAt;
+        ClientSecretNumUses = AuthenticationJson.Nonnegative(value.ClientSecretNumUses);
+        ClientSecretNumUsesLimit = AuthenticationJson.Nonnegative(value.ClientSecretNumUsesLimit);
+        ClientSecretTTL = AuthenticationJson.Nonnegative(value.ClientSecretTTL);
+        IsClientSecretRevoked = value.IsClientSecretRevoked.HasValue ? value.IsClientSecretRevoked.Value : null;
     }
     /// <summary>Gets the returned client-secret identifier, not its usable credential.</summary>
     [JsonIgnore] public string Id { get; }
@@ -227,11 +227,11 @@ public sealed class UniversalAuthClientSecret
 /// <summary>Owned client-secret issuance result; dispose after use, and treat revealed strings as ordinary plaintext.</summary>
 public sealed class UniversalAuthClientSecretCreation : IDisposable
 {
-    internal UniversalAuthClientSecretCreation(JsonElement root)
+    internal UniversalAuthClientSecretCreation(CreateUniversalAuthClientSecretResult wire, WireMaterialScope scope)
     {
-        AuthenticationJson.ClosedObject(root, "clientSecret", "clientSecretData");
-        Metadata = new(ManagementJson.Object(root, "clientSecretData"));
-        ClientSecret = AuthenticationJson.Material(root, "clientSecret");
+        Metadata = new(wire.ClientSecretData);
+        ClientSecret = AuthenticationJson.IssuedMaterial(wire.ClientSecret);
+        scope.Transfer(ClientSecret);
     }
     /// <summary>Gets metadata associated with the issued client secret.</summary>
     [JsonIgnore] public UniversalAuthClientSecret Metadata { get; }
@@ -246,35 +246,66 @@ public sealed class UniversalAuthClientSecretCreation : IDisposable
 /// <summary>Token metadata, not a token source or permission grant.</summary>
 public sealed class TokenAuthToken
 {
-    internal TokenAuthToken(JsonElement value, string? identityId = null, string? tokenId = null)
+    internal readonly record struct RejectedRow(string? Identity, bool Valid)
     {
-        AuthenticationJson.ClosedObject(value, "id", "identityId", "authMethod", "createdAt", "updatedAt",
-            "name", "subOrganizationId", "identityUAClientSecretId", "accessTokenTTL", "accessTokenMaxTTL",
-            "accessTokenNumUses", "accessTokenNumUsesLimit", "accessTokenPeriod", "isAccessTokenRevoked",
-            "accessTokenLastUsedAt", "accessTokenLastRenewedAt");
-        if (identityId is not null) ManagementJson.RequireEqual(value, "identityId", identityId);
-        if (tokenId is not null) ManagementJson.RequireEqual(value, "id", tokenId);
-        Id = ManagementJson.Required(value, "id");
-        IdentityId = ManagementJson.Required(value, "identityId");
-        AuthenticationJson.Uuid(IdentityId);
-        Name = ProjectWire.StringField(value, "name", nullable: true);
-        SubOrganizationId = ProjectWire.StringField(value, "subOrganizationId", nullable: true);
-        if (SubOrganizationId.IsPresent && !SubOrganizationId.IsNull)
-            AuthenticationJson.Uuid(SubOrganizationId.Value);
-        AuthMethod = ManagementJson.Required(value, "authMethod");
-        AccessTokenTTL = AuthenticationJson.OptionalNumber(value, "accessTokenTTL");
-        AccessTokenMaxTTL = AuthenticationJson.OptionalNumber(value, "accessTokenMaxTTL");
-        AccessTokenNumUses = AuthenticationJson.OptionalNumber(value, "accessTokenNumUses");
-        AccessTokenNumUsesLimit = AuthenticationJson.OptionalNumber(value, "accessTokenNumUsesLimit");
-        AccessTokenPeriod = AuthenticationJson.OptionalNumber(value, "accessTokenPeriod");
-        IsAccessTokenRevoked = AuthenticationJson.OptionalBoolean(value, "isAccessTokenRevoked");
-        IdentityUAClientSecretId = ProjectWire.StringField(value, "identityUAClientSecretId", nullable: true);
-        CreatedAt = AuthenticationJson.Date(value, "createdAt")!.Value;
-        UpdatedAt = AuthenticationJson.Date(value, "updatedAt")!.Value;
-        AccessTokenLastUsedAt = ProjectWire.Field(value, "accessTokenLastUsedAt",
-            _ => AuthenticationJson.Date(value, "accessTokenLastUsedAt", true)!.Value, nullable: true);
-        AccessTokenLastRenewedAt = ProjectWire.Field(value, "accessTokenLastRenewedAt",
-            _ => AuthenticationJson.Date(value, "accessTokenLastRenewedAt", true)!.Value, nullable: true);
+        internal void Classify(string selected)
+        {
+            if (Identity is not null && Identity != selected) throw new ManagementContractException(SecretStatus.Invalid);
+            if (!Valid) throw new ManagementContractException(SecretStatus.Unknown);
+        }
+    }
+
+    // Only on a rejected page: retain the ordered verdicts, not publishable rows.
+    internal static RejectedRow[]? ReadRejectedPage(ref Utf8JsonReader reader, string envelope,
+        string[] members, JsonSerializerOptions options)
+    {
+        var scan = reader;
+        reader.Skip();
+        if (scan.TokenType != JsonTokenType.StartObject || !scan.Read() ||
+            scan.TokenType != JsonTokenType.PropertyName || !scan.ValueTextEquals(envelope) ||
+            !scan.Read() || scan.TokenType != JsonTokenType.StartArray) return null;
+        var rows = new List<RejectedRow>();
+        var metadata = (JsonTypeInfo<CreateTokenAuthTokenResultTokenData>)options.GetTypeInfo(typeof(CreateTokenAuthTokenResultTokenData));
+        while (scan.Read() && scan.TokenType != JsonTokenType.EndArray)
+        {
+            if (rows.Count == 1000) return null;
+            var candidate = scan;
+            string? id = AuthenticationJson.RowCoordinate(ref scan, "identityId", members);
+            bool valid = false;
+            if (id is not null)
+            {
+                try
+                {
+                    var row = JsonSerializer.Deserialize(ref candidate, metadata);
+                    if (row is not null) { _ = new TokenAuthToken(row); valid = true; }
+                }
+                catch (Exception ex) when (ex is JsonException or ManagementContractException) { }
+            }
+            rows.Add(new(id, valid));
+        }
+        return scan.Read() && scan.TokenType == JsonTokenType.EndObject ? rows.ToArray() : null;
+    }
+
+    internal TokenAuthToken(CreateTokenAuthTokenResultTokenData value, string? identityId = null, string? tokenId = null)
+    {
+        if (identityId is not null && identityId != value.IdentityId) throw new ManagementContractException(SecretStatus.Invalid);
+        Id = CloudAuthJson.Text(value.Id);
+        if (tokenId is not null && tokenId != Id) throw new ManagementContractException(SecretStatus.Invalid);
+        IdentityId = value.IdentityId;
+        Name = CloudAuthJson.NullableText(value.Name);
+        SubOrganizationId = CloudAuthJson.NullableText(value.SubOrganizationId);
+        IdentityUAClientSecretId = CloudAuthJson.NullableText(value.IdentityUAClientSecretId);
+        AuthMethod = CloudAuthJson.Text(value.AuthMethod);
+        AccessTokenTTL = AuthenticationJson.Nonnegative(value.AccessTokenTTL);
+        AccessTokenMaxTTL = AuthenticationJson.Nonnegative(value.AccessTokenMaxTTL);
+        AccessTokenNumUses = AuthenticationJson.Nonnegative(value.AccessTokenNumUses);
+        AccessTokenNumUsesLimit = AuthenticationJson.Nonnegative(value.AccessTokenNumUsesLimit);
+        AccessTokenPeriod = AuthenticationJson.Nonnegative(value.AccessTokenPeriod);
+        IsAccessTokenRevoked = value.IsAccessTokenRevoked.HasValue ? value.IsAccessTokenRevoked.Value : null;
+        CreatedAt = value.CreatedAt;
+        UpdatedAt = value.UpdatedAt;
+        AccessTokenLastUsedAt = AuthenticationJson.Timestamp(value.AccessTokenLastUsedAt);
+        AccessTokenLastRenewedAt = AuthenticationJson.Timestamp(value.AccessTokenLastRenewedAt);
     }
     /// <summary>Gets the returned token identifier, not the bearer token.</summary>
     [JsonIgnore] public string Id { get; }
@@ -315,15 +346,14 @@ public sealed class TokenAuthToken
 /// <summary>Native reported seconds, not an inferred finite session lifetime.</summary>
 public sealed class TokenAuthTokenCreation : IDisposable
 {
-    internal TokenAuthTokenCreation(JsonElement root, string identityId)
+    internal TokenAuthTokenCreation(CreateTokenAuthTokenResult wire, string identityId, WireMaterialScope scope)
     {
-        AuthenticationJson.ClosedObject(root, "tokenData", "accessToken", "tokenType", "expiresIn", "accessTokenMaxTTL");
-        Metadata = new(ManagementJson.Object(root, "tokenData"), identityId);
-        ExpiresIn = AuthenticationJson.RequiredNumber(root, "expiresIn");
-        AccessTokenMaxTTL = AuthenticationJson.RequiredNumber(root, "accessTokenMaxTTL");
-        if (ManagementJson.Required(root, "tokenType") != "Bearer")
-            throw new ManagementContractException(SecretStatus.Unknown);
-        AccessToken = AuthenticationJson.Material(root, "accessToken");
+        Metadata = new(wire.TokenData, identityId);
+        ExpiresIn = wire.ExpiresIn.RequireNonnegative();
+        AccessTokenMaxTTL = wire.AccessTokenMaxTTL.RequireNonnegative();
+        if (wire.TokenType != "Bearer") throw new ManagementContractException(SecretStatus.Unknown);
+        AccessToken = AuthenticationJson.IssuedMaterial(wire.AccessToken);
+        scope.Transfer(AccessToken);
     }
     /// <summary>Gets metadata associated with the issued bearer token.</summary>
     [JsonIgnore] public TokenAuthToken Metadata { get; }
@@ -342,11 +372,13 @@ public sealed class TokenAuthTokenCreation : IDisposable
 /// <summary>Native lockout-clear or revocation acknowledgement, not a runtime capability attestation.</summary>
 public sealed class IdentityAuthenticationAcknowledgement
 {
-    internal IdentityAuthenticationAcknowledgement(JsonElement root, bool lockout)
+    internal IdentityAuthenticationAcknowledgement(ManagementNumber deleted) =>
+        Deleted = deleted.RequireNonnegative();
+
+    internal IdentityAuthenticationAcknowledgement(string message)
     {
-        AuthenticationJson.ClosedObject(root, lockout ? "deleted" : "message");
-        if (lockout) Deleted = AuthenticationJson.RequiredNumber(root, "deleted");
-        else Message = ManagementJson.Required(root, "message");
+        if (message.Length > 16384) throw new ManagementContractException(SecretStatus.Unknown);
+        Message = message;
     }
     /// <summary>Gets the native deleted-lockout count, or null for token revocation acknowledgements.</summary>
     [JsonIgnore] public ManagementNumber? Deleted { get; }
@@ -358,6 +390,71 @@ public sealed class IdentityAuthenticationAcknowledgement
 
 internal static class AuthenticationJson
 {
+    internal static ManagementNumber? Nonnegative(WireOptional<ManagementNumber> value) =>
+        value.HasValue ? value.Value.RequireNonnegative() : null;
+
+    internal static ProjectField<DateTimeOffset> Timestamp(WireOptional<DateTimeOffset> value) =>
+        value.HasValue ? ProjectField<DateTimeOffset>.Present(value.Value) : value.IsNull ? ProjectField<DateTimeOffset>.Null() : default;
+
+    internal static SecretMaterial IssuedMaterial(SecretMaterial value)
+    {
+        if (!value.Use(static text =>
+        {
+            if (text.Length is < 1 or > 16384) return false;
+            foreach (char c in text) if (char.IsControl(c)) return false;
+            return true;
+        })) throw new ManagementContractException(SecretStatus.Unknown);
+        return value;
+    }
+
+    internal static T[] Page<TWire, T>(TWire[] rows, Func<TWire, T> project) where TWire : class
+    {
+        if (rows.Length > 1000) throw new ManagementContractException(SecretStatus.Unknown);
+        return Array.ConvertAll(rows, row => row is null ? throw new ManagementContractException(SecretStatus.Unknown) : project(row));
+    }
+
+    internal static string? ReadCredentialCoordinate(ref Utf8JsonReader reader, string envelope,
+        string[] rootNames, string coordinate, string[] members)
+    {
+        var scan = reader;
+        reader.Skip();
+        if (scan.TokenType != JsonTokenType.StartObject) return null;
+        string? value = null;
+        while (scan.Read() && scan.TokenType == JsonTokenType.PropertyName)
+        {
+            if (!Declared(scan, rootNames)) return null;
+            bool row = scan.ValueTextEquals(envelope);
+            scan.Read();
+            if (row) value = RowCoordinate(ref scan, coordinate, members);
+            else scan.Skip();
+        }
+        return value;
+    }
+
+    internal static string? RowCoordinate(ref Utf8JsonReader reader, string coordinate, string[] members)
+    {
+        var scan = reader;
+        reader.Skip();
+        if (scan.TokenType != JsonTokenType.StartObject) return null;
+        string? value = null;
+        while (scan.Read() && scan.TokenType == JsonTokenType.PropertyName)
+        {
+            if (!Declared(scan, members)) return null;
+            bool selected = scan.ValueTextEquals(coordinate);
+            scan.Read();
+            if (selected && scan.TokenType == JsonTokenType.String && scan.GetString() is { Length: <= 16384 } text)
+                value = text;
+            scan.Skip();
+        }
+        return value;
+    }
+
+    private static bool Declared(Utf8JsonReader reader, string[] members)
+    {
+        foreach (string name in members) if (reader.ValueTextEquals(name)) return true;
+        return false;
+    }
+
     internal static ProjectField<JsonElement> JsonField(JsonElement value, string field) =>
         ProjectWire.Field(value, field, child => child.Clone(), nullable: true);
 

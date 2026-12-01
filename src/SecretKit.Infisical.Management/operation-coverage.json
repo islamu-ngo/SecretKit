@@ -2,7 +2,7 @@
   "observedAt": "2026-10-09",
   "sourceRegistry": "../../docs/internal/providers/infisical-operations.json",
   "contractPolicy": "Typed projections and supported request subsets are not complete operation implementation or provider conformance.",
-  "transport": "Refit 16.3.0 handwritten Task<HttpRequestMessage> request builders; host-owned controlled HttpClient",
+  "transport": "Generated fixed-operation request factories and source-generated JSON readers; independently validated host-owned controlled HttpClient",
   "operations": [
     {
       "operationId": "infisical.delete.v1.additional.privilege.identity",

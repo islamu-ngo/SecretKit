@@ -121,7 +121,7 @@ public sealed class OrganizationListMetadataTests
         await Assert.That(row.LastLoginAuthMethod.Value).IsEqualTo("");
         await Assert.That(row.LastLoginTime.IsNull).IsTrue();
         await Assert.That(row.ProjectFavorites.Value.Count).IsEqualTo(2);
-        await Assert.That(JsonSerializer.Serialize(row)).IsEqualTo("""{"IncludesPermissions":false}""");
+        await Assert.That(JsonSerializer.Serialize(row)).IsEqualTo("{}");
     }
 
     private sealed class Tokens : IInfisicalTokenSource

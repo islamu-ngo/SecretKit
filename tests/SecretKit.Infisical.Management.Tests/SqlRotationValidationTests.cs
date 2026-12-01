@@ -110,10 +110,25 @@ public sealed class SqlRotationValidationTests
         await Assert.That(generatedRegexMethods.Length).IsGreaterThanOrEqualTo(1);
     }
 
-    private static async Task Execute(string provider, string? requirements, SecretStatus expected,
-        (double? Length, double? Digits)? numbers = null)
+    [Test]
+    [Arguments("outer", SecretStatus.Unknown)]
+    [Arguments("connection", SecretStatus.Invalid)]
+    [Arguments("statement", SecretStatus.Invalid)]
+    public async Task ForeignProjectWinsOnlyAfterRotationRowClosure(string fault, SecretStatus expected)
     {
-        using var wire = new Wire(provider, Response(provider, requirements));
+        var root = JsonNode.Parse(Response("postgres", Requirements))!.AsObject();
+        var row = root["secretRotation"]!.AsObject();
+        row["projectId"] = "foreign-project";
+        if (fault == "outer") row["unexpected"] = true;
+        else if (fault == "connection") row["connection"]!["unexpected"] = true;
+        else row["parameters"]!["rotationStatement"] = false;
+        await Execute("postgres", null, expected, response: root.ToJsonString());
+    }
+
+    private static async Task Execute(string provider, string? requirements, SecretStatus expected,
+        (double? Length, double? Digits)? numbers = null, string? response = null)
+    {
+        using var wire = new Wire(provider, response ?? Response(provider, requirements));
         using var transport = new ManagementTransport(new Uri("https://management.test"),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
         var client = new ManagementClient(transport);

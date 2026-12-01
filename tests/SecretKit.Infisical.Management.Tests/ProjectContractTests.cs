@@ -142,6 +142,29 @@ public sealed class ProjectContractTests
     }
 
     [Test]
+    [Arguments("9007199254740993", 9007199254740992d, SecretStatus.Success)]
+    [Arguments("1e-400", 0d, SecretStatus.Success)]
+    [Arguments("1e309", 0d, SecretStatus.Unknown)]
+    public async Task ReturnedPositionUsesFiniteBinary64NotExactDecimal(string token, double expected, SecretStatus status)
+    {
+        using var transport = Transport(new Server($$$"""
+            {"environment":{"id":"{{{Environment}}}","projectId":"project","name":"dev","slug":"dev",
+            "position":{{{token}}},"createdAt":"2026-01-01T00:00:00.1200+00:00","updatedAt":"2026-01-02T00:00:00Z"}}
+            """));
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, "project");
+        using var request = ProjectOperations.GetEnvironment(Org, "project", Environment);
+        var result = await client.ExecuteAsync(request, authority,
+            authority.IssueGrant(request.OperationId, new(Org, "project", Environment)));
+        await Assert.That(result.Status).IsEqualTo(status);
+        if (result.IsSuccess)
+        {
+            await Assert.That(result.Value.Position).IsEqualTo(expected);
+            await Assert.That(result.Value.CreatedAt.Value).IsEqualTo("2026-01-01T00:00:00.1200+00:00");
+        }
+    }
+
+    [Test]
     public async Task DifferentProjectChangeCannotUseAnIndependentSelectedInputGrant()
     {
         var server = new Server(ProjectResponse);
@@ -222,7 +245,6 @@ public sealed class ProjectContractTests
             await Assert.That(role.UpdatedAt).IsEqualTo("2026-01-02T00:00:00Z");
             await Assert.That(role.Version.Value).IsEqualTo(1.5);
             await Assert.That(role.HasPermissions).IsTrue();
-            await Assert.That(role.IncludesPermissionValues).IsFalse();
             await AssertProtected(role);
         }
     }
@@ -249,7 +271,6 @@ public sealed class ProjectContractTests
         await Assert.That(role.Description.IsNull).IsTrue();
         await Assert.That(role.HasPermissions).IsTrue();
         await Assert.That(role.PermissionsIsNull).IsFalse();
-        await Assert.That(role.IncludesPermissionValues).IsFalse();
         await AssertProtected(role);
     }
 
@@ -756,7 +777,6 @@ public sealed class ProjectContractTests
         {
             await Assert.That(value.Roles.Value[0].HasPermissions).IsTrue();
             await Assert.That(value.Roles.Value[0].PermissionsIsNull).IsTrue();
-            await Assert.That(value.Roles.Value[0].IncludesPermissionValues).IsFalse();
         }
         else
         {
@@ -899,7 +919,7 @@ public sealed class ProjectContractTests
         }
         using var getTag = ProjectOperations.GetTag(Org, "project", Tag);
         using var response = JsonDocument.Parse(new JsonObject { ["tag"] = tag }.ToJsonString());
-        var value = getTag.Parse(response.RootElement);
+        var value = await getTag.ReadFixtureAsync(response.RootElement);
         await Assert.That(value.ColorField.IsPresent).IsEqualTo(shape != "absent");
         await Assert.That(value.ColorField.IsNull).IsEqualTo(shape == "null");
         if (shape == "empty") await Assert.That(value.ColorField.Value).IsEqualTo("");

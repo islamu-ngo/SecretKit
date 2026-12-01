@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -11,10 +12,10 @@ public static class ProxiedServiceAdministrationOperations
     /// <summary>Builds disposable proxy-service inventory for exact project/environment and optional path; dispose the successful list.</summary>
     public static ManagementRequest<ProxiedServiceList> List(string organizationId, string projectId,
         string environment, string? secretPath = null) =>
-        new("infisical.get.v1.proxied.services",
-            (apis, _, token) => apis.ProxiedServices.List(projectId, environment, secretPath, token),
+        ManagementRequest<ProxiedServiceList>.Create<ListProxiedServicesEvidence>("infisical.get.v1.proxied.services",
+            _ => ManagementWire.ListProxiedServices(projectId, environment, secretPath),
             HttpMethod.Get, Path + Query(projectId, environment, secretPath),
-            ListTarget(organizationId, projectId, environment, secretPath), null, root => new(root), false);
+            ListTarget(organizationId, projectId, environment, secretPath), null, static (wire, custody) => Publish(new ProxiedServiceList(wire.Body), custody), false);
 
     /// <summary>Builds independent list approval intent; null path omits filtering and differs from empty path.</summary>
     public static ManagementTarget ListTarget(string organizationId, string projectId, string environment, string? secretPath = null)
@@ -27,9 +28,10 @@ public static class ProxiedServiceAdministrationOperations
     public static ManagementRequest<ProxiedServiceSummary> Create(string organizationId, ProxiedServiceCreation creation)
     {
         ArgumentNullException.ThrowIfNull(creation);
-        return new("infisical.post.v1.proxied.services", static (apis, body, token) => apis.ProxiedServices.Create(body!, token),
+        return ManagementRequest<ProxiedServiceSummary>.Create<CreateProxiedServiceEvidence>("infisical.post.v1.proxied.services",
+            static body => ManagementWire.CreateProxiedService(body!),
             HttpMethod.Post, Path, CreationTarget(organizationId, creation),
-            creation.Write, root => new(ManagementJson.Object(root, "service"), true, false, name: creation.Name));
+            creation.Write, (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required, true, false, name: creation.Name), custody));
     }
 
     /// <summary>Builds independent approval for the complete copied proxy creation body.</summary>
@@ -41,21 +43,22 @@ public static class ProxiedServiceAdministrationOperations
 
     /// <summary>Builds exact proxy configuration inspection; dispose returned placeholder material after use.</summary>
     public static ManagementRequest<ProxiedServiceSummary> Get(string organizationId, string projectId, string serviceId) =>
-        new("infisical.get.v1.proxied.services.by.serviceId", (apis, _, token) => apis.ProxiedServices.Get(serviceId, token),
+        ManagementRequest<ProxiedServiceSummary>.Create<GetProxiedServiceEvidence>("infisical.get.v1.proxied.services.by.serviceId",
+            _ => ManagementWire.GetProxiedService(serviceId),
             HttpMethod.Get, ServicePath(serviceId),
             new(organizationId, projectId, serviceId), null,
-            root => new(ManagementJson.Object(root, "service"), true, true, serviceId), false);
+            (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required, true, true, serviceId), custody), false);
 
     /// <summary>Known PATCH inputs/results; nested replacement, merge, persistence and backend effects remain unverified.</summary>
     public static ManagementRequest<ProxiedServiceSummary> Update(string organizationId, string projectId,
         string serviceId, ProxiedServiceUpdate update)
     {
         ArgumentNullException.ThrowIfNull(update);
-        return new("infisical.patch.v1.proxied.services.by.serviceId",
-            (apis, body, token) => apis.ProxiedServices.Update(serviceId, body!, token),
+        return ManagementRequest<ProxiedServiceSummary>.Create<UpdateProxiedServiceEvidence>("infisical.patch.v1.proxied.services.by.serviceId",
+            body => ManagementWire.UpdateProxiedService(serviceId, body!),
             HttpMethod.Patch, ServicePath(serviceId),
             UpdateTarget(organizationId, projectId, serviceId, update), update.Write,
-            root => new(ManagementJson.Object(root, "service"), true, false, serviceId));
+            (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required, true, false, serviceId), custody));
     }
 
     /// <summary>Builds independent approval for the selected service UUID and complete patch body.</summary>
@@ -68,20 +71,21 @@ public static class ProxiedServiceAdministrationOperations
 
     /// <summary>Builds proxy configuration deletion; deletion metadata omits credentials and does not attest backend cleanup.</summary>
     public static ManagementRequest<ProxiedServiceSummary> Delete(string organizationId, string projectId, string serviceId) =>
-        new("infisical.delete.v1.proxied.services.by.serviceId", (apis, _, token) => apis.ProxiedServices.Delete(serviceId, token),
+        ManagementRequest<ProxiedServiceSummary>.Create<DeleteProxiedServiceEvidence>("infisical.delete.v1.proxied.services.by.serviceId",
+            _ => ManagementWire.DeleteProxiedService(serviceId),
             HttpMethod.Delete, ServicePath(serviceId),
             new(organizationId, projectId, serviceId), null,
-            root => new(ManagementJson.Object(root, "service"), false, false, serviceId));
+            (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required, false, false, serviceId), custody));
 
     /// <summary>Builds name-based proxy configuration lookup under exact native scope.</summary>
     public static ManagementRequest<ProxiedServiceSummary> GetByName(string organizationId, string projectId,
         string environment, string name, string? secretPath = null) =>
-        new("infisical.get.v1.proxied.services.slug.by.name",
-            (apis, _, token) => apis.ProxiedServices.GetByName(name, projectId, environment, secretPath, token),
+        ManagementRequest<ProxiedServiceSummary>.Create<GetProxiedServiceBySlugEvidence>("infisical.get.v1.proxied.services.slug.by.name",
+            _ => ManagementWire.GetProxiedServiceBySlug(name, projectId, environment, secretPath),
             HttpMethod.Get,
             Path + "/slug/" + Uri.EscapeDataString(Name(name)) + Query(projectId, environment, secretPath),
             NameTarget(organizationId, projectId, environment, name, secretPath), null,
-            root => new(ManagementJson.Object(root, "service"), true, true, name: name), false);
+            (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required, true, true, name: name), custody), false);
 
     /// <summary>Builds independent name-lookup approval preserving optional path omission.</summary>
     public static ManagementTarget NameTarget(string organizationId, string projectId, string environment, string name, string? secretPath = null)
@@ -89,6 +93,14 @@ public static class ProxiedServiceAdministrationOperations
         Name(name);
         Query(projectId, environment, secretPath);
         return GatewayJson.BodyTarget(organizationId, projectId, name, writer => WriteSelection(writer, environment, secretPath));
+    }
+
+    // Every retained placeholder belongs to the completed response; the request scope
+    // still owns all of them if any service, credential or correspondence check fails.
+    private static T Publish<T>(T result, WireMaterialScope custody) where T : IDisposable
+    {
+        custody.Transfer();
+        return result;
     }
 
     private static void WriteSelection(Utf8JsonWriter writer, string environment, string? secretPath)

@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
@@ -14,21 +16,41 @@ public readonly struct ManagementNumber
 {
     private readonly string? _token;
 
+    internal ManagementNumber(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.Number)
+            throw new JsonException("Expected a JSON number.");
+        _token = reader.HasValueSequence
+            ? Encoding.UTF8.GetString(reader.ValueSequence.ToArray())
+            : Encoding.UTF8.GetString(reader.ValueSpan);
+    }
+
     internal ManagementNumber(JsonElement value, bool nonnegative = false)
     {
         if (value.ValueKind != JsonValueKind.Number)
             throw new ManagementContractException(SecretStatus.Unknown);
         _token = value.GetRawText();
-        if (nonnegative && _token[0] == '-')
+        if (nonnegative) RequireNonnegative();
+    }
+
+    internal ManagementNumber RequireNonnegative()
+    {
+        string token = Export();
+        if (token[0] == '-')
         {
-            foreach (char digit in _token.AsSpan(1))
+            foreach (char digit in token.AsSpan(1))
             {
                 if (digit is 'e' or 'E') break;
                 if (digit is >= '1' and <= '9')
                     throw new ManagementContractException(SecretStatus.Unknown);
             }
         }
+        return this;
     }
+
+    internal double FiniteDouble() => double.TryParse(Export(), System.Globalization.NumberStyles.Float,
+        System.Globalization.CultureInfo.InvariantCulture, out double value) && double.IsFinite(value)
+        ? value : throw new ManagementContractException(SecretStatus.Unknown);
 
     /// <summary>Gets whether a response supplied this number; default is uninitialized.</summary>
     [JsonIgnore] public bool IsInitialized => _token is not null;

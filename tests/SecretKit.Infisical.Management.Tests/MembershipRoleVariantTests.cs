@@ -128,6 +128,31 @@ public sealed class MembershipRoleVariantTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task ExplicitRoleSelectionRejectsNull(bool group)
+    {
+        await Assert.That(() => group
+            ? MembershipOperations.AddProjectGroupWithRoleSelection(Org, "project", Group, null!)
+            : MembershipOperations.AddProjectIdentityWithRoleSelection(Org, "project", Identity, null!))
+            .Throws<ArgumentNullException>();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task OmittedRoleListSendsAnEmptyObject(bool group)
+    {
+        string principal = group ? Group : Identity;
+        var target = MembershipOperations.RoleSelectionTarget(Org, "project", principal, new());
+        var request = group
+            ? MembershipOperations.AddProjectGroup(Org, "project", principal, roles: null)
+            : MembershipOperations.AddProjectIdentity(Org, "project", principal, roles: null);
+        var wire = await Execute(request, group ? "add-group" : "add-identity", target, SecretStatus.Success);
+        await Assert.That(wire.Body).IsEqualTo("{}");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task CreationPreservesScalarArrayOmissionAndCoexistingFields(bool group)
     {
         MembershipRoleSelection[] selections =
@@ -247,9 +272,9 @@ public sealed class MembershipRoleVariantTests
     {
         string operation = group ? "add-group" : "add-identity";
         string principal = group ? Group : Identity;
-        var target = MembershipOperations.RoleChangeTarget(Org, "project", principal, approved);
-        return group ? Execute(MembershipOperations.AddProjectGroup(Org, "project", principal, roles), operation, target, expected) :
-            Execute(MembershipOperations.AddProjectIdentity(Org, "project", principal, roles), operation, target, expected);
+        var target = MembershipOperations.RoleSelectionTarget(Org, "project", principal, approved);
+        return group ? Execute(MembershipOperations.AddProjectGroupWithRoleSelection(Org, "project", principal, roles), operation, target, expected) :
+            Execute(MembershipOperations.AddProjectIdentityWithRoleSelection(Org, "project", principal, roles), operation, target, expected);
     }
 
     private static Task<Wire> Run(string operation, IReadOnlyList<MembershipRole> roles,

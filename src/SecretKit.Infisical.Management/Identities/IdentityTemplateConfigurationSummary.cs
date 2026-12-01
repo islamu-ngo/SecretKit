@@ -1,47 +1,40 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
 /// <summary>Protected stored settings, not stored credentials or issuer acceptance.</summary>
 public sealed class IdentityTemplateConfigurationSummary
 {
-    internal IdentityTemplateConfigurationSummary(JsonElement value, IdentityTemplateAuthMethod method)
+    internal IdentityTemplateConfigurationSummary(CreateIdentityAuthTemplateResultVariant1TemplateFields fields)
     {
-        if (method == IdentityTemplateAuthMethod.Ldap)
-        {
-            Url = Text(value, "url", minimum: 1);
-            BindDn = Text(value, "bindDN", minimum: 1);
-            SearchBase = Text(value, "searchBase", minimum: 1);
-            LdapCaCertificate = Text(value, "ldapCaCertificate");
-        }
-        else if (method == IdentityTemplateAuthMethod.Oidc)
-        {
-            OidcDiscoveryUrl = Text(value, "oidcDiscoveryUrl", required: true);
-            BoundIssuer = Text(value, "boundIssuer", required: true, minimum: 1, maximum: 2048);
-            BoundAudiences = Text(value, "boundAudiences");
-            CaCertificate = Text(value, "caCert", maximum: 102400);
-        }
-        else
-        {
-            HasKubernetesHost = value.TryGetProperty("kubernetesHost", out _);
-            HasGatewayId = value.TryGetProperty("gatewayId", out _);
-            HasGatewayPoolId = value.TryGetProperty("gatewayPoolId", out _);
-            KubernetesHost = Text(value, "kubernetesHost", minimum: 1, maximum: 255, nullable: true);
-            GatewayId = Text(value, "gatewayId", nullable: true);
-            GatewayPoolId = Text(value, "gatewayPoolId", nullable: true);
-            foreach (string? id in new[] { GatewayId, GatewayPoolId })
-                if (id is not null && !Guid.TryParseExact(id, "D", out _))
-                    throw new ManagementContractException(SecretStatus.Unknown);
-            CaCertificate = Text(value, "caCert", maximum: 102400);
-            AllowedAudience = Text(value, "allowedAudience", maximum: 1000);
-            TokenReviewMode = Text(value, "tokenReviewMode");
-            if (TokenReviewMode is not (null or "api" or "gateway"))
-                throw new ManagementContractException(SecretStatus.Unknown);
-            if (value.TryGetProperty("verifyTlsCertificate", out _))
-                VerifyTlsCertificate = ManagementJson.Boolean(value, "verifyTlsCertificate");
-        }
+        Url = Text(fields.Url);
+        BindDn = Text(fields.BindDN);
+        SearchBase = Text(fields.SearchBase);
+        LdapCaCertificate = Certificate(fields.LdapCaCertificate, 16384);
+    }
+
+    internal IdentityTemplateConfigurationSummary(CreateIdentityAuthTemplateResultVariant2TemplateFields fields)
+    {
+        HasKubernetesHost = fields.KubernetesHost.HasValue || fields.KubernetesHost.IsNull;
+        HasGatewayId = fields.GatewayId.HasValue || fields.GatewayId.IsNull;
+        HasGatewayPoolId = fields.GatewayPoolId.HasValue || fields.GatewayPoolId.IsNull;
+        KubernetesHost = Text(fields.KubernetesHost, 255);
+        GatewayId = Text(fields.GatewayId);
+        GatewayPoolId = Text(fields.GatewayPoolId);
+        CaCertificate = Certificate(fields.CaCert, 102400);
+        AllowedAudience = Text(fields.AllowedAudience, 1000);
+        TokenReviewMode = Text(fields.TokenReviewMode);
+        VerifyTlsCertificate = fields.VerifyTlsCertificate.HasValue ? fields.VerifyTlsCertificate.Value : null;
+    }
+
+    internal IdentityTemplateConfigurationSummary(CreateIdentityAuthTemplateResultVariant3TemplateFields fields)
+    {
+        OidcDiscoveryUrl = CloudAuthJson.Text(fields.OidcDiscoveryUrl);
+        BoundIssuer = fields.BoundIssuer.Length <= 2048 ? fields.BoundIssuer : throw new ManagementContractException(SecretStatus.Unknown);
+        BoundAudiences = Text(fields.BoundAudiences);
+        CaCertificate = Certificate(fields.CaCert, 102400);
     }
 
     /// <summary>Gets returned LDAP URL, or null when absent or not an LDAP template.</summary>
@@ -81,20 +74,11 @@ public sealed class IdentityTemplateConfigurationSummary
     /// <summary>Returns a marker without template configuration details.</summary>
     public override string ToString() => "[IdentityTemplateConfigurationSummary]";
 
-    private static string? Text(JsonElement value, string field, bool required = false,
-        int minimum = 0, int maximum = 16384, bool nullable = false)
-    {
-        if (!value.TryGetProperty(field, out var child))
-        {
-            if (required) throw new ManagementContractException(SecretStatus.Unknown);
-            return null;
-        }
-        if (nullable && child.ValueKind == JsonValueKind.Null) return null;
-        if (child.ValueKind != JsonValueKind.String)
-            throw new ManagementContractException(SecretStatus.Unknown);
-        string text = child.GetString()!;
-        if (text.Length < minimum || text.Length > maximum)
-            throw new ManagementContractException(SecretStatus.Unknown);
-        return text;
-    }
+    private static string? Text(WireOptional<string> field, int maximum = 16384) => !field.HasValue ? null :
+        field.Value.Length <= maximum ? field.Value : throw new ManagementContractException(SecretStatus.Unknown);
+
+    // Certificate text is explicitly exposed by this public metadata contract. Custody keeps the wire owner.
+    private static string? Certificate(WireOptional<SecretMaterial> field, int maximum) => !field.HasValue ? null :
+        field.Value.Use(maximum, static (text, limit) => text.Length <= limit ? new string(text) :
+            throw new ManagementContractException(SecretStatus.Unknown));
 }

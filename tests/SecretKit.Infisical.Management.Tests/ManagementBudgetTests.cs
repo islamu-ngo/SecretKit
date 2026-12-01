@@ -54,16 +54,17 @@ public sealed class ManagementBudgetTests
         var client = new ManagementClient(transport, clock);
         var authority = new ManagementAuthority(client.Authority, tokens, Organization);
         using var original = ScopedAccessOperations.GetGroup(Organization, Group);
-        using var request = new ManagementRequest<GroupMetadata>(original.OperationId, async (apis, body, token) =>
+        using var request = new ManagementRequest<GroupMetadata>(original.OperationId, async (body, token) =>
         {
-            var message = await original.Build(apis, body, token);
+            var message = await original.Build(body, token);
             if (stage == "build")
             {
                 entered.SetResult();
                 await release.Task;
             }
             return message;
-        }, original.Method, original.Path, original.Target, null, original.Parse, mutation: false);
+        }, original.Method, original.Path, original.Target, null, original.ReadAsync, original.SuccessStatus,
+            mutation: original.IsMutation, repeatedQueryKeys: original.RepeatedQueryKeys.ToArray());
         using var caller = new CancellationTokenSource();
         var pending = client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Organization, resourceId: Group)),

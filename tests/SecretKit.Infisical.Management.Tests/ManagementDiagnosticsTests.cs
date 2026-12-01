@@ -154,13 +154,13 @@ public sealed class ManagementDiagnosticsTests
         ActivitySource.AddActivityListener(listener);
         using var nativeWire = new Wire
         {
-            Json = """{"secret":{"secretKey":"key-canary","secretValueHidden":false,"secretValue":"value-canary"}}"""
+            Json = """{"secret":{"id":"resource","_id":"resource","workspace":"project-canary","environment":"test","secretPath":"/","type":"shared","version":1,"secretKey":"key-canary","secretValueHidden":false,"secretValue":"value-canary","secretComment":"","createdAt":"2026-11-01T00:00:00Z","updatedAt":"2026-11-01T00:00:00Z"}}"""
         };
-        await using var native = new InfisicalClient(new("https://native-canary.invalid"), new Tokens(),
+        await using var native = new InfisicalConnection(new("https://native-canary.invalid"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(nativeWire) }, probe.Time);
         probe.Tokens.BeforeAcquire = () =>
         {
-            var read = native.ReadAsync(new(native.Authority,
+            var read = new InfisicalSecretClient(native).ReadAsync(new(native.Authority,
                 new InfisicalSecretAddress("project-canary", "test", "/", "key-canary")))
                 .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
             using var value = read.Value;
@@ -183,12 +183,12 @@ public sealed class ManagementDiagnosticsTests
         byte[] body = original.CopyBody()!;
         using var request = new ManagementRequest<GroupMetadata>(original.OperationId, original.Build,
             original.Method, original.Path, original.Target, writer => writer.WriteRawValue(body),
-            root =>
+            async (response, maximumResponseBytes, cancellationToken) =>
             {
-                var value = original.Parse(root);
+                var value = await original.ReadAsync(response, maximumResponseBytes, cancellationToken);
                 if (canceledAfterParse) caller.Cancel();
                 return value;
-            });
+            }, original.SuccessStatus, mutation: original.IsMutation, repeatedQueryKeys: original.RepeatedQueryKeys.ToArray());
         Array.Clear(body);
         var authority = new ManagementAuthority(probe.Client.Authority, probe.Tokens, Organization);
         var grant = authority.IssueGrant(request.OperationId,

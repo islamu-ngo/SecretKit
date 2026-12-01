@@ -100,10 +100,10 @@ public sealed class PermissionAuditWitnessTests
         var conditions = Conditions(0, choice, alternative);
         OrganizationRolePermission permission = choice switch
         {
-            "action-shape" when alternative => new(subject, new[] { OrganizationRoleAction.Read }),
-            "action-order" => new(subject, alternative ? new[] { OrganizationRoleAction.Edit, OrganizationRoleAction.Read } :
+            "action-shape" when alternative => OrganizationRolePermission.WithActions(subject, new[] { OrganizationRoleAction.Read }),
+            "action-order" => OrganizationRolePermission.WithActions(subject, alternative ? new[] { OrganizationRoleAction.Edit, OrganizationRoleAction.Read } :
                 new[] { OrganizationRoleAction.Read, OrganizationRoleAction.Edit }),
-            "action-length" => new(subject, alternative ? new[] { OrganizationRoleAction.Read, OrganizationRoleAction.Edit } :
+            "action-length" => OrganizationRolePermission.WithActions(subject, alternative ? new[] { OrganizationRoleAction.Read, OrganizationRoleAction.Edit } :
                 new[] { OrganizationRoleAction.Read }),
             _ => new(subject, choice == "action-value" && alternative ? OrganizationRoleAction.Edit : OrganizationRoleAction.Read,
                 conditions: conditions)
@@ -126,10 +126,10 @@ public sealed class PermissionAuditWitnessTests
         var conditions = Conditions(2, choice, alternative);
         ProjectRolePermission permission = choice switch
         {
-            "action-shape" when alternative => new(subject, new[] { ProjectRoleAction.Read }),
-            "action-order" => new(subject, alternative ? new[] { ProjectRoleAction.Edit, ProjectRoleAction.Read } :
+            "action-shape" when alternative => ProjectRolePermission.WithActions(subject, new[] { ProjectRoleAction.Read }),
+            "action-order" => ProjectRolePermission.WithActions(subject, alternative ? new[] { ProjectRoleAction.Edit, ProjectRoleAction.Read } :
                 new[] { ProjectRoleAction.Read, ProjectRoleAction.Edit }),
-            "action-length" => new(subject, alternative ? new[] { ProjectRoleAction.Read, ProjectRoleAction.Edit } :
+            "action-length" => ProjectRolePermission.WithActions(subject, alternative ? new[] { ProjectRoleAction.Read, ProjectRoleAction.Edit } :
                 new[] { ProjectRoleAction.Read }),
             _ => new(subject, choice == "action-value" && alternative ? ProjectRoleAction.Edit : ProjectRoleAction.Read,
                 conditions: conditions)
@@ -463,8 +463,8 @@ public sealed class PermissionAuditWitnessTests
         RoleCondition[] projectConditions = [new(RoleConditionField.Environment, RoleStringClause.Compare(included: included))];
         OrganizationRoleAction[] orgActions = [OrganizationRoleAction.Read, OrganizationRoleAction.Edit];
         ProjectRoleAction[] projectActions = [ProjectRoleAction.Read, ProjectRoleAction.Edit];
-        OrganizationRolePermission[] orgPermissions = [new(OrganizationRoleSubject.AppConnections, orgActions, conditions: orgConditions)];
-        ProjectRolePermission[] projectPermissions = [new(ProjectRoleSubject.Secrets, projectActions, conditions: projectConditions)];
+        OrganizationRolePermission[] orgPermissions = [OrganizationRolePermission.WithActions(OrganizationRoleSubject.AppConnections, orgActions, conditions: orgConditions)];
+        ProjectRolePermission[] projectPermissions = [ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, projectActions, conditions: projectConditions)];
         var orgChange = new OrganizationRoleChange("Reviewed", Slug, permissions: orgPermissions);
         var projectChange = new ProjectRoleChange("Reviewed", Slug, permissions: projectPermissions);
         using var request = route switch
@@ -475,10 +475,10 @@ public sealed class PermissionAuditWitnessTests
             _ => RoleChangeOperations.UpdateProjectRole(Org, Project, Id, projectChange)
         };
         var approvedOrg = new OrganizationRoleChange("Reviewed", Slug, permissions:
-            [new(OrganizationRoleSubject.AppConnections, new[] { OrganizationRoleAction.Read, OrganizationRoleAction.Edit },
+            [OrganizationRolePermission.WithActions(OrganizationRoleSubject.AppConnections, new[] { OrganizationRoleAction.Read, OrganizationRoleAction.Edit },
                 conditions: [new(RoleConditionField.ConnectionId, RoleStringClause.Compare(included: ["value-private", "other-private"]))])]);
         var approvedProject = new ProjectRoleChange("Reviewed", Slug, permissions:
-            [new(ProjectRoleSubject.Secrets, new[] { ProjectRoleAction.Read, ProjectRoleAction.Edit },
+            [ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, new[] { ProjectRoleAction.Read, ProjectRoleAction.Edit },
                 conditions: [new(RoleConditionField.Environment, RoleStringClause.Compare(included: ["value-private", "other-private"]))])]);
         var target = route switch
         {
@@ -525,7 +525,7 @@ public sealed class PermissionAuditWitnessTests
         string[] included = ["value-private"];
         string[] tags = ["tag-private"];
         RoleCondition[] conditions = [new(RoleConditionField.Environment, RoleStringClause.Compare(included: included))];
-        ProjectRolePermission[] modern = [new(ProjectRoleSubject.Secrets, actions, conditions: conditions, secretTags: new(all: tags))];
+        ProjectRolePermission[] modern = [ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, actions, conditions: conditions, secretTags: new(all: tags))];
         foreach (bool alternate in route < 3 ? new[] { false, true } : new[] { false })
         {
             var legacyChange = new LegacyPrivilegeChange(Slug, alternate ? null : legacy,
@@ -543,7 +543,7 @@ public sealed class PermissionAuditWitnessTests
                 [new(ProjectRoleSubject.Secrets, LegacyPrivilegeAction.Read, new("value-private", "/value-private/**"))],
                 alternate ? new([LegacyPrivilegeAction.Read, LegacyPrivilegeAction.Edit], new("value-private", "/value-private/**")) : null);
             var approvedModern = new ProjectPrivilegeChange(
-                [new(ProjectRoleSubject.Secrets, new[] { ProjectRoleAction.Read, ProjectRoleAction.Edit },
+                [ProjectRolePermission.WithActions(ProjectRoleSubject.Secrets, new[] { ProjectRoleAction.Read, ProjectRoleAction.Edit },
                     conditions: [new(RoleConditionField.Environment, RoleStringClause.Compare(included: ["value-private"]))],
                     secretTags: new(all: ["tag-private"]))], Lifetime("baseline", false), Slug);
             var target = route < 3 ? IdentityPrivilegeChangeOperations.LegacyChangeTarget(Selection(), approvedLegacy,

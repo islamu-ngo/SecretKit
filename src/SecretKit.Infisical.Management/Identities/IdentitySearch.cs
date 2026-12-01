@@ -1,7 +1,8 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Refit;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -135,13 +136,12 @@ public sealed class IdentitySearchFilter
 /// <summary>Known search project metadata; not project access evidence.</summary>
 public sealed class IdentitySearchProject
 {
-    internal IdentitySearchProject(JsonElement value, string projectId)
+    internal IdentitySearchProject(SearchMachineIdentitiesV2ResultIdentitiesItemProject value)
     {
-        ManagementJson.RequireEqual(value, "id", projectId);
-        Id = projectId;
-        Name = IdentityMetadataWire.RequiredString(value, "name");
-        Slug = IdentityMetadataWire.RequiredString(value, "slug");
-        Type = IdentityMetadataWire.RequiredString(value, "type");
+        Id = IdentityMetadataWire.Checked(value.Id);
+        Name = IdentityMetadataWire.Checked(value.Name);
+        Slug = IdentityMetadataWire.Checked(value.Slug);
+        Type = IdentityMetadataWire.Checked(value.Type);
     }
     /// <summary>Gets the returned project identifier matched to the membership.</summary>
     [JsonIgnore] public string Id { get; }
@@ -158,46 +158,54 @@ public sealed class IdentitySearchProject
 /// <summary>Search assignment metadata, including nullable custom-role description; not permissions.</summary>
 public sealed class IdentitySearchRole
 {
-    private readonly ProjectMembershipRole _assignment;
-    internal IdentitySearchRole(JsonElement value)
+    internal IdentitySearchRole(SearchMachineIdentitiesV2ResultIdentitiesItemRolesItem row)
     {
-        _assignment = new(value);
-        CustomRoleDescription = IdentityMetadataWire.StringField(value, "customRoleDescription", nullable: true);
+        Id = IdentityMetadataWire.Checked(row.Id);
+        Role = IdentityMetadataWire.Checked(row.Role);
+        IsTemporary = row.IsTemporary;
+        CustomRoleIdField = CloudAuthJson.NullableText(row.CustomRoleId);
+        CustomRoleNameField = CloudAuthJson.NullableText(row.CustomRoleName);
+        CustomRoleSlugField = CloudAuthJson.NullableText(row.CustomRoleSlug);
+        ModeField = CloudAuthJson.NullableText(row.TemporaryMode);
+        RangeField = CloudAuthJson.NullableText(row.TemporaryRange);
+        StartsAtField = CloudAuthJson.NullableText(row.TemporaryAccessStartTime);
+        EndsAtField = CloudAuthJson.NullableText(row.TemporaryAccessEndTime);
+        CustomRoleDescription = IdentityMetadataWire.TextField(row.CustomRoleDescription);
     }
     /// <summary>Gets the returned assignment identifier.</summary>
-    [JsonIgnore] public string Id => _assignment.Id;
+    [JsonIgnore] public string Id { get; }
     /// <summary>Gets the returned role label.</summary>
-    [JsonIgnore] public string Role => _assignment.Role;
+    [JsonIgnore] public string Role { get; }
     /// <summary>Gets custom-role identifier, or null when absent or explicitly null.</summary>
-    [JsonIgnore] public string? CustomRoleId => _assignment.CustomRoleId;
+    [JsonIgnore] public string? CustomRoleId => CustomRoleIdField.IsPresent && !CustomRoleIdField.IsNull ? CustomRoleIdField.Value : null;
     /// <summary>Gets custom-role name, or null when absent or explicitly null.</summary>
-    [JsonIgnore] public string? CustomRoleName => _assignment.CustomRoleName;
+    [JsonIgnore] public string? CustomRoleName => CustomRoleNameField.IsPresent && !CustomRoleNameField.IsNull ? CustomRoleNameField.Value : null;
     /// <summary>Gets custom-role slug, or null when absent or explicitly null.</summary>
-    [JsonIgnore] public string? CustomRoleSlug => _assignment.CustomRoleSlug;
+    [JsonIgnore] public string? CustomRoleSlug => CustomRoleSlugField.IsPresent && !CustomRoleSlugField.IsNull ? CustomRoleSlugField.Value : null;
     /// <summary>Gets the reported temporary flag, or null when omitted.</summary>
-    [JsonIgnore] public bool? IsTemporary => _assignment.IsTemporary;
+    [JsonIgnore] public bool? IsTemporary { get; }
     /// <summary>Gets the reported validity mode, or null when not supplied.</summary>
-    [JsonIgnore] public string? Mode => _assignment.Mode;
+    [JsonIgnore] public string? Mode => ModeField.IsPresent && !ModeField.IsNull ? ModeField.Value : null;
     /// <summary>Gets the native duration expression, or null when not supplied.</summary>
-    [JsonIgnore] public string? Range => _assignment.Range;
+    [JsonIgnore] public string? Range => RangeField.IsPresent && !RangeField.IsNull ? RangeField.Value : null;
     /// <summary>Gets the reported access start time, or null when not supplied.</summary>
-    [JsonIgnore] public string? StartsAt => _assignment.StartsAt;
+    [JsonIgnore] public string? StartsAt => StartsAtField.IsPresent && !StartsAtField.IsNull ? StartsAtField.Value : null;
     /// <summary>Gets the reported access end time, or null when not supplied.</summary>
-    [JsonIgnore] public string? EndsAt => _assignment.EndsAt;
+    [JsonIgnore] public string? EndsAt => EndsAtField.IsPresent && !EndsAtField.IsNull ? EndsAtField.Value : null;
     /// <summary>Gets custom-role identifier presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> CustomRoleIdField => _assignment.CustomRoleIdField;
+    [JsonIgnore] public ProjectField<string> CustomRoleIdField { get; }
     /// <summary>Gets custom-role name presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> CustomRoleNameField => _assignment.CustomRoleNameField;
+    [JsonIgnore] public ProjectField<string> CustomRoleNameField { get; }
     /// <summary>Gets custom-role slug presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> CustomRoleSlugField => _assignment.CustomRoleSlugField;
+    [JsonIgnore] public ProjectField<string> CustomRoleSlugField { get; }
     /// <summary>Gets validity-mode presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> ModeField => _assignment.ModeField;
+    [JsonIgnore] public ProjectField<string> ModeField { get; }
     /// <summary>Gets duration presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> RangeField => _assignment.RangeField;
+    [JsonIgnore] public ProjectField<string> RangeField { get; }
     /// <summary>Gets access-start presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> StartsAtField => _assignment.StartsAtField;
+    [JsonIgnore] public ProjectField<string> StartsAtField { get; }
     /// <summary>Gets access-end presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> EndsAtField => _assignment.EndsAtField;
+    [JsonIgnore] public ProjectField<string> EndsAtField { get; }
     /// <summary>Gets description presence, preserving omission and explicit null.</summary>
     [JsonIgnore] public IdentityField<string> CustomRoleDescription { get; }
     /// <summary>Returns a marker without role metadata.</summary>
@@ -207,41 +215,24 @@ public sealed class IdentitySearchRole
 /// <summary>Membership search metadata, not an effective-permission or authentication result.</summary>
 public sealed class IdentitySearchSummary
 {
-    internal IdentitySearchSummary(JsonElement value, string organizationId, IdentitySearchScope scope)
+    internal IdentitySearchSummary(SearchMachineIdentitiesV2ResultIdentitiesItem row)
     {
-        ManagementJson.RequireEqual(value, "orgId", organizationId);
-        Scope = ManagementJson.Required(value, "scope") switch
+        Scope = row.Scope switch
         {
             "organization" => IdentitySearchScope.Organization,
             "project" => IdentitySearchScope.Projects,
             _ => throw new ManagementContractException(SecretStatus.Unknown)
         };
-        if ((scope & Scope) == 0) throw new ManagementContractException(SecretStatus.Invalid);
-        ProjectId = ManagementJson.Optional(value, "projectId");
-        if ((Scope == IdentitySearchScope.Organization && ProjectId is not null) ||
-            (Scope == IdentitySearchScope.Projects && string.IsNullOrEmpty(ProjectId)))
-            throw new ManagementContractException(SecretStatus.Invalid);
-        Project = IdentityMetadataWire.Field(value, "project", project =>
-        {
-            if (ProjectId is null) throw new ManagementContractException(SecretStatus.Invalid);
-            return new IdentitySearchProject(project, ProjectId);
-        }, nullable: true);
-        MembershipId = ManagementJson.Required(value, "id");
-        string identityId = ManagementJson.Required(value, "identityId");
-        Identity = new IdentitySummary(ManagementJson.Object(value, "identity"), organizationId, id: identityId,
-            requireAuthMethods: true, requireLockoutMethods: true);
-        CreatedAt = ManagementJson.Required(value, "createdAt");
-        UpdatedAt = ManagementJson.Required(value, "updatedAt");
-        LastLoginAuthMethod = IdentityMetadataWire.StringField(value, "lastLoginAuthMethod", nullable: true);
-        LastLoginTime = IdentityMetadataWire.Field(value, "lastLoginTime", child =>
-        {
-            string text = IdentityMetadataWire.String(child);
-            ManagementResponseDates.ValidateDateValue(child);
-            return text;
-        }, nullable: true);
-        JsonElement.ArrayEnumerator roles = ManagementJson.Array(value, "roles");
-        if (roles.Count() > 100) throw new ManagementContractException(SecretStatus.Unknown);
-        Roles = Array.AsReadOnly(roles.Select(role => new IdentitySearchRole(role)).ToArray());
+        ProjectId = row.ProjectId.HasValue ? IdentityMetadataWire.Checked(row.ProjectId.Value) : null;
+        Project = row.Project.HasValue ? IdentityField<IdentitySearchProject>.Present(new(row.Project.Value)) :
+            row.Project.IsNull ? IdentityField<IdentitySearchProject>.Null() : default;
+        MembershipId = IdentityMetadataWire.Checked(row.Id);
+        Identity = new IdentitySummary(row.Identity);
+        CreatedAt = IdentityMetadataWire.Checked(row.CreatedAt);
+        UpdatedAt = IdentityMetadataWire.Checked(row.UpdatedAt);
+        LastLoginAuthMethod = IdentityMetadataWire.TextField(row.LastLoginAuthMethod);
+        LastLoginTime = IdentityMetadataWire.TextField(row.LastLoginTime);
+        Roles = IdentityMetadataWire.Array(row.Roles, static role => new IdentitySearchRole(role)).Value;
     }
     /// <summary>Gets the returned organization or project membership scope.</summary>
     public IdentitySearchScope Scope { get; }
@@ -263,10 +254,6 @@ public sealed class IdentitySearchSummary
     [JsonIgnore] public IdentityField<IdentitySearchProject> Project { get; }
     /// <summary>Gets bounded returned assignment metadata, not effective permissions.</summary>
     [JsonIgnore] public IReadOnlyList<IdentitySearchRole> Roles { get; }
-    /// <summary>Always false: search results do not include effective permissions.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This search result explicitly does not establish effective permissions.")]
-    public bool IncludesPermissions => false;
     /// <summary>Returns a marker without membership or identity details.</summary>
     public override string ToString() => "[IdentitySearchSummary]";
 }
@@ -274,14 +261,17 @@ public sealed class IdentitySearchSummary
 /// <summary>Returned counts for explicitly selected search scopes; unselected scopes remain null.</summary>
 public sealed class IdentitySearchCounts
 {
-    internal IdentitySearchCounts(JsonElement root, IdentitySearchScope scope)
+    internal IdentitySearchCounts(CountMachineIdentitiesV2ResultCounts counts, IdentitySearchScope scope)
     {
-        JsonElement counts = ManagementJson.Object(root, "counts");
         if ((scope & IdentitySearchScope.Organization) != 0)
-            Organization = ManagementJson.Integer(counts, "organization");
+            Organization = Count(counts.Organization);
         if ((scope & IdentitySearchScope.Projects) != 0)
-            Projects = ManagementJson.Integer(counts, "project");
-        if (Organization is < 0 || Projects is < 0) throw new ManagementContractException(SecretStatus.Unknown);
+            Projects = Count(counts.Project);
+
+        static int Count(WireOptional<ManagementNumber> number) =>
+            number.HasValue && int.TryParse(number.Value.Export(), NumberStyles.AllowLeadingSign,
+                CultureInfo.InvariantCulture, out int value) && value >= 0
+                ? value : throw new ManagementContractException(SecretStatus.Unknown);
     }
     /// <summary>Gets organization count, or null when organization scope was not selected.</summary>
     [JsonIgnore] public int? Organization { get; }
@@ -301,12 +291,12 @@ public static class IdentitySearchOperations
         ManagementListOrder direction = ManagementListOrder.Ascending)
     {
         Action<Utf8JsonWriter> write = SearchBody(scope, filter, offset, limit, order, direction);
-        return new("infisical.post.v2.identities.search",
-            (apis, body, token) => apis.IdentitySearch.Search(body!, token),
-            HttpMethod.Post, "/api/v2/identities/search",
-            MembershipRoleWire.Intent(organizationId, null, Selection(scope), write), write,
-            root => ScopedAccessOperations.CountedPage(root, "identities",
-                row => new IdentitySearchSummary(row, organizationId, scope), offset, limit), false);
+        return ManagementRequest<ManagementPage<IdentitySearchSummary>>.Create<SearchMachineIdentitiesV2Evidence>(
+            "infisical.post.v2.identities.search", body => ManagementWire.SearchMachineIdentitiesV2(body!),
+            HttpMethod.Post, "/api/v2/identities/search", MembershipRoleWire.Intent(organizationId, null, Selection(scope), write), write,
+            (wire, _) => wire.Body.Page(new(organizationId, Mode: IdentityRowMode.Search, Scope: scope),
+                static row => new IdentitySearchSummary(row), offset, limit),
+            mutation: false, reader: new SearchMachineIdentitiesV2Evidence.Reader(offset, limit));
     }
 
     /// <summary>Independently selected full search body, including filter shape, paging and order.</summary>
@@ -344,10 +334,12 @@ public static class IdentitySearchOperations
     {
         string selection = Selection(scope);
         Action<Utf8JsonWriter> write = writer => WriteSearch(writer, scope, filter, true);
-        return new("infisical.post.v2.identities.search.count",
-            (apis, body, token) => apis.IdentitySearch.Count(body!, token),
+        return ManagementRequest<IdentitySearchCounts>.Create<CountMachineIdentitiesV2Result>(
+            "infisical.post.v2.identities.search.count",
+            body => ManagementWire.CountMachineIdentitiesV2(body!),
             HttpMethod.Post, "/api/v2/identities/search/count",
-            MembershipRoleWire.Intent(organizationId, null, selection, write), write, root => new(root, scope), false);
+            MembershipRoleWire.Intent(organizationId, null, selection, write), write,
+            (wire, _) => new(wire.Counts, scope), mutation: false);
     }
 
     /// <summary>Independently approved complete count body; filter omission is distinct from an empty object.</summary>
@@ -374,12 +366,4 @@ public static class IdentitySearchOperations
         if (filter is not null) { writer.WritePropertyName("search"); filter.Write(writer); }
         if (end) writer.WriteEndObject();
     }
-}
-
-internal interface IIdentitySearchApi
-{
-    [Post("/api/v2/identities/search")]
-    Task<HttpRequestMessage> Search([Body] HttpContent body, CancellationToken cancellationToken);
-    [Post("/api/v2/identities/search/count")]
-    Task<HttpRequestMessage> Count([Body] HttpContent body, CancellationToken cancellationToken);
 }

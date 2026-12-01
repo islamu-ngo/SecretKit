@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -56,35 +57,34 @@ public sealed class IdentityTemplateOidcFields : IdentityTemplateFields
 /// <summary>Protected settings and metadata, not stored credential material or effective-permission evidence.</summary>
 public sealed class IdentityTemplateSummary
 {
-    internal IdentityTemplateSummary(JsonElement value, string organizationId, string? templateId = null,
-        string? name = null, string? authMethod = null)
+    internal string NativeMethod { get; }
+
+    internal IdentityTemplateSummary(GetIdentityAuthTemplateResult wire)
     {
-        ManagementJson.RequireEqual(value, "orgId", organizationId);
-        if (templateId is not null) ManagementJson.RequireEqual(value, "id", templateId);
-        if (name is not null) ManagementJson.RequireEqual(value, "name", name);
-        string method = ManagementJson.Required(value, "authMethod");
-        if (authMethod is not null && method != authMethod)
-            throw new ManagementContractException(SecretStatus.Invalid);
-        JsonElement fields = ManagementJson.Object(value, "templateFields");
-        AuthMethod = method switch
+        if (wire.Variant1 is { } ldap)
         {
-            "ldap" => IdentityTemplateAuthMethod.Ldap,
-            "kubernetes" => IdentityTemplateAuthMethod.Kubernetes,
-            "oidc" => IdentityTemplateAuthMethod.Oidc,
-            _ => throw new ManagementContractException(SecretStatus.Unknown)
-        };
-        if (AuthMethod == IdentityTemplateAuthMethod.Ldap)
-            HasStoredCredential = ManagementJson.Boolean(fields, "hasBindPass");
-        else if (AuthMethod == IdentityTemplateAuthMethod.Kubernetes)
-            HasStoredCredential = ManagementJson.Boolean(fields, "hasTokenReviewerJwt");
-        Configuration = new(fields, AuthMethod);
-        Id = ManagementJson.Required(value, "id");
-        if (!Guid.TryParseExact(Id, "D", out _))
-            throw new ManagementContractException(SecretStatus.Unknown);
-        OrganizationId = organizationId;
-        Name = ManagementJson.Required(value, "name");
-        CreatedAt = ManagementJson.Required(value, "createdAt");
-        UpdatedAt = ManagementJson.Required(value, "updatedAt");
+            (Id, OrganizationId, Name, NativeMethod, CreatedAt, UpdatedAt) =
+                (ldap.Id, ldap.OrgId, CloudAuthJson.Text(ldap.Name), ldap.AuthMethod, ldap.CreatedAt, ldap.UpdatedAt);
+            AuthMethod = IdentityTemplateAuthMethod.Ldap;
+            Configuration = new(ldap.TemplateFields);
+            HasStoredCredential = ldap.TemplateFields.HasBindPass;
+        }
+        else if (wire.Variant2 is { } kubernetes)
+        {
+            (Id, OrganizationId, Name, NativeMethod, CreatedAt, UpdatedAt) =
+                (kubernetes.Id, kubernetes.OrgId, CloudAuthJson.Text(kubernetes.Name), kubernetes.AuthMethod, kubernetes.CreatedAt, kubernetes.UpdatedAt);
+            AuthMethod = IdentityTemplateAuthMethod.Kubernetes;
+            Configuration = new(kubernetes.TemplateFields);
+            HasStoredCredential = kubernetes.TemplateFields.HasTokenReviewerJwt;
+        }
+        else if (wire.Variant3 is { } oidc)
+        {
+            (Id, OrganizationId, Name, NativeMethod, CreatedAt, UpdatedAt) =
+                (oidc.Id, oidc.OrgId, CloudAuthJson.Text(oidc.Name), oidc.AuthMethod, oidc.CreatedAt, oidc.UpdatedAt);
+            AuthMethod = IdentityTemplateAuthMethod.Oidc;
+            Configuration = new(oidc.TemplateFields);
+        }
+        else throw new ManagementContractException(SecretStatus.Unknown);
     }
 
     /// <summary>Gets the returned template identifier.</summary>
@@ -103,10 +103,6 @@ public sealed class IdentityTemplateSummary
     [JsonIgnore] public string UpdatedAt { get; }
     /// <summary>Gets protected stored settings without bind-password or reviewer-token material.</summary>
     [JsonIgnore] public IdentityTemplateConfigurationSummary Configuration { get; }
-    /// <summary>Always true: this projection includes the typed configuration summary.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned template summary declares its included configuration projection.")]
-    public bool IncludesConfiguration => true;
     /// <summary>Returns a marker without template settings or coordinates.</summary>
     public override string ToString() => "[IdentityTemplateSummary]";
 }
@@ -114,13 +110,12 @@ public sealed class IdentityTemplateSummary
 /// <summary>Protected association metadata. Usage responses do not attest organization, template, permissions or delivery.</summary>
 public sealed class IdentityTemplateUsage
 {
-    internal IdentityTemplateUsage(JsonElement value, bool deleted, string? identityId = null)
+    internal IdentityTemplateUsage(string identity, string name, string? auth)
     {
-        if (identityId is not null) ManagementJson.RequireEqual(value, "identityId", identityId);
-        IdentityId = ManagementJson.Required(value, "identityId");
-        IdentityName = ManagementJson.Required(value, "identityName");
-        AuthId = deleted ? ManagementJson.Required(value, "authId") : null;
-        if (string.IsNullOrWhiteSpace(IdentityId) || deleted && string.IsNullOrWhiteSpace(AuthId))
+        IdentityId = CloudAuthJson.Text(identity);
+        IdentityName = CloudAuthJson.Text(name);
+        AuthId = auth is null ? null : CloudAuthJson.Text(auth);
+        if (string.IsNullOrWhiteSpace(identity) || auth is not null && string.IsNullOrWhiteSpace(auth))
             throw new ManagementContractException(SecretStatus.Unknown);
     }
 
@@ -137,7 +132,11 @@ public sealed class IdentityTemplateUsage
 /// <summary>Native deletion acknowledgement only; the response has no scope coordinates.</summary>
 public sealed class IdentityTemplateDeletion
 {
-    internal IdentityTemplateDeletion(JsonElement value) => Message = ManagementJson.Required(value, "message");
+    internal IdentityTemplateDeletion(string message)
+    {
+        if (message.Length > 16384) throw new ManagementContractException(SecretStatus.Unknown);
+        Message = message;
+    }
     /// <summary>Gets the native deletion acknowledgement message; it carries no scope attestation.</summary>
     [JsonIgnore] public string Message { get; }
     /// <summary>Returns a marker without the native acknowledgement message.</summary>
@@ -155,12 +154,10 @@ public static partial class IdentityTemplateOperations
         string organizationId, IdentityTemplateAuthMethod authMethod)
     {
         string method = NativeMethod(authMethod);
-        return new("infisical.get.v1.identity.templates",
-            (apis, body, token) => apis.IdentityTemplates.List(method, token),
-            HttpMethod.Get, "/api/v1/identity-templates?authMethod=" + method,
-            new(organizationId, secondaryId: method), null,
-            root => new(ManagementJson.Array(root).Select(value =>
-                new IdentityTemplateSummary(value, organizationId, authMethod: method)), true), false);
+        return ManagementRequest<ManagementPage<IdentityTemplateSummary>>.Create<ListIdentityAuthTemplatesEvidence>(
+            "infisical.get.v1.identity.templates", _ => ManagementWire.ListIdentityAuthTemplates(method),
+            HttpMethod.Get, "/api/v1/identity-templates?authMethod=" + method, new(organizationId, secondaryId: method), null,
+            (wire, _) => wire.Body.List(organizationId, method), mutation: false);
     }
 
     /// <summary>Builds count-validated template search with exact optional search and paging intent.</summary>
@@ -168,20 +165,12 @@ public static partial class IdentityTemplateOperations
         string organizationId, string? search = null, int offset = 0, int limit = 5)
     {
         string query = TemplateSearchQuery(search, offset, limit);
-        return new("infisical.get.v1.identity.templates.search",
-            (apis, body, token) => apis.IdentityTemplates.Search(offset, limit, search, token),
-            HttpMethod.Get, "/api/v1/identity-templates/search?" + query,
-            InventorySelectorWire.Intent(organizationId, null, query), null, root =>
-            {
-                IdentityTemplateSummary[] rows = ManagementJson.Array(root, "templates")
-                    .Select(value => new IdentityTemplateSummary(value, organizationId)).ToArray();
-                int total = ManagementJson.Integer(root, "totalCount");
-                int end = offset + rows.Length;
-                if (total < 0 || rows.Length > limit || rows.Length > 0 && total < end ||
-                    rows.Length == 0 && total > offset)
-                    throw new ManagementContractException(SecretStatus.Unknown);
-                return new(rows, end >= total, end < total ? end : null);
-            }, false);
+        return ManagementRequest<ManagementPage<IdentityTemplateSummary>>.Create<SearchIdentityAuthTemplatesEvidence>(
+            "infisical.get.v1.identity.templates.search", _ => ManagementWire.SearchIdentityAuthTemplates(
+                offset: offset.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                limit: limit.ToString(System.Globalization.CultureInfo.InvariantCulture), search: search),
+            HttpMethod.Get, "/api/v1/identity-templates/search?" + query, InventorySelectorWire.Intent(organizationId, null, query),
+            null, (wire, _) => wire.Body.Search(organizationId, offset, limit), mutation: false);
     }
 
     /// <summary>Independently approved whole template search, including paging.</summary>
@@ -202,11 +191,10 @@ public static partial class IdentityTemplateOperations
 
     /// <summary>Builds an exact template lookup under the selected organization.</summary>
     public static ManagementRequest<IdentityTemplateSummary> GetIdentityTemplate(string organizationId, string templateId) =>
-        new("infisical.get.v1.identity.templates.by.templateId",
-            (apis, body, token) => apis.IdentityTemplates.Get(templateId, token),
-            HttpMethod.Get, TemplatePath(templateId),
-            new(organizationId, resourceId: templateId), null,
-            root => new(root, organizationId, templateId), false);
+        ManagementRequest<IdentityTemplateSummary>.Create<GetIdentityAuthTemplateEvidence>(
+            "infisical.get.v1.identity.templates.by.templateId", _ => ManagementWire.GetIdentityAuthTemplate(templateId),
+            HttpMethod.Get, TemplatePath(templateId), new(organizationId, resourceId: templateId), null,
+            (wire, _) => wire.Body.Single(organizationId, templateId), mutation: false);
 
     /// <summary>Builds OIDC template creation using complete typed fields.</summary>
     public static ManagementRequest<IdentityTemplateSummary> CreateIdentityTemplate(string organizationId,
@@ -220,19 +208,19 @@ public static partial class IdentityTemplateOperations
 
     /// <summary>Builds template deletion; retain the caller receipt across cancellation or unknown outcomes.</summary>
     public static ManagementRequest<IdentityTemplateDeletion> DeleteIdentityTemplate(string organizationId, string templateId) =>
-        new("infisical.delete.v1.identity.templates.by.templateId",
-            (apis, body, token) => apis.IdentityTemplates.Delete(templateId, token),
+        ManagementRequest<IdentityTemplateDeletion>.Create<DeleteIdentityAuthTemplateResult>(
+            "infisical.delete.v1.identity.templates.by.templateId",
+            _ => ManagementWire.DeleteIdentityAuthTemplate(templateId),
             HttpMethod.Delete, TemplatePath(templateId),
-            new(organizationId, resourceId: templateId), null, root => new(root));
+            new(organizationId, resourceId: templateId), null, static (wire, _) => new(wire.Message));
 
     /// <summary>Builds template association inventory; usage does not attest delivery or effective permissions.</summary>
     public static ManagementRequest<ManagementPage<IdentityTemplateUsage>> GetIdentityTemplateUsage(
         string organizationId, string templateId) =>
-        new("infisical.get.v1.identity.templates.by.templateId.usage",
-            (apis, body, token) => apis.IdentityTemplates.Usage(templateId, token),
-            HttpMethod.Get, TemplatePath(templateId) + "/usage",
-            new(organizationId, resourceId: templateId), null,
-            root => new(ManagementJson.Array(root).Select(value => new IdentityTemplateUsage(value, false)), true), false);
+        ManagementRequest<ManagementPage<IdentityTemplateUsage>>.Create<GetIdentityAuthTemplateUsageEvidence>(
+            "infisical.get.v1.identity.templates.by.templateId.usage", _ => ManagementWire.GetIdentityAuthTemplateUsage(templateId),
+            HttpMethod.Get, TemplatePath(templateId) + "/usage", new(organizationId, resourceId: templateId), null,
+            static (wire, _) => wire.Body.Usage(), mutation: false);
 
     /// <summary>Unlinks exactly one caller-selected identity with a full change-intent grant and single-use receipt.</summary>
     public static ManagementRequest<ManagementPage<IdentityTemplateUsage>> DeleteIdentityTemplateUsage(

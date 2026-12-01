@@ -1,23 +1,23 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
 /// <summary>Protected integration authorization metadata, never credentials or effective permissions.</summary>
 public sealed class ProjectConnectionAuthorization
 {
-    internal ProjectConnectionAuthorization(JsonElement value, string projectId)
+    internal ProjectConnectionAuthorization(ListProjectIntegrationAuthorizationsPublicRow row)
     {
-        ManagementJson.RequireEqual(value, "projectId", projectId);
-        Id = ManagementJson.Required(value, "id");
-        ProjectId = ManagementJson.Required(value, "projectId");
-        Integration = ManagementJson.Required(value, "integration");
-        TeamId = ManagementJson.Optional(value, "teamId");
-        Url = ManagementJson.Optional(value, "url");
-        Namespace = ManagementJson.Optional(value, "namespace");
-        AccountId = ManagementJson.Optional(value, "accountId");
-        CreatedAt = ManagementJson.Required(value, "createdAt");
-        UpdatedAt = ManagementJson.Required(value, "updatedAt");
+        Id = CloudAuthJson.Text(row.Id);
+        ProjectId = CloudAuthJson.Text(row.ProjectId);
+        Integration = CloudAuthJson.Text(row.Integration);
+        CreatedAt = CloudAuthJson.Text(row.CreatedAt);
+        UpdatedAt = CloudAuthJson.Text(row.UpdatedAt);
+        TeamId = GroupText.Optional(row.TeamId);
+        Url = GroupText.Optional(row.Url);
+        Namespace = GroupText.Optional(row.Namespace);
+        AccountId = GroupText.Optional(row.AccountId);
     }
 
     /// <summary>Gets the returned integration authorization identifier.</summary>
@@ -38,18 +38,6 @@ public sealed class ProjectConnectionAuthorization
     [JsonIgnore] public string CreatedAt { get; }
     /// <summary>Gets the returned authorization update timestamp.</summary>
     [JsonIgnore] public string UpdatedAt { get; }
-    /// <summary>Always true: this projection checks the returned project coordinate.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned authorization projection declares the project correspondence it verified.")]
-    public bool HasProjectScopeAttestation => true;
-    /// <summary>Always false: no returned organization coordinate is attested.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned authorization projection explicitly lacks organization attestation.")]
-    public bool HasOrganizationScopeAttestation => false;
-    /// <summary>Always false: arbitrary integration metadata is not exported.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned authorization projection explicitly withholds arbitrary integration metadata.")]
-    public bool IncludesMetadata => false;
     /// <summary>Returns a marker without authorization coordinates.</summary>
     public override string ToString() => "[ProjectConnectionAuthorization]";
 }
@@ -57,12 +45,12 @@ public sealed class ProjectConnectionAuthorization
 /// <summary>Environment coordinates returned with an integration, without project attestation.</summary>
 public sealed class ProjectConnectionEnvironment
 {
-    internal ProjectConnectionEnvironment(JsonElement value, string environmentId)
+    internal ProjectConnectionEnvironment(ListProjectIntegrationsPublicRowEnvironment row, string environmentId)
     {
-        ManagementJson.RequireEqual(value, "id", environmentId);
-        Id = ManagementJson.Required(value, "id");
-        Name = ManagementJson.Required(value, "name");
-        Slug = ManagementJson.Required(value, "slug");
+        GroupText.Compare(row.Id, environmentId);
+        Id = CloudAuthJson.Text(row.Id);
+        Name = CloudAuthJson.Text(row.Name);
+        Slug = CloudAuthJson.Text(row.Slug);
     }
 
     /// <summary>Gets the returned environment identifier matched to the integration.</summary>
@@ -81,32 +69,31 @@ public sealed class ProjectConnectionEnvironment
 /// </summary>
 public sealed class ProjectConnectionIntegration
 {
-    internal ProjectConnectionIntegration(JsonElement value)
+    internal ProjectConnectionIntegration(ListProjectIntegrationsPublicRow row)
     {
-        Id = ManagementJson.Required(value, "id");
-        IsActive = ManagementJson.Boolean(value, "isActive");
-        Integration = ManagementJson.Required(value, "integration");
-        AuthorizationId = ManagementJson.Required(value, "integrationAuthId");
-        EnvironmentId = ManagementJson.Required(value, "envId");
-        Environment = new(ManagementJson.Object(value, "environment"), EnvironmentId);
-        CreatedAt = ManagementJson.Required(value, "createdAt");
-        UpdatedAt = ManagementJson.Required(value, "updatedAt");
-        Url = ManagementJson.Optional(value, "url");
-        App = ManagementJson.Optional(value, "app");
-        AppId = ManagementJson.Optional(value, "appId");
-        TargetEnvironment = ManagementJson.Optional(value, "targetEnvironment");
-        TargetEnvironmentId = ManagementJson.Optional(value, "targetEnvironmentId");
-        TargetService = ManagementJson.Optional(value, "targetService");
-        TargetServiceId = ManagementJson.Optional(value, "targetServiceId");
-        Owner = ManagementJson.Optional(value, "owner");
-        Path = ManagementJson.Optional(value, "path");
-        Region = ManagementJson.Optional(value, "region");
-        Scope = ManagementJson.Optional(value, "scope");
-        SecretPath = ManagementJson.Optional(value, "secretPath", nullable: false);
-        LastUsed = ManagementJson.Optional(value, "lastUsed");
-        LastSyncJobId = ManagementJson.Optional(value, "lastSyncJobId");
-        IsSynced = value.TryGetProperty("isSynced", out JsonElement synced) && synced.ValueKind != JsonValueKind.Null
-            ? ManagementJson.Boolean(value, "isSynced") : null;
+        Id = CloudAuthJson.Text(row.Id);
+        Integration = CloudAuthJson.Text(row.Integration);
+        CreatedAt = CloudAuthJson.Text(row.CreatedAt);
+        UpdatedAt = CloudAuthJson.Text(row.UpdatedAt);
+        IsActive = row.IsActive;
+        AuthorizationId = row.IntegrationAuthId;
+        EnvironmentId = row.EnvId;
+        Environment = new(row.Environment, EnvironmentId);
+        Url = GroupText.Optional(row.Url);
+        App = GroupText.Optional(row.App);
+        AppId = GroupText.Optional(row.AppId);
+        TargetEnvironment = GroupText.Optional(row.TargetEnvironment);
+        TargetEnvironmentId = GroupText.Optional(row.TargetEnvironmentId);
+        TargetService = GroupText.Optional(row.TargetService);
+        TargetServiceId = GroupText.Optional(row.TargetServiceId);
+        Owner = GroupText.Optional(row.Owner);
+        Path = GroupText.Optional(row.Path);
+        Region = GroupText.Optional(row.Region);
+        Scope = GroupText.Optional(row.Scope);
+        SecretPath = GroupText.Optional(row.SecretPath);
+        LastUsed = GroupText.Optional(row.LastUsed);
+        LastSyncJobId = GroupText.Optional(row.LastSyncJobId);
+        IsSynced = row.IsSynced.HasValue ? row.IsSynced.Value : null;
     }
 
     /// <summary>Gets the returned integration identifier.</summary>
@@ -155,22 +142,6 @@ public sealed class ProjectConnectionIntegration
     [JsonIgnore] public string? LastSyncJobId { get; }
     /// <summary>Gets reported sync state, or null when absent or explicitly null; not delivery proof.</summary>
     [JsonIgnore] public bool? IsSynced { get; }
-    /// <summary>Always false: integration rows do not attest project scope.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned integration row explicitly lacks project attestation.")]
-    public bool HasProjectScopeAttestation => false;
-    /// <summary>Always false: integration rows do not attest organization scope.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned integration row explicitly lacks organization attestation.")]
-    public bool HasOrganizationScopeAttestation => false;
-    /// <summary>Always false: arbitrary integration metadata is not exported.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned integration row explicitly withholds arbitrary metadata.")]
-    public bool IncludesMetadata => false;
-    /// <summary>Always false: native sync-message contents are not exported.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned integration row explicitly withholds native sync-message contents.")]
-    public bool IncludesSyncMessage => false;
     /// <summary>Returns a marker without integration coordinates or status details.</summary>
     public override string ToString() => "[ProjectConnectionIntegration]";
 }
@@ -183,18 +154,16 @@ public static class ProjectConnectionOperations
     /// <summary>Builds bounded unpaged authorization inventory with returned project correspondence checks.</summary>
     public static ManagementRequest<ManagementPage<ProjectConnectionAuthorization>> ListAuthorizations(
         string organizationId, string projectId) =>
-        new("infisical.get.v1.projects.by.projectId.authorizations",
-            (apis, body, token) => apis.Projects.Authorizations(projectId, token), HttpMethod.Get,
+        ManagementRequest<ManagementPage<ProjectConnectionAuthorization>>.Create<ListProjectIntegrationAuthorizationsEvidence>("infisical.get.v1.projects.by.projectId.authorizations",
+            _ => ManagementWire.ListProjectIntegrationAuthorizations(projectId), HttpMethod.Get,
             ProjectOperations.ProjectPath(projectId) + "/authorizations", new(organizationId, projectId), null,
-            root => new(ManagementJson.Array(root, "authorizations")
-                .Select(value => new ProjectConnectionAuthorization(value, projectId)), true), false);
+            (wire, _) => wire.Rows.Page(new(Project: projectId), static row => new ProjectConnectionAuthorization(row)), mutation: false);
 
     /// <summary>Builds bounded unpaged integration metadata inventory; returned rows do not attest scope or delivery.</summary>
     public static ManagementRequest<ManagementPage<ProjectConnectionIntegration>> ListIntegrations(
         string organizationId, string projectId) =>
-        new("infisical.get.v1.projects.by.projectId.integrations",
-            (apis, body, token) => apis.Projects.Integrations(projectId, token), HttpMethod.Get,
+        ManagementRequest<ManagementPage<ProjectConnectionIntegration>>.Create<ListProjectIntegrationsEvidence>("infisical.get.v1.projects.by.projectId.integrations",
+            _ => ManagementWire.ListProjectIntegrations(projectId), HttpMethod.Get,
             ProjectOperations.ProjectPath(projectId) + "/integrations", new(organizationId, projectId), null,
-            root => new(ManagementJson.Array(root, "integrations")
-                .Select(value => new ProjectConnectionIntegration(value)), true), false);
+            (wire, _) => wire.Rows.Page(default, static row => new ProjectConnectionIntegration(row)), mutation: false);
 }

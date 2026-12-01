@@ -1,22 +1,23 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
 /// <summary>Protected project-membership user fields, without inferred verification defaults.</summary>
 public sealed class ProjectMembershipUser
 {
-    internal ProjectMembershipUser(JsonElement value)
+    internal ProjectMembershipUser(MembershipWireRow value)
     {
-        Id = ManagementJson.Required(value, "id");
-        Username = ManagementJson.Required(value, "username");
-        Email = ProjectWire.StringField(value, "email", nullable: true);
-        FirstName = ProjectWire.StringField(value, "firstName", nullable: true);
-        LastName = ProjectWire.StringField(value, "lastName", nullable: true);
-        PublicKey = ProjectWire.StringField(value, "publicKey", nullable: true);
-        IsEmailVerified = ProjectWire.BooleanField(value, "isEmailVerified", nullable: true);
-        AuthMethods = ProjectWire.Collection(value, "authMethods", ProjectWire.String, nullable: true);
+        Id = value.Id.Required;
+        Username = value.Username.Required;
+        Email = value.Email.Field(nullable: true);
+        FirstName = value.FirstName.Field(nullable: true);
+        LastName = value.LastName.Field(nullable: true);
+        PublicKey = value.PublicKey.Field(nullable: true);
+        IsEmailVerified = value.IsEmailVerified.Field(nullable: true);
+        AuthMethods = MembershipWireRow.Collection(value.AuthMethods, nullable: true);
     }
     /// <summary>Gets the returned user identifier.</summary>
     [JsonIgnore] public string Id { get; }
@@ -41,14 +42,14 @@ public sealed class ProjectMembershipUser
 /// <summary>Group details returned inside a membership, not the organization group endpoint schema.</summary>
 public sealed class MembershipGroupDetails
 {
-    internal MembershipGroupDetails(JsonElement value)
+    internal MembershipGroupDetails(MembershipWireRow value)
     {
-        Id = ManagementJson.Required(value, "id");
-        Name = ProjectWire.StringField(value, "name");
-        Slug = ProjectWire.StringField(value, "slug");
+        Id = value.Id.Required;
+        Name = value.Name.Field();
+        Slug = value.Slug.Field();
         if (!Name.IsPresent || !Slug.IsPresent)
             throw new ManagementContractException(SecretStatus.Unknown);
-        OrganizationId = ProjectWire.StringField(value, "orgId");
+        OrganizationId = value.OrgId.Field();
     }
     /// <summary>Gets the nested group identifier.</summary>
     [JsonIgnore] public string Id { get; }
@@ -67,11 +68,11 @@ public sealed class MembershipGroupDetails
     Justification = "The native membership metadata entry is an identity attribute, not a CLR custom attribute.")]
 public sealed class MembershipIdentityAttribute
 {
-    internal MembershipIdentityAttribute(JsonElement value)
+    internal MembershipIdentityAttribute(MembershipWireRow value)
     {
-        Id = ManagementJson.Required(value, "id");
-        Key = ManagementJson.Required(value, "key");
-        Value = ManagementJson.Required(value, "value");
+        Id = value.Id.Required;
+        Key = value.Key.Required;
+        Value = value.Value.Required;
     }
     /// <summary>Gets the returned attribute-entry identifier.</summary>
     [JsonIgnore] public string Id { get; }
@@ -86,15 +87,15 @@ public sealed class MembershipIdentityAttribute
 /// <summary>Endpoint-specific identity metadata. Detail responses do not attest lockout methods.</summary>
 public sealed class MembershipIdentityMetadata
 {
-    internal MembershipIdentityMetadata(JsonElement value, bool details)
+    internal MembershipIdentityMetadata(MembershipWireRow value, bool details)
     {
-        OrganizationId = ManagementJson.Required(value, "orgId");
-        ProjectId = ProjectWire.StringField(value, "projectId", nullable: true);
-        AuthMethods = ProjectWire.Collection(value, "authMethods", ProjectWire.String);
+        OrganizationId = value.OrgId.Required;
+        ProjectId = value.ProjectId.Field(nullable: true);
+        AuthMethods = MembershipWireRow.Collection(value.AuthMethods);
         if (details)
-            Attributes = ProjectWire.Collection(value, "metadata", item => new MembershipIdentityAttribute(item));
+            Attributes = value.Metadata.Present ? ProjectField<IReadOnlyList<MembershipIdentityAttribute>>.Present(Array.AsReadOnly(Array.ConvertAll(value.Metadata.Required, item => new MembershipIdentityAttribute(item)))) : default;
         else
-            ActiveLockoutAuthMethods = ProjectWire.Collection(value, "activeLockoutAuthMethods", ProjectWire.String);
+            ActiveLockoutAuthMethods = MembershipWireRow.Collection(value.ActiveLockoutAuthMethods);
         if (!AuthMethods.IsPresent || !details && !ActiveLockoutAuthMethods.IsPresent)
             throw new ManagementContractException(Core.SecretStatus.Unknown);
     }

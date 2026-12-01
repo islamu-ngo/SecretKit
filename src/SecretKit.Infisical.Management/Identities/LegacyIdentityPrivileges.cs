@@ -1,7 +1,5 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
-using Refit;
-using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -55,32 +53,23 @@ public static class LegacyIdentityPrivilegeOperations
     public static ManagementRequest<ManagementPage<IdentityPrivilegeSummary>> ListPrivileges(LegacyPrivilegeSelection selection)
     {
         ArgumentNullException.ThrowIfNull(selection);
-        return new("infisical.get.v1.additional.privilege.identity",
-            (apis, body, token) => apis.LegacyPrivileges.List(selection.IdentityId, selection.ProjectSlug, token),
+        return ManagementRequest<ManagementPage<IdentityPrivilegeSummary>>.Create<ListIdentityProjectAdditionalPrivilegesV1Evidence>("infisical.get.v1.additional.privilege.identity",
+            _ => ManagementWire.ListIdentityProjectAdditionalPrivilegesV1(selection.IdentityId, selection.ProjectSlug),
             HttpMethod.Get,
             "/api/v1/additional-privilege/identity?" + Query(selection), selection.GrantTarget(), null,
-            root =>
-            {
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                return new(ManagementJson.Array(root, "privileges").Select(value =>
-                {
-                    IdentityPrivilegeSummary privilege = Parse(value, selection, null);
-                    if (!seen.Add(privilege.Id)) throw new ManagementContractException(SecretStatus.Invalid);
-                    return privilege;
-                }), true);
-            }, false);
+            (wire, _) => wire.Body.Page(selection.MembershipId), false);
     }
 
     /// <summary>Builds an exact v1 privilege-slug lookup for the selected membership.</summary>
     public static ManagementRequest<IdentityPrivilegeSummary> GetPrivilege(LegacyPrivilegeSelection selection, string privilegeSlug)
     {
         ArgumentNullException.ThrowIfNull(selection);
-        return new("infisical.get.v1.additional.privilege.identity.by.privilegeSlug",
-            (apis, body, token) => apis.LegacyPrivileges.Get(privilegeSlug, selection.IdentityId, selection.ProjectSlug, token),
+        return ManagementRequest<IdentityPrivilegeSummary>.Create<GetIdentityProjectAdditionalPrivilegeBySlugV1Evidence>("infisical.get.v1.additional.privilege.identity.by.privilegeSlug",
+            _ => ManagementWire.GetIdentityProjectAdditionalPrivilegeBySlugV1(privilegeSlug, selection.IdentityId, selection.ProjectSlug),
             HttpMethod.Get,
             "/api/v1/additional-privilege/identity/" + ManagementJson.Escape(privilegeSlug) + "?" + Query(selection),
             selection.GrantTarget(privilegeSlug), null,
-            root => Parse(ManagementJson.Object(root, "privilege"), selection, privilegeSlug), false);
+            (wire, _) => wire.Body.Single(selection.MembershipId, privilegeSlug, precheck: true), false);
     }
 
     /// <summary>Builds a v1 deletion request bound to the selected membership and privilege slug; does not execute it.</summary>
@@ -88,8 +77,8 @@ public static class LegacyIdentityPrivilegeOperations
     {
         ArgumentNullException.ThrowIfNull(selection);
         ManagementJson.Text(privilegeSlug);
-        return new("infisical.delete.v1.additional.privilege.identity",
-            (apis, body, token) => apis.LegacyPrivileges.Delete(body!, token),
+        return ManagementRequest<IdentityPrivilegeSummary>.Create<DeleteIdentityProjectAdditionalPrivilegeV1Evidence>("infisical.delete.v1.additional.privilege.identity",
+            body => ManagementWire.DeleteIdentityProjectAdditionalPrivilegeV1(body!),
             HttpMethod.Delete,
             "/api/v1/additional-privilege/identity", selection.GrantTarget(privilegeSlug), writer =>
             {
@@ -98,32 +87,9 @@ public static class LegacyIdentityPrivilegeOperations
                 writer.WriteString("projectSlug", selection.ProjectSlug);
                 writer.WriteString("privilegeSlug", privilegeSlug);
                 writer.WriteEndObject();
-            }, root => Parse(ManagementJson.Object(root, "privilege"), selection, privilegeSlug));
-    }
-
-    private static IdentityPrivilegeSummary Parse(JsonElement value, LegacyPrivilegeSelection selection, string? slug)
-    {
-        ManagementJson.RequireEqual(value, "projectMembershipId", selection.MembershipId);
-        if (slug is not null) ManagementJson.RequireEqual(value, "slug", slug);
-        ManagementJson.Required(value, "createdAt");
-        ManagementJson.Required(value, "updatedAt");
-        ManagementJson.Array(value, "permissions");
-        // Preserve unconstrained conditions as protected snapshots, not effective-permission decisions.
-        return new(value);
+            }, (wire, _) => wire.Body.Single(selection.MembershipId, privilegeSlug, precheck: true));
     }
 
     private static string Query(LegacyPrivilegeSelection selection) =>
         "identityId=" + ManagementJson.Escape(selection.IdentityId) + "&projectSlug=" + ManagementJson.Escape(selection.ProjectSlug);
-}
-
-internal interface ILegacyIdentityPrivilegeApi
-{
-    [Get("/api/v1/additional-privilege/identity")]
-    Task<HttpRequestMessage> List([AliasAs("identityId")] string identityId,
-        [AliasAs("projectSlug")] string projectSlug, CancellationToken cancellationToken);
-    [Get("/api/v1/additional-privilege/identity/{privilegeSlug}")]
-    Task<HttpRequestMessage> Get(string privilegeSlug, [AliasAs("identityId")] string identityId,
-        [AliasAs("projectSlug")] string projectSlug, CancellationToken cancellationToken);
-    [Delete("/api/v1/additional-privilege/identity")]
-    Task<HttpRequestMessage> Delete([Body] HttpContent body, CancellationToken cancellationToken);
 }

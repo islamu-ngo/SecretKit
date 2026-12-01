@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -188,42 +189,33 @@ internal static class ProxiedServiceInput
 /// <summary>Native credential metadata; open response role/purpose/surface strings are not restricted to input enums.</summary>
 public sealed class ProxiedServiceCredentialSummary : IDisposable
 {
-    internal ProxiedServiceCredentialSummary(JsonElement value, string serviceId, bool access)
+    internal ProxiedServiceCredentialSummary(GatewayResponseFields value, string serviceId, bool access)
     {
-        Id = GatewayJson.Uuid(value, "id");
-        ServiceId = GatewayJson.Uuid(value, "serviceId");
-        ManagementJson.RequireEqual(value, "serviceId", serviceId);
-        Role = ManagementJson.Required(value, "role");
-        HasCallerCanLease = access && value.TryGetProperty("callerCanLease", out _);
-        if (HasCallerCanLease) CallerCanLease = ManagementJson.Boolean(value, "callerCanLease");
-        HasDynamicSecretField = value.TryGetProperty("dynamicSecretField", out _);
-        DynamicSecretField = GatewayJson.Text(value, "dynamicSecretField");
-        HasDynamicSecretName = value.TryGetProperty("dynamicSecretName", out _);
-        DynamicSecretName = GatewayJson.Text(value, "dynamicSecretName");
-        HasHeaderName = value.TryGetProperty("headerName", out _);
-        HeaderName = GatewayJson.Text(value, "headerName");
-        HasHeaderPrefix = value.TryGetProperty("headerPrefix", out _);
-        HeaderPrefix = GatewayJson.Text(value, "headerPrefix");
-        HasHeaderPurpose = value.TryGetProperty("headerPurpose", out _);
-        HeaderPurpose = GatewayJson.Text(value, "headerPurpose");
-        HasPlaceholderKey = value.TryGetProperty("placeholderKey", out _);
-        PlaceholderKey = GatewayJson.Text(value, "placeholderKey");
-        HasSecretKey = value.TryGetProperty("secretKey", out _);
-        SecretKey = GatewayJson.Text(value, "secretKey");
-        HasSubstitutionSurfaces = value.TryGetProperty("substitutionSurfaces", out var surfaces);
-        if (HasSubstitutionSurfaces && surfaces.ValueKind != JsonValueKind.Null)
-        {
-            var strings = ManagementJson.Array(surfaces).Select(item =>
-            {
-                if (item.ValueKind != JsonValueKind.String || item.GetString()!.Length > 16384)
-                    throw new ManagementContractException(SecretStatus.Unknown);
-                return item.GetString()!;
-            }).ToArray();
-            SubstitutionSurfaces = Array.AsReadOnly(strings);
-        }
-        HasPlaceholderValue = value.TryGetProperty("placeholderValue", out _);
-        string? placeholder = GatewayJson.Text(value, "placeholderValue");
-        if (placeholder is not null) PlaceholderValue = SecretMaterial.FromText(placeholder);
+        Id = GatewayJson.Uuid(value.Id);
+        ServiceId = GatewayJson.Uuid(value.ServiceId);
+        MembershipWireRow.Equal(value.ServiceId, serviceId);
+        Role = value.Role.Required;
+        HasCallerCanLease = access && value.CallerCanLease.Present;
+        if (HasCallerCanLease) CallerCanLease = value.CallerCanLease.Required;
+        HasDynamicSecretField = value.DynamicSecretField.Present;
+        DynamicSecretField = GatewayJson.Text(value.DynamicSecretField);
+        HasDynamicSecretName = value.DynamicSecretName.Present;
+        DynamicSecretName = GatewayJson.Text(value.DynamicSecretName);
+        HasHeaderName = value.HeaderName.Present;
+        HeaderName = GatewayJson.Text(value.HeaderName);
+        HasHeaderPrefix = value.HeaderPrefix.Present;
+        HeaderPrefix = GatewayJson.Text(value.HeaderPrefix);
+        HasHeaderPurpose = value.HeaderPurpose.Present;
+        HeaderPurpose = GatewayJson.Text(value.HeaderPurpose);
+        HasPlaceholderKey = value.PlaceholderKey.Present;
+        PlaceholderKey = GatewayJson.Text(value.PlaceholderKey);
+        HasSecretKey = value.SecretKey.Present;
+        SecretKey = GatewayJson.Text(value.SecretKey);
+        HasSubstitutionSurfaces = value.SubstitutionSurfaces.Present;
+        if (HasSubstitutionSurfaces && !value.SubstitutionSurfaces.IsNull)
+            SubstitutionSurfaces = Array.AsReadOnly(value.SubstitutionSurfaces.Required);
+        HasPlaceholderValue = value.PlaceholderValue.Present;
+        if (HasPlaceholderValue && !value.PlaceholderValue.IsNull) PlaceholderValue = value.PlaceholderValue.Required;
     }
     /// <summary>Gets the returned credential configuration UUID.</summary>
     [JsonIgnore] public string Id { get; }
@@ -280,31 +272,24 @@ public sealed class ProxiedServiceCredentialSummary : IDisposable
 /// <summary>Owned proxy metadata and credential projections; dispose to release every placeholder buffer.</summary>
 public sealed class ProxiedServiceSummary : IDisposable
 {
-    internal ProxiedServiceSummary(JsonElement value, bool credentials, bool access, string? id = null, string? name = null)
+    internal ProxiedServiceSummary(GatewayResponseFields value, bool credentials, bool access, string? id = null, string? name = null)
     {
-        if (id is not null) ManagementJson.RequireEqual(value, "id", id);
-        if (name is not null) ManagementJson.RequireEqual(value, "name", name);
-        Id = GatewayJson.Uuid(value, "id");
-        Name = ManagementJson.Required(value, "name");
-        FolderId = GatewayJson.Uuid(value, "folderId");
-        HostPattern = ManagementJson.Required(value, "hostPattern");
-        CreatedAt = GatewayJson.Timestamp(value, "createdAt")!;
-        UpdatedAt = GatewayJson.Timestamp(value, "updatedAt")!;
-        HasIsEnabled = value.TryGetProperty("isEnabled", out _);
-        if (HasIsEnabled) IsEnabled = ManagementJson.Boolean(value, "isEnabled");
-        HasLastUsedAt = value.TryGetProperty("lastUsedAt", out _);
-        LastUsedAt = GatewayJson.Timestamp(value, "lastUsedAt", false, true);
-        if (access) CanProxy = ManagementJson.Boolean(value, "canProxy");
+        if (id is not null) MembershipWireRow.Equal(value.Id, id);
+        if (name is not null) MembershipWireRow.Equal(value.Name, name);
+        Id = GatewayJson.Uuid(value.Id);
+        Name = value.Name.Required;
+        FolderId = GatewayJson.Uuid(value.FolderId);
+        HostPattern = value.HostPattern.Required;
+        CreatedAt = GatewayJson.Timestamp(value.CreatedAt)!;
+        UpdatedAt = GatewayJson.Timestamp(value.UpdatedAt)!;
+        HasIsEnabled = value.IsEnabled.Present;
+        if (HasIsEnabled) IsEnabled = value.IsEnabled.Required;
+        HasLastUsedAt = value.LastUsedAt.Present;
+        LastUsedAt = GatewayJson.Timestamp(value.LastUsedAt, false, true);
+        if (access) CanProxy = value.CanProxy.Required;
         HasCredentials = credentials;
-        var copy = new List<ProxiedServiceCredentialSummary>();
-        try
-        {
-            if (credentials)
-                foreach (var credential in ManagementJson.Array(value, "credentials"))
-                    copy.Add(new(credential, Id, access));
-            Credentials = Array.AsReadOnly(copy.ToArray());
-        }
-        catch { foreach (var credential in copy) credential.Dispose(); throw; }
+        Credentials = credentials ? Array.AsReadOnly(value.Credentials.Required.Select(credential =>
+            new ProxiedServiceCredentialSummary(credential, Id, access)).ToArray()) : Array.Empty<ProxiedServiceCredentialSummary>();
     }
     /// <summary>Gets the returned service UUID.</summary>
     [JsonIgnore] public string Id { get; }
@@ -341,16 +326,10 @@ public sealed class ProxiedServiceSummary : IDisposable
 /// <summary>Owned proxy-service inventory response with protected project-slug metadata.</summary>
 public sealed class ProxiedServiceList : IDisposable
 {
-    internal ProxiedServiceList(JsonElement value)
+    internal ProxiedServiceList(GatewayResponseFields value)
     {
-        ProjectSlug = ManagementJson.Required(value, "projectSlug");
-        var copy = new List<ProxiedServiceSummary>();
-        try
-        {
-            foreach (var service in ManagementJson.Array(value, "services")) copy.Add(new(service, true, true));
-            Services = Array.AsReadOnly(copy.ToArray());
-        }
-        catch { foreach (var service in copy) service.Dispose(); throw; }
+        ProjectSlug = value.ProjectSlug.Required;
+        Services = Array.AsReadOnly(value.Services.Required.Select(service => new ProxiedServiceSummary(service, true, true)).ToArray());
     }
     /// <summary>Gets the native returned project slug.</summary>
     [JsonIgnore] public string ProjectSlug { get; }

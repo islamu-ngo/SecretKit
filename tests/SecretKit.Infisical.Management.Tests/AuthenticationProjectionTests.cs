@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -286,12 +288,52 @@ public sealed class AuthenticationProjectionTests
             if (!read) response = response.Replace(",\"caCertificate\":\"ca-canary\"", "", StringComparison.Ordinal);
             TlsCertAuthConfiguration parsed;
             using (var document = JsonDocument.Parse(response))
-                parsed = request.Parse(document.RootElement);
+                parsed = await request.ReadFixtureAsync(document.RootElement);
             using (parsed)
                 await AssertEncryptedCa(parsed, node, read);
             using var received = await Read(request, response);
             await AssertEncryptedCa(received, node, read);
         }
+    }
+
+    [Test]
+    [Arguments("typed-tail", SecretStatus.Unknown)]
+    [Arguments("foreign-tail", SecretStatus.Invalid)]
+    [Arguments("excluded-flag", SecretStatus.Unknown)]
+    public async Task RejectedTlsEvidenceRetainsEncryptedJsonInDisposalScope(string defect, SecretStatus expected)
+    {
+        string tail = defect switch
+        {
+            "typed-tail" => "\"id\":false,\"identityId\":\"" + IdentityId + "\"",
+            "foreign-tail" => "\"identityId\":\"foreign\"",
+            _ => "\"identityId\":\"foreign\",\"bindAccessTokenToCertificate\":false"
+        };
+        string json = "{\"identityTlsCertAuth\":{\"encryptedCaCertificate\":{\"field\":\"private\"}," + tail + "}}";
+        var capture = new CapturedProtectedToken();
+        using (var scope = new WireMaterialScope(32))
+        {
+            scope.Options.Converters.Insert(0, capture);
+            var context = InfisicalManagementJsonContext.WithCustody(scope);
+            using var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) };
+            var evidence = await WireMaterialScope.ReadAsync(response, 65536, context.GetTlsCertAuthEvidence, CancellationToken.None);
+            var error = await Assert.That(() => evidence!.Require(IdentityId)).Throws<ManagementContractException>();
+            await Assert.That(error!.Status).IsEqualTo(expected);
+            await Assert.That(capture.Material).IsNotNull();
+        }
+        await Assert.That(() => capture.Material!.Reveal()).Throws<ObjectDisposedException>();
+    }
+
+    private sealed class CapturedProtectedToken : JsonConverter<ProtectedJsonToken>
+    {
+        internal SecretMaterial? Material { get; private set; }
+        public override ProtectedJsonToken Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            var value = new ProtectedJsonToken.Reader().Read(ref reader, type, options);
+            Material = value.Material;
+            return value;
+        }
+        public override void Write(Utf8JsonWriter writer, ProtectedJsonToken value, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
     }
 
     [Test]
@@ -301,7 +343,7 @@ public sealed class AuthenticationProjectionTests
         string response = Response("tls-cert", null)
             .Replace(",\"encryptedCaCertificate\":null", "", StringComparison.Ordinal);
         using var document = JsonDocument.Parse(response);
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
         using var transport = Transport(response);
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
@@ -346,7 +388,7 @@ public sealed class AuthenticationProjectionTests
         {
             T parsed;
             using (var document = JsonDocument.Parse(response))
-                parsed = request.Parse(document.RootElement);
+                parsed = await request.ReadFixtureAsync(document.RootElement);
             using (parsed as IDisposable)
             {
                 await AssertProtected(parsed);

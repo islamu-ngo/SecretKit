@@ -2,7 +2,9 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -16,6 +18,29 @@ public sealed class IdentityAuthenticationTests
     private const string Config = """{"id":"33333333-3333-4333-8333-333333333333","identityId":"11111111-1111-4111-8111-111111111111","clientId":"client-canary","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","accessTokenTTL":10,"accessTokenMaxTTL":20,"accessTokenPeriod":120,"accessTokenNumUsesLimit":0,"lockoutEnabled":false}""";
     private const string Secret = """{"id":"secret","identityUAId":"33333333-3333-4333-8333-333333333333","description":"description-canary","clientSecretPrefix":"prefix-canary","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","clientSecretTTL":0,"clientSecretNumUses":1,"clientSecretNumUsesLimit":2,"isClientSecretRevoked":false}""";
     private const string Token = """{"id":"token","identityId":"22222222-2222-4222-8222-222222222222","authMethod":"token-auth","name":null,"createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","accessTokenTTL":0,"accessTokenMaxTTL":0,"accessTokenPeriod":0,"accessTokenNumUses":0,"accessTokenNumUsesLimit":0,"isAccessTokenRevoked":false,"subOrganizationId":null,"accessTokenLastUsedAt":null,"accessTokenLastRenewedAt":null,"identityUAClientSecretId":null}""";
+
+    [Test]
+    [Arguments("9007199254740993", true)]
+    [Arguments("0.12345678901234567890123456789", true)]
+    [Arguments("1e999999999999999999999", true)]
+    [Arguments("-0.00e999999999999999999999", true)]
+    [Arguments("-1e-999999999999999999999", false)]
+    [Arguments("null", false)]
+    [Arguments("\"1\"", false)]
+    public async Task LockoutAcknowledgementKeepsExactNonnegativeNumbers(string number, bool valid)
+    {
+        using var request = IdentityAuthenticationOperations.ClearUniversalAuthLockouts("org", IdentityId);
+        using var transport = Transport(new Wire(HttpMethod.Post, UniversalPath + "/clear-lockouts",
+            "{\"deleted\":" + number + "}"));
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
+        var receipt = client.CreateReceipt(request);
+        var result = await client.ExecuteAsync(request, authority,
+            authority.IssueGrant(request.OperationId, new("org", resourceId: IdentityId)), receipt);
+        await Assert.That(result.Status).IsEqualTo(valid ? SecretStatus.Success : SecretStatus.Unknown);
+        await Assert.That(receipt.Evidence).IsEqualTo(valid ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
+        if (valid) await Assert.That(result.Value.Deleted!.Value.Export()).IsEqualTo(number);
+    }
 
     [Test]
     [Arguments("universal", "attach")]
@@ -316,6 +341,60 @@ public sealed class IdentityAuthenticationTests
         var replay = await client.ExecuteAsync(request, authority, grant, receipt);
         await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(wire.Requests).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(false, SecretStatus.Invalid)]
+    [Arguments(true, SecretStatus.Unknown)]
+    public async Task RejectedTokenPageClassifiesTheFirstFailedRow(bool malformedFirst, SecretStatus expected)
+    {
+        string malformed = Token.Replace("\"accessTokenTTL\":0", "\"accessTokenTTL\":null", StringComparison.Ordinal);
+        string foreign = Token.Replace(TokenIdentity, "foreign", StringComparison.Ordinal);
+        string response = "{\"tokens\":[" + (malformedFirst ? malformed + "," + foreign : foreign + "," + malformed) + "]}";
+        using var transport = Transport(new Wire(HttpMethod.Get, TokenMetadataPath + "/tokens", response));
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
+        using var request = IdentityAuthenticationOperations.ListTokens("org", TokenIdentity);
+        var result = await client.ExecuteAsync(request, authority,
+            authority.IssueGrant(request.OperationId, new("org", resourceId: TokenIdentity)));
+        await Assert.That(result.Status).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task LateIssuanceFailuresKeepConvertedMaterialInRequestCustody(bool token)
+    {
+        using var scope = new WireMaterialScope(32);
+        var capture = new CaptureIssuedMaterial(scope);
+        scope.Options.Converters.Insert(0, capture);
+        var context = InfisicalManagementJsonContext.WithCustody(scope);
+        string json = token
+            ? "{\"accessToken\":\"issued\",\"tokenType\":\"bearer\",\"expiresIn\":0,\"accessTokenMaxTTL\":0,\"tokenData\":" + Token + "}"
+            : "{\"clientSecret\":\"issued\",\"clientSecretData\":" + Secret.Replace("\"clientSecretTTL\":0", "\"clientSecretTTL\":-1", StringComparison.Ordinal) + "}";
+        using var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) };
+        if (token)
+        {
+            var wire = await WireMaterialScope.ReadAcknowledgementAsync(response, 65536, context.CreateTokenAuthTokenEvidence, CancellationToken.None);
+            await Assert.That(() => new TokenAuthTokenCreation(wire!.Require(TokenIdentity), TokenIdentity, scope)).Throws<ManagementContractException>();
+        }
+        else
+        {
+            var wire = await WireMaterialScope.ReadAcknowledgementAsync(response, 65536, context.CreateUniversalAuthClientSecretResult, CancellationToken.None);
+            await Assert.That(() => new UniversalAuthClientSecretCreation(wire!, scope)).Throws<ManagementContractException>();
+        }
+        await Assert.That(capture.Value).IsNotNull();
+        scope.Dispose();
+        await Assert.That(() => capture.Value!.Reveal()).Throws<ObjectDisposedException>();
+    }
+
+    private sealed class CaptureIssuedMaterial(WireMaterialScope scope) : JsonConverter<SecretMaterial>
+    {
+        internal SecretMaterial? Value { get; private set; }
+        public override SecretMaterial Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            Value = scope.Read(ref reader, type, options);
+        public override void Write(Utf8JsonWriter writer, SecretMaterial value, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
     }
 
     [Test]

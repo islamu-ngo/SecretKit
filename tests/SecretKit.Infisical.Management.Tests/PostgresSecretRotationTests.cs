@@ -2,7 +2,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Refit;
 using SecretKit.Core;
 
 namespace SecretKit.Infisical.Management.Tests;
@@ -14,7 +13,6 @@ public sealed class PostgresSecretRotationTests
     private const string Id = "7b15ac64-78ee-4fa5-a7b4-eb2da9ac5796";
     private const string Prefix = "infisical.";
     private const string Path = "/api/v2/secret-rotations/postgres-credentials";
-    private const string CredentialType = "postgres-credentials";
 
     [Test]
     public async Task EmptyCheckAcknowledgementDoesNotReadAResponseBody()
@@ -67,17 +65,17 @@ public sealed class PostgresSecretRotationTests
         {
             using var wire = new NativeWire();
             using var http = new HttpClient(wire);
-            var clientAuthority = new SecretAuthority();
-            await using var native = new InfisicalRotationClient(new Uri("https://management.test"),
-                clientAuthority, new(clientAuthority, new Tokens(), Project, "dev", "/"),
-                new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+
+            var nativeTokens = new Tokens();
+            await using var nativeConnection = new InfisicalConnection(new Uri("https://management.test"), nativeTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
+            var clientAuthority = nativeConnection.Authority;
+            await using var native = new InfisicalRotationClient(nativeConnection, new(clientAuthority, nativeTokens, Project, "dev", "/"));
             var target = new SecretReference(clientAuthority, Address());
             var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
             var outcome = await native.RotateSecretsAsync(target, receipt);
             await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Success);
             await Assert.That(receipt.Effect).IsEqualTo(InfisicalRotationEffect.AcceptedPending);
-            await Assert.That(outcome.Value.ConsumerDeliveryVerified).IsFalse();
-            await Assert.That(outcome.Value.FleetConvergenceVerified).IsFalse();
+            await Assert.That(outcome.Value.NativeStatus).IsEqualTo("pending");
             await Assert.That((await native.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
             await Assert.That(wire.Commits).IsEqualTo(1);
             return;
@@ -286,7 +284,7 @@ public sealed class PostgresSecretRotationTests
         }
         using var document = JsonDocument.Parse(new JsonObject { ["secretRotation"] = value }.ToJsonString());
         using var request = PostgresSecretRotationOperations.Get(Org, Address());
-        using var result = request.Parse(document.RootElement);
+        using var result = await request.ReadFixtureAsync(document.RootElement);
         await Assert.That(result.Id).IsEqualTo(Id);
         await Assert.That(result.ProjectId).IsEqualTo(Project);
         await Assert.That(result.Name).IsEqualTo("rotation-private");
@@ -335,7 +333,7 @@ public sealed class PostgresSecretRotationTests
         JsonObject value = Generated(count);
         using var request = PostgresSecretRotationOperations.GetGeneratedCredentials(Org, Address());
         SqlGeneratedCredentials result;
-        using (var document = JsonDocument.Parse(value.ToJsonString())) result = request.Parse(document.RootElement);
+        using (var document = JsonDocument.Parse(value.ToJsonString())) result = await request.ReadFixtureAsync(document.RootElement);
         await Assert.That(result.RotationId).IsEqualTo(Id);
         await Assert.That(result.ActiveIndex).IsEqualTo(1.5);
         await Assert.That(result.Items.Count).IsEqualTo(count);
@@ -356,7 +354,7 @@ public sealed class PostgresSecretRotationTests
     {
         using var request = PostgresSecretRotationOperations.GetGeneratedCredentials(Org, Address());
         using var document = JsonDocument.Parse(Generated(count).ToJsonString());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -368,13 +366,13 @@ public sealed class PostgresSecretRotationTests
             ["secretRotations"] =
             new JsonArray(new JsonObject { ["type"] = "redis-credentials" }, Metadata())
         }.ToJsonString());
-        using var result = request.Parse(document.RootElement);
+        using var result = await request.ReadFixtureAsync(document.RootElement);
         await Assert.That(result.Items.Count).IsEqualTo(1);
         await Assert.That(result.IsComplete).IsFalse();
         using var options = PostgresSecretRotationOperations.PostgresOptionsSubset(Org);
         using var optionDocument = JsonDocument.Parse(Options().ToJsonString());
-        using var optionResult = options.Parse(optionDocument.RootElement);
-        await Assert.That(optionResult.IsComplete).IsFalse();
+        using var optionResult = await options.ReadFixtureAsync(optionDocument.RootElement);
+        await Assert.That(optionResult.Profile).IsEqualTo(InfisicalRotationProfile.PostgresCredentials);
         await Assert.That(optionResult.Items.Count).IsEqualTo(1);
         var option = optionResult.Items.Single();
         await Assert.That(option.CreateUserStatement.Reveal()).IsEqualTo("create-private");
@@ -405,7 +403,7 @@ public sealed class PostgresSecretRotationTests
         value[field] = null;
         using var request = PostgresSecretRotationOperations.Get(Org, Address());
         using var document = JsonDocument.Parse(new JsonObject { ["secretRotation"] = value }.ToJsonString());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -426,7 +424,7 @@ public sealed class PostgresSecretRotationTests
         if (field == "date") value["nextRotationAt"] = "";
         using var request = PostgresSecretRotationOperations.Get(Org, Address());
         using var document = JsonDocument.Parse(new JsonObject { ["secretRotation"] = value }.ToJsonString());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -485,14 +483,15 @@ public sealed class PostgresSecretRotationTests
     }
 
     [Test]
-    public async Task ContractHandwrittenApiBuildsExactEscapedQueriesWithoutDispatch()
+    public async Task ContractManagementRoutesBuildExactEscapedQueriesWithoutDispatch()
     {
         using var handler = new BuildOnly();
-        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://management.test") };
-        var api = RestService.For<ISqlSecretRotationApi>(http);
-        using var byName = await api.GetByName(CredentialType, "name?private", Project, "dev&private", "/private?x", default);
+        using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false, handler);
+        using var byNameOperation = PostgresSecretRotationOperations.GetByName(Org, Project, "dev&private", "/private?x", "name?private");
+        using var byName = await transport.BuildAsync(byNameOperation, null, CancellationToken.None);
         await Assert.That(byName.RequestUri!.ToString().Contains("environment=dev%26private", StringComparison.Ordinal)).IsTrue();
-        using var deletion = await api.Delete(CredentialType, Id, "false", "true", default);
+        using var deletionOperation = PostgresSecretRotationOperations.Delete(Org, Address(), false, true);
+        using var deletion = await transport.BuildAsync(deletionOperation, null, CancellationToken.None);
         await Assert.That(deletion.RequestUri!.ToString().EndsWith("?deleteSecrets=false&revokeGeneratedCredentials=true", StringComparison.Ordinal)).IsTrue();
     }
 
@@ -500,10 +499,9 @@ public sealed class PostgresSecretRotationTests
     public async Task ContractCredentialCheckRequiresExactEmptyAcknowledgement()
     {
         using var request = PostgresSecretRotationOperations.CheckCredentials(Org, Address());
-        using var empty = JsonDocument.Parse("\"\"");
-        await Assert.That(request.Parse(empty.RootElement)).IsNotNull();
+        await Assert.That(await request.ReadFixtureAsync(null, HttpStatusCode.NoContent)).IsNotNull();
         using var wrong = JsonDocument.Parse("{}");
-        await Assert.That(() => request.Parse(wrong.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(wrong.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -637,7 +635,7 @@ public sealed class PostgresSecretRotationTests
         selected["unlisted"] = "withheld-private";
         using var document = JsonDocument.Parse(root.ToJsonString());
         using var request = PostgresSecretRotationOperations.Get(Org, Address());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -663,7 +661,7 @@ public sealed class PostgresSecretRotationTests
         }
         using var document = JsonDocument.Parse(value.ToJsonString());
         using var request = PostgresSecretRotationOperations.PostgresOptionsSubset(Org);
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     [Test]
@@ -676,7 +674,7 @@ public sealed class PostgresSecretRotationTests
         selected["unlisted"] = "withheld-private";
         using var document = JsonDocument.Parse(value.ToJsonString());
         using var request = PostgresSecretRotationOperations.GetGeneratedCredentials(Org, Address());
-        await Assert.That(() => request.Parse(document.RootElement)).Throws<ManagementContractException>();
+        await Assert.That(async () => await request.ReadFixtureAsync(document.RootElement)).Throws<ManagementContractException>();
     }
 
     private sealed class Wire(HttpMethod method, string path) : HttpMessageHandler

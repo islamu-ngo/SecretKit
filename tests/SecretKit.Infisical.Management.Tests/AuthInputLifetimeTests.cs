@@ -75,7 +75,8 @@ public sealed class AuthInputLifetimeTests
                 {
                     using var copy = new SpiffeAuthConfigurationInput("example.test", "spiffe://example.test/service", "audience", bundle);
                     return Copy(ExternalIdentityAuthenticationOperations.AttachSpiffeAuth("org", Identity, copy));
-                });
+                }
+                );
             case "tls":
                 var tls = new TlsCertAuthConfigurationInput(material);
                 return (tls, () => Copy(ExternalIdentityAuthenticationOperations.AttachTlsCertAuth("org", Identity, tls)));

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -209,34 +210,24 @@ public static partial class IdentityTemplateOperations
         string organizationId, string templateId, IReadOnlyList<string> identityIds)
     {
         string[] identities = CopyIdentities(identityIds);
-        return new("infisical.post.v1.identity.templates.by.templateId.delete.usage",
-            (apis, body, token) => apis.IdentityTemplates.DeleteUsage(templateId, body!, token),
-            HttpMethod.Post,
-            TemplatePath(templateId) + "/delete-usage", IdentityTemplateUnlinkTarget(organizationId, templateId, identities),
-            writer => WriteUnlink(writer, identities), root =>
-            {
-                IdentityTemplateUsage[] rows = ManagementJson.Array(root).Select(value => new IdentityTemplateUsage(value, true)).ToArray();
-                if (rows.Any(row => !identities.Contains(row.IdentityId, StringComparer.Ordinal)) ||
-                    rows.Select(row => row.IdentityId).Distinct(StringComparer.Ordinal).Count() != rows.Length)
-                    throw new ManagementContractException(SecretStatus.Invalid);
-                return new(rows, true);
-            });
+        return ManagementRequest<ManagementPage<IdentityTemplateUsage>>.Create<DeleteIdentityAuthTemplateUsageEvidence>(
+            "infisical.post.v1.identity.templates.by.templateId.delete.usage", body => ManagementWire.DeleteIdentityAuthTemplateUsage(templateId, body!),
+            HttpMethod.Post, TemplatePath(templateId) + "/delete-usage", IdentityTemplateUnlinkTarget(organizationId, templateId, identities),
+            writer => WriteUnlink(writer, identities), (wire, _) => wire.Body.Usage(identities));
     }
 
     private static ManagementRequest<IdentityTemplateSummary> Create(string organizationId, string name, IdentityTemplateFields fields) =>
-        new("infisical.post.v1.identity.templates",
-            (apis, body, token) => apis.IdentityTemplates.Create(body!, token),
-            HttpMethod.Post, "/api/v1/identity-templates",
-            IdentityTemplateCreateTarget(organizationId, name, fields), writer => WriteChange(writer, name, fields, true),
-            root => new(root, organizationId, name: name, authMethod: fields.Method));
+        ManagementRequest<IdentityTemplateSummary>.Create<CreateIdentityAuthTemplateEvidence>(
+            "infisical.post.v1.identity.templates", body => ManagementWire.CreateIdentityAuthTemplate(body!),
+            HttpMethod.Post, "/api/v1/identity-templates", IdentityTemplateCreateTarget(organizationId, name, fields),
+            writer => WriteChange(writer, name, fields, true), (wire, _) => wire.Body.Single(organizationId, name: name, method: fields.Method));
 
     private static ManagementRequest<IdentityTemplateSummary> Update(string organizationId, string templateId,
         string? name, IdentityTemplateFields? fields) =>
-        new("infisical.patch.v1.identity.templates.by.templateId",
-            (apis, body, token) => apis.IdentityTemplates.Update(templateId, body!, token),
-            HttpMethod.Patch, TemplatePath(templateId),
-            IdentityTemplateUpdateTarget(organizationId, templateId, name, fields), writer => WriteChange(writer, name, fields, false),
-            root => new(root, organizationId, templateId, name, fields?.Method));
+        ManagementRequest<IdentityTemplateSummary>.Create<UpdateIdentityAuthTemplateEvidence>(
+            "infisical.patch.v1.identity.templates.by.templateId", body => ManagementWire.UpdateIdentityAuthTemplate(templateId, body!),
+            HttpMethod.Patch, TemplatePath(templateId), IdentityTemplateUpdateTarget(organizationId, templateId, name, fields),
+            writer => WriteChange(writer, name, fields, false), (wire, _) => wire.Body.Single(organizationId, templateId, name, fields?.Method));
 
     private static void WriteChange(Utf8JsonWriter writer, string? name, IdentityTemplateFields? fields, bool create)
     {

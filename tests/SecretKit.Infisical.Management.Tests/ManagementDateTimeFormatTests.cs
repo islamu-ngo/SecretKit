@@ -1,7 +1,7 @@
 using System.Net;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -150,6 +150,23 @@ public sealed class ManagementDateTimeFormatTests
     }
 
     [Test]
+    [Arguments("missing-id", SecretStatus.Unknown)]
+    [Arguments("wrong-join-kind", SecretStatus.Unknown)]
+    [Arguments("missing-join", SecretStatus.Unknown)]
+    [Arguments("null-join", SecretStatus.Unsupported)]
+    public async Task FutureGroupMemberKindCannotOverrideEarlierPrerequisites(string defect, SecretStatus expected)
+    {
+        var row = new JsonObject { ["type"] = "future", ["id"] = Id, ["joinedGroupAt"] = null };
+        if (defect == "missing-id") row.Remove("id");
+        if (defect == "wrong-join-kind") row["joinedGroupAt"] = false;
+        if (defect == "missing-join") row.Remove("joinedGroupAt");
+        using var request = ScopedAccessOperations.ListGroupMembers(Org, Id);
+        var result = await Read(request, ScopedAccessOperations.GroupMemberListTarget(Org, Id),
+            new JsonObject { ["members"] = new JsonArray(row), ["totalCount"] = 1 });
+        await Assert.That(result.Status).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task UnsupportedMemberBranchWinsBeforeLaterMalformedDate()
     {
         // Given an unsupported typed branch with a date defect.
@@ -163,30 +180,52 @@ public sealed class ManagementDateTimeFormatTests
     }
 
     [Test]
-    public async Task LaterDateFailureDisposesCompletedOwnedMaterial()
+    [Arguments(false, SecretStatus.Unknown)]
+    [Arguments(true, SecretStatus.Invalid)]
+    public async Task RoleInventoryResolvesDateAndForeignScopeInRowOrder(bool foreignFirst, SecretStatus expected)
     {
-        // Given the shared cleanup wrapper with a completed typed owned result.
+        var badDate = new JsonObject
+        {
+            ["id"] = Id,
+            ["orgId"] = Org,
+            ["name"] = "reader",
+            ["slug"] = "reader",
+            ["createdAt"] = "not-a-date",
+            ["updatedAt"] = Time
+        };
+        var foreign = badDate.DeepClone().AsObject();
+        foreign["orgId"] = Id;
+        foreign["createdAt"] = Time;
+        using var request = ScopedAccessOperations.ListOrganizationRoles(Org);
+        var result = await Read(request, new(Org), new JsonObject
+        {
+            ["roles"] = foreignFirst ? new JsonArray(foreign, badDate) : new JsonArray(badDate, foreign)
+        });
+        await Assert.That(result.Status).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task LaterDateFailureDisposesScopeOwnedMaterial()
+    {
         var row = Row("share");
         row["expiresAt"] = "2026-10-11T03:04:05";
         row.Remove("isAuthorizedUser");
         row.Remove("isPasswordProtected");
         row["secretValue"] = "private-value";
-        SecretMaterial? completed = null;
-        using var request = new ManagementRequest<SharedValue>("infisical.post.v1.shared.secrets.by.id.access",
-            static (apis, body, token) => apis.Governance.AccessShare(Id, body!, token),
-            HttpMethod.Post, "/api/v1/shared-secrets/" + Id + "/access", new(Org, resourceId: Id), null, value =>
+        SecretMaterial? captured = null;
+        using var native = SharingOperations.AccessShare(Org, Id);
+        using var request = ManagementRequest<SharedValue>.Create<AccessSharedSecretEvidence>(native.OperationId,
+            body => ManagementWire.AccessSharedSecret(Id, body!), native.Method, native.Path, new(Org, resourceId: Id),
+            writer => { writer.WriteStartObject(); writer.WriteEndObject(); }, (wire, scope) =>
             {
-                var metadata = new SharedSecretMetadata(value, Org, Id);
-                completed = SecretMaterial.FromText(ManagementJson.Required(value, "secretValue"));
-                return new(metadata, completed);
+                captured = ShareCustodyWitness.SingleOwner(scope);
+                return wire.Body.Accessed(Org, Id, scope);
             });
-        // When date validation rejects after typed ownership was established.
         var result = await Read(request, new(Org, resourceId: Id), row);
         if (result.IsSuccess) result.Value.Dispose();
-        // Then the failure remains uncertain and completed material is erased.
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(completed).IsNotNull();
-        await Assert.That(() => completed!.Reveal()).Throws<ObjectDisposedException>();
+        await Assert.That(captured).IsNotNull();
+        await Assert.That(() => captured!.Reveal()).Throws<ObjectDisposedException>();
     }
 
     private static JsonObject Row(string route)

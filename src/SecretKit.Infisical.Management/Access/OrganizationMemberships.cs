@@ -1,37 +1,38 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
 /// <summary>Native organization membership metadata, not effective-permission evidence.</summary>
 public sealed class OrganizationMembershipSummary
 {
-    internal OrganizationMembershipSummary(JsonElement value, string organizationId, string? membershipId = null)
+    internal OrganizationMembershipSummary(MembershipWireRow value, string organizationId, string? membershipId = null)
     {
-        ManagementJson.RequireEqual(value, "orgId", organizationId);
-        if (membershipId is not null) ManagementJson.RequireEqual(value, "id", membershipId);
-        Id = ManagementJson.Required(value, "id");
+        MembershipWireRow.Equal(value.OrgId, organizationId);
+        if (membershipId is not null) MembershipWireRow.Equal(value.Id, membershipId);
+        Id = value.Id.Required;
         OrganizationId = organizationId;
-        Role = ManagementJson.Required(value, "role");
-        UserId = ManagementJson.Optional(value, "userId");
-        RoleId = ManagementJson.Optional(value, "roleId");
-        Status = ManagementJson.Optional(value, "status");
-        InviteEmail = ManagementJson.Optional(value, "inviteEmail");
-        IsActive = value.TryGetProperty("isActive", out _) ? ManagementJson.Boolean(value, "isActive") : null;
-        LastInvitedAt = DateField(value, "lastInvitedAt");
-        LastLoginAuthMethod = ProjectWire.StringField(value, "lastLoginAuthMethod", nullable: true);
-        LastLoginTime = DateField(value, "lastLoginTime");
-        ProjectFavorites = ProjectWire.Collection(value, "projectFavorites", ProjectWire.String, nullable: true);
+        Role = value.Role.Required;
+        UserId = MembershipWireRow.Optional(value.UserId);
+        RoleId = MembershipWireRow.Optional(value.RoleId);
+        Status = MembershipWireRow.Optional(value.Status);
+        InviteEmail = MembershipWireRow.Optional(value.InviteEmail);
+        IsActive = value.IsActive.Present ? value.IsActive.Required : null;
+        LastInvitedAt = value.LastInvitedAt.Field(nullable: true);
+        LastLoginAuthMethod = value.LastLoginAuthMethod.Field(nullable: true);
+        LastLoginTime = value.LastLoginTime.Field(nullable: true);
+        ProjectFavorites = MembershipWireRow.Collection(value.ProjectFavorites, nullable: true);
         if (membershipId is not null)
         {
-            CreatedAt = ManagementJson.Required(value, "createdAt");
-            UpdatedAt = ManagementJson.Required(value, "updatedAt");
+            CreatedAt = value.CreatedAt.Required;
+            UpdatedAt = value.UpdatedAt.Required;
         }
         else
         {
-            JsonElement user = ManagementJson.Object(value, "user");
-            string id = ManagementJson.Required(user, "id");
+            MembershipWireRow user = value.User.Required;
+            string id = user.Id.Required;
             if (UserId is not null && UserId != id) throw new ManagementContractException(SecretStatus.Invalid);
             User = new OrganizationMembershipUser(user);
         }
@@ -67,35 +68,24 @@ public sealed class OrganizationMembershipSummary
     [JsonIgnore] public ProjectField<IReadOnlyList<string>> ProjectFavorites { get; }
     /// <summary>Gets the inventory user projection, or null for mutation responses.</summary>
     [JsonIgnore] public OrganizationMembershipUser? User { get; }
-    /// <summary>Always false: membership metadata does not include effective permissions.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned membership metadata does not establish effective permissions.")]
-    public bool IncludesPermissions => false;
     /// <summary>Returns a marker without membership, email or user details.</summary>
     public override string ToString() => "[OrganizationMembershipSummary]";
 
-    private static ProjectField<string> DateField(JsonElement value, string field)
-    {
-        var result = ProjectWire.StringField(value, field, nullable: true);
-        if (result.IsPresent && !result.IsNull)
-            ManagementResponseDates.ValidateDateValue(value.GetProperty(field));
-        return result;
-    }
 }
 
 /// <summary>Protected user projection returned by organization membership inventory.</summary>
 public sealed class OrganizationMembershipUser
 {
-    internal OrganizationMembershipUser(JsonElement value)
+    internal OrganizationMembershipUser(MembershipWireRow value)
     {
-        Id = ManagementJson.Required(value, "id");
-        Username = ManagementJson.Required(value, "username");
-        Email = ManagementJson.Optional(value, "email");
-        FirstName = ManagementJson.Optional(value, "firstName");
-        LastName = ManagementJson.Optional(value, "lastName");
-        AuthMethods = ProjectWire.Collection(value, "authMethods", ProjectWire.String, nullable: true);
-        IsEmailVerified = ProjectWire.BooleanField(value, "isEmailVerified", nullable: true);
-        PublicKey = ProjectWire.StringField(value, "publicKey", nullable: true);
+        Id = value.Id.Required;
+        Username = value.Username.Required;
+        Email = MembershipWireRow.Optional(value.Email);
+        FirstName = MembershipWireRow.Optional(value.FirstName);
+        LastName = MembershipWireRow.Optional(value.LastName);
+        AuthMethods = MembershipWireRow.Collection(value.AuthMethods, nullable: true);
+        IsEmailVerified = value.IsEmailVerified.Field(nullable: true);
+        PublicKey = value.PublicKey.Field(nullable: true);
     }
 
     /// <summary>Gets the returned user identifier.</summary>
@@ -124,11 +114,10 @@ public static class OrganizationMembershipOperations
     /// <summary>The native endpoint is unpaginated; oversized collections fail closed, never truncate.</summary>
     public static ManagementRequest<ManagementPage<OrganizationMembershipSummary>> ListOrganizationMemberships(
         string organizationId) =>
-        new("infisical.get.v2.organizations.by.organizationId.memberships",
-            (apis, body, token) => apis.Memberships.OrganizationMemberships(organizationId, token), HttpMethod.Get,
+        ManagementRequest<ManagementPage<OrganizationMembershipSummary>>.Create<ListOrgMembershipsEvidence>("infisical.get.v2.organizations.by.organizationId.memberships",
+            _ => ManagementWire.ListOrgMemberships(organizationId), HttpMethod.Get,
             MembershipPath(organizationId), new(organizationId), null,
-            root => new(ManagementJson.Array(root, "users")
-                .Select(value => new OrganizationMembershipSummary(value, organizationId)), true), false);
+            (wire, _) => wire.Body.Page(value => new OrganizationMembershipSummary(value, organizationId)), mutation: false);
 
     /// <summary>Builds a membership change; null omits each field and empty metadata is explicit.</summary>
     public static ManagementRequest<OrganizationMembershipSummary> UpdateOrganizationMembership(
@@ -161,11 +150,11 @@ public static class OrganizationMembershipOperations
             }
             writer.WriteEndObject();
         }
-        return new("infisical.patch.v2.organizations.by.organizationId.memberships.by.membershipId",
-            (apis, body, token) => apis.Memberships.UpdateOrganizationMembership(organizationId, membershipId, body!, token),
+        return ManagementRequest<OrganizationMembershipSummary>.Create<UpdateOrgMembershipEvidence>("infisical.patch.v2.organizations.by.organizationId.memberships.by.membershipId",
+            body => ManagementWire.UpdateOrgMembership(organizationId, membershipId, body!),
             HttpMethod.Patch, MembershipPath(organizationId, membershipId),
             ProjectWire.Intent(organizationId, null, membershipId, Write), Write,
-            root => new(ManagementJson.Object(root, "membership"), organizationId, membershipId));
+            (wire, _) => wire.Body.Single(value => new OrganizationMembershipSummary(value, organizationId, membershipId)));
     }
 
     /// <summary>Builds independently selected approval intent for the complete membership update body.</summary>
@@ -181,11 +170,11 @@ public static class OrganizationMembershipOperations
         string organizationId, string membershipId)
     {
         ManagementJson.Text(membershipId);
-        return new("infisical.delete.v2.organizations.by.organizationId.memberships.by.membershipId",
-            (apis, body, token) => apis.Memberships.DeleteOrganizationMembership(organizationId, membershipId, token),
+        return ManagementRequest<OrganizationMembershipSummary>.Create<DeleteOrgMembershipEvidence>("infisical.delete.v2.organizations.by.organizationId.memberships.by.membershipId",
+            _ => ManagementWire.DeleteOrgMembership(organizationId, membershipId),
             HttpMethod.Delete, MembershipPath(organizationId, membershipId),
             new(organizationId, resourceId: membershipId), null,
-            root => new(ManagementJson.Object(root, "membership"), organizationId, membershipId));
+            (wire, _) => wire.Body.Single(value => new OrganizationMembershipSummary(value, organizationId, membershipId)));
     }
 
     private static string MembershipPath(string organizationId, string? membershipId = null) =>

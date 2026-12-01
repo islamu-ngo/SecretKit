@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
@@ -24,29 +25,21 @@ public enum ProjectTemplateType
 /// <summary>Protected native configuration metadata, never an effective-permission attestation.</summary>
 public sealed class ProjectTemplateSummary
 {
-    internal ProjectTemplateSummary(JsonElement value, string organizationId, string? id = null,
-        string? name = null, string? type = null)
+    internal ProjectTemplateSummary(ListProjectTemplatesResultProjectTemplatesItem row)
     {
-        ManagementJson.RequireEqual(value, "orgId", organizationId);
-        if (id is not null) ManagementJson.RequireEqual(value, "id", id);
-        if (name is not null) ManagementJson.RequireEqual(value, "name", name);
-        // Type is optional in the public response schema. Do not manufacture a
-        // returned attestation from a request filter or the schema's default.
-        Type = ManagementJson.Optional(value, "type", nullable: false);
-        if (type is not null && Type is not null && Type != type)
-            throw new ManagementContractException(SecretStatus.Invalid);
-        Id = ManagementJson.Required(value, "id");
-        OrganizationId = ManagementJson.Required(value, "orgId");
-        Name = ManagementJson.Required(value, "name");
-        Description = ManagementJson.Optional(value, "description");
-        CreatedAt = ManagementJson.Required(value, "createdAt");
-        UpdatedAt = ManagementJson.Required(value, "updatedAt");
-        Roles = Array.AsReadOnly(ManagementJson.Array(value, "roles").Select(v => new ProjectTemplateRoleSummary(v)).ToArray());
-        Environments = ProjectTemplateWire.ParseCollection(value, "environments", ProjectTemplateEnvironment.Parse);
-        Users = ProjectTemplateWire.ParseCollection(value, "users", v => new ProjectTemplateUser(v));
-        Groups = ProjectTemplateWire.ParseCollection(value, "groups", v => new ProjectTemplateGroup(v));
-        Identities = ProjectTemplateWire.ParseCollection(value, "identities", v => new ProjectTemplateIdentity(v));
-        ProjectManagedIdentities = ProjectTemplateWire.ParseCollection(value, "projectManagedIdentities", v => new ProjectTemplateManagedIdentity(v));
+        Id = row.Id;
+        OrganizationId = row.OrgId;
+        Name = CloudAuthJson.Text(row.Name);
+        Type = GroupText.Optional(row.Type);
+        Description = GroupText.Optional(row.Description);
+        CreatedAt = row.CreatedAt;
+        UpdatedAt = row.UpdatedAt;
+        Roles = ProjectTemplateWire.Rows(row.Roles, static v => new ProjectTemplateRoleSummary(v));
+        Environments = row.Environments is null ? null : ProjectTemplateWire.Rows(row.Environments, static v => new ProjectTemplateEnvironment(v));
+        Users = row.Users is null ? null : ProjectTemplateWire.Rows(row.Users, static v => new ProjectTemplateUser(v));
+        Groups = row.Groups is null ? null : ProjectTemplateWire.Rows(row.Groups, static v => new ProjectTemplateGroup(v));
+        Identities = row.Identities is null ? null : ProjectTemplateWire.Rows(row.Identities, static v => new ProjectTemplateIdentity(v));
+        ProjectManagedIdentities = row.ProjectManagedIdentities is null ? null : ProjectTemplateWire.Rows(row.ProjectManagedIdentities, static v => new ProjectTemplateManagedIdentity(v));
     }
 
     /// <summary>Gets the returned template identifier.</summary>
@@ -75,10 +68,6 @@ public sealed class ProjectTemplateSummary
     [JsonIgnore] public IReadOnlyList<ProjectTemplateIdentity>? Identities { get; }
     /// <summary>Gets returned managed-identity definitions; null differs from an empty collection.</summary>
     [JsonIgnore] public IReadOnlyList<ProjectTemplateManagedIdentity>? ProjectManagedIdentities { get; }
-    /// <summary>Always true: this summary includes typed native configuration.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static",
-        Justification = "This returned template summary declares its included typed configuration.")]
-    public bool IncludesConfiguration => true;
     /// <summary>Gets whether any returned role includes protected condition values, not whether those permissions are effective.</summary>
     public bool IncludesPermissionConditionValues => Roles.Any(role => role.Permissions.Any(permission => permission.IncludesConditionValues));
     /// <summary>Returns a marker without template settings or assignments.</summary>
@@ -97,20 +86,19 @@ public static class ProjectTemplateOperations
         string organizationId, ProjectTemplateType? type = null)
     {
         string? nativeType = type is { } selected ? NativeType(selected) : null;
-        return new("infisical.get.v1.project.templates",
-            (apis, body, token) => apis.Templates.List(nativeType, token), HttpMethod.Get,
+        return ManagementRequest<ManagementPage<ProjectTemplateSummary>>.Create<ListProjectTemplatesEvidence>("infisical.get.v1.project.templates",
+            _ => ManagementWire.ListProjectTemplates(nativeType), HttpMethod.Get,
             "/api/v1/project-templates" + (nativeType is null ? "" : "?type=" + nativeType),
             new(organizationId, secondaryId: nativeType), null,
-            root => new(ManagementJson.Array(root, "projectTemplates")
-                .Select(value => new ProjectTemplateSummary(value, organizationId, type: nativeType)), true), false);
+            (wire, _) => wire.Rows.Page(new(Organization: organizationId, Type: nativeType), static row => new ProjectTemplateSummary(row)), mutation: false);
     }
 
     /// <summary>Builds lookup of one exact template UUID under the selected organization.</summary>
     public static ManagementRequest<ProjectTemplateSummary> GetProjectTemplate(string organizationId, string templateId) =>
-        new("infisical.get.v1.project.templates.by.templateId",
-            (apis, body, token) => apis.Templates.Get(templateId, token), HttpMethod.Get, TemplatePath(templateId),
+        ManagementRequest<ProjectTemplateSummary>.Create<GetProjectTemplateByIdEvidence>("infisical.get.v1.project.templates.by.templateId",
+            _ => ManagementWire.GetProjectTemplateById(templateId), HttpMethod.Get, TemplatePath(templateId),
             new(organizationId, resourceId: templateId), null,
-            root => new(ManagementJson.Object(root, "projectTemplate"), organizationId, templateId), false);
+            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Id: templateId), static row => new ProjectTemplateSummary(row)), mutation: false);
 
     /// <summary>Builds template creation; nullable principal-collection clearing is rejected on creation.</summary>
     public static ManagementRequest<ProjectTemplateSummary> CreateProjectTemplate(string organizationId,
@@ -121,11 +109,11 @@ public static class ProjectTemplateOperations
         Description(description);
         string nativeType = NativeType(type);
         configuration?.ValidateCreate();
-        return new("infisical.post.v1.project.templates",
-            static (apis, body, token) => apis.Templates.Create(body!, token), HttpMethod.Post, "/api/v1/project-templates",
+        return ManagementRequest<ProjectTemplateSummary>.Create<CreateProjectTemplateEvidence>("infisical.post.v1.project.templates",
+            static body => ManagementWire.CreateProjectTemplate(body!), HttpMethod.Post, "/api/v1/project-templates",
             ProjectTemplateCreateTarget(organizationId, name, type, description, configuration),
             writer => Write(writer, name, description, nativeType, configuration),
-            root => new(ManagementJson.Object(root, "projectTemplate"), organizationId, name: name, type: nativeType));
+            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Name: name, Type: nativeType), static row => new ProjectTemplateSummary(row)));
     }
 
     /// <summary>Builds template update; omitted fields are retained and explicit nullable collections preserve clearing intent.</summary>
@@ -136,19 +124,19 @@ public static class ProjectTemplateOperations
         Description(description);
         if (name is null && description is null && configuration?.HasFields != true)
             throw new ArgumentException("A project template change is required.");
-        return new("infisical.patch.v1.project.templates.by.templateId",
-            (apis, body, token) => apis.Templates.Update(templateId, body!, token), HttpMethod.Patch, TemplatePath(templateId),
+        return ManagementRequest<ProjectTemplateSummary>.Create<UpdateProjectTemplateEvidence>("infisical.patch.v1.project.templates.by.templateId",
+            body => ManagementWire.UpdateProjectTemplate(templateId, body!), HttpMethod.Patch, TemplatePath(templateId),
             ProjectTemplateUpdateTarget(organizationId, templateId, name, description, configuration),
             writer => Write(writer, name, description, null, configuration),
-            root => new(ManagementJson.Object(root, "projectTemplate"), organizationId, templateId, name));
+            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Id: templateId, Name: name), static row => new ProjectTemplateSummary(row)));
     }
 
     /// <summary>Builds exact template deletion; does not delete projects created from the template.</summary>
     public static ManagementRequest<ProjectTemplateSummary> DeleteProjectTemplate(string organizationId, string templateId) =>
-        new("infisical.delete.v1.project.templates.by.templateId",
-            (apis, body, token) => apis.Templates.Delete(templateId, token), HttpMethod.Delete, TemplatePath(templateId),
+        ManagementRequest<ProjectTemplateSummary>.Create<DeleteProjectTemplateEvidence>("infisical.delete.v1.project.templates.by.templateId",
+            _ => ManagementWire.DeleteProjectTemplate(templateId), HttpMethod.Delete, TemplatePath(templateId),
             new(organizationId, resourceId: templateId), null,
-            root => new(ManagementJson.Object(root, "projectTemplate"), organizationId, templateId));
+            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Id: templateId), static row => new ProjectTemplateSummary(row)));
 
     /// <summary>Host-owned approved fields, selected independently of an incoming request.</summary>
     public static ManagementTarget ProjectTemplateCreateTarget(string organizationId, string name,
