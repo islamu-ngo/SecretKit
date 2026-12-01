@@ -18,6 +18,10 @@ provider and publishing sequence, not its still-applicable ownership boundaries.
 > Last Verified: 2026-10-09, bounded design evidence and local links only
 > Source Anchors: [architecture](../SDK_ARCHITECTURE.md), [runtime contracts](../RUNTIME_CONTRACTS.md), [delivery](../DELIVERY_AND_MAINTENANCE.md), [historical research](../RESEARCH_EVIDENCE.md)
 
+> **Topology update:** The original package counts and Hosting boundary below are historical.
+> [Current architecture](../SDK_ARCHITECTURE.md) separates neutral HTTP composition from
+> Infisical Hosting (eight release packages; five in the Infisical local profile).
+
 ## Context
 
 Event's secret access is coupled to application bindings, persistence/bootstrap and consumer lifecycle. Configurator's future workflow requires inspection, intended-identity delivery evidence, review and partial-effect reporting. Neither requirement is met by exporting Event's project or calling a CRUD facade complete secret management.

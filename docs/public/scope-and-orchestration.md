@@ -21,7 +21,7 @@ Azure and optional administration remain in the repository. Their completion,
 all Infisical native families, and Configurator orchestration are not local
 adoption prerequisites. Existing tests and unfinished work remain preserved.
 The [local evaluation guide](local-packages.md) documents the implemented
-four-package profile tooling and installation procedure. The
+five-package profile tooling and installation procedure. The
 [engineering contract](../internal/INFISICAL_LOCAL_READINESS.md) defines
 acceptance; implemented tooling and demos do not establish complete native
 qualification.
@@ -65,8 +65,8 @@ these features adds a fleet scheduler, hidden identity fallback or automatic
 mutation replay. `SecretConfigurationExport.Create` / `Replace` and prepared
 configuration `Export` deliberately cross into ordinary managed strings.
 
-These conveniences remain within the existing seven packages. Test doubles are
-nonpackable fixtures; runtime reads do not require a testing package or an eighth
+These conveniences remain within the existing nine packages. Test doubles are
+nonpackable fixtures; runtime reads do not require a testing package or an additional
 dependency-injection package. See the [runnable examples](../../README.md#runnable-examples).
 
 Database credentials remain opaque material at the Core boundary. Infisical's

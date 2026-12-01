@@ -15,7 +15,7 @@ URLs, KQL or cloud profiles.
 The existing local S01-S16 protocol, 17-case development-functional, 21-case
 full-native, integration-quality and RH01-RH09 denominators remain unchanged.
 No supplemental pass replaces a missing historical case. The profile is not a
-new package selection: exact four-package local modes and the seven-package
+new package selection: the five-package local selection and the nine-package release
 family keep their existing ownership and artifact contracts.
 
 ## Scenario contract
@@ -86,7 +86,7 @@ SHA-256 strings are lowercase 64-hex; revision is lowercase 40-hex. `runId`,
 SDK/runtime/platform and package/version labels are bounded to 128 ASCII
 letters/digits/dot/underscore/hyphen. Record exact executed SDK/runtime versions
 and OS/architecture, not family labels such as `.NET 10` or `Linux`.
-`archives` contains 1..7 entries of `packageId`, `version`, `sha256`.
+`archives` contains 1..9 entries of `packageId`, `version`, `sha256`.
 
 Bindings identify exact original bytes. `profileSha256` hashes the raw tracked
 profile bytes; `sourceContentSha256` uses the existing complete source-content
@@ -135,9 +135,11 @@ for **enterprise S24 only**. It retains causal identity/configuration readback,
 allowed and denied policy challenges, the installed child's applied effects,
 the exact report and completed cleanup. Its private certificate belongs to that
 owner and run; a reconstructed object or matching digest cannot replace it.
-Actual sandbox inspection and the real installed producer's private enrollment
-are additionally required for `native-owner-observation`. Controlled fixtures
-return `controlled-owner-observation` and remain non-native.
+Actual sandbox inspection and installed-child execution establish local
+provenance, not provider authority. Owner admission is limited to
+`controlled-owner-observation`: native qualification requires the provider to
+bind the exact Universal Auth bearer to its immutable principal and issuance,
+the deployed API revision, and independently verified effective rights.
 
 The selected deployment is the existing pinned IPv4 loopback HTTP sandbox,
 including its actual host-controlled transport and default proxy behavior.
@@ -151,10 +153,11 @@ After separately obtaining the existing owned-local native authority and
 protected inputs, set `SECRETKIT_ENTERPRISE_HARDENING_COHORT` to the absolute
 prepared cohort directory and select only
 `/*/*/LocalProfileConformanceTests/InstalledOwnedLocalProfileHasEveryNativeObservation`.
-That existing native parent retains its 21 cases, six supplemental trials and
-cleanup requirements. Missing authority remains a failure; no native execution
-is established by this documentation or by the controlled fixtures. The typed
-owner result is not portable report authority.
+That parent retains its 21 cases, six supplemental trials and cleanup
+requirements. Even a complete local report cannot pass the native gate without
+provider authority, whether or not an enterprise cohort is selected. The gate
+refuses qualification after persisting the report and reconciling cleanup.
+The typed owner result is not portable report authority.
 
 Azure positive enterprise admission remains an implementation/design gap in
 addition to missing G2 execution inputs. Existing original-operation registries
@@ -165,16 +168,17 @@ Those observations must be joined by a concrete authorized producer before
 Azure native admission can succeed. Token inspection, declarations or another
 wrapper around an existing settlement cannot supply that missing connection.
 
-`installedModes` declares the four local modes and seven-package subset.
+`installedModes` declares the four local modes and the full-family subset. Its stable `seven-package`
+mode/selection ID names the reviewed scenario subset, not the number of archives.
 Complete post-pack execution requires all five exclusive reports, exact scenario
 sets and successful subsets, current cohort digest, SDK/run/attempt, and the
 actual executing runtime/platform. The separate platform record must match all
-seven original archive hashes. These controlled results are not cross-platform
+nine original archive hashes. These controlled results are not cross-platform
 or native qualification. The executable owner must:
 
 1. Verify exact profile/scenario/kind sets and required selected coverage.
    Source-only scenarios cannot replace installed execution. C24's appropriate
-   four-mode and seven-package cases cover runtime changes; S18-S21/S24/S26 also
+   four local modes and full-family cases cover runtime changes; S18-S21/S24/S26 also
    require artifact/runner evidence. S22 requires connected advisory evidence.
 2. Join profile/source/cohort/archive hashes, SDK/runtime/platform and run IDs
    against independently loaded expected originals. Reject old, swapped,

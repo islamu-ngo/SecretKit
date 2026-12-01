@@ -30,7 +30,7 @@
         "rightsConfirmed": { "const": true },
         "environmentConfirmed": { "const": true },
         "revoked": { "const": false },
-        "packageId": { "enum": ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.AzureKeyVault", "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Infisical.Management", "SecretKit.AzureKeyVault.Management"] },
+        "packageId": { "enum": ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.AzureKeyVault", "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical", "SecretKit.Infisical.Management", "SecretKit.AzureKeyVault.Management", "SecretKit.Extensions.Hosting.AzureKeyVault"] },
         "packageSha256": { "$ref": "#/$defs/hash" },
         "executionAttempt": { "type": "string", "pattern": "^[1-9][0-9]*-[1-9][0-9]*$" },
         "workflowCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" }

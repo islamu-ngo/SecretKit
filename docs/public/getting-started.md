@@ -4,7 +4,7 @@
 > **Status:** Tutorial using existing offline samples, followed by an integration fragment
 > **Owner:** SecretKit maintainers
 > **Last verified:** 2026-10-25 against sample and API source; commands not rerun for this documentation change
-> **Source anchors:** [SDK pin](../../global.json), [offline sample](../../samples/RuntimeConfiguration/Program.cs), [Infisical client](../../src/SecretKit.Infisical/Secrets/InfisicalClient.cs)
+> **Source anchors:** [SDK pin](../../global.json), [offline sample](../../samples/RuntimeConfiguration/Program.cs), [Infisical client](../../src/SecretKit.Infisical/Secrets/InfisicalSecretClient.cs)
 
 Run an offline example to learn the ownership model, then select a provider for
 your application. **In development. Not ready for production.**
@@ -95,9 +95,10 @@ using var deadline =
     CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 deadline.CancelAfter(TimeSpan.FromSeconds(10));
 
-await using var client = new InfisicalClient(origin, tokens);
+await using var connection = new InfisicalConnection(origin, tokens);
+var client = new InfisicalSecretClient(connection);
 var reference = new SecretReference(
-    client.Authority,
+    connection.Authority,
     new InfisicalSecretAddress(projectId, environment, folder, secretKey));
 
 SecretOutcome<SecretRead> outcome =

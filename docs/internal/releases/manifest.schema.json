@@ -54,7 +54,7 @@
       "const": "SecretKit."
     },
     "environment": {
-      "const": "release"
+      "const": "nuget-release"
     },
     "noticesSha256": {
       "type": "string",
@@ -65,8 +65,8 @@
     },
     "packages": {
       "type": "array",
-      "minItems": 7,
-      "maxItems": 7,
+      "minItems": 9,
+      "maxItems": 9,
       "uniqueItems": true,
       "items": {
         "type": "object",
@@ -84,8 +84,10 @@
               "SecretKit.AzureKeyVault",
               "SecretKit.Extensions.Configuration",
               "SecretKit.Extensions.Hosting",
+              "SecretKit.Extensions.Hosting.Infisical",
               "SecretKit.Infisical.Management",
-              "SecretKit.AzureKeyVault.Management"
+              "SecretKit.AzureKeyVault.Management",
+              "SecretKit.Extensions.Hosting.AzureKeyVault"
             ]
           },
           "file": {
@@ -178,7 +180,7 @@
       "properties": {
         "version": { "$ref": "#/properties/version" },
         "sourceCommit": { "$ref": "#/properties/sourceCommit" },
-        "packageIds": { "type": "array", "minItems": 7, "maxItems": 7, "uniqueItems": true, "items": { "$ref": "#/properties/packages/items/properties/id" } },
+        "packageIds": { "type": "array", "minItems": 9, "maxItems": 9, "uniqueItems": true, "items": { "$ref": "#/properties/packages/items/properties/id" } },
         "nativeOperations": { "type": "array", "minItems": 1, "maxItems": 65536, "uniqueItems": true, "items": { "$ref": "#/$defs/nativeOperation" } },
         "platforms": { "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/platform" } },
         "inventories": { "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/fileDigest" } },

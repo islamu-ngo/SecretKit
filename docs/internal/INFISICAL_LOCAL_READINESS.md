@@ -40,7 +40,7 @@ authentication/recovery composition, required/optional sample workflows,
 mutation-result preservation and validated host-owned read transport are
 implemented with deterministic offline tests.
 
-The source-owned four-package profile has separate local preparation/check
+The source-owned five-package profile has separate local preparation/check
 commands and a package-only consumer with independently optional extensions.
 These are offline mechanisms, not certification of the declared deployment,
 actor binding, private networking, approval policy or native longevity.
@@ -56,9 +56,9 @@ the compatibility ledger and exact local reports, not inferred from this list.
 | Configuration | Required/explicitly optional collection, bounded ordinal work, retained generations, prepared ownership and deliberate string export | Mapping/precedence checks, complete absence observations and caller-owned activation remain distinct |
 | Mutations | Caller-held receipts; applied, pending and unknown are distinct | Installed-consumer proof that those distinctions survive host translation and cancellation |
 | Transport | Trusted origin, independent request/response/cooperative duration budgets, no SDK redirect/replay | Measured cancellation, private-CA/proxy and self-hosted acceptance without TLS bypass or mandatory IPv4; borrowed pipelines retain host policy |
-| Packaging | Seven-pack family and package-only smoke witnesses exist | Independent four-package local profile, fresh-cache selection, exact source/archive records and useful consumer scenarios |
+| Packaging | Full-family qualification checks exist | Independent five-package local profile, fresh-cache selection, exact source/archive records and useful consumer scenarios |
 | Native evidence | Historical scoped Infisical sandbox narratives | Focused owned qualification of the exact local profile; missing authority remains an open qualification gate |
-| Public release | Seven-package/two-provider `complete-live` verifier | Preserve unchanged authority; local evidence cannot create an approved public release |
+| Public release | Eight-package/two-provider `complete-live` verifier | Preserve unchanged authority; local evidence cannot create an approved public release |
 
 These are integration requirements, not a statement that every existing generic
 read is defective. Claims must follow source and tests, not the earlier report's
@@ -69,7 +69,7 @@ recommendations alone.
 | Owner | Responsibilities |
 | --- | --- |
 | Core | BCL-only portable reads/inventory, opaque disposable material, references, bounded outcomes and dispatch receipts |
-| Infisical | Handwritten typed Refit/HttpClient contracts, native coordinates, resource identity/revision, authentication and native mutation semantics |
+| Infisical | Generated typed operation contracts and controlled HttpClient transport, native coordinates, resource identity/revision, authentication and native mutation semantics |
 | Configuration | Caller-driven required/optional selections, bounded collection, immutable local generations, prepared ownership, explicit mappings and managed-string export |
 | Hosting | Explicitly started token maintenance, material-free state and bounded shutdown |
 | Nonpackable consumers/tests | Generic bootstrap, optional-capability, mutation-translation, separate-authority and activation examples |
@@ -113,8 +113,8 @@ MariaDB.
 ## Local qualification profile
 
 The application profile contains `SecretKit.Core`,
-`SecretKit.Infisical`, `SecretKit.Extensions.Configuration` and
-`SecretKit.Extensions.Hosting`. Individual consumers select only needed
+`SecretKit.Infisical`, `SecretKit.Extensions.Configuration`, `SecretKit.Extensions.Hosting`
+and `SecretKit.Extensions.Hosting.Infisical`. Individual consumers select only needed
 dependencies. Management and Azure are outside this profile, not deleted.
 
 The profile claims selected shared-secret reads, metadata inventory, Universal
@@ -169,7 +169,7 @@ Current candidate `0.1.0-local.20261024.1` remains development-only, not
 production-ready, with breaking APIs permitted and no compatibility aliases.
 The [chronological local recipe](../public/local-packages.md) is the command
 owner for locked restore, same-Version conformance/solution builds, final
-packing, four-original selection, source record and installed-consumer checks.
+packing, five-original selection, source record and installed-consumer checks.
 Complete tracked edits before freezing the record; subsequent source changes
 require a new candidate and affected verification, not edited evidence.
 
@@ -180,8 +180,9 @@ ordinary CI uses a temporary output. This adds no packable bundler or Event code
 
 `LocalProfileFunctionalTests` separately evaluates the 17-case development
 pilot after independently freezing expected identity before dispatch and after
-cleanup. Exact per-case observed reasons, Applied create evidence, confirmed
-owned-resource-cleanup and unavailable no-approval state are required.
+cleanup. Completed execution, exact per-case observed reasons, Applied
+create and update receipts, confirmed owned-resource-cleanup, and an
+unavailable no-approval state are required.
 Structural report validation and full 21-case qualification remain unchanged.
 No arbitrary-token principal proof or public approval is inferred. Missing
 deployment authority/inputs block the pilot, not independent offline authoring.

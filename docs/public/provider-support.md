@@ -13,6 +13,11 @@ and [provider guides](providers/README.md) for usage. Tables below describe
 implemented subsets, not complete vendor APIs or permissions granted to a caller.
 Tests linked here are authored evidence surfaces, not a claim they were rerun.
 
+SecretKit targets only the latest releases of its providers, including
+Infisical. Operators are responsible for keeping deployments current; SecretKit
+does not maintain compatibility with older provider releases. This policy
+does not imply that the current release has passed live qualification.
+
 For the current blockers, including the playground's unavailable Enterprise
 entitlements, missing native principal proof and selected failed cases, read
 [qualification limits](qualification-limitations.md). The
@@ -20,7 +25,7 @@ entitlements, missing native principal proof and selected failed cases, read
 separates observed effects from strict qualification and records later
 local/remote narrative evidence without replacing historical denominators.
 
-## Seven packages, separately selected
+## Nine packages, separately selected
 
 | Package | Implemented responsibility | Source, usage and offline evidence |
 | --- | --- | --- |
@@ -30,27 +35,22 @@ local/remote narrative evidence without replacing historical denominators.
 | `SecretKit.Infisical.Management` | Selected identity, authentication, project, access, governance, SQL rotation and gateway/proxy administration | [Source guide](../../src/SecretKit.Infisical.Management/README.md), [usage](providers/management.md), [tests](../../tests/SecretKit.Infisical.Management.Tests/) |
 | `SecretKit.AzureKeyVault.Management` | Vault, access, role, private-connection, notification and audit subsets | [Source guide](../../src/SecretKit.AzureKeyVault.Management/README.md), [usage](providers/management.md), [tests](../../tests/SecretKit.AzureKeyVault.Management.Tests/) |
 | `SecretKit.Extensions.Configuration` | Required/explicitly optional collection, bounded ordinal work, acquired local generations, prepared ownership and explicit string export | [Source guide](../../src/SecretKit.Extensions.Configuration/README.md), [usage](configuration-and-runtime.md), [tests](../../tests/SecretKit.Configuration.Tests/) |
-| `SecretKit.Extensions.Hosting` | Explicit Infisical token maintenance, material-free health and bounded stop/drain | [Source guide](../../src/SecretKit.Extensions.Hosting/README.md), [usage](authentication-and-hosting.md), [tests](../../tests/SecretKit.Hosting.Tests/) |
+| `SecretKit.Extensions.Hosting` | Provider-neutral HTTP pipelines and opt-in read retry | [Source guide](../../src/SecretKit.Extensions.Hosting/README.md) |
+| `SecretKit.Extensions.Hosting.Infisical` | Explicit Infisical token maintenance, material-free health and bounded stop/drain | [Source guide](../../src/SecretKit.Extensions.Hosting.Infisical/README.md), [usage](authentication-and-hosting.md), [tests](../../tests/SecretKit.Hosting.Tests/) |
+| `SecretKit.Extensions.Hosting.AzureKeyVault` | Explicit Azure runtime registration and local configuration health | [Source guide](../../src/SecretKit.Extensions.Hosting.AzureKeyVault/README.md), [installed probe](../../tests/fixtures/SecretKit.AzureHostingConsumer/) |
 
 There is no umbrella dependency. Runtime reads do not require management.
-Configuration and Hosting are independently optional; Hosting depends on
-Infisical, not Configuration. The immediate local profile selects four packages,
-not a replacement seven-package release policy.
+Configuration and Hosting are independently optional. Neutral Hosting depends on Core;
+Infisical Hosting adds Infisical and neutral Hosting; Azure Hosting depends on
+Core and the Azure runtime only within SecretKit. Neither needs Configuration.
+The local profile selects five of the nine release packages.
 
-Five packages (`SecretKit.Core`, `SecretKit.Extensions.Configuration`,
-`SecretKit.Extensions.Hosting`, `SecretKit.Infisical`, and
-`SecretKit.Infisical.Management`) set `<IsAotCompatible>true</IsAotCompatible>`
-(emitting `IsTrimmable`/`IsAotCompatible` metadata and zero
-`[RequiresUnreferencedCode]` attributes), and all seven Release `.nupkg`
-archives embed filtered SPDX 2.2 SBOM manifests (`Microsoft.Sbom.Targets
-4.1.13`). `SecretKit.AzureKeyVault` and `SecretKit.AzureKeyVault.Management`
-remain non-AOT due to external Azure SDK dependencies, and full downstream
-NativeAOT/trimming application qualification remains governed by
-[ADR-005](../internal/adr/ADR-005-enterprise-hardening-contracts.md) and Gate
-`G4`. Hosting's concrete Core/Infisical dependencies and expansion triggers
-are also recorded in ADR-005.
-A second actual provider hosting requirement, full NativeAOT/Azure trimming, or
-a named sovereign management deployment triggers a separately evidenced proposal.
+Core, Configuration, Hosting, Hosting.Infisical, Infisical and Infisical.Management
+set `IsAotCompatible`. All three Azure packages remain non-AOT. Every release package
+must pass the archive and filtered SPDX 2.2 SBOM checks; the project setting does
+not qualify a downstream NativeAOT application ([G4](../internal/adr/ADR-005-enterprise-hardening-contracts.md)).
+Full NativeAOT/Azure trimming or a named sovereign management deployment
+requires a separately evidenced proposal.
 See the [exact public-cloud selections](providers/management.md#public-cloud-selection);
 endpoint declaration and implemented acceptance do not establish live support.
 
@@ -61,7 +61,7 @@ deployment-specific. Follow the linked source guide for exact input/result varia
 
 | Family | Exact source and tests | Qualification boundary |
 | --- | --- | --- |
-| Common reads, direct-folder inventory, selected create/value update | [Client](../../src/SecretKit.Infisical/Secrets/InfisicalClient.cs), [read tests](../../tests/SecretKit.Infisical.Tests/InfisicalReadTests.cs), [mutation tests](../../tests/SecretKit.Infisical.Tests/InfisicalMutationTests.cs) | Explicit visibility/scope/version checks; inventory is not material delivery. Historical owned read/write narratives do not cover every route. |
+| Common reads, direct-folder inventory, selected create/value update | [Client](../../src/SecretKit.Infisical/Secrets/InfisicalSecretClient.cs), [read tests](../../tests/SecretKit.Infisical.Tests/InfisicalReadTests.cs), [mutation tests](../../tests/SecretKit.Infisical.Tests/InfisicalMutationTests.cs) | Explicit visibility/scope/version checks; inventory is not material delivery. Historical owned read/write narratives do not cover every route. |
 | Qualified raw resource revisions and host-owned networking | [Revision](../../src/SecretKit.Infisical/Secrets/InfisicalSecretRevision.cs), [revision tests](../../tests/SecretKit.Infisical.Tests/InfisicalRevisionTests.cs), [transport tests](../../tests/SecretKit.Infisical.Tests/InfisicalTransportOwnershipTests.cs) | Only Raw with imports disabled; returned resource identity and positive version required. Equality does not transfer client authority. Private-network/deployment qualification remains separate. |
 | Universal and proof login exchanges | [Universal](../../src/SecretKit.Infisical/Authentication/InfisicalUniversalAuthentication.cs), [proofs](../../src/SecretKit.Infisical/Authentication/InfisicalProofAuthentication.cs), [Universal tests](../../tests/SecretKit.Infisical.Tests/UniversalAuthenticationTests.cs), [proof tests](../../tests/SecretKit.Infisical.Tests/ProofAuthenticationTests.cs) | AliCloud, AWS, Azure, GCP, JWT, Kubernetes, LDAP, OCI, OIDC, SPIFFE and TLS-certificate proofs are host-supplied. No issuer acquisition/signing, fallback identity or full issuer/mTLS qualification. |
 | Token lifetime, renewal and revocation | [Session](../../src/SecretKit.Infisical/Authentication/InfisicalPeriodicTokenSession.cs), [revocation](../../src/SecretKit.Infisical/Authentication/InfisicalTokenRevocation.cs), [revocation tests](../../tests/SecretKit.Infisical.Tests/TokenRevocationTests.cs), [Hosting tests](../../tests/SecretKit.Hosting.Tests/) | Original finite ceilings and explicit recovery survive handoff. Historical v0.166.3 observations are scoped; no arbitrary-token principal proof, longevity promise or automatic replay. |
@@ -89,8 +89,8 @@ distinct from applied material.
 | Azure notifications and audit queries | [Notifications](../../src/SecretKit.AzureKeyVault.Management/Notifications/NotificationAdministration.cs), [audit](../../src/SecretKit.AzureKeyVault.Management/Audit/AuditDiagnostics.cs), [tests](../../tests/SecretKit.AzureKeyVault.Management.Tests/) | Selected HTTPS webhook/Event Grid, optional Microsoft Entra webhook authentication fields, and fixed Logs query subsets. Offline tests cover serialization and returned-field validation; sender identity, token/audience validation and event delivery are unverified. Status/configuration is not delivery, audit ingestion or cleanup settlement. Diagnostic-settings CRUD is excluded. |
 
 Azure management's [35-family inventory](../../src/SecretKit.AzureKeyVault.Management/Internal/OperationSupport.cs)
-keeps `PermissionChecked` and `LiveVerified` false. The existence of nonpackable
-conformance collectors does not change those flags or qualify a deployment.
+describes supported operations and API revisions. Neither an inventory entry nor
+the existence of a conformance collector verifies permissions or qualifies a deployment.
 
 ## Azure secret data plane
 
@@ -138,9 +138,10 @@ in [development checkpoints](../internal/compatibility/development-checkpoints.m
 No tests were rerun for this page.
 
 Complete permissions, editions, external issuers, SQL backends, replication,
-gateway/proxy deployment and Azure effects remain qualification gaps. Hosted CI
-execution, the Ubuntu/Windows release matrix, macOS/ARM, trimming and NativeAOT
-are not established by Linux offline evidence.
+gateway/proxy deployment and Azure effects remain qualification gaps.
+The December 1, 2026 package-only Infisical Runtime and Management NativeAOT
+probes passed offline on Linux x64. These probes do not qualify downstream
+applications or Azure trimming and do not replace the hosted platform matrix.
 
 Database APIs mean typed Infisical credential-generation/rotation support, not
 database connectivity in shipped libraries. No database drivers or ODBC helper

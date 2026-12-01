@@ -38,7 +38,7 @@ guards, `CA2007` `ConfigureAwait(false)` across `src/`, shared pooled
 scoped Azure `ControlledTransport` status checks, unified `SqlRotation*`
 types with non-backtracking `[GeneratedRegex]`, pruned redundant auth
 projection flags, `InfisicalDatabaseCredentials.UseUsername`/`UsePassword`
-span accessors, zero `[RequiresUnreferencedCode]` across the five
+span accessors, zero `[RequiresUnreferencedCode]` across the then-five
 `<IsAotCompatible>true</IsAotCompatible>` packages (`Core`, `Infisical`,
 `Infisical.Management`, `Configuration`, `Hosting`), and embedded/verified
 filtered SPDX 2.2 SBOM manifests (`Microsoft.Sbom.Targets 4.1.13`) in Release
@@ -63,13 +63,13 @@ Azure empty-tag clearing has controlled wire/readback and uncertainty tests.
 These contracts have source and controlled verification; native qualification
 remains separate. The [supplemental enterprise profile](../internal/compatibility/enterprise-hardening-profile.md)
 has scoped owner-local Infisical S24 admission; Azure positive admission still
-needs its native provenance producer connection. Five packages (`Core`, `Infisical`,
-`Infisical.Management`, `Configuration`, `Hosting`) set
-`<IsAotCompatible>true</IsAotCompatible>` and pass analyzer/IL gates without
-`[RequiresUnreferencedCode]`, while `AzureKeyVault` and
-`AzureKeyVault.Management` remain non-AOT (`G4`) and Hosting depends on
-Infisical and not Configuration. Sovereign management, full downstream NativeAOT
-or Azure trimming certification, and a second hosting contract require the named
+needs its native provenance producer connection. Six packages (`Core`, `Infisical`, `Infisical.Management`, `Configuration`,
+`Hosting`, `Hosting.Infisical`) set `IsAotCompatible`. AzureKeyVault,
+AzureKeyVault.Management and Hosting.AzureKeyVault remain non-AOT (`G4`).
+The Azure Hosting adapter registers an explicitly selected runtime with
+optional local health checks; it needs neither Infisical nor neutral Hosting.
+None of the Hosting packages requires Configuration. Sovereign management,
+full downstream NativeAOT and Azure trimming certification require the named
 [demand and evidence gates](../internal/INTEGRATION_QUALITY_FOLLOW_UPS.md).
 
 The November 1 integration-quality increment adds strict UTF-8 ownership, closed
@@ -106,10 +106,10 @@ and do not change any qualification denominator.
 ## Candidate and version authority
 
 The tracked [local profile](../internal/local/infisical-runtime.json) selects
-`0.2.0-integration.3`, four packages (Core, Infisical, Configuration and Hosting),
+`0.2.0-integration.3`, five packages (Core, Infisical, Configuration, Hosting and Hosting.Infisical),
 eight native members and the S01-S16 scenario denominator. Configuration and
 Hosting are independently optional for applications. This profile is distinct
-from the seven-package family and the default `0.1.0-preview.1` version in
+from the nine-package family and the default `0.1.0-preview.1` version in
 [Directory.Build.props](../../Directory.Build.props).
 
 Use the [local preparation/check recipe](local-packages.md) to bind exact source,
@@ -163,8 +163,9 @@ introspection of arbitrary tokens. S15 cannot pass from declaration-only input.
 
 Azure live effects, complete Infisical permissions/editions/issuers, SQL backend
 effects, import replication and gateway/proxy deployment remain separate gates.
-Linux development evidence does not establish the Ubuntu/Windows same-run
-release matrix, macOS/ARM, NativeAOT or trimming. The
+Package-only Infisical Runtime and Management NativeAOT probes passed
+offline on Linux x64 on December 1, 2026. They do not establish downstream
+application compatibility, Azure trimming, or hosted platform qualification. The
 [demos guide](demos-and-recovery.md) scopes controlled measurements and app evidence.
 
 The broad third-party connection/sync catalog is [removed](connector-scope-decision.md);

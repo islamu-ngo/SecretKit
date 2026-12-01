@@ -5,11 +5,12 @@
 > **Owner:** SecretKit maintainers
 > **Last verified:** 2026-11-22 qualification-limit documentation reconciliation; source review dated 2026-11-21, not a new live run
 > **SQL lifecycle update:** 2026-11-06, source and controlled offline verification; no new native qualification
-> **Source anchors:** [client](../../../src/SecretKit.Infisical/Secrets/InfisicalClient.cs), [addresses](../../../src/SecretKit.Infisical/Secrets/InfisicalSecretAddress.cs), [tests](../../../tests/SecretKit.Infisical.Tests/)
+> **Source anchors:** [client](../../../src/SecretKit.Infisical/Secrets/InfisicalSecretClient.cs), [addresses](../../../src/SecretKit.Infisical/Secrets/InfisicalSecretAddress.cs), [tests](../../../tests/SecretKit.Infisical.Tests/)
 
-Use `InfisicalClient` for common secret reads, direct-folder inventory, selected
-shared-secret writes and the native organization/import operations below. Use
-the separate dynamic and rotation clients for their native lifecycle contracts.
+Create one `InfisicalConnection` for the selected origin and identity, then borrow
+`InfisicalSecretClient`, `InfisicalInventoryClient`, `InfisicalImportClient` and
+`InfisicalPolicyClient` views for their respective operations. Dynamic and rotation
+clients also borrow the connection and retain their own scoped lifecycle.
 Administration factories live in [the management package](management.md).
 
 Read [qualification limits](../qualification-limitations.md) before relying on
@@ -21,7 +22,8 @@ evidence, not a permanent version pin or backward-compatibility promise.
 
 ## Why use `SecretKit.Infisical` instead of `Infisical.Sdk`
 
-SecretKit implements handwritten typed HTTP/Refit contracts rather than
+SecretKit uses internal generated operation factories and source-generated JSON
+readers with independently authored domain validation rather than
 wrapping the official `Infisical.Sdk` (`3.0.4`, assessed in
 [the SDK assessment](../../internal/providers/infisical-sdk-assessment.md))
 because `Infisical.Sdk` lacked per-request `CancellationToken` support on secret
@@ -41,11 +43,10 @@ administration families. `SecretKit.Infisical` adds:
   resource revisions, bulk receipts, imports, dynamic SQL leases and rotation
   clients, with `<IsAotCompatible>true</IsAotCompatible>`.
 
-**Current preview caveats:** Secret JSON payloads are currently decoded via
-`.GetString()` before entering `SecretMaterial.FromText`
-([InfisicalClient.cs](../../../src/SecretKit.Infisical/Secrets/InfisicalClient.cs#L224))
-through an intermediate managed string before entering owned pinned UTF-8 storage, and multi-edition, external-issuer, SQL
-backend and multi-OS live qualification gates remain open.
+**Current preview caveats:** Material converters retain values in clearable
+ownership; explicit exports, HTTP headers and host instrumentation remain
+plaintext boundaries. Multi-edition, external-issuer, SQL backend and multi-OS
+live qualification gates remain open.
 
 For an operator workflow, follow [interactive hosts](../interactive-hosts.md).
 Native inventory is value-free evidence, not readiness or ACL completeness.
@@ -55,12 +56,12 @@ block it. A fresh revision recheck races with server changes and is not CAS or
 a guaranteed rotation lock. Folder creation and one-item bulk deletion retain
 their own receipts; pending, partial or uncertain application never authorizes replay.
 
-## Construct a client and bind an address
+## Construct a connection and bind an address
 
-The read-client constructor is:
+The connection constructor is:
 
 ```csharp
-InfisicalClient(Uri origin, IInfisicalTokenSource tokens,
+InfisicalConnection(Uri origin, IInfisicalTokenSource tokens,
     InfisicalNetworkOptions? network = null, TimeProvider? timeProvider = null)
 ```
 
@@ -90,14 +91,23 @@ observations until its lexical scope is disposed, so nested runtime observers
 cannot distort a surrounding operation's measured interval. Neither seam
 starts provider work or grants identity or administrative authority.
 
+Ordinary diagnostic callback failures remain isolated. A fatal timing or listener
+failure before result publication propagates after unpublished material is
+disposed. Diagnostics cannot replace caller cancellation, a result already
+settled for shared waiters, or a result awaiting deferred export. Fatal failures
+at those boundaries increment `InfisicalDiagnostics.FatalDiagnosticFailures`
+and the `infisical.operations.diagnostic_failures` observable counter without
+retaining exception text or request data.
+
 `InfisicalSecretAddress(projectId, environment, folder, key, version: null,
 resolution: InfisicalResolution.Raw, includeImports: false)` selects a shared
 secret. Each coordinate is bounded to 1,024 characters. Project, environment and
 key are nonempty segments; folder paths are absolute without empty or traversal
 segments. Control characters, backslashes and percent escapes are rejected.
 A supplied version must be positive. Bind it with
-`new SecretReference(client.Authority, address)`. The authority is local
-client ownership, not proof of server permission.
+`new SecretReference(connection.Authority, address)`. The authority is local
+connection ownership, not proof of server permission. Domain views share that
+authority and borrow the connection; dispose the connection after their work.
 Common and native reads share one operation deadline from credential acquisition
 through response consumption and final result validation.
 
@@ -117,8 +127,9 @@ static async ValueTask<SecretOutcome<InfisicalSecretRead>> ReadRawAsync(
     string projectId, string environment, string folder, string key,
     CancellationToken deadline)
 {
-    await using var client = new InfisicalClient(trustedOrigin, runtimeTokens);
-    var target = new SecretReference(client.Authority,
+    await using var connection = new InfisicalConnection(trustedOrigin, runtimeTokens);
+    var client = new InfisicalSecretClient(connection);
+    var target = new SecretReference(connection.Authority,
         new InfisicalSecretAddress(projectId, environment, folder, key));
     return await client.ReadNativeAsync(target, deadline);
 }
@@ -193,7 +204,7 @@ unversioned Raw address with imports disabled. They use the client's selected
 token source; they do not require the separate native administration authority.
 Input material remains caller-owned and is copied before token/network awaits.
 
-Call `client.CreateReceipt(target)` **before** dispatch. Retain it even if the call
+Call `connection.CreateReceipt(target)` **before** dispatch. Retain it even if the call
 throws cancellation. A valid applied response returns
 `InfisicalStaticChange.Disposition = Applied`; an approval response returns
 `SubmittedForApproval`, no applied version, and receipt evidence `Pending`.
@@ -211,7 +222,7 @@ is not filled from the request. A provider may have acted even when its response
 is rejected, so the receipt remains PossiblyDispatched rather than Applied.
 
 Bulk create/update/delete take a caller-held `InfisicalBulkReceipt`, not the
-static operation's Core receipt. Construct it with the exact client, target,
+static operation's Core receipt. Construct it with the exact connection, target,
 ordered inputs, operation and update mode before awaiting. Inspect immutable
 `receipt.Items` snapshots after a failed outcome or cancellation; supported
 earlier rows remain known even if a later row is rejected. Included items start
@@ -224,10 +235,13 @@ cannot attribute one input's acknowledgement to another.
 
 ## Native API owner map
 
-All methods in the first five rows are on `InfisicalClient`. Native addresses
-derive from `InfisicalNativeAddress` and are bound through `SecretReference`.
+Environment, folder and tag inspection belongs to `InfisicalInventoryClient`;
+their mutations and validation policies belong to `InfisicalPolicyClient`.
+Imports belong to `InfisicalImportClient`, and bulk secrets to
+`InfisicalSecretClient`. Native addresses derive from `InfisicalNativeAddress`
+and are bound through `SecretReference`.
 Their mutations require a target-bound `MutationReceipt` plus
-`InfisicalNativeAuthority(client.Authority, administrativeTokens, projectId,
+`InfisicalNativeAuthority(connection.Authority, administrativeTokens, projectId,
 environment: null, folder: null)`. This explicitly selects administrative
 credentials and optional narrower scope; it never silently uses runtime tokens.
 Folder restriction requires an environment.
@@ -254,10 +268,10 @@ There is no cross-row transaction or rollback.
 
 `ObserveImportEffectsAsync(importReference, intendedClient,
 destinationReference, cancellationToken)` makes a fresh import observation and
-a fresh read as the explicitly supplied intended client. Administrative visibility
-and intended delivery retain independent statuses.
-`InfisicalImportEffectObservation.Destination` remains `Unknown`: replication
-success metadata does not establish a destination approval/merge contract.
+a fresh read as the explicitly supplied intended client at the same fixed
+origin. Administrative visibility and intended delivery retain independent statuses.
+Neither a replication success report nor an intended read establishes whether
+a destination approval was required or merged.
 Provider-side expansion, import precedence and grants remain server-owned;
 SecretKit does not recursively resolve references or emulate permissions.
 See [effect implementation](../../../src/SecretKit.Infisical/Imports/ImportEffectObservation.cs)
@@ -281,7 +295,7 @@ rejected. `network.MaximumResponseBytes` bounds responses independently of
 Typed create/update profiles retain their own input validation.
 
 Typed [definition profiles](../../../src/SecretKit.Infisical/Dynamic/Profiles/)
-and [profile options](../../../src/SecretKit.Infisical/Dynamic/Profiles/NativeDynamicProfileOptions.cs)
+and [profile options](../../../src/SecretKit.Infisical/Dynamic/Profiles/NativeProfileOptions.cs)
 cover the `InfisicalDynamicProvider` choices, including SQL, cloud, directory,
 messaging and other native profiles. This is input-schema support, not permission
 or downstream qualification for every profile. `AcquireDatabaseAsync` accepts
@@ -308,8 +322,8 @@ require ordinary strings. Renewal uses
 returned expiry, not an invented extension. Expiry/explicit revocation prevents
 further credential consumption through governed copies; disposal alone releases
 local material and does not revoke remotely. Retain `lease.Reference` if explicit
-`RevokeLeaseAsync` cleanup is needed after disposal. A deletion acknowledgement has
-`ExternalRevocationVerified=false`; it does not prove database sessions or
+`RevokeLeaseAsync` cleanup is needed after disposal. A deletion acknowledgement reports whether forced record removal was requested.
+It does not prove database sessions or
 fixed-expiry external credentials are unusable.
 Within one client, acquired, listed and inspected references for the same
 definition/lease UUID pair share lifecycle state. A revoke through any alias
@@ -366,7 +380,7 @@ setting acknowledgement is `AutomaticRotationSettingApplied`. Later `GetAsync`
 is a fresh observation, not reconciliation of that trigger. Open native status
 strings, job IDs and timestamps are not completion attribution.
 `RequireCompareAndSwap` and `RequireIdempotency` preconditions are unsupported.
-`ConsumerDeliveryVerified` and `FleetConvergenceVerified` remain false.
+Native rotation progress does not establish consumer delivery or fleet convergence.
 Evidence: [RotationOutcomeTests](../../../tests/SecretKit.Infisical.Tests/RotationOutcomeTests.cs).
 
 ## Transport and remaining gaps

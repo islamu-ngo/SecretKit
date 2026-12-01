@@ -7,7 +7,7 @@
 > **Source anchors:** [Contributor contract](../../AGENTS.md),
 > [project map](../../PROJECTS.md), [current support](../public/provider-support.md)
 
-SecretKit implements seven .NET 10 packages for common reads, typed Infisical/Azure
+SecretKit implements eight .NET 10 packages for common reads, typed Infisical/Azure
 subsets and optional configuration/hosting. It is **in development, unpublished
 and not ready for production**. The immediate workstream prioritizes Infisical
 local evaluation without public publication or Event integration; retained
@@ -43,11 +43,11 @@ implemented subset.
 
 | Document | Responsibility |
 | --- | --- |
-| [SDK architecture](SDK_ARCHITECTURE.md) | Seven packages, inward dependencies, narrow BCL-only Core and application boundaries |
+| [SDK architecture](SDK_ARCHITECTURE.md) | Eight packages, inward dependencies, narrow BCL-only Core and application boundaries |
 | [Runtime contracts](RUNTIME_CONTRACTS.md) | Material, generations, receipts, cancellation, transports, authentication and bounded bulk operations |
 | [Core scope/roadmap](CORE_SCOPE_AND_ROADMAP.md) | Core-first scope and deferred orchestration |
 | [Positioning and strategy](POSITIONING_AND_STRATEGY.md) | Value proposition, moat analysis (including AKV-only buyers), strategic options and pre-1.0 unlocks |
-| [Infisical local readiness](INFISICAL_LOCAL_READINESS.md), [ADR-002](adr/ADR-002-infisical-local-qualification.md) | Accepted 2026-10-23 local direction and four-package qualification boundaries |
+| [Infisical local readiness](INFISICAL_LOCAL_READINESS.md), [ADR-002](adr/ADR-002-infisical-local-qualification.md) | Accepted 2026-10-23 local direction and five-package qualification boundaries |
 | [Live Infisical provisioning](LIVE_INFISICAL_PROVISIONING.md) | Private [environment template](../../.env.example), nonpackable [provisioner](../../tools/SecretKit.LiveProvisioner/) and disposable [Podman sandbox](../../eng/live-infisical/); explicit local/remote evidence boundaries |
 | [Runtime adoption security](RUNTIME_ADOPTION_SECURITY.md), [ADR-003](adr/ADR-003-runtime-adoption-security-evidence.md) | Installed apps, causal actor/effect proof, lifetime, cleanup and evidence requirements |
 | [Local profile](local/infisical-runtime.json) | Exact local version, package IDs, selected members and S01-S16 denominator |
@@ -55,8 +55,9 @@ implemented subset.
 | [Provider admission](PROVIDER_ADMISSION.md), [onboarding](PROVIDER_ONBOARDING.md) | Demand, ownership, native semantics and repeatable provider contribution evidence |
 | [Accepted catalog removal](../public/connector-scope-decision.md) | 2026-10-11 removal of broad third-party connection/sync administration; native SQL rotation and gateway/proxy subsets retained |
 | [ADR-006](adr/ADR-006-configurator-provisioning-and-credential-sources.md), [Configurator roadmap](CORE_SCOPE_AND_ROADMAP.md#configurator-provisioning-consumer) | 2026-11-14 decision: Configurator is a named provisioning consumer; no vendor CLI data path or process execution; CLIs only as host-selected credential sources; proposed roadmap items |
+| [ADR-007](adr/ADR-007-nswag-decoupled-hosting-and-gate-preserving-release.md) | Internal NSwag wire clients, nine packages with decoupled hosting, and separate local verification and release qualification |
 
-The four-package local profile does not replace the seven-package public release
+The five-package local profile does not replace the nine-package public release
 family or authorize publication. Runtime and administrative credentials remain
 explicitly selected. Host-owned transports, application validation/activation,
 readiness, persistence and recovery do not become SDK orchestration.

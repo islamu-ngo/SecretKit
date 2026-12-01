@@ -238,10 +238,13 @@ in an Azure-only codebase:
   `SecretClient`, reads materialize `KeyVaultSecret.Value` as a `string` before
   `SecretMaterial.FromText` ([AzureKeyVaultClient.cs](../../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs#L316))
   and writes call `Reveal()` ([line 215](../../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs#L215)).
-  Neither Azure package sets `<IsAotCompatible>true</IsAotCompatible>`.
-- **No Hosting package integration:** `SecretKit.Extensions.Hosting` depends on
-  `SecretKit.Infisical` and does not currently register or refresh Azure Key
-  Vault runtimes.
+  None of the three Azure packages sets `<IsAotCompatible>true</IsAotCompatible>`.
+- **Hosting health is local:** The optional
+  [Azure Hosting adapter](../../../src/SecretKit.Extensions.Hosting.AzureKeyVault/README.md)
+  registers selected runtimes, including keyed registrations, and borrows the
+  host's credential and transport. Its opt-in health check does not contact the
+  vault or establish identity, permission, or availability. Neutral Hosting does
+  not select a provider.
 - **Uncertain mutation outcomes:** Actual service responses with status
   `400`, `403`, `404` or `409` establish rejection or conflict. A transport
   exception, post-dispatch `401`, `429` or server failure remains uncertain

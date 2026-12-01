@@ -44,7 +44,7 @@ Azure Key Vault and Infisical drop-in interchangeable:
 - Secret coordinates (`AzureSecretAddress` vs `InfisicalSecretAddress`), writes,
   dynamic credential leases, rotations, backups and authentication remain
   provider-native ([ADR-001](../internal/adr/ADR-001-capability-aware-secret-sdk.md)).
-  `SecretKit.Extensions.Hosting` currently targets Infisical only.
+  Neutral Hosting does not select a provider. Only Infisical has a Hosting adapter.
 - In real deployments, migrating secret managers is dominated by IAM/RBAC,
   infrastructure provisioning, key/folder topology changes and Keys/Certificates/HSM
   features (which SecretKit excludes) rather than swapping a read call.
@@ -97,9 +97,9 @@ neutralize much of that advantage right now:
   while `AzureKeyVaultClient` wraps `SecretClient` (which requires `string` on
   `GetSecretAsync` and `SetSecretAsync`). See
   [Security and resource ownership](security-and-ownership.md#plaintext-is-an-explicit-boundary).
-- **Asymmetric AOT and Hosting support:** `SecretKit.AzureKeyVault` and
-  `SecretKit.AzureKeyVault.Management` do not set `<IsAotCompatible>true</IsAotCompatible>`,
-  and `SecretKit.Extensions.Hosting` depends on `SecretKit.Infisical` directly.
+- **Non-AOT Azure packages:** The Azure runtime, management and Hosting
+  packages do not set `IsAotCompatible`; host registration does not change
+  the underlying Azure SDK or qualify a downstream NativeAOT application.
 - **Unresolved preview bugs and missing live Azure checks:** Open source-level
   defects (including `SecretGenerationCoordinator` revision/retirement races,
   `AzureKeyVaultClient` post-dispatch error masking, plaintext download in

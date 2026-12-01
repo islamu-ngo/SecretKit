@@ -34,7 +34,7 @@
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Audit/AuditDiagnostics.cs",
-      "sha256": "527a3f411d1eb7a22987a12745753ff4f3485565d91c27ad8e115a88ede372dc"
+      "sha256": "93f6a8942648044a2ed42435d4cb6741d60151c13f5de30706838deedc9cf22c"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Internal/ArmCallTarget.cs",
@@ -54,11 +54,11 @@
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Internal/ManagementOperation.cs",
-      "sha256": "7ca5d1fddbd23e7b6682ff04d2c8dea7067f93a820a0fa244945da0d028d4e65"
+      "sha256": "4a2dc7db6bab5f76231a3a2ba88b0562f7e416f58fe33e65e0db95804294c082"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Internal/OperationSupport.cs",
-      "sha256": "425a8655ff6927a0441091b380083ae9faa4304b24ef9c49075abfaa142ebe3d"
+      "sha256": "e617a98c1de806cd5a69fff914504111f1afc11d145328444ed205b938124f57"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Notifications/NotificationAdministration.cs",
@@ -66,11 +66,43 @@
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Notifications/NotificationModels.cs",
-      "sha256": "d0e9af7913242252e361e17e7481149d46d6379705f2c385f0258c3aff4f8678"
+      "sha256": "5ed49ce83c09efe26d1eaa5f45288692ca0e6d15cfd1eebf0304a802361d17c3"
     },
     {
-      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/NativeModels.cs",
-      "sha256": "c5e7648c3e1cf2c3563f17b874617dc5fd2f44494c63dda04719e047d2fe232e"
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/AccessPolicyChange.cs",
+      "sha256": "53607eb632c694704c519aa4685293d37534180dcd38fcf5b3f0ba98b003efe7"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/AccessPolicyObservation.cs",
+      "sha256": "196a88c0440115ab6fb8d4a198b8cb9fb44cf0992041656a28680392b71f35ad"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/DeletedVaultObservation.cs",
+      "sha256": "e1830a6643f922d99ff91d5ba5b1d68d89fefc916f31b92ecff99f4d412b5c64"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/NativeProvisioningState.cs",
+      "sha256": "cdbc48d627a4578eb91742dffa28279842403480becb58da0a7aa3ebd48be173"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/PrivateConnectionObservation.cs",
+      "sha256": "660fad0387b15dc34a4761d63473773d2eb54784541d8a5e0f8244b4d37ecb46"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/PrivateConnectionState.cs",
+      "sha256": "bfae0a7dddeff615c158c51e04a6fc7e9f832a79adc153715ed5bafdd1883d97"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/PrivateLinkObservation.cs",
+      "sha256": "22ad9f2b434066ae46e6803c89ebfade30ccf9ad0df6cfc9b5089ff72027f850"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/SecretAccessPolicy.cs",
+      "sha256": "ce38ab305c60f1e5051cf46609f05475e1d81894e188ac9232e09543e5746ac3"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/SecretPermission.cs",
+      "sha256": "453a551065f71347a0eef8dc54f8ae8fe5129aab5460424d4099893489b69c6c"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Vaults/SubscriptionAdministration.cs",
@@ -82,11 +114,31 @@
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultAdministration.cs",
-      "sha256": "192669145031f6a8e1c7663a1d536b6bdb65b566e944211d317d4fe28efa1d2b"
+      "sha256": "2de3ab9f1f9814747284472bb079e174b55ba9ae81aaca4a29fcec51aa6b3f36"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultConfiguration.cs",
+      "sha256": "8adc67d0fcfc966aa4c54961b1abdc20c6ec42f4a2c067e463a6b0f8ffa208d0"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultNameAvailability.cs",
+      "sha256": "e69f987ae8fa27431d3635974a9e8f8e0fa11f6ca633a066a890e0966eea4f97"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultObservation.cs",
+      "sha256": "682ab70631c3c6d55d870fd653e989773b12ecf2668527032b97693fc147e042"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultSettingsPatch.cs",
+      "sha256": "5d42a264e96be1696b9baf404fdffec28bb64b197a3e47d93ace42cf525585b5"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultSku.cs",
+      "sha256": "43cb0a0c740f802edfe99658a7abf8c0ab517bb8a2c06b6b9c142a6fe685c935"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/packages.lock.json",
-      "sha256": "885e3ffd1de8a534ce6bf96e4830d716437b575d78315a204d8b692d3ac3c1a0"
+      "sha256": "7b01f5a80fc1109820a0ed392c24db8eb6f4f52e2b5f0c49765cc184aeab6677"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureDiagnostics.cs",
@@ -118,7 +170,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/AsyncOperationDrain.cs",
-      "sha256": "a2a151299ad59139c15c9ba039b76effbdbdb05debc46bf327316bed6d6c665c"
+      "sha256": "6ed8eaabe017f5f3d11eedd71ad76f04ac9de041a8c7955d9d642404a9573fee"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/BearerHeader.cs",
@@ -134,7 +186,11 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/BoundedResponseStream.cs",
-      "sha256": "ec04604b027ba263844a581c14a55710e28ba6d9bcc81a78cf74c49c46924353"
+      "sha256": "affa14f1d95bf10dc58d0d366eeb6a84b7292f391e457b634ec62b4548963a8b"
+    },
+    {
+      "file": "src/Shared/SecretKit.Http.Internal/HttpAttemptLimit.cs",
+      "sha256": "99abc30e494c001c00ddc040348ef558a5aa6e9c9a7ec8abfbef5ffc2b588385"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/HttpFailureResponse.cs",
@@ -142,7 +198,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/HttpTransportBinding.cs",
-      "sha256": "dfa165fafa664418b2068d94be7aa0402797e40b48f53e0a5de5feed9314424f"
+      "sha256": "22216306d44f680843b7a0a187864dc32034f799a21d01ea6046ad1ecf35a042"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/OperationBudget.cs",
@@ -150,7 +206,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/OperationTiming.cs",
-      "sha256": "daf95e09f757bed8133ac48437c69507820cb269a983a318cacd5affb7ff8530"
+      "sha256": "e358149b55cda4e30d92f10c7fcff33d773ce2792b3998f573ee09b259f321c8"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/OriginPolicy.cs",
@@ -161,12 +217,28 @@
       "sha256": "8e0cf9e200d66608918f1078c04fbfc559dbba309af1ac1c7f0a4a35f43d0328"
     },
     {
+      "file": "src/Shared/SecretKit.Http.Internal/StreamingJson.cs",
+      "sha256": "8003162c37c93f9eaf05d97db813f54b9766e8002a93dd85f6046ce8f944fe24"
+    },
+    {
+      "file": "src/Shared/SecretKit.Http.Internal/StreamingJsonValidator.cs",
+      "sha256": "1e7a486d5b53c91148434e7bb12897b1630a53dbe91b8c0c90276596cfb206c4"
+    },
+    {
       "file": "src/Shared/SecretKit.Http.Internal/TransferLimits.cs",
       "sha256": "310204ef6b6cc426ff107d4cacf3105ac0a41dccd895d20a8ea4668efef6b759"
     },
     {
+      "file": "src/Shared/SecretKit.Infisical.Internal/WireJson.cs",
+      "sha256": "5d5c717310fb14804e26e19abca822d553a0d0e996b2e431cd8e436b7caed46d"
+    },
+    {
+      "file": "src/Shared/SecretKit.Infisical.Internal/WireUuidConverters.cs",
+      "sha256": "dfa4b5f08fd59ae6b9db4d4d7446043965afa19af22a61c590ce23bcfdeb8c5c"
+    },
+    {
       "file": "src/Shared/SecretKit.Telemetry.Internal/SecretKitTelemetry.cs",
-      "sha256": "fbd43f84a8377583f8753c9df186ff994ffb3614f09d3e7f8aa7244424a67aa1"
+      "sha256": "7b37f423bfd95c9105901f989daac7d4afb058f5a19ea123bd008b53cf494178"
     }
   ],
   "operations": [
@@ -1412,7 +1484,7 @@
     },
     {
       "id": "a.management.VaultAdministration.ListVaultsAsync.ResourceGroup",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListVaultsAsync(SecretKit.AzureKeyVault.Management.ResourceGroupScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListVaultsByResourceGroupAsync(SecretKit.AzureKeyVault.Management.ResourceGroupScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
       "variants": [
         "collection.bounded"
       ],
@@ -1438,7 +1510,7 @@
     },
     {
       "id": "a.management.VaultAdministration.ListVaultsAsync.Subscription",
-      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListVaultsAsync(SecretKit.AzureKeyVault.Management.SubscriptionScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
+      "member": "SecretKit.AzureKeyVault.Management.VaultAdministration.ListVaultsBySubscriptionAsync(SecretKit.AzureKeyVault.Management.SubscriptionScope,SecretKit.AzureKeyVault.Management.CollectionLimits,System.Threading.CancellationToken)",
       "variants": [
         "collection.bounded"
       ],
@@ -1641,7 +1713,7 @@
     "Management, Event Grid and Log Analytics are public-cloud bounded contracts. Sovereign management endpoints, arbitrary KQL, deprecated server batch, arbitrary Event Grid destinations/settings and private-endpoint provisioning are intentionally out of contract.",
     "Runtime accepts its hashed trusted vault suffixes; endpoint syntax alone does not certify any cloud. Each selected deployment requires its own credentials, rights and complete retained evidence.",
     "CreateOnly and MatchVersion preconditions are explicit local Unsupported outcomes, not fabricated conditional Azure writes. Purge-protection disable and unselected private-connection states are rejected inputs, not supported mutations.",
-    "Host credential/transport interfaces and local model/disposal methods are excluded. Both ListVaultsAsync overloads, runtime and management explicit status methods remain admitted.",
+    "Host credential/transport interfaces and local model/disposal methods are excluded. Both scope-specific vault listings, runtime and management explicit status methods remain admitted.",
     "Primitive value domains are bounded by the hashed types. Variant labels enumerate semantic dimensions rather than every value or Cartesian product; rejection labels require proof of no unauthorized remote effect."
   ]
 }

@@ -4,14 +4,14 @@
 > **Status:** Implemented Infisical authentication and optional hosting; in development, not ready for production
 > **Owner:** SecretKit maintainers
 > **Last verified:** 2026-10-25 against source and tests; no checks rerun
-> **Source anchors:** [Token contract](../../src/SecretKit.Infisical/Authentication/InfisicalAuthentication.cs), [Universal Auth](../../src/SecretKit.Infisical/Authentication/InfisicalUniversalAuthentication.cs), [proof exchanges](../../src/SecretKit.Infisical/Authentication/InfisicalProofAuthentication.cs), [session](../../src/SecretKit.Infisical/Authentication/InfisicalPeriodicTokenSession.cs), [maintenance](../../src/SecretKit.Extensions.Hosting/Lifecycle/InfisicalAuthenticationMaintenance.cs)
+> **Source anchors:** [Token contract](../../src/SecretKit.Infisical/Authentication/InfisicalAuthentication.cs), [Universal Auth](../../src/SecretKit.Infisical/Authentication/InfisicalUniversalAuthentication.cs), [proof exchanges](../../src/SecretKit.Infisical/Authentication/InfisicalProofAuthentication.cs), [session](../../src/SecretKit.Infisical/Authentication/InfisicalPeriodicTokenSession.cs), [maintenance](../../src/SecretKit.Extensions.Hosting.Infisical/Lifecycle/InfisicalAuthenticationMaintenance.cs)
 
 Choose one host-authorized identity and supply its token source to the Infisical
 client. Login, token handoff, renewal scheduling and recovery are explicit,
 separate operations. Constructing a client, session or maintenance helper performs
 no implicit login and starts no background worker.
 
-`SecretKit.Extensions.Hosting` is optional and independent of the configuration
+`SecretKit.Extensions.Hosting.Infisical` is optional and independent of the configuration
 adapter. It maintains one selected Infisical token session; it does not rotate
 business secrets, activate application clients or implement application readiness.
 For Azure credential composition, use the
@@ -51,7 +51,7 @@ example adds neither renewal nor persistence. A real source doing asynchronous
 credential acquisition must propagate the supplied cancellation through that
 work. Client calls additionally use the configured cooperative operation budget
 covering token acquisition, send and response reads. Caller cancellation remains
-independent. `InfisicalClient` rejects a supplied expired token;
+independent. Infisical connection-backed operations reject a supplied expired token;
 omitting expiry does not establish that a token remains valid at the service.
 
 Use protected host injection, not credentials in arguments, committed settings
@@ -100,7 +100,7 @@ static async Task<InfisicalPeriodicTokenSession> LoginFiniteSessionAsync(
         Lifetime = InfisicalTokenLifetime.Finite,
         ReportedMaximumTtl = login.AccessTokenMaxTtl
     });
-    return new InfisicalPeriodicTokenSession(login, bound,
+    return InfisicalPeriodicTokenSession.FromLogin(login, bound,
         renewBefore: TimeSpan.FromSeconds(10),
         requestTimeout: TimeSpan.FromSeconds(5));
 }
@@ -290,11 +290,12 @@ remaining-use counts.
 
 `login.BindLifetimeEvidence(evidence)` binds host policy to that exact Universal
 login and checks matching expiry, maximum TTL and original timing no later than
-`RequestStartedAt`. It does not verify the policy itself. The login-based session
-constructor requires the bound result and rejects cross-wired login/token/origin
-evidence.
+`RequestStartedAt`. It does not verify the policy itself.
+`InfisicalPeriodicTokenSession.FromLogin` requires the bound result and rejects
+evidence from a different login.
 
-The session has two public constructor families, both using network options:
+Use the constructor for a host-supplied token or `FromLogin` for a login-bound
+token. Both accept network options:
 
 ```csharp
 // Token and lifetime facts come from an authorized host handoff.
@@ -302,8 +303,7 @@ await using var session = new InfisicalPeriodicTokenSession(
     trustedOrigin, hostTokenMaterial, verifiedLifetimeEvidence,
     renewBefore: TimeSpan.FromSeconds(30),
     requestTimeout: TimeSpan.FromSeconds(10));
-// Or: new InfisicalPeriodicTokenSession(login, boundEvidence, renewBefore,
-//                                      requestTimeout);
+// Or: InfisicalPeriodicTokenSession.FromLogin(login, boundEvidence, renewBefore, requestTimeout);
 ```
 
 `renewBefore` must be positive and at most one day; `requestTimeout` must be
@@ -371,7 +371,7 @@ positive and at most one minute, separate from the session's native drain budget
 Use one helper per session lifecycle.
 
 ```csharp
-using SecretKit.Extensions.Hosting;
+using SecretKit.Extensions.Hosting.Infisical;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 await using var maintenance = new InfisicalAuthenticationMaintenance(

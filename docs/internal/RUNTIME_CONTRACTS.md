@@ -21,9 +21,11 @@ universal unknown-field rejection rule.
 Hosting freezes a selected Infisical runtime at resolution; options reload
 cannot change its principal. Replacement requires an explicitly admitted new
 runtime and fresh authority-bound references, host-directed handover and
-retirement of old accepted work. Hosting actually depends on Core and Infisical,
-independently of Configuration. JIT/net10.0 is the current deployment posture;
-sovereign management, trimming/AOT and a second hosting contract remain gated.
+retirement of old accepted work. Infisical Hosting depends on Core, neutral Hosting and Infisical,
+independently of Configuration. Azure Hosting depends on Core and the Azure
+runtime and borrows the explicitly selected credential and transport. Its
+optional health checks do not call the provider. JIT/net10.0 is the current
+deployment posture; sovereign management and trimming/AOT remain gated.
 
 Infisical request/response byte selections are independent (1 MiB defaults,
 1 KiB..16 MiB each). Its 30-second default operation budget is positive and at
@@ -300,7 +302,7 @@ The adapter would consume explicit credential/token/proof sources. Azure would a
 
 Normal token constraints would follow actual supported responses: expiry, maximum lifetime, use limits, periodic renewal and revocation are not interchangeable. Authentication could fail while configuration remained locally loaded; readiness would report this honestly without revealing the token.
 
-An optional helper in SecretKit.Extensions.Hosting would maintain admitted renewals only after explicit host startup. Provider client construction, DI registration, configuration export and a first read would not silently launch it. Concurrent renewal demand would share one in-flight renewal per instance/credential generation. Cancellation by one waiter would not cancel maintenance required by other authorized waiters; host shutdown would own the maintenance cancellation scope.
+An optional helper in SecretKit.Extensions.Hosting.Infisical would maintain admitted renewals only after explicit host startup. Provider client construction, DI registration, configuration export and a first read would not silently launch it. Concurrent renewal demand would share one in-flight renewal per instance/credential generation. Cancellation by one waiter would not cancel maintenance required by other authorized waiters; host shutdown would own the maintenance cancellation scope.
 
 The helper would use injected time, bounded renewal scheduling and retries supported by the operation's effect/idempotency evidence. No layered replay loop, fallback identity or unlimited re-login would occur. An uncertain renewal would preserve receipt evidence and apply only an admitted recovery policy. Status would distinguish not started, ready, renewal due/in flight, degraded, expired/revoked, recovery required and stopped without token contents.
 

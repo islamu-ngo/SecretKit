@@ -200,9 +200,11 @@ Definite HTTP rejection is distinct from uncertain transport/5xx outcomes.
 HTTP 202/204 are not accepted as valid 200 observation envelopes.
 
 No read issues leases or invokes credential checks. No control creates or
-activates a runtime client/configuration generation. `ConsumerDeliveryVerified`
-and `FleetConvergenceVerified` remain false. There is no common lifecycle
-promotion into Core.
+activates a runtime client/configuration generation. Consumer delivery and fleet
+convergence remain unestablished. The synthetic `ConsumerDeliveryVerified` and
+`FleetConvergenceVerified` flags were removed during pre-release remediation;
+native progress metadata is unchanged. There is no common lifecycle promotion
+into Core.
 
 ## Managed verification and remaining gates
 

@@ -24,7 +24,7 @@ managers effortless:
    (`projectId`, `environment`, `folder`, `key`, resolution/imports) and
    `AzureSecretAddress` (`name`, `version`) are not interchangeable. Writes,
    approvals, dynamic credential leases, rotation, backups, and authentication
-   remain provider-native. `SecretKit.Extensions.Hosting` currently depends on
+   remain provider-native. `SecretKit.Extensions.Hosting.Infisical` depends on
    `SecretKit.Infisical` directly.
 3. **Switching cost lives outside the C# read call.** In real deployments,
    migrating between secret managers is dominated by IAM/RBAC, Terraform/Bicep,
@@ -39,7 +39,7 @@ managers effortless:
 | **Self-hosted / multi-vault products** (ISLAMU Event, ISLAMU Configurator) | **Strong** | One explicit ownership, generation-replacement, outcome, and redaction discipline across operator-selected Infisical and Azure Key Vault backends without CLI process wrappers ([ADR-006](adr/ADR-006-configurator-provisioning-and-credential-sources.md)) | Unpublished preview (`0.1.0-preview.1`); live provider verification gates remain open |
 | **Infisical-only `.NET 10` applications** | **Moderate-High** *(after preview fixes)* | Fixes real control gaps observed in `Infisical.Sdk` `3.0.4` (updated 2025-11-19 on NuGet, checked 2026-11-21): per-call `CancellationToken`, cooperative timeouts, private-CA/proxy `HttpMessageHandler` control, bounded payloads, and typed dynamic/rotation/import/bulk/proof-auth coverage ([assessment](providers/infisical-sdk-assessment.md)) | Feature parity gap can be closed by Infisical or OpenAPI generators (e.g., Kiota); current preview still calls `.GetString()` before `SecretMaterial.FromText` |
 | **Simple AKV-only startup-config / CRUD apps** | **Poor (Negative ROI)** | Only thin wrappers around `SecretClient` | `Azure.Security.KeyVault.Secrets` + `Azure.Extensions.AspNetCore.Configuration.Secrets` is simpler, Microsoft-backed, and supports Keys/Certificates/HSMs |
-| **High-assurance / live-rotating AKV-only closed-source apps** | **Potentially Strong, Currently Blocked** | Coordinated, validated, lease-drained live client rotation + fail-closed security guardrails that Microsoft's official SDK does not ship | Wrapping `SecretClient` forces `System.String` heap allocation and omits `<IsAotCompatible>`; `Hosting` is Infisical-only; preview bugs (`CON-1`, `SEC-1`, `SEC-4`); unverified live Azure |
+| **High-assurance / live-rotating AKV-only closed-source apps** | **Potentially Strong, Currently Blocked** | Coordinated, validated, lease-drained live client rotation + fail-closed security guardrails that Microsoft's official SDK does not ship | Wrapping `SecretClient` forces `System.String` heap allocation and omits `<IsAotCompatible>`; only Infisical has a Hosting adapter; preview bugs (`CON-1`, `SEC-1`, `SEC-4`); unverified live Azure |
 
 ## 3. The actual moat hypothesis for closed-source .NET teams
 
@@ -91,23 +91,27 @@ SecretKit rejects or patches:
   while `SecretMaterial`, `SecretReference`, and `SecretOutcome<T>` redact
   default formatting, JSON serialization, and diagnostics.
 
-## 4. Why AKV-only closed-source teams still pass today
+## 4. Historical preview audit: why AKV-only teams might decline
 
-Four verified implementation gaps undercut that pitch in the current preview:
+Sections 4 through 6 preserve the audit's findings, considered options and
+revisit criteria as historical analysis, not current recommendations.
+[ADR-007](adr/ADR-007-nswag-decoupled-hosting-and-gate-preserving-release.md)
+records the subsequent architecture decisions: pinned UTF-8 material custody,
+internal NSwag clients instead of Refit, separate provider hosting packages,
+and retention of the official Azure SDKs with non-AOT and managed-string
+limits. Live qualification remains separate.
 
 1. **The protected-memory paradox:** [`SecretMaterial`](../../src/SecretKit.Core/Material/SecretMaterial.cs)
    stores `_characters` in an unpinned `char[]` and rents unpinned `ArrayPool`
-   snapshots. Both [`InfisicalClient.cs`](../../src/SecretKit.Infisical/Secrets/InfisicalClient.cs#L224)
+   snapshots. Both the then-monolithic Infisical client
    and [`AzureKeyVaultClient.cs`](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs#L215)
    ([read path](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs#L316))
    materialize `System.String` on ingress/egress. Wrapping `SecretClient` makes
-   heap `string` avoidance impossible on AKV today.
-2. **AOT & Hosting asymmetry:** Five Infisical/Core/Extensions packages set
-   `<IsAotCompatible>true</IsAotCompatible>`, while `SecretKit.AzureKeyVault` and
-   `SecretKit.AzureKeyVault.Management` do not; `SecretKit.Extensions.Hosting`
-   references `SecretKit.Infisical` directly and cannot compose AKV runtimes.
-   `SecretKit.AzureKeyVault.Management` also pins deprecated `Azure.Monitor.Query`
-   `1.7.1` ([Directory.Packages.props](../../Directory.Packages.props#L12)).
+   heap `string` avoidance impossible at the Key Vault SDK boundary.
+2. **AOT asymmetry:** The audit identified Azure's managed-string and AOT
+   limits and the then-deprecated `Azure.Monitor.Query` dependency.
+   ADR-007 retains the Azure limits and records the completed migration to
+   `Azure.Monitor.Query.Logs`.
 3. **Preview correctness bugs observed in source:**
    - `SecretGenerationCoordinator` shares `_desiredRevision` between
      `CheckAgainAsync` and `EnableAsync`, allowing background checks to abort
@@ -131,7 +135,13 @@ Four verified implementation gaps undercut that pitch in the current preview:
    parallel hand-written JSON schema trees, a 490-line inline MSBuild JSON parser
    in `src/Directory.Build.targets`, and massive conformance test/release suites.
 
-## 5. Strategic options and recommendation
+## 5. Historical options and recommendation (superseded)
+
+The audit recommended Option C. That recommendation and the proposed work
+below are retained for context only. ADR-007 rejects replacing the official
+Azure SDKs with direct REST, keeps Azure non-AOT, and records the
+SecretMaterial, NSwag, Hosting and Azure Monitor changes that supersede
+several of these proposals.
 
 | Option | Strategic posture | Fit for solo maintainer | Assessment |
 |---|---|---|---|
@@ -139,14 +149,14 @@ Four verified implementation gaps undercut that pitch in the current preview:
 | **B. ISLAMU engine + hardened Infisical `.NET 10` SDK** | Serve Event, Configurator, and Infisical `.NET 10` adopters; trim non-essential sprawl | High | **Viable fallback** if targeting stays narrow and solo maintenance bandwidth remains tight |
 | **C. Zero-Footgun Secret Runtime & Live Rotation Engine for .NET** *(Recommended for external/closed-source reach)* | Compete on **zero-string POH custody, NativeAOT parity, fail-closed outcomes, and lease-drained live rotation** across Infisical + direct-REST AKV | Moderate *(only after simplifying repo bloat)* | **Only defensible external moat**, even against Microsoft's official AKV SDK |
 
-### Concrete pre-1.0 unlocks required for Option C
+### Pre-1.0 work proposed for Option C at the time
 
 1. **Fix correctness & lifecycle reliability first:** Resolve the `SecretGenerationCoordinator` revision/retirement race, `SecretSnapshotLoader` cleanup leaks, `AzureKeyVaultClient` HTTP status masking / metadata-only lifecycle checks, and `Hosting` health/shutdown defects.
 2. **Unlock true zero-string memory & AOT parity:** Move `SecretMaterial` to pinned UTF-8 buffers (`GC.AllocateArray<byte>(..., pinned: true)`), decode Infisical JSON without `GetString()`, and evaluate replacing `Azure.Security.KeyVault.Secrets.SecretClient` in `SecretKit.AzureKeyVault` with direct Key Vault `2025-07-01` REST + `TokenCredential.GetTokenAsync` so AKV reads/writes also avoid GC `string` materialization and achieve `<IsAotCompatible>true</IsAotCompatible>`.
 3. **Generalize Hosting when triggered ([ADR-005](adr/ADR-005-enterprise-hardening-contracts.md)):** Introduce a provider-neutral hosting/generation-refresh contract alongside Infisical token maintenance once a second hosting lifecycle consumer (such as AKV generation refresh) is admitted.
 4. **Cut solo-maintainer drag before 1.0:** Replace Refit-as-builder stubs and duplicated telemetry/drain plumbing, decide whether `SecretKit.Infisical.Management` should be OpenAPI-generated (e.g., Kiota) or trimmed to core provisioning, update `Azure.Monitor.Query`, simplify conformance/release machinery, and complete live Azure + Infisical qualification.
 
-## 6. Revisit triggers
+## 6. Historical revisit criteria (not current commitments)
 
 - **Fall back from Option C to Option B** if maintaining direct AKV REST parity and live Azure qualification exceeds solo-maintainer capacity, or if adopter pilots consistently use `IConfiguration` plaintext exports rather than `SecretGenerationCoordinator` and `SecretMaterial.Use`.
 - **Re-assess Infisical differentiation** if Infisical ships a new official `.NET` SDK major release with native `CancellationToken`, `IHttpClientFactory`, and NativeAOT support.

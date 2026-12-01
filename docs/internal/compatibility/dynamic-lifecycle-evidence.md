@@ -177,9 +177,11 @@ cross-observation ordering is established. Competing mutations of the same
 database material handle fail locally with `Conflict` before a second dispatch.
 
 Normal and forced cleanup remain separate. A successful delete response records
-the acknowledged native effect, but `ExternalRevocationVerified` remains false:
-there is no live downstream credential-use/deletion proof or universal native
-status interpretation. No cleanup request is made on material/client disposal.
+the acknowledged native effect; it does not establish live downstream
+credential-use/deletion proof or universal native status interpretation. The
+synthetic `ExternalRevocationVerified` flag was removed during pre-release
+remediation; no stronger evidence replaced it. No cleanup request is made on
+material/client disposal.
 
 ## Source facts and provenance
 

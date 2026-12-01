@@ -16,7 +16,7 @@ admits no provider, and a vendor CLI never qualifies as a provider transport.
 
 This decision preserves the [core-first scope](CORE_SCOPE_AND_ROADMAP.md),
 [public provider boundaries](../public/provider-support.md) and the existing
-seven-package, two-provider public release authority. A local four-package
+nine-package, two-provider public release authority. A local five-package
 Infisical profile does not replace that public authority.
 
 ## Evidence required for a proposal

@@ -115,8 +115,8 @@ outcomes retain material-free classifications without copying provider bodies.
 
 Prepare the exact candidate required by the existing
 [package qualification guide](../public/local-packages.md). The runner's
-`PackageCandidate` path uses the seven-package family; the separate
-four-package local profile remains a different qualification contract.
+`PackageCandidate` path uses the nine-package family; the separate
+five-package local profile remains a different qualification contract.
 Pass the directory containing those original archives:
 
 ```bash

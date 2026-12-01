@@ -12,7 +12,7 @@ functionality, configuration export and optional host lifecycle. Design ambition
 later in this document do not establish live provider qualification.
 
 The [Infisical local readiness contract](INFISICAL_LOCAL_READINESS.md) now owns
-immediate delivery requirements. Seven packages exist, but the planned local
+immediate delivery requirements. Eight packages exist, but the planned local
 application profile selects Core, Infisical and optional configuration/hosting.
 Azure and management remain retained work. No Event-specific binding, bootstrap,
 Data Protection admission or activation service belongs in shipped packages.
@@ -26,7 +26,7 @@ and runtime features, selected administration and existing gateway/proxy
 administration remain; local post-removal verification passed. Other proposed
 behavior below is design, not post-removal verification.
 
-## Seven Packages And Dependency Direction
+## Eight Packages And Dependency Direction
 
 The [runtime adoption contract](RUNTIME_ADOPTION_SECURITY.md) and
 [ADR-003](adr/ADR-003-runtime-adoption-security-evidence.md) govern the next
@@ -36,16 +36,18 @@ or ASP.NET dependencies into shipped libraries.
 | Package | Responsibility | Dependency boundary |
 | --- | --- | --- |
 | `SecretKit.Core` | Common reads and metadata inventory; authority-bound references, material and outcomes | BCL only; no external runtime dependencies |
-| `SecretKit.Infisical` | Secret access, reference semantics and admitted native secret lifecycle/authentication features | Core; typed Refit/HttpClient transport |
+| `SecretKit.Infisical` | Secret access, reference semantics and admitted native secret lifecycle/authentication features | Core; generated typed factories and controlled HttpClient transport |
 | `SecretKit.Infisical.Management` | Selected identity/project/access/governance administration, native SQL rotation configuration and existing gateway/proxy administration; no third-party connection/sync catalog | Core; Infisical adapter where needed; approved dependencies only |
 | `SecretKit.AzureKeyVault` | Key Vault secret data plane and admitted native version/lifecycle features | Core; approved `Azure.Security.KeyVault.Secrets` and Azure.Core dependencies |
 | `SecretKit.AzureKeyVault.Management` | Scoped vault administration, RBAC/access policies, diagnostics and authorized audit access | Core; approved Azure management/monitoring SDKs |
 | `SecretKit.Extensions.Configuration` | Explicit key mapping and string export through .NET configuration | Core; narrow Microsoft.Extensions.Configuration dependencies |
-| `SecretKit.Extensions.Hosting` | Optional DI, explicitly started maintenance, health and lifecycle composition | Core and Infisical; narrow Microsoft.Extensions.Hosting/DI/health dependencies |
+| `SecretKit.Extensions.Hosting` | Provider-neutral HTTP pipelines and opt-in read retry | Core only within SecretKit |
+| `SecretKit.Extensions.Hosting.Infisical` | Optional DI, explicitly started maintenance, health and lifecycle composition | Core, neutral Hosting and Infisical; narrow Microsoft.Extensions.Hosting/DI/health dependencies |
+| `SecretKit.Extensions.Hosting.AzureKeyVault` | Optional keyed/unkeyed DI and local configuration health; no hosted maintenance | Core and AzureKeyVault; narrow Microsoft.Extensions.DI/health dependencies |
 
-Both extension packages are independently installable. Configuration export does
+Configuration and hosting are independently optional. Configuration export does
 not require a host, and hosting does not require Configuration. Applications can
-compose both without an eighth facade package.
+compose both without a facade package.
 
 Core uses only the BCL. All packages target `net10.0` with the pinned SDK and C# 14.
 Trim diagnostics do not certify trimming or Native AOT compatibility; both remain
@@ -239,8 +241,8 @@ malformed or contradictory known fields.
 Hosting freezes the selected Infisical runtime at resolution. Identity
 replacement requires explicit admission of a new runtime, fresh authority-bound
 references, host-directed handover and retirement of accepted old work before
-disposing owned resources. Options reload does not replace a principal. Hosting
-depends on Core and Infisical independently of Configuration.
+disposing owned resources. Options reload does not replace a principal. Infisical Hosting
+depends on Core, neutral Hosting and Infisical independently of Configuration.
 
 The current deployment posture is JIT on `net10.0`.
 [Integration quality follow-ups](INTEGRATION_QUALITY_FOLLOW_UPS.md) retain the
@@ -254,7 +256,7 @@ SecretKit.Extensions.Configuration would propose asynchronous preparation follow
 
 Key mapping would be explicit, collision-checked and compatible with provider naming rules. The adapter would not silently rewrite names to make a key appear valid. Configuration reload would publish a prepared complete mapping, while its string exposure and per-key coherence limits would remain documented in [runtime contracts](RUNTIME_CONTRACTS.md).
 
-SecretKit.Extensions.Hosting would compose lifecycle only on explicit host opt-in. Optional authentication maintenance would require explicit host startup and would stop at shutdown. Snapshot refresh scheduling, application readiness and fleet reload policy would remain host responsibilities; neither extension would become a universal scheduler or durable reconciliation service.
+SecretKit.Extensions.Hosting.Infisical would compose lifecycle only on explicit host opt-in. Optional authentication maintenance would require explicit host startup and would stop at shutdown. Snapshot refresh scheduling, application readiness and fleet reload policy would remain host responsibilities; neither extension would become a universal scheduler or durable reconciliation service.
 
 ## Consumer Workflows And Ownership
 

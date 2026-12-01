@@ -52,8 +52,8 @@ verifies XML from each original archive, checks the emitted case sets and saves
 `artifacts/runtime-hardening/<run>/runtime-hardening.json`.
 Those records contain selected original hashes and installed package IDs.
 Do not run this test until the parent has produced fresh post-T18 packages.
-PR CI creates its explicit four-archive selection by byte-comparing copies from
-the current seven-package build before the package suite. The separate local
+PR CI creates its explicit five-archive selection by byte-comparing copies from
+the current nine-package build before the package suite. The separate local
 qualification stage explicitly selects its own newly packed local originals.
 Neither stage falls back to an existing archive directory when inputs are absent.
 
@@ -76,7 +76,7 @@ contains:
   `authority: "selected-runtime-read-login-renew"`.
 - `binding.archives`: the existing `LocalNativeBinding` from
   `LocalProfileConformance.Freeze`, including exact profile, source-content,
-  qualification-record and four original archive SHA-256 digests and version.
+  qualification-record and five original archive SHA-256 digests and version.
   `binding.sourceRevision` is the 40-character lowercase revision recorded by
   the checked original family. `sdk` and `runtime` are exact .NET 10 versions;
   `platform` must be `linux-x64`. The dirty source content hash remains necessary:
@@ -227,7 +227,7 @@ Required environment variables contain authority or paths only:
 
 - `SECRETKIT_LOCAL_SOURCE`, `SECRETKIT_LOCAL_ORIGINALS`,
   `SECRETKIT_LOCAL_RECORD`: absolute paths to current source, the original
-  four-package selection, and its checked qualification record directory.
+  five-package selection, and its checked qualification record directory.
 - `SECRETKIT_RUNTIME_HARDENING_AUTHORITY=selected-runtime-read-login-renew`.
 - `SECRETKIT_RUNTIME_HARDENING_SELECTION`: protected selection JSON path.
 - `SECRETKIT_RUNTIME_HARDENING_INPUT`: protected execution input JSON path.
@@ -284,12 +284,21 @@ corresponding operation fails. `responseLossObserved` and
 `recoveryReadObserved` records its actual usable read. A rejected recovery
 therefore cannot erase the prior real renewal uncertainty or qualify RH06.
 
-The child atomically replaces its report after each observation; the host
-retains validated partial evidence even on launch, timeout or child failure.
-Failed/unfinished runs cannot set successful completion. Stdout is a bounded
-protocol and stderr is discarded by the parent; failures expose fixed markers,
-never exception payloads. Reports are consistency evidence from this trusted
-producer, not signatures or independent token/principal attestation.
+The host and child stage each report in a new sibling file before publishing
+it. Initial publication cannot overwrite an existing report; updates require
+an existing checkpoint. A serialization failure leaves the last published
+checkpoint unchanged. A leftover staging file is not a report and does not
+block the next update. These checks do not establish crash or power-loss
+durability.
+
+The host retains validated partial evidence when a run fails or times out.
+A zero exit requires exactly one terminal stdout `REPORT` followed by end of
+stream. The host checks the report file separately. A pipe or framing failure
+starts child teardown without waiting for normal exit; a failed or unfinished
+run cannot qualify as complete. Stdout is bounded and stderr is discarded;
+failures expose fixed markers, never exception payloads. Reports are
+consistency evidence from this trusted producer, not signatures or independent
+token/principal attestation.
 
 Provisioning, remote secret writes, database operations, admin fallback,
 credential revocation and publication are outside this workflow.

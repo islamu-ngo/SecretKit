@@ -6,11 +6,11 @@
 > **Last verified:** 2026-10-25, source inspection at `e6fe6b864420d9c8035395fa6c70a9c4ab1e67dd`; no new live qualification
 > **Source anchors:** [project map](../../PROJECTS.md), [provider API owners](providers/README.md), [security policy](../../SECURITY.md)
 
-SecretKit has seven separate package owners targeting `net10.0`. Package presence,
+SecretKit has eight separate package owners targeting `net10.0`. Package presence,
 local installation, implementation and native qualification are different facts.
 Use [current support](provider-support.md) and [current preview](current-preview.md)
 for evidence scope; use the [provider guides](providers/README.md) to select actual
-APIs. The four-package Infisical local evaluation profile does not require Azure
+APIs. The five-package Infisical local evaluation profile does not require Azure
 or management completion and grants no publication authority.
 
 ## Package and authority boundaries
@@ -23,7 +23,8 @@ or management completion and grants no publication authority.
 | `SecretKit.Infisical.Management` | Typed retained administration | Exact organization/project authority, independent intent grant and request-bound mutation receipt. [Guide](providers/management.md#infisical-administration). |
 | `SecretKit.AzureKeyVault.Management` | Vault/access/role/private-connection/notification administration and separate audit queries | Explicit administration and monitoring credentials; public-cloud subsets. [Guide](providers/management.md#azure-administration). |
 | `SecretKit.Extensions.Configuration` | Required collection, acquired local generations and deliberate string export | No remote snapshot, activation, automatic refresh or erasure of exported strings. [Guide](configuration-and-runtime.md). |
-| `SecretKit.Extensions.Hosting` | Explicit Infisical authentication-maintenance lifecycle and material-free health | Construction/registration alone starts no worker; host owns startup, readiness and shutdown. [Guide](authentication-and-hosting.md). |
+| `SecretKit.Extensions.Hosting` | Provider-neutral HTTP pipelines and opt-in read retry | Depends on Core, not on a provider or Configuration. |
+| `SecretKit.Extensions.Hosting.Infisical` | Explicit Infisical authentication-maintenance lifecycle and material-free health | Construction/registration alone starts no worker; host owns startup, readiness and shutdown. [Guide](authentication-and-hosting.md). |
 
 References belong to a selected client authority. Administrative visibility does
 not establish intended-runtime delivery; ARM access does not imply secret-read
@@ -61,7 +62,7 @@ and pooling policy. Runtime EventSource, profilers and host instrumentation are
 not covered by SDK diagnostic controls.
 
 Source/evidence:
-[Infisical client](../../src/SecretKit.Infisical/Secrets/InfisicalClient.cs),
+[Infisical client](../../src/SecretKit.Infisical/Secrets/InfisicalSecretClient.cs),
 [transport ownership tests](../../tests/SecretKit.Infisical.Tests/InfisicalTransportOwnershipTests.cs),
 [Azure client](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs),
 [Azure controlled transport](../../src/SecretKit.AzureKeyVault.Management/Internal/ControlledTransport.cs).
@@ -102,7 +103,7 @@ Retain the surface's receipt before awaiting dispatch:
 
 | Surface | Receipt and effect model |
 | --- | --- |
-| Selected static Infisical/Azure writes and native `InfisicalClient` mutations | Core `MutationReceipt`, bound to the target reference. Approval acknowledgement is pending, not applied material. |
+| Selected static Infisical/Azure writes and native Infisical domain mutations | Core `MutationReceipt`, bound to the target reference; Infisical's issuer belongs to the connection. Approval acknowledgement is pending, not applied material. |
 | Infisical dynamic definitions/leases | `InfisicalDynamicMutationReceipt`, bound to definition/lease and operation. Local disposal does not revoke remote credentials. |
 | Infisical rotation execution | `InfisicalRotationReceipt`, exact reference/action; accepted trigger is pending and later status is not attributable completion. |
 | Infisical management | `ManagementClient.CreateReceipt(request)`; exact immutable request/client plus independent grant. |
@@ -132,9 +133,7 @@ and [management grant tests](../../tests/SecretKit.Infisical.Management.Tests/Ma
 Hosting freezes a resolved Infisical runtime; options reload never changes its
 principal. Admit a replacement runtime deliberately, bind new references to its
 authority, direct new work to it and retire old accepted work under host policy.
-Revision equality is not transferable authority. The actual Hosting package
-depends on Core and Infisical, independently of Configuration; a second actual
-provider lifecycle requirement is the trigger to consider extraction.
+Revision equality is not transferable authority. Infisical Hosting depends on neutral Hosting, Core and Infisical, not Configuration.
 See [identity and composition](../internal/adr/ADR-005-enterprise-hardening-contracts.md#identity-and-composition).
 
 The native `InfisicalPeriodicTokenSession` copies supplied material and retains
@@ -148,7 +147,7 @@ No token-bearing checkpoint, fallback login, automatic credential creation or
 retry loop recovers a consumed bootstrap credential. Stop maintenance and drain
 accepted work under host policy, then dispose owned resources. Disposal is not
 remote revocation. See [authentication and hosting](authentication-and-hosting.md),
-[hosting owner](../../src/SecretKit.Extensions.Hosting/README.md) and
+[hosting owner](../../src/SecretKit.Extensions.Hosting.Infisical/README.md) and
 [recovery demonstrations](demos-and-recovery.md).
 
 ## Sensitive material and diagnostics

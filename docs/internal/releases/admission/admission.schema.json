@@ -19,7 +19,7 @@
         "additionalProperties": false,
         "required": ["file", "sha256"],
         "properties": {
-          "file": { "type": "string", "pattern": "^(?:src/(?:SecretKit\\.(?:Infisical|AzureKeyVault)(?:\\.Management)?|Shared/SecretKit\\.(?:Http|Telemetry)\\.Internal)/(?:(?!(?:[bB][iI][nN]|[oO][bB][jJ])/)[A-Za-z0-9]+/)*[A-Za-z0-9]+\\.cs|eng/ArmContracts/(?:Bindings\\.txt|ArmContractReader\\.cs|Generate\\.cs|LockedPackage\\.fsx|ArmContracts\\.targets)|src/SecretKit\\.AzureKeyVault\\.Management/packages\\.lock\\.json)$", "maxLength": 512 },
+          "file": { "type": "string", "pattern": "^(?:src/(?:SecretKit\\.(?:Infisical|AzureKeyVault)(?:\\.Management)?|Shared/SecretKit\\.(?:Http|Telemetry|Infisical)\\.Internal)/(?:(?!(?:[bB][iI][nN]|[oO][bB][jJ])/)[A-Za-z0-9]+/)*[A-Za-z0-9]+\\.cs|src/SecretKit\\.Infisical/Generated/RuntimeWire\\.g\\.cs|src/SecretKit\\.Infisical\\.Management/Generated/ManagementWire\\.g\\.cs|\\.config/dotnet-tools\\.json|eng/openapi/DeriveWire\\.cs|eng/openapi/packages\\.lock\\.json|eng/openapi/infisical-wire-(?:runtime|management)\\.openapi\\.json|eng/openapi/nswag\\.(?:runtime|management)\\.json|eng/openapi/templates/WireShape\\.liquid|eng/openapi/templates/Client\\.Class\\.liquid|eng/openapi/templates/WireUnion\\.liquid|eng/openapi/templates/File\\.liquid|eng/ArmContracts/(?:Bindings\\.txt|ArmContractReader\\.cs|Generate\\.cs|LockedPackage\\.fsx|ArmContracts\\.targets)|src/SecretKit\\.AzureKeyVault\\.Management/packages\\.lock\\.json)$", "maxLength": 512 },
           "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
         }
       }

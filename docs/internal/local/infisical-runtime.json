@@ -8,24 +8,25 @@
     "SecretKit.Core",
     "SecretKit.Infisical",
     "SecretKit.Extensions.Configuration",
-    "SecretKit.Extensions.Hosting"
+    "SecretKit.Extensions.Hosting",
+    "SecretKit.Extensions.Hosting.Infisical"
   ],
   "operations": [
     {
       "id": "read",
-      "member": "SecretKit.Infisical.InfisicalClient.ReadAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)"
+      "member": "SecretKit.Infisical.InfisicalSecretClient.ReadAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)"
     },
     {
       "id": "inspect",
-      "member": "SecretKit.Infisical.InfisicalClient.InspectAsync(SecretKit.Core.SecretInventoryScope,System.Threading.CancellationToken)"
+      "member": "SecretKit.Infisical.InfisicalInventoryClient.InspectAsync(SecretKit.Core.SecretInventoryScope,System.Threading.CancellationToken)"
     },
     {
       "id": "create",
-      "member": "SecretKit.Infisical.InfisicalClient.CreateAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)"
+      "member": "SecretKit.Infisical.InfisicalSecretClient.CreateAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)"
     },
     {
       "id": "update-value",
-      "member": "SecretKit.Infisical.InfisicalClient.UpdateValueAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)"
+      "member": "SecretKit.Infisical.InfisicalSecretClient.UpdateValueAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)"
     },
     {
       "id": "universal-login",
@@ -41,7 +42,7 @@
     },
     {
       "id": "read-native",
-      "member": "SecretKit.Infisical.InfisicalClient.ReadNativeAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)"
+      "member": "SecretKit.Infisical.InfisicalSecretClient.ReadNativeAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)"
     }
   ],
   "scenarios": [

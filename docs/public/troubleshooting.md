@@ -168,7 +168,7 @@ caller cancellation still propagates rather than becoming an ordinary failure.
 
 ## A native revision read fails while a common read works
 
-`InfisicalClient.ReadNativeAsync` qualifies only raw, non-imported reads and
+`InfisicalSecretClient.ReadNativeAsync` qualifies only raw, non-imported reads and
 requires complete returned identity/version evidence. Expanded references or
 imports can change material independently of a selected resource's version.
 Use `Raw` with `IncludeImports=false` for qualified resource revisions. Missing

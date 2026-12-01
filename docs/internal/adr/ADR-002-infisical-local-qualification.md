@@ -6,6 +6,10 @@
 > Source baseline: `e635985239a3146228f1bb75d65a3f13c84a292c`
 > Anchors: [local readiness](../INFISICAL_LOCAL_READINESS.md), [public protocol](../releases/PUBLICATION_PROTOCOL.md)
 
+> **Topology update:** The original package counts and Hosting boundary below are historical.
+> [Current architecture](../SDK_ARCHITECTURE.md) separates neutral HTTP composition from
+> Infisical Hosting (eight release packages; five in the Infisical local profile).
+
 ## Context
 
 SecretKit has seven package projects and a public publisher requiring both

@@ -4,6 +4,10 @@ Status: Accepted for the implemented development preview; not production or
 native qualification. Source and authored tests inspected 2026-11-05; no tests
 were executed for this documentation change.
 
+> **Topology update:** The original package counts and Hosting boundary below are historical.
+> [Current architecture](../SDK_ARCHITECTURE.md) separates neutral HTTP composition from
+> Infisical Hosting (eight release packages; five in the Infisical local profile).
+
 ## Decision
 
 Retain seven packages, BCL-only Core, typed provider-native operations and
@@ -36,7 +40,7 @@ authority, direct new work to it, and retire accepted old work under the host's
 lifetime policy before disposing owned resources. Revision equality across
 clients does not transfer reference authority or remote permission.
 
-[Registration source](../../../src/SecretKit.Extensions.Hosting/Registration/InfisicalServiceCollectionExtensions.cs)
+[Registration source](../../../src/SecretKit.Extensions.Hosting.Infisical/Registration/InfisicalServiceCollectionExtensions.cs)
 owns `AddSecretKitInfisical` and `AddKeyedSecretKitInfisical`.
 [Registration tests](../../../tests/SecretKit.Hosting.Tests/HostingRegistrationTests.cs)
 cover conflicting borrowed owners and disposal ownership; they do not establish
@@ -44,9 +48,9 @@ an automatic identity migration protocol.
 [Revision tests](../../../tests/SecretKit.Infisical.Tests/InfisicalRevisionTests.cs)
 cover replacement versus resource recreation.
 
-The actual [Hosting project](../../../src/SecretKit.Extensions.Hosting/SecretKit.Extensions.Hosting.csproj)
-references Core and Infisical, plus Hosting/DI/HealthChecks abstractions. It does
-not reference Configuration and is not a provider-neutral hosting contract.
+The [Infisical Hosting project](../../../src/SecretKit.Extensions.Hosting.Infisical/SecretKit.Extensions.Hosting.Infisical.csproj)
+now references Core, neutral Hosting and Infisical, not Configuration. Neutral
+Hosting owns HTTP composition and has no provider dependency.
 
 ## Budgets and mutation uncertainty
 

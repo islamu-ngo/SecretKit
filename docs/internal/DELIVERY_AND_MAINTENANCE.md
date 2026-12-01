@@ -18,8 +18,8 @@ claim follows until its corresponding checks are observed.
 The accepted 2026-10-23 goal is
 [Infisical-first local qualification](INFISICAL_LOCAL_READINESS.md). Documentation
 is updated before the library implementation plan. The next implementation
-must separate a four-package local application profile from the existing
-seven-package/two-provider `complete-live` public publisher. It must preserve
+must separate a five-package local application profile from the existing
+nine-package/two-provider `complete-live` public publisher. It must preserve
 unfinished provider work, source-owned admission inventories and public
 approval authority.
 
@@ -408,7 +408,7 @@ Before implementation estimates and release readiness, named people would be ass
 
 Vendor changes would trigger scoped assessment of affected registry rows, compatibility and required tests. Silent downgrades or indefinite stale support claims would not be permitted. Security incidents would separate a package fix from authorization to change remote secrets or revoke provider credentials. Provider-side effects would not be undone by reverting code.
 
-The proposed release would validate `net10.0` package applicability, API/dependency coherence, installability without Event/databases/ASP.NET and source/provenance metadata for all seven packages. Native AOT would remain an open unsupported claim until explicitly verified.
+The proposed release would validate `net10.0` package applicability, API/dependency coherence, installability without Event/databases/ASP.NET and source/provenance metadata for all nine packages. Native AOT would remain an open unsupported claim until explicitly verified.
 
 Protected NuGet trusted publishing would require verified namespace, repository, workflow, environment and owner rights. Fork/untrusted code would receive no publishing authority. Publication would require separate explicit authorization. A package family would not publish atomically: the immutable manifest would show completed/missing packages, and authorized resumption would publish only verified missing artifacts, not replace existing versions.
 

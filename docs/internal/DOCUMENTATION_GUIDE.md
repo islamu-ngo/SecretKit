@@ -137,7 +137,7 @@ Remote debugging needs separately authorized source identity and actual remote
 resolution. Do not force a commit to manufacture local evidence.
 
 Unmapped ordinary source is rejected even when an embedded blob matches its own
-checksum. Only explicit SDK/Refit generated-document origins may use the generated
+checksum. Only admitted build-generated and JSON source-generator document origins may use the generated
 fallback; that checksum is not evidence of remote source availability.
 
 [ADR-004](adr/ADR-004-explicit-runtime-and-generation-composition.md) records the

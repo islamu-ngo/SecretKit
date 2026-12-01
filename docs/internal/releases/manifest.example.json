@@ -8,7 +8,7 @@
   "publisher": "UNREGISTERED",
   "owner": "UNVERIFIED",
   "prefix": "SecretKit.",
-  "environment": "release",
+  "environment": "nuget-release",
   "noticesSha256": "",
   "scope": {
     "file": "scope.json",

@@ -5,10 +5,10 @@ Execution owner: the appointed SecretKit release maintainer.
 
 The accepted 2026-10-23
 [Infisical-first local-readiness direction](../INFISICAL_LOCAL_READINESS.md)
-does not change this public protocol. A planned four-package local qualification
+does not change this public protocol. A planned five-package local qualification
 profile must have a distinct record kind and cannot create a `VerifiedRelease`,
 approval, journal or publication authority. Public NuGet publication and
-completion of this protocol are outside that workstream. Existing seven-package
+completion of this protocol are outside that workstream. Existing nine-package
 and complete-live evidence requirements below remain intact.
 
 Scope note (2026-10-12): the
@@ -21,8 +21,8 @@ Schema 1 and hash-only records are rejected. Current-admission schema 1 is a
 different document contract, not legacy release schema 1. No publication is
 authorized.
 
-The publication commands of the BCL-only .NET 10 tool in `tools/SecretKit.Release`
-publish only the seven exact IDs below, at one approved normalized version. They do not build packages,
+The publication commands of the .NET 10 tool in `tools/SecretKit.Release`
+publish only the nine exact IDs below, at one approved normalized version. They do not build packages,
 infer credentials, register publishers, claim live conformance, overwrite a
 version, or retry a mutation. `publish.yml` is manual and independent of ordinary
 verification. Routine `verify.yml` output is offline diagnosis, not release
@@ -62,7 +62,7 @@ dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verific
 `SECRETKIT_CANDIDATE_VERSION`, and `SECRETKIT_PLATFORM_OBSERVATION` selectors.
 It verifies the public candidate input record and selects package installation,
 selection, platform and architecture tests with strict positive discovery.
-It never implies four-package local qualification. Local `post-pack` continues
+It never implies five-package local qualification. Local `post-pack` continues
 to execute the complete Package host, including all local and integration-quality
 tests, plus Demo and the artifact-dependent Release classes. Both operations
 preserve original archives and write independent host-local observations.
@@ -78,15 +78,17 @@ GitHub run on both platforms remains a separate qualification gate.
 - `SecretKit.AzureKeyVault`
 - `SecretKit.Extensions.Configuration`
 - `SecretKit.Extensions.Hosting`
+- `SecretKit.Extensions.Hosting.Infisical`
 - `SecretKit.Infisical.Management`
 - `SecretKit.AzureKeyVault.Management`
+- `SecretKit.Extensions.Hosting.AzureKeyVault`
 
 A successful trusted `verify.yml` push run on protected `main` must produce one
-immutable GitHub artifact containing the seven unsigned `.nupkg` files and:
+immutable GitHub artifact containing the nine unsigned `.nupkg` files and:
 
 | File | Required content |
 | --- | --- |
-| `manifest.json` | Exact version, source commit/repository, producer run ID, publisher/owner, `SecretKit.` prefix, `release` environment, notices hash, scope file/hash, seven package IDs/filenames/SHA-256 hashes, all nine gate files/hashes |
+| `manifest.json` | Exact version, source commit/repository, producer run ID, publisher/owner, `SecretKit.` prefix, `nuget-release` environment, notices hash, scope file/hash, nine package IDs/filenames/SHA-256 hashes, all nine gate files/hashes |
 | The scope file | `version`, `sourceCommit`, `packageIds`, exact `platforms`, `nativeOperations`, `inventories`, `policy: complete-live`, and `providerScopes` |
 | Each gate file | `kind`, `status: passed`, matching `version`, `sourceCommit`, `scopeSha256`, exact `packageIds`, exact `checks`, and a `record` with its filename and SHA-256 |
 | Each referenced record | `SemanticGateRecord`: `schemaVersion: 2`, `reports`, and nullable `attestation`; automated facts and accountable rights attestations are distinct |
@@ -116,7 +118,7 @@ distinct within each scope. No role is inferred, defaulted or aliased.
 These are reviewed opaque
 labels, never secret values, real hostnames, vault/project paths, credentials or
 raw exceptions. All reports bind exactly the same labels, inventory hashes,
-source commit, version, run/attempt, scope hash and original seven package hashes.
+source commit, version, run/attempt, scope hash and original nine package hashes.
 Source/member inventory coverage is a separate prerequisite owned by admission
 tests; the release verifier does not inspect provider assemblies.
 
@@ -127,12 +129,12 @@ Gate `checks` have these machine values:
 | `native-operations` | All scope operation keys, including declared depth |
 | `live-conformance` | The same complete set; offline fixtures are not evidence |
 | `compatibility-install` | Every declared platform label |
-| `provenance` | The source commit and each of the seven original package hashes |
+| `provenance` | The source commit and each of the nine original package hashes |
 | `notices` | The notices SHA-256, also checked against every package's embedded notices |
-| `namespace-rights` | All seven exact IDs plus `SecretKit.` |
+| `namespace-rights` | All nine exact IDs plus `SecretKit.` |
 | `publisher-rights` | `publisher:<username>` and `owner:<owner>` |
-| `oidc-registration` | `islamu-ngo/SecretKit/publish.yml/release` and `https://www.nuget.org` |
-| `protected-environment` | `release`, `required-reviewers`, `prevent-self-review`, `main-only` |
+| `oidc-registration` | `islamu-ngo/SecretKit/publish.yml/nuget-release` and `https://www.nuget.org` |
+| `protected-environment` | `nuget-release`, `required-reviewers`, `prevent-self-review`, `main-only` |
 
 ### Independent evidence boundary
 
@@ -720,10 +722,17 @@ Measurements bind organization/share ID, actual recipient material, one consumed
 view, denied access and rejection at the native expiry boundary. Returned material
 is caller-owned; the supplied proof stays host-owned. Expiry must be measured from
 the actual provider event/state, not fabricated by advancing a reported timestamp.
-Finite maximum-view variants additionally require `viewLimit` in the delivery
-facts: `maximumViews`, `viewsBeforeExhaustedAccess`, `viewsAfterExhaustedAccess`,
-`exhaustedObservationTime`, `exhaustedStatus` and `materialReturned`. Both counters
-must equal the configured limit, the first access beyond it must return denied
+For the owned `AccessShare` fixture, keep other consumers away from the share
+from the baseline `share/views` read through `share/deliver`. The delivery's
+`viewsBefore` must equal the count read after the selected access attempt.
+A mismatch leaves the effect unproven.
+Any reported finite maximum requires `viewLimit` in the delivery facts, even if
+the request omitted a limit: `maximumViews`, `viewsBeforeExhaustedAccess`, `viewsAfterExhaustedAccess`,
+`exhaustedObservationTime`, `exhaustedStatus` and `materialReturned`. A successful
+delivery's `viewsAfter` may equal but must not exceed the limit. Exhaustion facts
+without a declared maximum are contradictory. Both exhaustion counters must equal
+the reported limit, which must match the selected limit if one was specified.
+The first access beyond it must return denied
 or absent without material, and its observation must precede expiry. These
 variants establish view exhaustion; unlimited variants independently establish
 expiry. Later rejection of an already-exhausted share does not establish expiry.
@@ -3247,7 +3256,7 @@ checks their source hashes, and rejects every remaining `contract-gap`.
 Changing scope to fit available observations is not supported.
 
 The offline build makes one fresh original family at the proposal version.
-`candidate-prepare` copies those exact seven originals, both inventories,
+`candidate-prepare` copies those exact nine originals, both inventories,
 notices and scope into a nonauthoritative input artifact. Symbol packages never
 enter it. All subsequent jobs download that current run/attempt input; none
 rebuilds, signs or repacks a package. Building the nonpackable runner/test hosts
@@ -3353,11 +3362,11 @@ are configured.
 Before execution, maintainers must establish:
 
 1. Protected `main`, reviewed workflow ownership and trusted hosted runners.
-2. A GitHub `release` environment with required reviewers, prevention of
+2. A GitHub `nuget-release` environment with required reviewers, prevention of
    self-review, and deployment restricted to `main`.
 3. NuGet.org publisher/organization membership, rights for every exact package
    ID and the `SecretKit.` prefix, and an active trusted-publishing registration
-   for this repository, `publish.yml`, and environment `release`.
+   for this repository, `publish.yml`, and environment `nuget-release`.
 4. A current independently approved NuGet.org repository certificate fingerprint
    and a functioning .NET SDK signing/timestamp trust store.
 5. Real complete operation, live-provider, platform/install, provenance,
@@ -3366,6 +3375,11 @@ Before execution, maintainers must establish:
 The protected environment variables below must be set by those reviewers.
 Empty values fail closed. Values must not be taken from an untrusted artifact
 and automatically promoted to approval.
+
+Do not dispatch the publication workflow until the release owner has
+independently confirmed the `nuget-release` protections and the matching
+NuGet registration. The workflow's environment name does not provision
+reviewers or prove that the required protections are enabled.
 
 ```text
 SECRETKIT_APPROVED_MANIFEST_SHA256
@@ -3429,7 +3443,7 @@ original recovery horizon rather than renewing it at each action. The requested
 Dispatch inputs name `mode` (`initial-admission`, `read-only-recovery`, or
 `publish-one`), the exact producer run/artifact, reviewed manifest hash, and
 the journal run/artifact for recovery or publication. `package_id` selects one
-of the seven exact IDs; it has effect only in `publish-one`. `execute` defaults
+of the nine exact IDs; it has effect only in `publish-one`. `execute` defaults
 to false and is additionally required for mutation. The read-only `verify` job
 performs locked restore, scoped build/tests/format and workflow checks for the
 release runner. Its frozen binary archive is transferred by immutable artifact
@@ -3446,7 +3460,7 @@ local append-only history, never the package feed.
 
 Only `publish_one` has `id-token: write`. It requires `mode: publish-one`,
 explicit execute, the canonical repository, protected `main`, the protected
-`release` environment and the first workflow attempt. It independently fetches
+`nuget-release` environment and the first workflow attempt. It independently fetches
 exact source/report/job/artifact evidence and verifies the original admission
 and existing approved journal before preparation or credentials. It never
 initializes or reconciles a journal.
@@ -3475,8 +3489,8 @@ requires separate review of the latest journal and a separate action. No package
 or runner is rebuilt after verification. These local checks do not establish
 that hosted protection, retention or publisher registration is configured.
 
-The workflow is JSON, a YAML 1.2 subset, to allow BCL parsing of actual workflow
-values without adding a YAML library. Tests mutate permissions, triggers,
+The workflow is YAML. The release tool parses a restricted YAML document and
+checks the actual workflow values. Tests mutate permissions, triggers,
 environment, action pins, checkout credential persistence, checkpoint ordering
 and rebuild commands. These checks do not emulate GitHub's scheduler, environment
 configuration or OIDC service.
@@ -3519,18 +3533,23 @@ Result checkpoints are uploaded after each attempted package and at final
 handoff, including failure paths. If the runner is killed or a result upload
 fails, the already-uploaded unknown checkpoint remains the recovery anchor.
 Successful publication of some packages does not imply an atomic family release.
-Final reconciliation returns exit 2 until all seven are verified available;
-indexing delay is not treated as failure permission to republish.
+Final reconciliation succeeds only when all nine approved packages are verified
+available. An unresolved `unknown` fails closed; otherwise an incomplete
+reconciliation returns exit 2. Indexing delay does not permit republishing.
 
 Resume requires a reviewer to select the latest preserved checkpoint artifact
 and approve its exact head hash. Reconciliation downloads existing versions,
 verifies signatures and compares the reconstructed original hashes. A mismatch
 blocks the family; an unresolved unknown is never converted to pending after
 a 404. Accepted-but-not-visible packages also remain non-replayable. Only still
-pending members may subsequently be dispatched. If checkpoints expire (the
-workflow requests 120 days), preserve a trusted external copy before
-expiration. Missing history is a manual recovery blocker, not permission to
-set the head back to `new`.
+pending members may subsequently be dispatched. Reconcile uncertainty or
+obtain a separate, reviewed preservation decision for the complete recovery
+record before any required artifact expires and no later than 90 days after
+the original producer completed. Consider the actual expiry of the candidate,
+every required report, and the checkpoint. A preservation decision does not
+extend the cutoff, make copied evidence a substitute for independently bound
+artifacts, or grant recovery or publication authority. Missing history blocks
+recovery; it does not permit setting the head back to `new`.
 
 ## Exact original archive reconstruction
 

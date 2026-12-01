@@ -4,6 +4,10 @@
 - Status: Accepted design; implementation evidence belongs to the execution ledger.
 - Scope: Core, Infisical, Configuration, Hosting and exact local package consumers.
 
+> **Topology update:** The original package counts and Hosting boundary below are historical.
+> [Current architecture](../SDK_ARCHITECTURE.md) separates neutral HTTP composition from
+> Infisical Hosting (eight release packages; five in the Infisical local profile).
+
 ## Context
 
 Applications previously assembled authentication, material, generation and export

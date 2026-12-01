@@ -8,8 +8,8 @@ Core defines common reads, inventory, references, outcomes, and disposable mater
 
 The immediate 2026-10-23 priority is
 [Infisical-first local-package readiness](docs/internal/INFISICAL_LOCAL_READINESS.md).
-The planned four-package local profile is separate from the existing
-seven-package public release family. Azure and management completion are not
+The five-package local profile is separate from the existing
+nine-package public release family. Azure and management completion are not
 prerequisites for that local goal; their existing regression protection remains.
 No Event or Configurator repository implementation belongs in this workstream.
 
@@ -18,6 +18,10 @@ All projects target `net10.0`; tests, samples, and tools are non-packable. The f
 The [accepted scope decision](docs/public/connector-scope-decision.md) removes the broad third-party connection/sync catalog, retaining project/identity/access administration, native SQL rotation configuration and runtime features, and existing gateway/proxy administration. Ordinary provider reads need no external connector. Local post-removal verification passed; live-provider gates remain separate.
 
 The application supplies identities and owns validation, activation, persistence, and readiness. SecretKit does not grant permissions, choose fallback principals, or orchestrate deployments. See [architecture](docs/internal/SDK_ARCHITECTURE.md) and [runtime contracts](docs/internal/RUNTIME_CONTRACTS.md).
+
+[ADR-007](docs/internal/adr/ADR-007-nswag-decoupled-hosting-and-gate-preserving-release.md)
+records the nine-package topology and distinguishes local source and installed
+verification from live provider, hosted platform, and publication qualification.
 
 ## Package and test owners
 
@@ -29,14 +33,16 @@ The application supplies identities and owns validation, activation, persistence
 | Infisical administration | [SecretKit.Infisical.Management](src/SecretKit.Infisical.Management/) | [Infisical management tests](tests/SecretKit.Infisical.Management.Tests/) |
 | Azure administration and audit | [SecretKit.AzureKeyVault.Management](src/SecretKit.AzureKeyVault.Management/) | [Azure management tests](tests/SecretKit.AzureKeyVault.Management.Tests/) |
 | Prepared generations and export | [SecretKit.Extensions.Configuration](src/SecretKit.Extensions.Configuration/) | [Configuration tests](tests/SecretKit.Configuration.Tests/) |
-| Explicit hosted maintenance | [SecretKit.Extensions.Hosting](src/SecretKit.Extensions.Hosting/) | [Hosting tests](tests/SecretKit.Hosting.Tests/) |
+| Provider-neutral HTTP pipelines and read retry | [SecretKit.Extensions.Hosting](src/SecretKit.Extensions.Hosting/) | [Hosting tests](tests/SecretKit.Hosting.Tests/) |
+| Explicit hosted maintenance | [SecretKit.Extensions.Hosting.Infisical](src/SecretKit.Extensions.Hosting.Infisical/) | [Hosting tests](tests/SecretKit.Hosting.Tests/) |
+| Azure runtime DI and local health | [SecretKit.Extensions.Hosting.AzureKeyVault](src/SecretKit.Extensions.Hosting.AzureKeyVault/) | [Hosting tests](tests/SecretKit.Hosting.Tests/), [installed probe](tests/fixtures/SecretKit.AzureHostingConsumer/) |
 
 Cross-cutting verification lives in [tests](tests/), including architecture, consumer, assessment, package, and release suites. The [internal hub](docs/internal/README.md) routes provider registries and compatibility evidence.
 
 Within each package, capability folders organize implementation while public
 namespaces remain package-root namespaces. Core separates primitives, material,
 reading, outcomes and receipts; Configuration separates snapshots, generations
-and export; Hosting separates registration, lifecycle and diagnostics.
+and export; Infisical Hosting separates registration, lifecycle and diagnostics.
 Infisical groups authentication, secrets, dynamic profiles, rotation, imports,
 organization and transport. Management separates access, identities, projects,
 SQL rotations, gateways, audit and transport. Azure separates secret operations

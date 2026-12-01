@@ -41,8 +41,9 @@ not infer the application's authorization policy.
 | --- | --- |
 | `SecretRead` / `InfisicalSecretRead` | Caller disposes each successful result; material belongs to the read |
 | `SecretMaterial.Copy()` / `InfisicalAccessToken` returned by a source | Recipient owns and disposes the independent copy |
-| Default `InfisicalClient` transport | Client owns it; asynchronously dispose the client after accepted work drains |
-| `InfisicalRotationClient` | Close admission with `Dispose`; use `DisposeAsync` for bounded drain and deferred owned cleanup |
+| `InfisicalConnection` | Owns its default transport and shared drain; asynchronously dispose after accepted work settles |
+| Secret, inventory, import and policy views | Borrow the connection; do not dispose its transport |
+| `InfisicalDynamicClient` / `InfisicalRotationClient` | `DisposeAsync` closes only that view's work; it does not dispose the borrowed connection or siblings |
 | Dynamic lease / copied database credentials | Caller disposes every buffer owner independently; remote lifecycle is shared within the creating client |
 | Supplied token source / credential / transport | Host owns it; client disposal does not transfer ownership |
 | `SecretSnapshotLoader` | Application owns it; dispose after stopping collection/acquisition |
@@ -101,10 +102,9 @@ zero-string GC immunity or enclave memory secrecy:
   `finally`. No shared array pool holds these snapshots. Pinning prevents
   relocation of these owned arrays; it does not protect caller inputs,
   stack/register copies, transport buffers or dumps.
-- [`InfisicalClient`](../../src/SecretKit.Infisical/Secrets/InfisicalClient.cs#L224)
-  currently decodes JSON secret strings with `.GetString()` before copying into
-  `SecretMaterial`, and `InfisicalBearer` materializes a `string` header via
-  `Reveal()`.
+- Infisical material converters decode into clearable ownership. Authorization
+  headers and explicit string exports remain managed-string boundaries; SDK
+  disposal cannot erase copies retained by the HTTP stack or host instrumentation.
 - [`AzureKeyVaultClient`](../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs#L215)
   wraps Azure's `SecretClient`, whose `KeyVaultSecret.Value` (`string`) and
   `SetSecretAsync` (`string`) signatures require immutable `System.String`
@@ -159,9 +159,10 @@ configuration alongside this choice is rejected; configure the host pipeline
 itself. Both modes retain typed authority/reference checks, parsing budgets and
 receipt evidence. A receipt records SDK handoff, not the host's network attempts.
 
-Create runtime mutation receipts through `client.CreateReceipt(target)` and keep
-them before awaiting the operation. Only the owning adapter's private issuer can
-advance the evidence; a caller-created issuer or another client cannot settle
+Create Infisical runtime receipts through `connection.CreateReceipt(target)` and
+Azure receipts through `client.CreateReceipt(target)`. Keep them before awaiting
+the operation. Only the owning adapter's private issuer can advance the evidence;
+a caller-created issuer or a different connection/client cannot settle
 that receipt. Management wrappers additionally bind their native request and
 authority. These are local misuse protections, not remote authorization,
 cryptographic attestations or isolation from hostile code in the same process.
@@ -245,7 +246,7 @@ cleanup cannot overwrite a latched shutdown timeout. Observer failures preserve
 these outcomes and borrowed-resource ownership, but arbitrary callbacks cannot
 be forcibly stopped. Host-authored activity fields and independent telemetry
 remain outside the SDK-authored field guarantee. See the
-[Hosting package guide](../../src/SecretKit.Extensions.Hosting/README.md#completed-lifecycle-diagnostics)
+[Hosting package guide](../../src/SecretKit.Extensions.Hosting.Infisical/README.md)
 for exact source, instrument and category names.
 
 Reentrancy guarantees cover the emitting operation's ownership. A synchronous

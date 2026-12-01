@@ -29,7 +29,7 @@ operation. New dependencies require provenance/license and notices review.
 | Coordinates | Explicit project/environment/folder/key/version/reference-resolution/import choices | Explicit vault/name/version; native resource and administrative coordinates remain typed |
 | Client lifetime | Asynchronously dispose/drain `InfisicalClient`; token sources remain host-owned | The adapter has no invented disposal contract; supplied credentials/transports remain host-owned |
 | Test seam | Narrow internal friend for the native handler, owned by the shared test fixture | Existing public pipeline transport; fixture disposes only resources it created |
-| Native support | Handwritten typed Refit/HttpClient contracts, no official Infisical SDK | Official Azure SDK, fixed revisions, no automatic retry or diagnostics |
+| Native support | Generated typed operation contracts and controlled HttpClient transport, no official Infisical SDK | Official Azure SDK, fixed revisions, no automatic retry or diagnostics |
 
 For both, propagate cancellation and bound responses, pages, items and collection
 windows. A supplied transport's instrumentation is the host's plaintext boundary.

@@ -5,8 +5,10 @@
 P7.1 admission and the runnable installed-consumer harness are authored.
 No native/provider run was authorized or performed for this increment.
 This page is a launch contract, not a successful compatibility report.
-The profile is `infisical-runtime`, version `0.1.0-local.20261024.1`, with exactly
-Core, Infisical, Configuration and Hosting. It has no public-release authority.
+The `infisical-runtime` profile takes its exact version from
+[`docs/internal/local/infisical-runtime.json`](../local/infisical-runtime.json),
+with exactly Core, Infisical, Configuration, Hosting and Hosting.Infisical.
+It has no public-release authority.
 
 P1 adds a separate **owned causal issuance** host, not introspection of supplied
 tokens. `LocalProfileConformanceTests` selects `RunCausalFromEnvironmentAsync`;
@@ -29,7 +31,7 @@ controlled qualification run. They are not arbitrary-token principal proof,
 remote attestation, release-to-image provenance or edition/entitlement proof.
 Declared version/edition fields remain declarations.
 
-The conformance host's Release build and 50 deterministic offline
+At the P7.1 checkpoint, the conformance host's Release build and 50 deterministic offline
 `LocalProfileAdmissionTests` passed, exit 0. An authority-guard regression check
 first produced a behavioral RED: 48 tests, 47 passed and one failed, exit 2.
 Restoring the guard and completing the matrix produced 50/50 GREEN.
@@ -47,10 +49,10 @@ outputs with other sessions:
 
 ```sh
 dotnet restore tests/SecretKit.Infisical.Conformance.Tests/SecretKit.Infisical.Conformance.Tests.csproj --locked-mode
-dotnet build tests/SecretKit.Infisical.Conformance.Tests/SecretKit.Infisical.Conformance.Tests.csproj --configuration Release --no-restore -p:Version=0.1.0-local.20261024.1
-dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalNativeProofTests/*' --minimum-expected-tests 32 --zero-tests-policy strict
-dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalProfileAdmissionTests/*' --minimum-expected-tests 58 --zero-tests-policy strict
-dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalProfileFunctionalAdmissionTests/*' --minimum-expected-tests 1 --zero-tests-policy strict
+dotnet build tests/SecretKit.Infisical.Conformance.Tests/SecretKit.Infisical.Conformance.Tests.csproj --configuration Release --no-restore
+dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalNativeProofTests/*' --minimum-expected-tests 88 --zero-tests-policy strict
+dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalProfileAdmissionTests/*' --minimum-expected-tests 90 --zero-tests-policy strict
+dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalProfileFunctionalAdmissionTests/*' --minimum-expected-tests 96 --zero-tests-policy strict
 dotnet tests/SecretKit.Infisical.Conformance.Tests/bin/Release/net10.0/SecretKit.Infisical.Conformance.Tests.dll --treenode-filter '/*/*/LocalProfileUpdateWitnessTests/*' --minimum-expected-tests 2 --zero-tests-policy strict
 ```
 
@@ -84,7 +86,7 @@ These remain offline source observations, not native effects.
 ## Freeze and installation
 
 Before a separately authorized native run, finish all source and documentation
-edits, build the candidate, and preserve exactly four original archives in an
+edits, build the candidate, and preserve exactly five original archives in an
 otherwise empty originals directory. Create a distinct local record through
 the release tool's `local-prepare` command, then use `local-check`. These commands
 take source root, originals directory and record directory in that order.
@@ -96,7 +98,7 @@ the original archives and recomputing the source-content snapshot. It binds:
 - Exact local version and profile SHA-256.
 - Complete source-content SHA-256, including dirty/untracked source bytes.
 - SHA-256 of the actual `local-qualification.json` record bytes.
-- Exact four package identities and their original-archive SHA-256 values.
+- Exact five package identities and their original-archive SHA-256 values.
 
 The host checks this binding before installation, before dispatch and after the
 child exits. Changed source, profile, record or archive bytes invalidate the
@@ -118,7 +120,7 @@ All paths below must be absolute. No credential belongs in these variables.
 | `SECRETKIT_LOCAL_NATIVE_AUTHORITY` | `owned-local-native-execution`, only under actual execution authorization |
 | `SECRETKIT_LOCAL_PROFILE` | `infisical-runtime` |
 | `SECRETKIT_LOCAL_SOURCE` | Frozen SecretKit source root |
-| `SECRETKIT_LOCAL_ORIGINALS` | Directory containing exactly the four originals |
+| `SECRETKIT_LOCAL_ORIGINALS` | Directory containing exactly the five originals |
 | `SECRETKIT_LOCAL_RECORD` | Directory containing `local-qualification.json` |
 | `SECRETKIT_LOCAL_NATIVE_INPUT` | Protected JSON envelope file |
 | `SECRETKIT_LOCAL_NATIVE_REPORT` | New, unused report path with an existing parent directory |
@@ -143,7 +145,10 @@ explicit setup authority allowed to create/revoke the run's actors, credentials,
 memberships, project and fixtures. The selected primary project and owner folder
 already belong to the authorized sandbox. The host generates new read/write keys
 under the owner prefix, creates its read fixture and a separate foreign project,
-and fixes selectedVersion=1. It does not overwrite a preowned read/write key.
+and sets `selectedVersion` to the version from the applied primary create
+receipt. The parent checks both challenge reads against their respective
+create versions and expected material. It does not overwrite a preowned
+read/write key.
 Supplied runtime/denied/writer/observer tokens and optional authentication are
 not promoted or used as causal actors; only the selected setup authority is
 reused. The setup credential is not handed to the installed child.
@@ -170,7 +175,8 @@ selected-revision, denied-read, runtime-write-denied, create, update-value,
 recreation, universal-login, get-token, renew-token, expired-token,
 explicit-recovery, network and cleanup. Ordinary cases require passed/observed;
 network requires passed/selected-origin-system-trust-and-proxy; cleanup requires
-passed/owned-resource-cleanup and the create effect must be Applied.
+passed/owned-resource-cleanup. Execution must be complete, and both
+the create and update receipts must report Applied.
 Pending approval remains unavailable/not-observed, and all three binding proofs
 remain unavailable/authoritative-proof-unavailable. Contradictory effect/reason
 evidence rejects even when 17 status strings say passed.
@@ -203,8 +209,9 @@ The root object is:
 | `settings` | Protected selected deployment, actors and optional authentication |
 
 `binding` contains `version`, `profileSha256`, `sourceSha256`, `recordSha256`
-and `packages`. The version is the exact local version above. Each hash is
-64 lowercase hexadecimal characters. `packages` is an exact four-element
+and `packages`. The host checks the exact frozen profile version; the installed
+child checks the exact package version from its build. Each hash is
+64 lowercase hexadecimal characters. `packages` is an exact five-element
 array of `{ id, sha256 }` objects matching the original archives and the frozen
 host record. Extra, duplicate, mixed-version and stale witnesses fail.
 
@@ -345,13 +352,25 @@ six ordered supplements passed. A passed secret cleanup cannot stand in for it.
 The material-free report has `schemaVersion: 1`,
 `kind: local-native-observation-not-public-approval`, the exact `binding`,
 `declaredServerVersion`, `apiVersion`, `declaredEdition`, `platform`, `createEffect`
-and `cases`. `createEffect` retains the bounded receipt state independently of
+and `cases`. `createEffect` is required even when its value is `NotDispatched`;
+omission is not evidence of non-dispatch. It retains the bounded receipt state independently of
 the create scenario's observer outcome: `NotDispatched`, `PossiblyDispatched`,
 `Applied`, `Pending`, `Rejected` or `Conflict`. The child persists this witness
 before the independent read. The host recovers a validated bound child report
 even after control-channel failure and attempts cleanup only for `Applied`,
 with a separate bounded deadline. Cleanup uncertainty and failed observations
 remain visible; neither is converted into mutation replay authority.
+The host and child write a complete replacement beside each report before
+publishing it. A serialization failure leaves the prior checkpoint intact.
+A failed child receipt write stops further observations. The child exits
+with failure even if it cannot publish an incomplete report. A retained
+checkpoint describes only what was known when it was written; it does not
+prove that the run completed or that later cleanup succeeded.
+The host rejects exit zero if the child report is missing or not marked
+`executionCompleted`. It still validates an available partial report for
+recovery before rejecting the run. Exit one can carry a completed report
+with unsuccessful observations, or a partial report after interruption.
+Neither exit status nor the completion marker proves native authority.
 The two declared deployment fields are **not** observed server metadata.
 Each case has fixed `id`, `status` (`passed`, `failed`, `unavailable`) and a
 bounded fixed-vocabulary `reason`. Reports contain no actor IDs, tokens,
@@ -368,6 +387,23 @@ Supplied-token reports keep proofRun null, all three binding gates unavailable,
 supplements unavailable and producer cleanup unavailable. Only the originating
 fresh producer can admit its own causal report; its actual issuance and renewal/
 exchange accounting must support any passed supplement.
+
+The supplied-token host writes an owner-only `supplied-write-ledger.jsonl` in
+the run's private artifact directory before launching the installed child. It
+records the exact write-key create and update coordinates and, when selected,
+the approval attempt as possibly dispatched, with no tokens or secret values.
+A missing or rejected report leaves all armed attempts unresolved and grants
+no delete or replay authority.
+Only an admitted applied create can trigger the existing exact-key cleanup;
+the ledger records the removal outcome before writing the final report.
+When the host is explicitly asked to recreate the read key, the ledger
+records the delete and replacement create separately before each dispatch.
+An interrupted replacement can leave the original key absent. This local
+recovery record grants no replay authority and does not establish identity
+or whole-producer cleanup.
+If dispatch and receipt persistence both fail, the host retains the
+dispatch error first and the journal error second. A failed journal write
+before dispatch prevents the mutation.
 
 The complete 21-case denominator is:
 
@@ -416,6 +452,13 @@ regressions cover both an acknowledgement with no visible change and a provider
 that applies the value while reporting pending; an independent reader confirms
 the latter change, and neither response can manufacture a passing approval case.
 
+The host rejects a child report that marks `pending-approval` as `passed`,
+even when the submission was selected and the receipt says `Pending`. It
+rejects the report before acknowledging any child receipts. In causal mode,
+the original attempts and coordinates stay in the recovery ledger as possibly
+dispatched; the rejected report grants no approval cleanup ownership. Use that
+ledger for reconciliation, not as permission to replay the submission.
+
 On 2026-10-24, a bounded complete inspection of the official
 [public OpenAPI contract](https://app.infisical.com/api/docs/json), version
 `0.0.1`, covered 1,583 paths. Approval-related operation metadata and generic
@@ -440,13 +483,12 @@ The parent owns final integrated verification, refreshed installed-mode
 evidence, public documentation and qualification status. No commit,
 publication, provisioning or database dependency is authorized by this harness.
 
-Credential-free PR CI separately restores/builds the conformance project and
-runs only LocalProfileAdmissionTests, LocalNativeProofTests,
-LocalProfileFunctionalAdmissionTests, LocalProfileUpdateWitnessTests,
-InfisicalPeriodicRenewalGateTests and InfisicalRotationCancellationAdmissionTests.
-Each class requires a positive test count. These guards preserve admission and
-evidence rules without selecting native execution or changing the existing
-17-case functional and 21-case native denominators.
+Credential-free PR CI separately restores and builds the conformance solution,
+then runs the Release tool's `verification offline-conformance` lane. Its
+allowlist includes the four focused classes above, `InfisicalPeriodicRenewalGateTests`,
+and `InfisicalRotationCancellationAdmissionTests`, among other offline checks.
+These guards preserve admission and evidence rules without selecting native
+execution or changing the 17-case functional and 21-case native denominators.
 The separate runtime-hardening profile also runs its explicit
 RuntimeHardeningAdmissionTests class; its native report gate is never included
 in credential-free CI.

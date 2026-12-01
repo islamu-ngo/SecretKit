@@ -23,7 +23,7 @@ not current performance guarantees.
 | Application | Installed SecretKit packages | Application responsibility |
 | --- | --- | --- |
 | [Console](../../tests/PackageQualification/Infisical.ConsoleDemo/README.md) | Core + Infisical | One selected read or deliberate create/update; retain mutation uncertainty |
-| [Worker](../../tests/PackageQualification/Infisical.WorkerDemo/README.md) | Core + Infisical + Hosting | Await preparation, explicitly start maintenance, stop/drain before disposal |
+| [Worker](../../tests/PackageQualification/Infisical.WorkerDemo/README.md) | Core + Infisical + Hosting + Hosting.Infisical | Await preparation, explicitly start maintenance, stop/drain before disposal |
 | [Loopback web API](../../tests/PackageQualification/Infisical.WebDemo/README.md) | Core + Infisical + Configuration | Validate/activate clients, pin request leases, retire old clients after release |
 
 The worker additionally uses Microsoft.Extensions.Hosting `10.0.12`. The web
@@ -182,7 +182,7 @@ original input/version boundaries and are not requalified by selecting new bytes
 Every invocation generates fresh source-mapped configuration, cache, outputs
 and locks under `artifacts/runtime-adoption-hardening/quality/`. The generated
 consumer lock is restored again with `--locked-mode` and archive/source/cache
-bindings are checked. Records bind source SHA-256, all four original archive
+bindings are checked. Records bind source SHA-256, all five original archive
 SHA-256 values, package version, SDK, runtime, OS, RID, GC mode and workload.
 
 The fixed workload uses eight synthetic 256-byte ASCII values, 16 warmups and

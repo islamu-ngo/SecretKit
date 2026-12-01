@@ -83,24 +83,26 @@ The `i-vsd` reading of this design, including why one organization's identity mu
 
 ## 📦 Packages
 
-Seven packages, separately selected. There is no umbrella dependency, and a package reference grants no provider authority.
+Nine packages, separately selected. There is no umbrella dependency, and a package reference grants no provider authority.
 
 | Package | Use it for | Depends on |
 | --- | --- | --- |
 | [SecretKit.Core](src/SecretKit.Core/README.md) | BCL-only reads, outcomes, material ownership and mutation evidence | — |
 | [SecretKit.Infisical](src/SecretKit.Infisical/README.md) | Infisical runtime reads, authentication and supported native lifecycle operations | Core |
-| [SecretKit.Extensions.Hosting](src/SecretKit.Extensions.Hosting/README.md) | Options, keyed DI, explicit startup admission and health integration | Core, Infisical |
+| [SecretKit.Extensions.Hosting](src/SecretKit.Extensions.Hosting/README.md) | Provider-neutral HTTP pipelines and opt-in read retry | Core |
+| [SecretKit.Extensions.Hosting.Infisical](src/SecretKit.Extensions.Hosting.Infisical/README.md) | Options, keyed DI, explicit startup admission and health integration | Core, Hosting, Infisical |
 | [SecretKit.Extensions.Configuration](src/SecretKit.Extensions.Configuration/README.md) | Local generations, leased client activation and deliberate configuration export | Core |
 | [SecretKit.AzureKeyVault](src/SecretKit.AzureKeyVault/README.md) | Direct Azure Key Vault secret data-plane access | Core |
+| [SecretKit.Extensions.Hosting.AzureKeyVault](src/SecretKit.Extensions.Hosting.AzureKeyVault/README.md) | Explicit Azure Key Vault DI registration and local health checks | Core, AzureKeyVault |
 | [SecretKit.Infisical.Management](src/SecretKit.Infisical.Management/README.md) | Separately authorized Infisical administration | Infisical |
 | [SecretKit.AzureKeyVault.Management](src/SecretKit.AzureKeyVault.Management/README.md) | Separately authorized Azure administration and audit access | Core |
 
-Ordinary Infisical reads need `SecretKit.Infisical` and its Core dependency. Configuration and hosting are independent optional packages; hosting depends on Infisical, not on configuration. Runtime reads never require a management package, and management never substitutes for runtime delivery. Test doubles live in the nonpackable [testing fixture](tests/fixtures/SecretKit.Testing/); they do not add an eighth published package.
+Ordinary Infisical reads need `SecretKit.Infisical` and its Core dependency. Configuration and hosting are independent optional packages; only the Infisical hosting adapter depends on Infisical. Runtime reads never require a management package, and management never substitutes for runtime delivery. Test doubles live in the nonpackable [testing fixture](tests/fixtures/SecretKit.Testing/); they do not add a published package.
 
 - **Target framework:** `net10.0` for every package, test, sample and tool.
 - **SDK pin:** `10.0.404` in [`global.json`](global.json), with `latestPatch` roll-forward.
-- **Version:** `0.1.0-preview.1` default in [`Directory.Build.props`](Directory.Build.props); the local profile selects a separate `0.2.0-integration.3` four-package cohort.
-- **Trimming / AOT:** Core, Infisical, Infisical.Management, Configuration and Hosting set `IsAotCompatible`; both Azure packages remain non-AOT due to their SDK dependencies.
+- **Version:** `0.1.0-preview.1` default in [`Directory.Build.props`](Directory.Build.props); the local profile selects a separate `0.2.0-integration.3` five-package cohort.
+- **Trimming / AOT:** Core, Infisical, Infisical.Management, Configuration, Hosting and Hosting.Infisical set `IsAotCompatible`; all three Azure packages remain non-AOT.
 - **SBOM:** Every Release `.nupkg` embeds a filtered SPDX 2.2 manifest (`Microsoft.Sbom.Targets 4.1.13`).
 - **Publication:** No public NuGet release exists; local packages are the supported evaluation path.
 
@@ -198,7 +200,7 @@ Common reads and selected writes, qualified raw revisions, Universal and proof a
 
 ### Separately authorized administration
 
-Infisical projects, access, identities, roles and governance; authentication configuration; SQL rotation and gateways; Azure vault, access, networking, roles, notifications and audit. Azure management's 35-family inventory keeps `PermissionChecked` and `LiveVerified` false. Existing connection references are not the removed third-party connector catalog.
+Infisical projects, access, identities, roles and governance; authentication configuration; SQL rotation and gateways; Azure vault, access, networking, roles, notifications and audit. Azure management's 35-family inventory describes supported operations, not granted permissions or live verification. Existing connection references are not the removed third-party connector catalog.
 
 ### Azure Key Vault data plane
 
@@ -267,7 +269,7 @@ SecretKit is not pitched as a generic CRUD wrapper for simple startup settings. 
 
 #### When should a closed-source, Azure-Key-Vault-only team *not* adopt SecretKit today?
 
-If you only need simple startup configuration or basic Key Vault CRUD (or Keys, Certificates and Managed HSM, which SecretKit excludes), Microsoft's `Azure.Security.KeyVault.Secrets` + `AddAzureKeyVault` is simpler and officially supported. Even for live-rotating Azure-only teams, inspect the current preview blockers in [Adoption and value](docs/public/adoption-and-value.md#why-akv-only-closed-source-teams-should-wait-today) and [Azure Key Vault](docs/public/providers/azure-key-vault.md#known-preview-limitations-and-gaps) first: `SecretKit.AzureKeyVault` currently wraps `SecretClient` (allocating heap strings and omitting `<IsAotCompatible>`), `SecretKit.Extensions.Hosting` is Infisical-only, live Azure verification is open, and preview concurrency/error-mapping fixes remain pre-1.0 gates ([Positioning and strategy](docs/internal/POSITIONING_AND_STRATEGY.md)).
+If you only need simple startup configuration or basic Key Vault secret CRUD, consider Microsoft's `Azure.Security.KeyVault.Secrets` and `AddAzureKeyVault`. SecretKit excludes Keys, Certificates, and Managed HSM. SecretKit's [Azure Hosting adapter](src/SecretKit.Extensions.Hosting.AzureKeyVault/) registers an explicitly selected client and offers local configuration health checks; those checks do not contact the vault or establish readiness. The Azure packages remain non-AOT, and live Azure verification is open. See [Adoption and value](docs/public/adoption-and-value.md#why-akv-only-closed-source-teams-should-wait-today) and the [Azure provider limits](docs/public/providers/azure-key-vault.md#known-preview-limitations-and-gaps).
 
 #### Does SecretKit cover Keys, Certificates, Managed HSM or database drivers?
 
@@ -441,7 +443,6 @@ SecretKit is part of the [ISLAMU][islamu-org-link] open-source ecosystem, alongs
 - [.NET](https://dotnet.microsoft.com) and the `Microsoft.Extensions.*` packages: runtime, configuration, hosting and health abstractions.
 - [Azure SDK for .NET](https://github.com/Azure/azure-sdk-for-net): Key Vault data-plane and resource-management clients.
 - [Infisical](https://infisical.com): the secret-management platform whose public API facts this SDK implements against.
-- [Refit](https://github.com/reactiveui/refit): typed HTTP clients in the Infisical packages.
 - [TUnit](https://tunit.dev): the test framework behind every offline suite.
 - [GitHub Actions](https://github.com/features/actions) and [Shields.io](https://shields.io): verification and documentation presentation.
 
@@ -481,7 +482,7 @@ Dependencies and generated artifacts retain their own terms; resolved versions, 
 | --- | --- |
 | Runtime | .NET 10, SDK 10.0.404 |
 | Architecture | BCL-only core; provider packages depend inward on Core |
-| HTTP | Refit typed HTTP clients |
+| HTTP | `HttpClient`; Infisical wire code generated at build time with NSwag |
 | Azure | Azure SDK for .NET (Key Vault data plane and resource management) |
 | Configuration | Microsoft.Extensions.Configuration |
 | Hosting | Microsoft.Extensions.Hosting and health abstractions |
@@ -509,7 +510,7 @@ Dependencies and generated artifacts retain their own terms; resolved versions, 
 [license-shield]: https://img.shields.io/github/license/islamu-ngo/SecretKit?color=1BC47D&style=flat-square
 [dotnet-link]: https://dotnet.microsoft.com
 [dotnet-shield]: https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square&logo=dotnet&logoColor=white
-[packages-shield]: https://img.shields.io/badge/packages-7-0EA5E9?style=flat-square
+[packages-shield]: https://img.shields.io/badge/packages-9-0EA5E9?style=flat-square
 [status-shield]: https://img.shields.io/badge/status-development_preview-F59E0B?style=flat-square
 [commit-link]: https://github.com/islamu-ngo/SecretKit/commits/main
 [commit-shield]: https://img.shields.io/github/last-commit/islamu-ngo/SecretKit?style=flat-square

@@ -66,12 +66,14 @@ do not erase the native failures or qualify changed source and archives.
 
 ## Platform and release limits
 
-Linux .NET 10 evidence does not establish the required hosted multi-OS release
-matrix, macOS/ARM coverage, downstream NativeAOT or Azure trimming. Five packages
-declare AOT compatibility; the Azure packages retain their documented limits.
+Package-only Infisical Runtime and Management NativeAOT probes passed offline
+on Linux x64 on December 1, 2026. This is separate from the six packages'
+AOT compatibility annotations. It does not establish the hosted multi-OS
+release matrix, downstream application compatibility, or Azure trimming.
+The Azure packages retain their documented limits.
 See [provider support](provider-support.md).
 
-The four-package local profile and seven-package release family remain distinct.
+The five-package local profile and nine-package release family remain distinct.
 The local 17-case functional, 21-case native and supplemental hardening
 denominators retain their meanings; the selected family counts above do not
 replace them. Exact source, original archive hashes, candidate/tag provenance,

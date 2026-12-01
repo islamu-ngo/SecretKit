@@ -47,13 +47,14 @@ handoff. For a source-only first run, use [getting started](getting-started.md).
 | `SecretKit.Core` | Required common contracts and opaque owned secret material |
 | `SecretKit.Infisical` | Required typed Infisical provider access |
 | `SecretKit.Extensions.Configuration` | Optional prepared generations and explicit plaintext configuration export |
-| `SecretKit.Extensions.Hosting` | Optional explicitly started authentication maintenance and health |
+| `SecretKit.Extensions.Hosting` | Provider-neutral HTTP pipelines and opt-in read retry |
+| `SecretKit.Extensions.Hosting.Infisical` | Optional explicitly started authentication maintenance and health |
 
 Azure and management packages remain separate existing work. Applications do not
 need them for ordinary Infisical reads and selected value writes. No umbrella
 package, database driver, UI, Event model, or Configurator runtime is required.
-The four-package qualification profile does not mean every application
-must install all four packages.
+The five-package qualification profile does not mean every application
+must install all five packages.
 
 ## Build and verify one immutable local candidate
 
@@ -71,8 +72,8 @@ dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verific
 ```
 
 Choose a previously absent absolute cohort directory with an existing parent.
-Preparation retains both isolated build outputs and caches. It produces seven
-original packages and their symbols, four byte-identical selected originals and
+Preparation retains both isolated build outputs and caches. It produces eight
+original packages and their symbols, five byte-identical selected originals and
 symbols, a second independently compiled family and selected subset, the local
 qualification record, and frozen console/worker/web demo inputs. DLL, portable
 PDB and document checksums must agree across builds; ZIP-byte equality is only
@@ -115,32 +116,32 @@ publication evidence retain their existing distinct meanings and denominators.
 The nonpackable Release tool now has two independent commands. Neither reads
 publisher/provider credentials, constructs a public release, opens a publication
 journal, nor calls Infisical. The source-owned
-[profile](../internal/local/infisical-runtime.json) fixes the four package IDs,
+[profile](../internal/local/infisical-runtime.json) fixes the five package IDs,
 one exact version, eight runtime member signatures and S01-S16 as the required
 scenario denominator. The native read is limited to `Raw IncludeImports=false`.
 The scenario list declares required coverage; preparing a record does not mark
 any scenario, installed consumer or native operation as passed.
 
-Put only the four original unsigned `.nupkg` files in a dedicated directory.
+Put only the five original unsigned `.nupkg` files in a dedicated directory.
 Do not include symbol archives, Azure/management packages, nested directories,
-or other files. Existing seven-package tests still use their own complete
+or other files. The nine-package tests still use their own complete
 candidate directory. The source-owned profile currently selects
 `0.2.0-integration.3`; this does not change the global/default version or public
-candidate. Build that exact version and pack the four originals into a fresh,
-previously absent directory separately from the default seven-pack originals:
+candidate. Build that exact version and pack the five originals into a fresh,
+previously absent directory separately from the default nine-package originals:
 
 ```bash
 local_version=0.2.0-integration.3
 dotnet build SecretKit.slnx --configuration Release --no-restore -p:Version="$local_version"
-for package in SecretKit.Core SecretKit.Infisical SecretKit.Extensions.Configuration SecretKit.Extensions.Hosting; do
+for package in SecretKit.Core SecretKit.Infisical SecretKit.Extensions.Configuration SecretKit.Extensions.Hosting SecretKit.Extensions.Hosting.Infisical; do
   dotnet pack "src/$package/$package.csproj" --configuration Release --no-build --no-restore \
     -p:Version="$local_version" -p:IncludeSymbols=false --output artifacts/infisical-originals
 done
 ```
 
-Do not mix these archives with an earlier version or default seven-package
+Do not mix these archives with an earlier version or default nine-package
 candidate. The full solution build retains regression projects; the explicit
-pack selection defines this independent four-package output. Then run:
+pack selection defines this independent five-package output. Then run:
 
 ```bash
 dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
@@ -225,7 +226,7 @@ against the exact originals. Only internal exact versions, internal dependency
 versions and original content hashes may change. External package versions,
 hashes, edges and framework graphs remain fixed. Source locks are not rewritten.
 
-The cohort's `demos/` directory contains four unchanged originals, a copy of the
+The cohort's `demos/` directory contains five unchanged originals, a copy of the
 producer qualification, frozen per-app locks and `demo-inputs.json`. The manifest
 binds the actual SDK, commit label, run/attempt, original and staged lock hashes,
 and fixed source inventories. The post-pack verb verifies these bindings and
@@ -243,7 +244,7 @@ consumer writes its own host-local observations.
 ## Portable repository feed
 
 The retained `handoff/` contains `NuGet.Config`, `README.md`, `packages.sha256`
-and `feed/` with exactly four unchanged `.nupkg` archives. Its local source is
+and `feed/` with exactly five unchanged `.nupkg` archives. Its local source is
 relative to the configuration file; `SecretKit.*` maps only to that source.
 External dependencies use the explicitly configured nuget.org source. This is
 portable SecretKit distribution, not a fully offline mirror of all dependencies.
@@ -319,7 +320,7 @@ or interpret approval submission as an active credential.
 | Application acceptance | Only the application's tested integration and deployment |
 | Public publication approval | A separate release decision; never implied by the rows above |
 
-The repository-wide public publisher currently requires seven packages and both
+The repository-wide public publisher currently requires nine packages and both
 providers under `complete-live`. That remains a separate, stricter protocol, not
 the acceptance denominator for the new local goal. No public publishing phase
 or Event repository work is part of this local-readiness workstream.
