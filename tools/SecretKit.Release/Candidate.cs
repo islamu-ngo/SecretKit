@@ -72,7 +72,7 @@ public static partial class Candidate
         }).ToArray();
         byte[] scopeBytes = JsonSerializer.SerializeToUtf8Bytes(scope, Manifest.JsonOptions);
         var manifest = new ReleaseManifest(2, "SecretKit", proposal.Version, commit, Manifest.Repository, run,
-            proposal.Publisher, proposal.Owner, "SecretKit.", "release", Manifest.Hash(notices),
+            proposal.Publisher, proposal.Owner, "SecretKit.", Manifest.PublicationEnvironment, Manifest.Hash(notices),
             new("scope.json", Manifest.Hash(scopeBytes)), originals, []);
         InspectOriginals(packages, manifest);
         NewDirectory(output);
@@ -117,7 +117,8 @@ public static partial class Candidate
                 attestation.Reviewer != manifest.Owner && attestation.Reviewer != manifest.Publisher &&
                 attestation.ObservedAt <= preparation.ObservedAt && Manifest.SafeLabel(attestation.EvidenceLocator) &&
                 Manifest.IsHash(attestation.EvidenceSha256), "candidate-authority");
-            CheckResults(attestation.Checks, Checks(attestation.Kind, manifest, scope));
+            GateSemantics.ValidateChecks(attestation.Checks, Checks(attestation.Kind, manifest, scope),
+                "candidate-check-coverage", "candidate-check-failed");
         }
     }
 
@@ -152,15 +153,17 @@ public static partial class Candidate
                     report.Prerequisites.All(p => p.Provider == provider), "native-harness-provider");
                 Guard.Require(raw.Count == 0 || report.Installation == raw[0].Installation,
                     "native-harness-installation");
-                CheckResults(report.Checks, scope.NativeOperations.Where(o => o.Provider == provider).Select(o => o.Key));
+                GateSemantics.ValidateChecks(report.Checks,
+                    scope.NativeOperations.Where(o => o.Provider == provider).Select(o => o.Key),
+                    "candidate-check-coverage", "candidate-check-failed");
                 ValidatePrerequisites(directory,
                     scope with { ProviderScopes = scope.ProviderScopes.Where(s => s.Provider == provider).ToArray() },
                     report.Prerequisites);
-                Manifest.ExactSet(report.NativeCases.Select(CaseKey),
+                Manifest.ExactSet(report.NativeCases.Select(GateSemantics.CaseKey),
                     scope.NativeOperations.Where(o => o.Provider == provider).SelectMany(o =>
                         inventories.Single(i => i.Provider == provider).Operations.Single(i => i.Id == o.Operation)
-                            .RequiredCases.Select(c => CaseKey(new(provider, o.Operation, o.Variant, o.Scope, c,
-                                true, true, "observed")))), "candidate-native-coverage");
+                            .RequiredCases.Select(c => GateSemantics.CaseKey(provider, o.Operation, o.Variant, o.Scope, c))),
+                    "candidate-native-coverage");
                 Guard.Require(report.NativeCases.All(c => c.Passed && c.EffectObserved && c.ReasonCode == "observed"),
                     "candidate-native-effect");
                 raw.Add(report);
@@ -311,15 +314,6 @@ public static partial class Candidate
         Guard.Require(observed.All(p => p.Confirmed), "candidate-prerequisite-unconfirmed");
     }
 
-    private static void CheckResults(CheckObservation[] observed, IEnumerable<string> expected)
-    {
-        Manifest.ExactSet(observed.Select(c => c.Key), expected, "candidate-check-coverage");
-        Guard.Require(observed.All(c => c.Passed && c.ReasonCode == "observed"), "candidate-check-failed");
-    }
-
-    private static string CaseKey(NativeCaseObservation c) =>
-        $"{c.Provider}/{c.Operation}/{Uri.EscapeDataString(c.Variant)}/{c.Scope}/{c.Case}";
-
     private static string[] Checks(string kind, ReleaseManifest manifest, ReleaseScope scope) => kind switch
     {
         "native-operations" or "live-conformance" => scope.NativeOperations.Select(o => o.Key).ToArray(),
@@ -328,8 +322,8 @@ public static partial class Candidate
         "notices" => [manifest.NoticesSha256],
         "namespace-rights" => [.. Manifest.PackageIds, manifest.Prefix],
         "publisher-rights" => [$"publisher:{manifest.Publisher}", $"owner:{manifest.Owner}"],
-        "oidc-registration" => [$"{Manifest.RepositoryName}/publish.yml/release", "https://www.nuget.org"],
-        "protected-environment" => ["release", "required-reviewers", "prevent-self-review", "main-only"],
+        "oidc-registration" => [$"{Manifest.RepositoryName}/publish.yml/{Manifest.PublicationEnvironment}", "https://www.nuget.org"],
+        "protected-environment" => [Manifest.PublicationEnvironment, "required-reviewers", "prevent-self-review", "main-only"],
         _ => throw new ReleaseException("candidate-gate-kind")
     };
 

@@ -47,7 +47,7 @@ internal sealed class TestBundle : IDisposable
                      "eng/ArmContracts/Generate.cs", "eng/ArmContracts/LockedPackage.fsx",
                      "eng/ArmContracts/ArmContracts.targets",
                      "src/SecretKit.AzureKeyVault.Management/packages.lock.json"
-                 }.Select(file => new FileDigest(file, new string('a', 64))) : [])],
+                 }.Select(file => new FileDigest(file, new string('a', 64))) : Admission.InfisicalContractInputs.Select(file => new FileDigest(file, new string('a', 64))))],
                 [new("read", $"SecretKit.{provider}.Client.ReadAsync", ["selected-version", "current-version"],
                     "implemented-subset", "Independently witnessed selected read outcome.",
                     ["read-effect", "denied-read"], ["owned-environment", "runtime-identity", "observer-identity"])],
@@ -81,8 +81,8 @@ internal sealed class TestBundle : IDisposable
                 "compatibility-install" => scope.Platforms,
                 "namespace-rights" => [.. Manifest.PackageIds, "SecretKit."],
                 "publisher-rights" => ["publisher:test-user", "owner:test-owner"],
-                "oidc-registration" => [$"{Manifest.RepositoryName}/publish.yml/release", "https://www.nuget.org"],
-                "protected-environment" => ["release", "required-reviewers", "prevent-self-review", "main-only"],
+                "oidc-registration" => [$"{Manifest.RepositoryName}/publish.yml/nuget-release", "https://www.nuget.org"],
+                "protected-environment" => ["nuget-release", "required-reviewers", "prevent-self-review", "main-only"],
                 "provenance" => [Commit, .. packages.Select(p => p.Sha256)],
                 "notices" => [noticesHash],
                 _ => throw new InvalidOperationException()
@@ -152,7 +152,7 @@ internal sealed class TestBundle : IDisposable
             return new GateRecord(kind, file.File, file.Sha256);
         }).ToArray();
         Data = new(2, "SecretKit", Version, Commit, Manifest.Repository, 12, "test-user", "test-owner",
-            "SecretKit.", "release", noticesHash, scopeFile, packages, gates);
+            "SecretKit.", "nuget-release", noticesHash, scopeFile, packages, gates);
         Index = new(1, "independent-release-evidence", Manifest.RepositoryName, Commit, Version, 12, 1,
             RunStart.AddMinutes(10), inventoryFiles, origins.ToArray(), attestations.ToArray());
         Approval = new("", Commit, Version, 12, 34, new string('b', 64), scopeFile.Sha256,

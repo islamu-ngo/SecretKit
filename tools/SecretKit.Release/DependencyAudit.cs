@@ -203,7 +203,9 @@ public static class DependencyAudit
         if (Path.GetFileName(project) == "SecretKit.InfisicalConsumer.csproj")
         {
             bool configuration = product.Any(library => library.StartsWith("SecretKit.Extensions.Configuration/", StringComparison.Ordinal));
-            bool hosting = product.Any(library => library.StartsWith("SecretKit.Extensions.Hosting/", StringComparison.Ordinal));
+            bool hosting = product.Any(library => library.StartsWith("SecretKit.Extensions.Hosting.Infisical/", StringComparison.Ordinal));
+            Guard.Require(hosting == product.Any(library => library.StartsWith("SecretKit.Extensions.Hosting/",
+                StringComparison.Ordinal)), "audit-installed-hosting-closure");
             mode = (configuration, hosting) switch
             {
                 (true, true) => "full",

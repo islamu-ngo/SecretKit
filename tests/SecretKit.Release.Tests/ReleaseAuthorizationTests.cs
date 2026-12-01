@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Release;
 
@@ -130,7 +131,19 @@ public sealed class ReleaseAuthorizationTests
             AdmittedAt = Now.AddDays(-29).AddTicks(1)
         };
         await Assert.That(() => ReleaseAuthorization.Validate(AuthorizationPurpose.ReadOnlyRecovery,
-            original, Approval(), Hash, Head, true, null, new Clock())).Throws<ReleaseException>();
+            original, Approval(), Hash, Head, true, null, new Clock()))
+            .Throws<ReleaseException>().WithMessage("original-admission-binding");
+    }
+
+    [Test]
+    public async Task AdmissionBeforeProducerCompletionCannotAuthorizeRelease()
+    {
+        OriginalAdmission original = Original(TimeSpan.FromHours(1));
+        original = original with { AdmittedAt = original.ProducerCompletedAt.AddTicks(-1) };
+
+        await Assert.That(() => ReleaseAuthorization.Validate(AuthorizationPurpose.InitialAdmission,
+            original, Approval(), Hash, Head, true, null, new Clock()))
+            .Throws<ReleaseException>().WithMessage("original-admission-binding");
     }
 
     [Test]
@@ -158,8 +171,62 @@ public sealed class ReleaseAuthorizationTests
             Manifest.PackageIds[1], "12-1", TestBundle.Commit, true)).Throws<ReleaseException>();
         journal.Save(journal.Head.Packages);
         await Assert.That(() => ReleaseAuthorization.ValidateTransaction(action, journal, release,
-            package, "12-1", TestBundle.Commit, true)).Throws<ReleaseException>();
+            package, "12-1", TestBundle.Commit, true))
+            .Throws<ReleaseException>().WithMessage("action-successor-head");
         await Assert.That(journal.Head.Packages.Single(p => p.Id == package).State).IsEqualTo("unknown");
+    }
+
+    [Test]
+    public async Task MutationCannotStartAtAnUnapprovedJournalHead()
+    {
+        using var bundle = new TestBundle();
+        VerifiedRelease release = bundle.Verify();
+        using var journal = new Journal(bundle.JournalPath, release);
+        journal.Save(journal.Head.Packages);
+        string package = Manifest.PackageIds[0];
+        ActionAuthorization action = Action(TimeSpan.Zero) with
+        {
+            ManifestSha256 = release.ManifestSha256,
+            JournalHead = journal.HeadSha256,
+            PackageSha256 = release.Manifest.Packages.Single(p => p.Id == package).Sha256,
+            WorkflowCommit = TestBundle.Commit
+        };
+        action = action with { JournalHead = action.JournalHead == Head ? Hash : Head };
+
+        await Assert.That(() => ReleaseAuthorization.ValidateTransaction(action, journal, release,
+            package, "12-1", TestBundle.Commit, dispatch: false))
+            .Throws<ReleaseException>().WithMessage("action-starting-head");
+    }
+
+    [Test]
+    [Arguments("previous-hash")]
+    [Arguments("sequence")]
+    public async Task PersistedPreparedCheckpointMustLinkToItsImmediatePredecessor(string fault)
+    {
+        using var bundle = new TestBundle();
+        VerifiedRelease release = bundle.Verify();
+        string package = Manifest.PackageIds[0];
+        using (var journal = new Journal(bundle.JournalPath, release))
+        {
+            journal.Save(journal.Head.Packages);
+            PackageState pending = journal.Head.Packages.Single(p => p.Id == package);
+            journal.Set(pending with { State = "unknown", Attempt = "12-1" });
+            Checkpoint prepared = journal.Head;
+            Checkpoint broken = fault switch
+            {
+                "previous-hash" => prepared with { PreviousSha256 = prepared.PreviousSha256 == Head ? Hash : Head },
+                "sequence" => prepared with { Sequence = prepared.Sequence + 1 },
+                _ => throw new InvalidOperationException()
+            };
+            // Keep the filename intact so the checkpoint record, not the filename, is checked.
+            File.WriteAllBytes(Path.Combine(bundle.JournalPath, $"{prepared.Sequence:D6}.json"),
+                JsonSerializer.SerializeToUtf8Bytes(broken, Manifest.JsonOptions));
+        }
+
+        await Assert.That(() =>
+        {
+            using var journal = new Journal(bundle.JournalPath, release);
+        }).Throws<ReleaseException>().WithMessage("journal-chain");
     }
 
     private sealed class NoFeed : IPackageFeed
@@ -269,6 +336,7 @@ public sealed class ReleaseAuthorizationTests
     [Arguments("manifest")]
     [Arguments("head")]
     [Arguments("self-review")]
+    [Arguments("owner-review")]
     public async Task OlderOriginalNeverRenewsMissingOrInvalidActionAuthority(string fault)
     {
         ActionAuthorization? action = Action(TimeSpan.FromHours(1));
@@ -283,11 +351,13 @@ public sealed class ReleaseAuthorizationTests
             "manifest" => action with { ManifestSha256 = new string('d', 64) },
             "head" => action with { JournalHead = new string('d', 64) },
             "self-review" => action with { Reviewer = "publisher" },
+            "owner-review" => action with { Reviewer = "owner" },
             _ => throw new InvalidOperationException()
         };
+        string reason = fault == "absent" ? "mutation-authorization-required" : "mutation-authorization-invalid";
         await Assert.That(() => ReleaseAuthorization.Validate(AuthorizationPurpose.MutationAction,
             Original(TimeSpan.FromDays(30)), Approval(), Hash, Head, true, action, new Clock()))
-            .Throws<ReleaseException>();
+            .Throws<ReleaseException>().WithMessage(reason);
     }
 
     [Test]
@@ -309,6 +379,7 @@ public sealed class ReleaseAuthorizationTests
         await Assert.That(() => ReleaseAuthorization.Validate(AuthorizationPurpose.ReadOnlyRecovery,
             original, Approval(), Hash, Head, fault != "unavailable",
             fault == "recovery-with-action" ? Action(TimeSpan.Zero) : null, new Clock()))
-            .Throws<ReleaseException>();
+            .Throws<ReleaseException>().WithMessage(fault == "recovery-with-action"
+                ? "recovery-mutation-authority" : "original-admission-binding");
     }
 }

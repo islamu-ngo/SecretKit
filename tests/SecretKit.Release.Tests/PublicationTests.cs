@@ -7,16 +7,19 @@ public sealed class PublicationTests
     [Test]
     [Arguments("valid")]
     [Arguments("missing-journal")]
+    [Arguments("missing-predecessor")]
     [Arguments("expired-original")]
     [Arguments("wrong-head")]
     [Arguments("wrong-original-hash")]
     [Arguments("initial-short-retention")]
+    [Arguments("initial-short-final-report")]
+    [Arguments("initial-exact-retention")]
     [Arguments("initial-valid")]
     public async Task RecoveryCliVerifiesOriginalUnknownHistoryWithoutCredentials(string fault)
     {
         using var bundle = new TestBundle();
         bool initial = fault.StartsWith("initial-", StringComparison.Ordinal);
-        bool valid = fault is "valid" or "initial-valid";
+        bool valid = fault is "valid" or "initial-valid" or "initial-exact-retention";
         DateTimeOffset produced = initial
             ? DateTimeOffset.UtcNow.AddMinutes(-30)
             : DateTimeOffset.UtcNow.AddDays(fault == "expired-original" ? -100 : -30);
@@ -30,6 +33,8 @@ public sealed class PublicationTests
             journal.Set(journal.Head.Packages[0] with { State = "unknown", Attempt = "12-1" });
             head = journal.HeadSha256;
         }
+        if (fault == "missing-predecessor")
+            File.Delete(Path.Combine(bundle.JournalPath, "000001.json"));
         var original = new OriginalAdmission(1, bundle.Approval.ManifestSha256,
             bundle.Approval.EvidenceSha256, bundle.Approval.ArtifactId, bundle.Approval.ArtifactDigest,
             bundle.Index.ReviewedAt, produced);
@@ -46,14 +51,21 @@ public sealed class PublicationTests
         });
         if (initial)
         {
+            DateTimeOffset horizon = produced.AddDays(90);
             bundle.WriteOracle("artifact-metadata.json", new
             {
                 id = bundle.Approval.ArtifactId,
                 expired = false,
                 digest = "sha256:" + bundle.Approval.ArtifactDigest,
                 workflow_run = new { id = bundle.Approval.SourceRunId, head_sha = TestBundle.Commit },
-                expires_at = produced.AddDays(fault == "initial-short-retention" ? 30 : 120)
+                expires_at = fault switch
+                {
+                    "initial-short-retention" => horizon.AddTicks(-1),
+                    "initial-exact-retention" => horizon,
+                    _ => produced.AddDays(120)
+                }
             });
+            long finalReportId = bundle.Index.Reports[^1].ArtifactId;
             foreach (ReportOrigin report in bundle.Index.Reports)
             {
                 bundle.WriteOracle($"{report.ArtifactId}-artifact.json", new
@@ -64,7 +76,12 @@ public sealed class PublicationTests
                     name = $"secretkit-report-{report.JobId}",
                     workflow_run = new { id = bundle.Approval.SourceRunId, head_sha = TestBundle.Commit },
                     created_at = TestBundle.RunStart.AddMinutes(3),
-                    expires_at = produced.AddDays(120)
+                    expires_at = fault switch
+                    {
+                        "initial-short-final-report" when report.ArtifactId == finalReportId => horizon.AddTicks(-1),
+                        "initial-exact-retention" => horizon,
+                        _ => produced.AddDays(120)
+                    }
                 });
             }
         }
@@ -129,12 +146,14 @@ public sealed class PublicationTests
             : "original-artifacts-and-history-verified")).IsEqualTo(valid);
         string expectedError = fault switch
         {
-            "valid" or "initial-valid" => "",
+            "valid" or "initial-valid" or "initial-exact-retention" => "",
             "missing-journal" => "existing-journal-required",
+            "missing-predecessor" => "journal-sequence",
             "expired-original" => "recovery-window-expired",
             "wrong-head" => "journal-approval",
             "wrong-original-hash" => "protected-authorization-hash",
             "initial-short-retention" => "candidate-retention-window",
+            "initial-short-final-report" => "evidence-retention-window",
             _ => throw new InvalidOperationException()
         };
         await Assert.That((await stderr).Trim()).IsEqualTo(expectedError);

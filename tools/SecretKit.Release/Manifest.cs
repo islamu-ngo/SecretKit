@@ -37,11 +37,12 @@ public static partial class Manifest
 {
     public const string Repository = "https://github.com/islamu-ngo/SecretKit";
     public const string RepositoryName = "islamu-ngo/SecretKit";
+    internal const string PublicationEnvironment = "nuget-release";
     public static IReadOnlyList<string> PackageIds { get; } = Array.AsReadOnly(new[]
     {
         "SecretKit.Core", "SecretKit.Infisical", "SecretKit.AzureKeyVault",
-        "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting",
-        "SecretKit.Infisical.Management", "SecretKit.AzureKeyVault.Management"
+        "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical",
+        "SecretKit.Infisical.Management", "SecretKit.AzureKeyVault.Management", "SecretKit.Extensions.Hosting.AzureKeyVault"
     });
     public static IReadOnlyList<string> GateKinds { get; } = Array.AsReadOnly(new[]
     {
@@ -112,7 +113,7 @@ public static partial class Manifest
         Guard.Require(manifest.Family == "SecretKit" && VersionPattern().IsMatch(manifest.Version), "family-version");
         Guard.Require(CommitPattern().IsMatch(manifest.SourceCommit) && manifest.Repository == Repository &&
             manifest.SourceRunId > 0, "source-binding");
-        Guard.Require(manifest.Environment == "release" && manifest.Prefix == "SecretKit." &&
+        Guard.Require(manifest.Environment == PublicationEnvironment && manifest.Prefix == "SecretKit." &&
             SafeIdentity(manifest.Publisher) && SafeIdentity(manifest.Owner) &&
             IsHash(manifest.NoticesSha256), "publisher-binding");
         Guard.Require(Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) !=
@@ -167,8 +168,8 @@ public static partial class Manifest
                 "compatibility-install" => scope.Platforms,
                 "namespace-rights" => [.. PackageIds, manifest.Prefix],
                 "publisher-rights" => [$"publisher:{manifest.Publisher}", $"owner:{manifest.Owner}"],
-                "oidc-registration" => [$"{RepositoryName}/publish.yml/release", "https://www.nuget.org"],
-                "protected-environment" => ["release", "required-reviewers", "prevent-self-review", "main-only"],
+                "oidc-registration" => [$"{RepositoryName}/publish.yml/{PublicationEnvironment}", "https://www.nuget.org"],
+                "protected-environment" => [PublicationEnvironment, "required-reviewers", "prevent-self-review", "main-only"],
                 "provenance" => [manifest.SourceCommit, .. manifest.Packages.Select(p => p.Sha256)],
                 "notices" => [manifest.NoticesSha256],
                 _ => throw new ReleaseException("gate-kind")

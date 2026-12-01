@@ -65,7 +65,8 @@ public sealed class DemoInputsTests
     public async Task SubstitutionCannotBeAdmitted(string fault)
     {
         using var fixture = new DemoFixture();
-        string staged = Path.Combine(fixture.Bundle, "locks/console/packages.lock.json");
+        string app = fault == "external-hash" ? "worker" : "console";
+        string staged = Path.Combine(fixture.Bundle, "locks", app, "packages.lock.json");
         switch (fault)
         {
             case "missing-lock": File.Delete(staged); break;
@@ -107,12 +108,13 @@ public sealed class DemoInputsTests
             case "range":
                 JsonObject graph = JsonNode.Parse(File.ReadAllBytes(staged))!.AsObject();
                 JsonNode framework = graph["dependencies"]!["net10.0"]!;
-                if (fault == "external-hash") framework["Refit"]!["contentHash"] = Convert.ToBase64String(new byte[64]);
-                if (fault == "dependency") framework["SecretKit.Infisical"]!["dependencies"]!["Refit"] = "99.0.0";
+                if (fault == "external-hash") framework["Microsoft.Extensions.Hosting"]!["contentHash"] = Convert.ToBase64String(new byte[64]);
+                if (fault == "dependency") framework["SecretKit.Infisical"]!["dependencies"]!["SecretKit.Core"] = "99.0.0";
                 if (fault == "range") framework["SecretKit.Core"]!["requested"] = "[0.0.0, )";
                 if (fault == "framework") graph["dependencies"]!["net9.0"] = framework.DeepClone();
                 File.WriteAllText(staged, graph.ToJsonString());
-                fixture.ChangeManifest(m => m["apps"]![0]!["lockSha256"] = Manifest.Hash(File.ReadAllBytes(staged)));
+                fixture.ChangeManifest(m => m["apps"]!.AsArray().Single(a => a!["id"]!.GetValue<string>() == app)!
+                    ["lockSha256"] = Manifest.Hash(File.ReadAllBytes(staged)));
                 break;
             default:
                 fixture.ChangeManifest(m =>

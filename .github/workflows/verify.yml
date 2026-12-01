@@ -1,642 +1,705 @@
-{
-  "name": "Credential-free SDK verification",
-  "on": {
-    "push": { "branches": ["main"] },
-    "pull_request": {}
-  },
-  "permissions": { "contents": "read" },
-  "jobs": {
-    "format": {
-      "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 20,
-      "steps": [
-        {
-          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-          "with": { "ref": "${{ github.sha }}", "persist-credentials": false }
-        },
-        {
-          "uses": "actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9",
-          "with": { "global-json-file": "global.json" }
-        },
-        {
-          "id": "format",
-          "run": "dotnet restore SecretKit.slnx --locked-mode\ndotnet format SecretKit.slnx --verify-no-changes --no-restore --verbosity quiet"
-        }
-      ]
-    },
-    "operator": {
-      "runs-on": "${{ matrix.runner }}",
-      "timeout-minutes": 30,
-      "defaults": { "run": { "shell": "bash" } },
-      "strategy": {
-        "fail-fast": false,
-        "matrix": {
-          "include": [
-            { "runner": "ubuntu-24.04", "platform": "linux-x64-net10.0" },
-            { "runner": "windows-2025", "platform": "windows-x64-net10.0" },
-            { "runner": "macos-15", "platform": "osx-arm64-net10.0" }
-          ]
-        }
-      },
-      "steps": [
-        {
-          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-          "with": { "ref": "${{ github.sha }}", "persist-credentials": false }
-        },
-        {
-          "uses": "actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9",
-          "with": { "global-json-file": "global.json" },
-          "id": "sdk",
-          "env": { "DOTNET_INSTALL_DIR": "${{ runner.temp }}/secretkit-operator-dotnet" }
-        },
-        { "id": "platform", "run": "dotnet --info" },
-        { "id": "restore", "run": "dotnet restore SecretKit.slnx --locked-mode" },
-        {
-          "id": "build",
-          "run": "dotnet build tests/SecretKit.Consumer.Tests/SecretKit.Consumer.Tests.csproj -c Release --no-restore\ndotnet build tests/SecretKit.Infisical.Tests/SecretKit.Infisical.Tests.csproj -c Release --no-restore"
-        },
-        {
-          "id": "tests",
-          "run": "dotnet test --project tests/SecretKit.Consumer.Tests/SecretKit.Consumer.Tests.csproj -c Release --no-build --minimum-expected-tests 1 --zero-tests-policy strict\ndotnet test --project tests/SecretKit.Infisical.Tests/SecretKit.Infisical.Tests.csproj -c Release --no-build --minimum-expected-tests 1 --zero-tests-policy strict"
-        },
-        {
-          "id": "sample",
-          "run": "dotnet run --project samples/Infisical.OperatorWorkflow/Infisical.OperatorWorkflow.csproj -c Release --no-build"
-        }
-      ]
-    },
-    "offline": {
-      "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 45,
-      "defaults": {
-        "run": {
-          "shell": "bash"
-        }
-      },
-      "outputs": {
-        "candidate": "${{ steps.proposal.outputs.candidate }}",
-        "version": "${{ steps.proposal.outputs.version }}"
-      },
-      "env": {
-        "SECRETKIT_CANDIDATE_VERSION": "0.1.0-preview.1",
-        "SECRETKIT_CANDIDATE_DIRECTORY": "${{ github.workspace }}/artifacts/packages",
-        "SECRETKIT_TEST_HOSTS": "SecretKit.Core.Tests SecretKit.Infisical.Tests SecretKit.AzureKeyVault.Tests SecretKit.Consumer.Tests SecretKit.Assessment.Tests SecretKit.Configuration.Tests SecretKit.Hosting.Tests SecretKit.Infisical.Management.Tests SecretKit.AzureKeyVault.Management.Tests SecretKit.Release.Tests SecretKit.ProviderContract.Tests"
-      },
-      "steps": [
-        {
-          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-          "env": {
-            "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": "core.autocrlf",
-            "GIT_CONFIG_VALUE_0": "false"
-          },
-          "with": {
-            "ref": "${{ github.sha }}",
-            "persist-credentials": false
-          }
-        },
-        {
-          "uses": "actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9",
-          "with": {
-            "global-json-file": "global.json"
-          }
-        },
-        {
-          "id": "proposal",
-          "env": {
-            "QUALIFYING_SOURCE": "${{ github.event_name == 'push' && github.repository == 'islamu-ngo/SecretKit' && github.ref == 'refs/heads/main' && github.ref_protected }}"
-          },
-          "run": "candidate=false\nif [[ \"$QUALIFYING_SOURCE\" == true && -f docs/internal/releases/candidate.json ]]; then\n  candidate=true\n  SECRETKIT_CANDIDATE_VERSION=$(jq -er '.version | select(test(\"^(0|[1-9][0-9]*)\\\\.(0|[1-9][0-9]*)\\\\.(0|[1-9][0-9]*)(-[a-z][a-z0-9-]*(\\\\.(0|[1-9][0-9]*|[a-z][a-z0-9-]*))*)?$\"))' docs/internal/releases/candidate.json)\nfi\nprintf 'candidate=%s\\nversion=%s\\n' \"$candidate\" \"$SECRETKIT_CANDIDATE_VERSION\" >> \"$GITHUB_OUTPUT\"\nprintf 'SECRETKIT_CANDIDATE_VERSION=%s\\n' \"$SECRETKIT_CANDIDATE_VERSION\" >> \"$GITHUB_ENV\""
-        },
-        {
-          "id": "restore",
-          "run": "dotnet restore SecretKit.slnx --locked-mode"
-        },
-        {
-          "id": "build",
-          "run": "dotnet build SecretKit.slnx --configuration Release --no-restore -p:Version=\"$SECRETKIT_CANDIDATE_VERSION\""
-        },
-        {
-          "id": "offline_conformance_guards",
-          "run": "dotnet restore SecretKit.Conformance.slnx --locked-mode\ndotnet build SecretKit.Conformance.slnx --configuration Release --no-restore -p:Version=\"$SECRETKIT_CANDIDATE_VERSION\"\ndotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification offline-conformance"
-        },
-        {
-          "id": "dependency_audit",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll dependency-audit SecretKit.slnx \"$PWD/artifacts/verification/advisories/source\"\ndotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll dependency-audit SecretKit.Conformance.slnx \"$PWD/artifacts/verification/advisories/conformance\""
-        },
-        {
-          "id": "pack",
-          "run": "test ! -e \"$SECRETKIT_CANDIDATE_DIRECTORY\"\ndotnet pack SecretKit.slnx --configuration Release --no-build -p:Version=\"$SECRETKIT_CANDIDATE_VERSION\" --output \"$SECRETKIT_CANDIDATE_DIRECTORY\""
-        },
-        {
-          "id": "install_family",
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "offline-originals-${{ github.run_id }}-${{ github.run_attempt }}",
-            "path": "artifacts/packages/*.nupkg",
-            "if-no-files-found": "error",
-            "retention-days": 14
-          }
-        },
-        {
-          "id": "tests",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification ordinary"
-        },
-        {
-          "id": "candidate_inputs",
-          "if": "${{ steps.proposal.outputs.candidate == 'true' }}",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-prepare . \"$SECRETKIT_CANDIDATE_DIRECTORY\" artifacts/candidate-inputs"
-        },
-        {
-          "if": "${{ steps.proposal.outputs.candidate == 'true' }}",
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}",
-            "path": "artifacts/candidate-inputs",
-            "if-no-files-found": "error",
-            "retention-days": 120
-          }
-        },
-        {
-          "run": "mkdir -p artifacts/verification/local",
-          "id": "local_directory"
-        },
-        {
-          "id": "local_install",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification prepare-local \"$PWD/artifacts/local-cohort\""
-        },
-        {
-          "id": "demo_inputs",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification check \"$PWD/artifacts/local-cohort\""
-        },
-        {
-          "id": "demo_bundle",
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "local-cohort-${{ github.run_id }}-${{ github.run_attempt }}",
-            "path": "artifacts/local-cohort/family\nartifacts/local-cohort/symbols\nartifacts/local-cohort/local\nartifacts/local-cohort/local-symbols\nartifacts/local-cohort/rebuild-family\nartifacts/local-cohort/rebuild-symbols\nartifacts/local-cohort/rebuild-local\nartifacts/local-cohort/rebuild-local-symbols\nartifacts/local-cohort/qualification\nartifacts/local-cohort/demos\nartifacts/local-cohort/verification-cohort.json",
-            "if-no-files-found": "error",
-            "retention-days": 14
-          }
-        },
-        {
-          "id": "demo_tests",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification post-pack \"$PWD/artifacts/local-cohort\" \"$PWD/artifacts/verification/post-pack\""
-        },
-        {
-          "id": "dependency_audit_installed",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll dependency-audit-installed-set \"$PWD/artifacts/local-cohort\" \"$PWD/artifacts/verification/post-pack\" \"$PWD/artifacts/verification/advisories/installed\""
-        },
-        {
-          "id": "metadata",
-          "if": "${{ always() }}",
-          "env": {
-            "PURPOSE": "offline-verification",
-            "SOURCE": "${{ github.sha }}",
-            "RESTORE_RESULT": "${{ steps.restore.outcome }}",
-            "BUILD_RESULT": "${{ steps.build.outcome }}",
-            "PACK_RESULT": "${{ steps.pack.outcome }}",
-            "TEST_RESULT": "${{ steps.tests.outcome }}",
-            "SAMPLE_RESULT": "${{ steps.tests.outcome }}"
-          },
-          "run": "mkdir -p artifacts/verification\nprintf 'purpose=%s\\nsource=%s\\nversion=%s\\nrestore=%s\\nbuild=%s\\npack=%s\\ntests=%s\\nsamples=%s\\n' \"$PURPOSE\" \"$SOURCE\" \"$SECRETKIT_CANDIDATE_VERSION\" \"$RESTORE_RESULT\" \"$BUILD_RESULT\" \"$PACK_RESULT\" \"$TEST_RESULT\" \"$SAMPLE_RESULT\" > artifacts/verification/checks.txt\ndotnet --version > artifacts/verification/sdk.txt\nfor archive in \"$SECRETKIT_CANDIDATE_DIRECTORY\"/*.nupkg; do\n  [[ -f \"$archive\" ]] || continue\n  sha256sum \"$archive\" >> artifacts/verification/packages.sha256\ndone"
-        },
-        {
-          "id": "reports",
-          "if": "${{ always() }}",
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "offline-verification-${{ github.run_id }}-${{ github.run_attempt }}",
-            "path": "artifacts/verification",
-            "if-no-files-found": "error",
-            "retention-days": 14
-          }
-        }
-      ]
-    },
-    "install": {
-      "needs": [
-        "offline"
-      ],
-      "runs-on": "${{ matrix.runner }}",
-      "timeout-minutes": 30,
-      "strategy": {
-        "fail-fast": false,
-        "matrix": {
-          "include": [
-            {
-              "runner": "ubuntu-24.04",
-              "platform": "linux-x64-net10.0"
-            },
-            {
-              "runner": "windows-2025",
-              "platform": "windows-x64-net10.0"
-            }
-          ]
-        }
-      },
-      "defaults": {
-        "run": {
-          "shell": "bash"
-        }
-      },
-      "steps": [
-        {
-          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-          "with": {
-            "ref": "${{ github.sha }}",
-            "persist-credentials": false
-          },
-          "env": {
-            "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": "core.autocrlf",
-            "GIT_CONFIG_VALUE_0": "false"
-          }
-        },
-        {
-          "uses": "actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9",
-          "with": {
-            "global-json-file": "global.json"
-          }
-        },
-        {
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": {
-            "name": "local-cohort-${{ github.run_id }}-${{ github.run_attempt }}",
-            "path": "artifacts/local-cohort"
-          }
-        },
-        {
-          "id": "restore",
-          "run": "dotnet restore SecretKit.slnx --locked-mode"
-        },
-        {
-          "id": "build",
-          "run": "dotnet build SecretKit.slnx --configuration Release --no-restore"
-        },
-        {
-          "id": "test",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification post-pack \"$PWD/artifacts/local-cohort\" \"$PWD/artifacts/verification/post-pack\""
-        },
-        {
-          "id": "dependency_audit_installed",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll dependency-audit-installed-set \"$PWD/artifacts/local-cohort\" \"$PWD/artifacts/verification/post-pack\" \"$PWD/artifacts/verification/advisories/installed\""
-        },
-        {
-          "if": "${{ always() }}",
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "offline-install-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}",
-            "path": "artifacts/verification",
-            "if-no-files-found": "error",
-            "retention-days": 14
-          }
-        }
-      ]
-    },
-    "demos": {
-      "needs": [
-        "offline"
-      ],
-      "runs-on": "${{ matrix.runner }}",
-      "timeout-minutes": 45,
-      "defaults": {
-        "run": {
-          "shell": "bash"
-        }
-      },
-      "strategy": {
-        "fail-fast": false,
-        "matrix": {
-          "include": [
-            {
-              "runner": "ubuntu-24.04",
-              "platform": "linux-x64-net10.0"
-            },
-            {
-              "runner": "windows-2025",
-              "platform": "windows-x64-net10.0"
-            }
-          ]
-        }
-      },
-      "steps": [
-        {
-          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-          "env": {
-            "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": "core.autocrlf",
-            "GIT_CONFIG_VALUE_0": "false"
-          },
-          "with": {
-            "ref": "${{ github.sha }}",
-            "persist-credentials": false
-          }
-        },
-        {
-          "uses": "actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9",
-          "with": {
-            "global-json-file": "global.json"
-          }
-        },
-        {
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": {
-            "name": "local-cohort-${{ github.run_id }}-${{ github.run_attempt }}",
-            "path": "artifacts/local-cohort"
-          }
-        },
-        {
-          "id": "build",
-          "run": "dotnet restore SecretKit.slnx --locked-mode\ndotnet build SecretKit.slnx --configuration Release --no-restore"
-        },
-        {
-          "id": "check",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification check \"$PWD/artifacts/local-cohort\""
-        },
-        {
-          "id": "test",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification post-pack \"$PWD/artifacts/local-cohort\" \"$PWD/artifacts/verification/post-pack\""
-        },
-        {
-          "id": "dependency_audit_installed",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll dependency-audit-installed-set \"$PWD/artifacts/local-cohort\" \"$PWD/artifacts/verification/post-pack\" \"$PWD/artifacts/verification/advisories/installed\""
-        },
-        {
-          "if": "${{ always() }}",
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "demo-observations-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}",
-            "path": "artifacts/verification",
-            "if-no-files-found": "error",
-            "retention-days": 14
-          }
-        }
-      ]
-    },
-    "prerequisites": {
-      "needs": ["offline"],
-      "if": "${{ needs.offline.outputs.candidate == 'true' && github.event_name == 'push' && github.repository == 'islamu-ngo/SecretKit' && github.ref == 'refs/heads/main' && github.ref_protected }}",
-      "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 20,
-      "environment": "release-evidence",
-      "defaults": { "run": { "shell": "bash" } },
-      "steps": [
-        {
-          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-          "with": { "ref": "${{ github.sha }}", "persist-credentials": false }
-        },
-        {
-          "uses": "actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9",
-          "with": { "global-json-file": "global.json" }
-        },
-        {
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": { "name": "candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}", "path": "inputs" }
-        },
-        {
-          "id": "bootstrap",
-          "run": "dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode\ndotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore"
-        },
-        {
-          "id": "preparation",
-          "env": { "SECRETKIT_REVIEWED_PREPARATION": "${{ secrets.SECRETKIT_REVIEWED_PREPARATION }}" },
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-preparation inputs preparation"
-        },
-        {
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "candidate-preparation-${{ github.run_id }}-${{ github.run_attempt }}",
-            "path": "preparation",
-            "if-no-files-found": "error",
-            "retention-days": 120
-          }
-        }
-      ]
-    },
-    "native": {
-      "name": "${{ matrix.kind }}-${{ matrix.platform }}",
-      "needs": ["offline", "prerequisites"],
-      "if": "${{ needs.offline.outputs.candidate == 'true' && github.event_name == 'push' && github.repository == 'islamu-ngo/SecretKit' && github.ref == 'refs/heads/main' && github.ref_protected }}",
-      "runs-on": "${{ matrix.runner }}",
-      "timeout-minutes": 45,
-      "environment": "release-evidence",
-      "permissions": { "contents": "read", "actions": "read" },
-      "defaults": { "run": { "shell": "bash" } },
-      "strategy": {
-        "fail-fast": false,
-        "matrix": {
-          "kind": ["native-operations", "live-conformance"],
-          "include": [
-            { "platform": "linux-x64-net10.0", "runner": "ubuntu-24.04" },
-            { "platform": "windows-x64-net10.0", "runner": "windows-2025" }
-          ],
-          "platform": ["linux-x64-net10.0", "windows-x64-net10.0"],
-          "exclude": []
-        }
-      },
-      "env": {
-        "SECRETKIT_CANDIDATE_VERSION": "${{ needs.offline.outputs.version }}",
-        "SECRETKIT_CANDIDATE_DIRECTORY": "${{ github.workspace }}/inputs",
-        "SECRETKIT_NATIVE_INPUTS": "${{ github.workspace }}/inputs/candidate-inputs.json",
-        "SECRETKIT_NATIVE_KIND": "${{ matrix.kind }}",
-        "SECRETKIT_NATIVE_PLATFORM": "${{ matrix.platform }}"
-      },
-      "steps": [
-        {
-          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-          "with": { "ref": "${{ github.sha }}", "persist-credentials": false }
-        },
-        {
-          "uses": "actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9",
-          "with": { "global-json-file": "global.json" }
-        },
-        {
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": { "name": "candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}", "path": "inputs" }
-        },
-        {
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": { "name": "candidate-preparation-${{ github.run_id }}-${{ github.run_attempt }}", "path": "preparation" }
-        },
-        {
-          "id": "job",
-          "env": { "GH_TOKEN": "${{ github.token }}", "REPORT_JOB_NAME": "${{ matrix.kind }}-${{ matrix.platform }}" },
-          "run": "gh api --paginate --slurp \"repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100\" > jobs.json\nid=$(jq -er --arg name \"$REPORT_JOB_NAME\" '[.[].jobs[] | select(.name == $name and .status == \"in_progress\")] | if length == 1 then .[0].id else error(\"ambiguous-report-job\") end' jobs.json)\nprintf 'id=%s\\n' \"$id\" >> \"$GITHUB_OUTPUT\"\nprintf 'SECRETKIT_REPORT_JOB_ID=%s\\n' \"$id\" >> \"$GITHUB_ENV\""
-        },
-        {
-          "id": "harness",
-          "env": { "SECRETKIT_NATIVE_SETTINGS": "${{ secrets.SECRETKIT_NATIVE_SETTINGS }}" },
-          "run": "test -n \"$SECRETKIT_NATIVE_SETTINGS\"\ntest -f tests/fixtures/SecretKit.TestHarness/NativeObservationReport.cs || { printf 'native-harness-unavailable\\n' >&2; exit 1; }\nfor provider in Infisical AzureKeyVault; do\n  project=\"tests/SecretKit.$provider.Conformance.Tests/SecretKit.$provider.Conformance.Tests.csproj\"\n  test -f \"$project\" || { printf 'native-host-unavailable\\n' >&2; exit 1; }\n  dotnet restore \"$project\" --locked-mode\n  dotnet build \"$project\" --configuration Release --no-restore\ndone\ndotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode\ndotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore\nmkdir -p observations\nfor provider in Infisical AzureKeyVault; do\n  export SECRETKIT_NATIVE_REPORT=\"$GITHUB_WORKSPACE/observations/$provider.json\"\n  dotnet \"tests/SecretKit.$provider.Conformance.Tests/bin/Release/net10.0/SecretKit.$provider.Conformance.Tests.dll\" --minimum-expected-tests 1 --zero-tests-policy strict\ndone\ndotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs \"$SECRETKIT_NATIVE_KIND\" \"$SECRETKIT_NATIVE_PLATFORM\" observations report"
-        },
-        {
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "secretkit-report-${{ steps.job.outputs.id }}",
-            "path": "report/report.json",
-            "if-no-files-found": "error",
-            "retention-days": 120
-          }
-        }
-      ]
-    },
-    "compatibility": {
-      "name": "compatibility-install-${{ matrix.platform }}",
-      "needs": ["offline", "prerequisites"],
-      "if": "${{ needs.offline.outputs.candidate == 'true' && github.event_name == 'push' && github.repository == 'islamu-ngo/SecretKit' && github.ref == 'refs/heads/main' && github.ref_protected }}",
-      "runs-on": "${{ matrix.runner }}",
-      "timeout-minutes": 30,
-      "permissions": { "contents": "read", "actions": "read" },
-      "defaults": { "run": { "shell": "bash" } },
-      "strategy": {
-        "fail-fast": false,
-        "matrix": { "include": [
-          { "runner": "ubuntu-24.04", "platform": "linux-x64-net10.0" },
-          { "runner": "windows-2025", "platform": "windows-x64-net10.0" }
-        ] }
-      },
-      "env": {
-        "SECRETKIT_CANDIDATE_VERSION": "${{ needs.offline.outputs.version }}",
-        "SECRETKIT_CANDIDATE_DIRECTORY": "${{ github.workspace }}/inputs",
-        "SECRETKIT_PLATFORM_OBSERVATION": "${{ github.workspace }}/observations/installation.json"
-      },
-      "steps": [
-        {
-          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-          "with": { "ref": "${{ github.sha }}", "persist-credentials": false }
-        },
-        {
-          "uses": "actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9",
-          "with": { "global-json-file": "global.json" }
-        },
-        {
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": { "name": "candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}", "path": "inputs" }
-        },
-        {
-          "id": "job",
-          "env": { "GH_TOKEN": "${{ github.token }}", "REPORT_JOB_NAME": "compatibility-install-${{ matrix.platform }}" },
-          "run": "gh api --paginate --slurp \"repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100\" > jobs.json\nid=$(jq -er --arg name \"$REPORT_JOB_NAME\" '[.[].jobs[] | select(.name == $name and .status == \"in_progress\")] | if length == 1 then .[0].id else error(\"ambiguous-report-job\") end' jobs.json)\nprintf 'id=%s\\n' \"$id\" >> \"$GITHUB_OUTPUT\"\nprintf 'SECRETKIT_REPORT_JOB_ID=%s\\n' \"$id\" >> \"$GITHUB_ENV\""
-        },
-        {
-          "id": "measured_install",
-          "run": "dotnet restore tests/SecretKit.Package.Tests/SecretKit.Package.Tests.csproj --locked-mode\ndotnet build tests/SecretKit.Package.Tests/SecretKit.Package.Tests.csproj --configuration Release --no-restore\ndotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification public-install\ndotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs compatibility-install \"${{ matrix.platform }}\" observations report"
-        },
-        {
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "secretkit-report-${{ steps.job.outputs.id }}",
-            "path": "report/report.json",
-            "if-no-files-found": "error",
-            "retention-days": 120
-          }
-        }
-      ]
-    },
-    "archive_evidence": {
-      "name": "${{ matrix.kind }}-none",
-      "needs": ["offline"],
-      "if": "${{ needs.offline.outputs.candidate == 'true' && github.event_name == 'push' && github.repository == 'islamu-ngo/SecretKit' && github.ref == 'refs/heads/main' && github.ref_protected }}",
-      "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 20,
-      "permissions": { "contents": "read", "actions": "read" },
-      "defaults": { "run": { "shell": "bash" } },
-      "strategy": { "fail-fast": false, "matrix": { "kind": ["provenance", "notices"] } },
-      "steps": [
-        {
-          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-          "with": { "ref": "${{ github.sha }}", "persist-credentials": false }
-        },
-        {
-          "uses": "actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9",
-          "with": { "global-json-file": "global.json" }
-        },
-        {
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": { "name": "candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}", "path": "inputs" }
-        },
-        {
-          "id": "job",
-          "env": { "GH_TOKEN": "${{ github.token }}", "REPORT_JOB_NAME": "${{ matrix.kind }}-none" },
-          "run": "gh api --paginate --slurp \"repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100\" > jobs.json\nid=$(jq -er --arg name \"$REPORT_JOB_NAME\" '[.[].jobs[] | select(.name == $name and .status == \"in_progress\")] | if length == 1 then .[0].id else error(\"ambiguous-report-job\") end' jobs.json)\nprintf 'id=%s\\n' \"$id\" >> \"$GITHUB_OUTPUT\"\nprintf 'SECRETKIT_REPORT_JOB_ID=%s\\n' \"$id\" >> \"$GITHUB_ENV\""
-        },
-        {
-          "id": "measure",
-          "run": "dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode\ndotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore\ndotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs \"${{ matrix.kind }}\" none . report"
-        },
-        {
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "secretkit-report-${{ steps.job.outputs.id }}",
-            "path": "report/report.json",
-            "if-no-files-found": "error",
-            "retention-days": 120
-          }
-        }
-      ]
-    },
-    "candidate": {
-      "needs": ["format", "offline", "install", "demos", "prerequisites", "native", "compatibility", "archive_evidence"],
-      "if": "${{ needs.offline.outputs.candidate == 'true' && github.event_name == 'push' && github.repository == 'islamu-ngo/SecretKit' && github.ref == 'refs/heads/main' && github.ref_protected }}",
-      "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 30,
-      "environment": "release-candidate",
-      "permissions": { "contents": "read", "actions": "read" },
-      "defaults": { "run": { "shell": "bash" } },
-      "steps": [
-        {
-          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-          "with": { "ref": "${{ github.sha }}", "persist-credentials": false }
-        },
-        {
-          "uses": "actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9",
-          "with": { "global-json-file": "global.json" }
-        },
-        {
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": { "name": "candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}", "path": "inputs" }
-        },
-        {
-          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-          "with": { "name": "candidate-preparation-${{ github.run_id }}-${{ github.run_attempt }}", "path": "preparation" }
-        },
-        {
-          "id": "runner",
-          "run": "dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode\ndotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore"
-        },
-        {
-          "id": "collect",
-          "env": {
-            "GH_TOKEN": "${{ github.token }}",
-            "SECRETKIT_REVIEWED_EVIDENCE_INDEX": "${{ secrets.SECRETKIT_REVIEWED_EVIDENCE_INDEX }}",
-            "SECRETKIT_REVIEWED_EVIDENCE_SHA256": "${{ secrets.SECRETKIT_REVIEWED_EVIDENCE_SHA256 }}"
-          },
-          "run": "test -n \"$SECRETKIT_REVIEWED_EVIDENCE_INDEX\"\n[[ \"$SECRETKIT_REVIEWED_EVIDENCE_SHA256\" =~ ^[0-9a-f]{64}$ ]]\nmkdir independent archives\nprintf '%s' \"$SECRETKIT_REVIEWED_EVIDENCE_INDEX\" > independent/evidence-index.json\nprintf '%s  independent/evidence-index.json\\n' \"$SECRETKIT_REVIEWED_EVIDENCE_SHA256\" | sha256sum --check --status\njq -e --arg source \"$GITHUB_SHA\" --argjson run \"$GITHUB_RUN_ID\" --argjson attempt \"$GITHUB_RUN_ATTEMPT\" '.sourceCommit == $source and .runId == $run and .runAttempt == $attempt and (.reports | length == 8) and (.attestations | length == 4)' independent/evidence-index.json > /dev/null\ngh api \"repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT\" > independent/run-metadata.json\nfor file in infisical.json azure-key-vault.json; do\n  gh api -H 'Accept: application/vnd.github.raw+json' \"repos/$GITHUB_REPOSITORY/contents/docs/internal/releases/admission/$file?ref=$GITHUB_SHA\" > \"independent/$file\"\ndone\ngh api -H 'Accept: application/vnd.github.raw+json' \"repos/$GITHUB_REPOSITORY/contents/THIRD-PARTY-NOTICES.md?ref=$GITHUB_SHA\" > independent/THIRD-PARTY-NOTICES.md\njq -er '.reports[] | [.jobId, .artifactId, .artifactDigest] | @tsv' independent/evidence-index.json > origins.tsv\nwhile IFS=$'\\t' read -r job artifact digest; do\n  [[ \"$job\" =~ ^[1-9][0-9]*$ && \"$artifact\" =~ ^[1-9][0-9]*$ && \"$digest\" =~ ^[0-9a-f]{64}$ ]]\n  gh api \"repos/$GITHUB_REPOSITORY/actions/jobs/$job\" > \"independent/$job-job.json\"\n  gh api \"repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact\" > \"independent/$artifact-artifact.json\"\n  gh api \"repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip\" > \"archives/$artifact.zip\"\n  dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll extract-report archives \"$artifact\" \"$digest\" independent\ndone < origins.tsv"
-        },
-        {
-          "id": "content",
-          "run": "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-assemble inputs independent preparation candidate\ndotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-check candidate independent"
-        },
-        {
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "candidate-independent-evidence-${{ github.run_id }}-${{ github.run_attempt }}",
-            "path": "independent",
-            "if-no-files-found": "error",
-            "retention-days": 120
-          }
-        },
-        {
-          "id": "candidate_upload",
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "secretkit-candidate-${{ github.run_id }}-${{ github.run_attempt }}",
-            "path": "candidate",
-            "if-no-files-found": "error",
-            "retention-days": 120
-          }
-        }
-      ]
-    }
-  }
-}
+name: Credential-free SDK verification
+
+'on':
+  push:
+    branches:
+      - main
+  pull_request: {}
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+
+      - id: format
+        run: |-
+          dotnet restore SecretKit.slnx --locked-mode
+          dotnet format SecretKit.slnx --verify-no-changes --no-restore --verbosity quiet
+
+  operator:
+    runs-on: '${{ matrix.runner }}'
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x64-net10.0
+          - runner: windows-2025
+            platform: windows-x64-net10.0
+          - runner: macos-15
+            platform: osx-arm64-net10.0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+        id: sdk
+        env:
+          DOTNET_INSTALL_DIR: '${{ runner.temp }}/secretkit-operator-dotnet'
+
+      - id: platform
+        run: |-
+          dotnet --info
+
+      - id: restore
+        run: |-
+          dotnet restore SecretKit.slnx --locked-mode
+
+      - id: build
+        run: |-
+          dotnet build tests/SecretKit.Consumer.Tests/SecretKit.Consumer.Tests.csproj -c Release --no-restore
+          dotnet build tests/SecretKit.Infisical.Tests/SecretKit.Infisical.Tests.csproj -c Release --no-restore
+
+      - id: tests
+        run: |-
+          dotnet test --project tests/SecretKit.Consumer.Tests/SecretKit.Consumer.Tests.csproj -c Release --no-build --minimum-expected-tests 1 --zero-tests-policy strict
+          dotnet test --project tests/SecretKit.Infisical.Tests/SecretKit.Infisical.Tests.csproj -c Release --no-build --minimum-expected-tests 1 --zero-tests-policy strict
+
+      - id: sample
+        run: |-
+          dotnet run --project samples/Infisical.OperatorWorkflow/Infisical.OperatorWorkflow.csproj -c Release --no-build
+
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      candidate: '${{ steps.proposal.outputs.candidate }}'
+      version: '${{ steps.proposal.outputs.version }}'
+    env:
+      SECRETKIT_CANDIDATE_VERSION: '0.1.0-preview.1'
+      SECRETKIT_CANDIDATE_DIRECTORY: '${{ github.workspace }}/artifacts/packages'
+      SECRETKIT_TEST_HOSTS: SecretKit.Core.Tests SecretKit.Infisical.Tests SecretKit.AzureKeyVault.Tests SecretKit.Consumer.Tests SecretKit.Assessment.Tests SecretKit.Configuration.Tests SecretKit.Hosting.Tests SecretKit.Infisical.Management.Tests SecretKit.AzureKeyVault.Management.Tests SecretKit.Release.Tests SecretKit.ProviderContract.Tests
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+
+      - id: proposal
+        env:
+          QUALIFYING_SOURCE: '${{ github.event_name == ''push'' && github.repository == ''islamu-ngo/SecretKit'' && github.ref == ''refs/heads/main'' && github.ref_protected }}'
+        run: |-
+          candidate=false
+          if [[ "$QUALIFYING_SOURCE" == true && -f docs/internal/releases/candidate.json ]]; then
+            candidate=true
+            SECRETKIT_CANDIDATE_VERSION=$(jq -er '.version | select(test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[a-z][a-z0-9-]*(\\.(0|[1-9][0-9]*|[a-z][a-z0-9-]*))*)?$"))' docs/internal/releases/candidate.json)
+          fi
+          printf 'candidate=%s\nversion=%s\n' "$candidate" "$SECRETKIT_CANDIDATE_VERSION" >> "$GITHUB_OUTPUT"
+          printf 'SECRETKIT_CANDIDATE_VERSION=%s\n' "$SECRETKIT_CANDIDATE_VERSION" >> "$GITHUB_ENV"
+
+      - id: restore
+        run: |-
+          dotnet restore SecretKit.slnx --locked-mode
+
+      - id: build
+        run: |-
+          dotnet build SecretKit.slnx --configuration Release --no-restore -p:Version="$SECRETKIT_CANDIDATE_VERSION"
+
+      - id: offline_conformance_guards
+        run: |-
+          dotnet restore SecretKit.Conformance.slnx --locked-mode
+          dotnet build SecretKit.Conformance.slnx --configuration Release --no-restore -p:Version="$SECRETKIT_CANDIDATE_VERSION"
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification offline-conformance
+
+      - id: dependency_audit
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll dependency-audit SecretKit.slnx "$PWD/artifacts/verification/advisories/source"
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll dependency-audit SecretKit.Conformance.slnx "$PWD/artifacts/verification/advisories/conformance"
+
+      - id: pack
+        run: |-
+          test ! -e "$SECRETKIT_CANDIDATE_DIRECTORY"
+          dotnet pack SecretKit.slnx --configuration Release --no-build -p:Version="$SECRETKIT_CANDIDATE_VERSION" --output "$SECRETKIT_CANDIDATE_DIRECTORY"
+
+      - id: install_family
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'offline-originals-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: artifacts/packages/*.nupkg
+          if-no-files-found: error
+          retention-days: 14
+
+      - id: tests
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification ordinary
+
+      - id: candidate_inputs
+        if: '${{ steps.proposal.outputs.candidate == ''true'' }}'
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-prepare . "$SECRETKIT_CANDIDATE_DIRECTORY" artifacts/candidate-inputs
+
+      - if: '${{ steps.proposal.outputs.candidate == ''true'' }}'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: artifacts/candidate-inputs
+          if-no-files-found: error
+          retention-days: 120
+
+      - run: |-
+          mkdir -p artifacts/verification/local
+        id: local_directory
+
+      - id: local_install
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification prepare-local "$PWD/artifacts/local-cohort"
+
+      - id: demo_inputs
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification check "$PWD/artifacts/local-cohort"
+
+      - id: demo_bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'local-cohort-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: |-
+            artifacts/local-cohort/family
+            artifacts/local-cohort/symbols
+            artifacts/local-cohort/local
+            artifacts/local-cohort/local-symbols
+            artifacts/local-cohort/rebuild-family
+            artifacts/local-cohort/rebuild-symbols
+            artifacts/local-cohort/rebuild-local
+            artifacts/local-cohort/rebuild-local-symbols
+            artifacts/local-cohort/qualification
+            artifacts/local-cohort/demos
+            artifacts/local-cohort/verification-cohort.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - id: demo_tests
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification post-pack "$PWD/artifacts/local-cohort" "$PWD/artifacts/verification/post-pack"
+
+      - id: dependency_audit_installed
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll dependency-audit-installed-set "$PWD/artifacts/local-cohort" "$PWD/artifacts/verification/post-pack" "$PWD/artifacts/verification/advisories/installed"
+
+      - id: metadata
+        if: '${{ always() }}'
+        env:
+          PURPOSE: offline-verification
+          SOURCE: '${{ github.sha }}'
+          RESTORE_RESULT: '${{ steps.restore.outcome }}'
+          BUILD_RESULT: '${{ steps.build.outcome }}'
+          PACK_RESULT: '${{ steps.pack.outcome }}'
+          TEST_RESULT: '${{ steps.tests.outcome }}'
+          SAMPLE_RESULT: '${{ steps.tests.outcome }}'
+        run: |-
+          printf '%s  .github/scripts/write-offline-report.sh\n' '501de12c4622f73a80f86c479dbd15a947877075bd61e3b1124c91f758db5d3d' | sha256sum --check --status
+          bash .github/scripts/write-offline-report.sh
+
+      - id: reports
+        if: '${{ always() }}'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'offline-verification-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: artifacts/verification
+          if-no-files-found: error
+          retention-days: 14
+
+  install:
+    needs:
+      - offline
+    runs-on: '${{ matrix.runner }}'
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x64-net10.0
+          - runner: windows-2025
+            platform: windows-x64-net10.0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: 'local-cohort-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: artifacts/local-cohort
+
+      - id: restore
+        run: |-
+          dotnet restore SecretKit.slnx --locked-mode
+
+      - id: build
+        run: |-
+          dotnet build SecretKit.slnx --configuration Release --no-restore
+
+      - id: test
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification post-pack "$PWD/artifacts/local-cohort" "$PWD/artifacts/verification/post-pack"
+
+      - id: dependency_audit_installed
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll dependency-audit-installed-set "$PWD/artifacts/local-cohort" "$PWD/artifacts/verification/post-pack" "$PWD/artifacts/verification/advisories/installed"
+
+      - if: '${{ always() }}'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'offline-install-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: artifacts/verification
+          if-no-files-found: error
+          retention-days: 14
+
+  demos:
+    needs:
+      - offline
+    runs-on: '${{ matrix.runner }}'
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x64-net10.0
+          - runner: windows-2025
+            platform: windows-x64-net10.0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: 'local-cohort-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: artifacts/local-cohort
+
+      - id: build
+        run: |-
+          dotnet restore SecretKit.slnx --locked-mode
+          dotnet build SecretKit.slnx --configuration Release --no-restore
+
+      - id: check
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification check "$PWD/artifacts/local-cohort"
+
+      - id: test
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification post-pack "$PWD/artifacts/local-cohort" "$PWD/artifacts/verification/post-pack"
+
+      - id: dependency_audit_installed
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll dependency-audit-installed-set "$PWD/artifacts/local-cohort" "$PWD/artifacts/verification/post-pack" "$PWD/artifacts/verification/advisories/installed"
+
+      - if: '${{ always() }}'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'demo-observations-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: artifacts/verification
+          if-no-files-found: error
+          retention-days: 14
+
+  prerequisites:
+    needs:
+      - offline
+    if: '${{ needs.offline.outputs.candidate == ''true'' && github.event_name == ''push'' && github.repository == ''islamu-ngo/SecretKit'' && github.ref == ''refs/heads/main'' && github.ref_protected }}'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release-evidence
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: 'candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: inputs
+
+      - id: bootstrap
+        run: |-
+          dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode
+          dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
+
+      - id: preparation
+        env:
+          SECRETKIT_REVIEWED_PREPARATION: '${{ secrets.SECRETKIT_REVIEWED_PREPARATION }}'
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-preparation inputs preparation
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'candidate-preparation-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: preparation
+          if-no-files-found: error
+          retention-days: 120
+
+  native:
+    name: '${{ matrix.kind }}-${{ matrix.platform }}'
+    needs:
+      - offline
+      - prerequisites
+    if: '${{ needs.offline.outputs.candidate == ''true'' && github.event_name == ''push'' && github.repository == ''islamu-ngo/SecretKit'' && github.ref == ''refs/heads/main'' && github.ref_protected }}'
+    runs-on: '${{ matrix.runner }}'
+    timeout-minutes: 45
+    environment: release-evidence
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        kind:
+          - native-operations
+          - live-conformance
+        include:
+          - platform: linux-x64-net10.0
+            runner: ubuntu-24.04
+          - platform: windows-x64-net10.0
+            runner: windows-2025
+        platform:
+          - linux-x64-net10.0
+          - windows-x64-net10.0
+    env:
+      SECRETKIT_CANDIDATE_VERSION: '${{ needs.offline.outputs.version }}'
+      SECRETKIT_CANDIDATE_DIRECTORY: '${{ github.workspace }}/inputs'
+      SECRETKIT_NATIVE_INPUTS: '${{ github.workspace }}/inputs/candidate-inputs.json'
+      SECRETKIT_NATIVE_KIND: '${{ matrix.kind }}'
+      SECRETKIT_NATIVE_PLATFORM: '${{ matrix.platform }}'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: 'candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: inputs
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: 'candidate-preparation-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: preparation
+
+      - id: job
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          REPORT_JOB_NAME: '${{ matrix.kind }}-${{ matrix.platform }}'
+        run: |-
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
+          id=$(jq -er --arg name "$REPORT_JOB_NAME" '[.[].jobs[] | select(.name == $name and .status == "in_progress")] | if length == 1 then .[0].id else error("ambiguous-report-job") end' jobs.json)
+          printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
+          printf 'SECRETKIT_REPORT_JOB_ID=%s\n' "$id" >> "$GITHUB_ENV"
+
+      - id: harness
+        env:
+          SECRETKIT_NATIVE_SETTINGS: '${{ secrets.SECRETKIT_NATIVE_SETTINGS }}'
+        run: |-
+          test -n "$SECRETKIT_NATIVE_SETTINGS"
+          test -f tests/fixtures/SecretKit.TestHarness/NativeObservationReport.cs || { printf 'native-harness-unavailable\n' >&2; exit 1; }
+          for provider in Infisical AzureKeyVault; do
+            project="tests/SecretKit.$provider.Conformance.Tests/SecretKit.$provider.Conformance.Tests.csproj"
+            test -f "$project" || { printf 'native-host-unavailable\n' >&2; exit 1; }
+            dotnet restore "$project" --locked-mode
+            dotnet build "$project" --configuration Release --no-restore
+          done
+          dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode
+          dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
+          mkdir -p observations
+          for provider in Infisical AzureKeyVault; do
+            export SECRETKIT_NATIVE_REPORT="$GITHUB_WORKSPACE/observations/$provider.json"
+            dotnet "tests/SecretKit.$provider.Conformance.Tests/bin/Release/net10.0/SecretKit.$provider.Conformance.Tests.dll" --minimum-expected-tests 1 --zero-tests-policy strict
+          done
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs "$SECRETKIT_NATIVE_KIND" "$SECRETKIT_NATIVE_PLATFORM" observations report
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'secretkit-report-${{ steps.job.outputs.id }}'
+          path: report/report.json
+          if-no-files-found: error
+          retention-days: 120
+
+  compatibility:
+    name: 'compatibility-install-${{ matrix.platform }}'
+    needs:
+      - offline
+      - prerequisites
+    if: '${{ needs.offline.outputs.candidate == ''true'' && github.event_name == ''push'' && github.repository == ''islamu-ngo/SecretKit'' && github.ref == ''refs/heads/main'' && github.ref_protected }}'
+    runs-on: '${{ matrix.runner }}'
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x64-net10.0
+          - runner: windows-2025
+            platform: windows-x64-net10.0
+    env:
+      SECRETKIT_CANDIDATE_VERSION: '${{ needs.offline.outputs.version }}'
+      SECRETKIT_CANDIDATE_DIRECTORY: '${{ github.workspace }}/inputs'
+      SECRETKIT_PLATFORM_OBSERVATION: '${{ github.workspace }}/observations/installation.json'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: 'candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: inputs
+
+      - id: job
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          REPORT_JOB_NAME: 'compatibility-install-${{ matrix.platform }}'
+        run: |-
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
+          id=$(jq -er --arg name "$REPORT_JOB_NAME" '[.[].jobs[] | select(.name == $name and .status == "in_progress")] | if length == 1 then .[0].id else error("ambiguous-report-job") end' jobs.json)
+          printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
+          printf 'SECRETKIT_REPORT_JOB_ID=%s\n' "$id" >> "$GITHUB_ENV"
+
+      - id: measured_install
+        run: |-
+          dotnet restore tests/SecretKit.Package.Tests/SecretKit.Package.Tests.csproj --locked-mode
+          dotnet build tests/SecretKit.Package.Tests/SecretKit.Package.Tests.csproj --configuration Release --no-restore
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification public-install
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs compatibility-install "${{ matrix.platform }}" observations report
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'secretkit-report-${{ steps.job.outputs.id }}'
+          path: report/report.json
+          if-no-files-found: error
+          retention-days: 120
+
+  archive_evidence:
+    name: '${{ matrix.kind }}-none'
+    needs:
+      - offline
+    if: '${{ needs.offline.outputs.candidate == ''true'' && github.event_name == ''push'' && github.repository == ''islamu-ngo/SecretKit'' && github.ref == ''refs/heads/main'' && github.ref_protected }}'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        kind:
+          - provenance
+          - notices
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: 'candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: inputs
+
+      - id: job
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          REPORT_JOB_NAME: '${{ matrix.kind }}-none'
+        run: |-
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
+          id=$(jq -er --arg name "$REPORT_JOB_NAME" '[.[].jobs[] | select(.name == $name and .status == "in_progress")] | if length == 1 then .[0].id else error("ambiguous-report-job") end' jobs.json)
+          printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
+          printf 'SECRETKIT_REPORT_JOB_ID=%s\n' "$id" >> "$GITHUB_ENV"
+
+      - id: measure
+        run: |-
+          dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode
+          dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-measure inputs "${{ matrix.kind }}" none . report
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'secretkit-report-${{ steps.job.outputs.id }}'
+          path: report/report.json
+          if-no-files-found: error
+          retention-days: 120
+
+  candidate:
+    needs:
+      - format
+      - offline
+      - install
+      - demos
+      - prerequisites
+      - native
+      - compatibility
+      - archive_evidence
+    if: '${{ needs.offline.outputs.candidate == ''true'' && github.event_name == ''push'' && github.repository == ''islamu-ngo/SecretKit'' && github.ref == ''refs/heads/main'' && github.ref_protected }}'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release-candidate
+    permissions:
+      contents: read
+      actions: read
+      attestations: write
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: 'candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: inputs
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: 'candidate-preparation-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: preparation
+
+      - id: runner
+        run: |-
+          dotnet restore tools/SecretKit.Release/SecretKit.Release.csproj --locked-mode
+          dotnet build tools/SecretKit.Release/SecretKit.Release.csproj --configuration Release --no-restore
+
+      - id: collect
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          SECRETKIT_REVIEWED_EVIDENCE_INDEX: '${{ secrets.SECRETKIT_REVIEWED_EVIDENCE_INDEX }}'
+          SECRETKIT_REVIEWED_EVIDENCE_SHA256: '${{ secrets.SECRETKIT_REVIEWED_EVIDENCE_SHA256 }}'
+        run: |-
+          test -n "$SECRETKIT_REVIEWED_EVIDENCE_INDEX"
+          [[ "$SECRETKIT_REVIEWED_EVIDENCE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          mkdir independent archives
+          printf '%s' "$SECRETKIT_REVIEWED_EVIDENCE_INDEX" > independent/evidence-index.json
+          printf '%s  independent/evidence-index.json\n' "$SECRETKIT_REVIEWED_EVIDENCE_SHA256" | sha256sum --check --status
+          jq -e --arg source "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" '.sourceCommit == $source and .runId == $run and .runAttempt == $attempt and (.reports | length == 8) and (.attestations | length == 4)' independent/evidence-index.json > /dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" > independent/run-metadata.json
+          for file in infisical.json azure-key-vault.json; do
+            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/docs/internal/releases/admission/$file?ref=$GITHUB_SHA" > "independent/$file"
+          done
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/THIRD-PARTY-NOTICES.md?ref=$GITHUB_SHA" > independent/THIRD-PARTY-NOTICES.md
+          jq -er '.reports[] | [.jobId, .artifactId, .artifactDigest] | @tsv' independent/evidence-index.json > origins.tsv
+          while IFS=$'\t' read -r job artifact digest; do
+            [[ "$job" =~ ^[1-9][0-9]*$ && "$artifact" =~ ^[1-9][0-9]*$ && "$digest" =~ ^[0-9a-f]{64}$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job" > "independent/$job-job.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact" > "independent/$artifact-artifact.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "archives/$artifact.zip"
+            dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll extract-report archives "$artifact" "$digest" independent
+          done < origins.tsv
+
+      - id: content
+        run: |-
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-assemble inputs independent preparation candidate
+          dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll candidate-check candidate independent
+
+      - id: attest_packages
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'candidate/*.nupkg'
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'candidate-independent-evidence-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: independent
+          if-no-files-found: error
+          retention-days: 120
+
+      - id: candidate_upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'secretkit-candidate-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: candidate
+          if-no-files-found: error
+          retention-days: 120

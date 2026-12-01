@@ -10,7 +10,7 @@ public sealed class AdmissionTests
 {
     private static Assembly[] NativeAssemblies() =>
     [
-        typeof(SecretKit.Infisical.InfisicalClient).Assembly,
+        typeof(SecretKit.Infisical.InfisicalConnection).Assembly,
         typeof(SecretKit.Infisical.Management.ManagementClient).Assembly,
         typeof(SecretKit.AzureKeyVault.AzureKeyVaultClient).Assembly,
         typeof(SecretKit.AzureKeyVault.Management.VaultAdministration).Assembly
@@ -36,6 +36,34 @@ public sealed class AdmissionTests
         .SelectMany(a => Admission.PublicRemoteMembers(a.Location)).ToArray();
 
     [Test]
+    [Arguments("eng/openapi/templates/Client.Class.liquid", true)]
+    [Arguments("eng/openapi/templates/File.liquid", true)]
+    [Arguments("eng/openapi/templates/WireShape.liquid", true)]
+    [Arguments("eng/openapi/templates/WireUnion.liquid", true)]
+    [Arguments("eng/openapi/templates/Class.liquid", false)]
+    [Arguments("eng/openapi/templates/Enum.liquid", false)]
+    [Arguments("eng/openapi/templates/Unreviewed.liquid", false)]
+    [Arguments("eng/openapi/templates/../WireShape.liquid", false)]
+    [Arguments("eng/openapi/DeriveWire.cs", true)]
+    [Arguments("eng/openapi/DeriveRuntime.cs", false)]
+    [Arguments("eng/openapi/nswag.management.json", true)]
+    [Arguments("eng/openapi/infisical-wire-management.openapi.json", true)]
+    [Arguments("src/SecretKit.Infisical.Management/Generated/ManagementWire.g.cs", true)]
+    [Arguments("src/Shared/SecretKit.Infisical.Internal/WireJson.cs", true)]
+    [Arguments("eng/openapi/nswag.unreviewed.json", false)]
+    [Arguments("src/Shared/SecretKit.Unreviewed.Internal/WireJson.cs", false)]
+    public async Task SourceSchemaAdmitsOnlyOwnedGeneratorInputs(string path, bool admitted)
+    {
+        using var schema = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(RepositoryRoot(),
+            "docs", "internal", "releases", "admission", "admission.schema.json")));
+        string pattern = schema.RootElement.GetProperty("properties").GetProperty("sources")
+            .GetProperty("items").GetProperty("properties").GetProperty("file").GetProperty("pattern").GetString()!;
+
+        await Assert.That(Regex.IsMatch(path, pattern, RegexOptions.CultureInvariant,
+            TimeSpan.FromSeconds(1))).IsEqualTo(admitted);
+    }
+
+    [Test]
     [Arguments("Infisical")]
     [Arguments("AzureKeyVault")]
     public async Task ActualInventoriesCoverCompiledMembersAndOwningSourceBytes(string provider)
@@ -57,7 +85,7 @@ public sealed class AdmissionTests
         AdmissionSourceCoverage.Verify(root, sourceRoots, inventory.Sources, provider == "AzureKeyVault" ?
             ["eng/ArmContracts/Bindings.txt", "eng/ArmContracts/ArmContractReader.cs", "eng/ArmContracts/Generate.cs",
              "eng/ArmContracts/LockedPackage.fsx", "eng/ArmContracts/ArmContracts.targets",
-             "src/SecretKit.AzureKeyVault.Management/packages.lock.json"] : []);
+             "src/SecretKit.AzureKeyVault.Management/packages.lock.json"] : Admission.InfisicalContractInputs);
 
         using JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root,
             "docs", "internal", "releases", "admission", "admission.schema.json")));
@@ -172,6 +200,9 @@ public sealed class AdmissionTests
     [Arguments("eng/ArmContracts/LockedPackage.fsx", true)]
     [Arguments("eng/ArmContracts/ArmContracts.targets", true)]
     [Arguments("src/SecretKit.AzureKeyVault.Management/packages.lock.json", true)]
+    [Arguments("eng/openapi/templates/Client.Class.liquid", true)]
+    [Arguments("eng/openapi/templates/Unowned.liquid", false)]
+    [Arguments("eng/openapi/raw.json", false)]
     [Arguments("eng/ArmContracts/Unowned.cs", false)]
     [Arguments("eng/ArmContracts/../ArmContracts/Generate.cs", false)]
     [Arguments("src/SecretKit.AzureKeyVault/packages.lock.json", false)]
@@ -275,8 +306,9 @@ public sealed class AdmissionTests
     }
 
     private static AdmissionInventory Example() => new(1, "current-admission", "Infisical",
-        "complete-live", [new("src/SecretKit.Infisical/Secrets/InfisicalClient.cs", new string('a', 64))],
-        [new("read", "SecretKit.Infisical.InfisicalClient.ReadAsync", ["selected-version"],
+        "complete-live", [new("src/SecretKit.Infisical/Secrets/InfisicalSecretClient.cs", new string('a', 64)),
+            .. Admission.InfisicalContractInputs.Select(p => new FileDigest(p, new string('a', 64)))],
+        [new("read", "SecretKit.Infisical.InfisicalSecretClient.ReadAsync", ["selected-version"],
             "implemented-subset", "Selected-authority owned material, not metadata-only visibility.",
             ["read-effect", "denied-read"], ["owned-environment", "runtime-identity", "observer-identity"])],
         ["Removed third-party connection/sync catalog; no callable compatibility aliases."]);
@@ -285,7 +317,7 @@ public sealed class AdmissionTests
     public void CurrentAdmissionIsIndependentOfHistoricalResearchOrPassingCases()
     {
         AdmissionInventory inventory = Example();
-        Admission.Validate(inventory, ["SecretKit.Infisical.InfisicalClient.ReadAsync"]);
+        Admission.Validate(inventory, ["SecretKit.Infisical.InfisicalSecretClient.ReadAsync"]);
     }
 
     [Test]
@@ -299,7 +331,7 @@ public sealed class AdmissionTests
     public async Task CurrentAdmissionRejectsOmissionsAndMisrepresentedContracts(string fault)
     {
         AdmissionInventory inventory = Example();
-        string[] members = ["SecretKit.Infisical.InfisicalClient.ReadAsync"];
+        string[] members = ["SecretKit.Infisical.InfisicalSecretClient.ReadAsync"];
         inventory = fault switch
         {
             "historical" => inventory with { Kind = "ContractResearchOnly" },
@@ -324,7 +356,7 @@ public sealed class AdmissionTests
     {
         var assemblies = new[]
         {
-            typeof(SecretKit.Infisical.InfisicalClient).Assembly,
+            typeof(SecretKit.Infisical.InfisicalConnection).Assembly,
             typeof(SecretKit.Infisical.Management.ManagementClient).Assembly,
             typeof(SecretKit.AzureKeyVault.AzureKeyVaultClient).Assembly,
             typeof(SecretKit.AzureKeyVault.Management.VaultAdministration).Assembly

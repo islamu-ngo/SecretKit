@@ -18,6 +18,54 @@ public sealed class ProducerWorkflowTests
         WorkflowPolicy.ValidateProducer(File.ReadAllBytes(Workflow()));
 
     [Test]
+    [Arguments("missing", "workflow-step-order")]
+    [Arguments("before-content", "workflow-step-order")]
+    [Arguments("after-upload", "workflow-step-order")]
+    [Arguments("other-job", "producer-attestation-step")]
+    [Arguments("routine-authority", "producer-attestation-authority")]
+    [Arguments("wrong-pin", "producer-attestation-step")]
+    [Arguments("wrong-subject", "producer-attestation-subject")]
+    [Arguments("extra-input", "workflow-action-inputs")]
+    [Arguments("skip", "workflow-action-condition")]
+    [Arguments("ignore-failure", "workflow-step-override")]
+    [Arguments("read-only", "workflow-permissions")]
+    [Arguments("extra-authority", "workflow-permissions")]
+    public async Task OnlyCheckedCandidatePackagesCanBeAttested(string fault, string reason)
+    {
+        JsonNode root = WorkflowTests.ReadWorkflow(File.ReadAllBytes(Workflow()));
+        JsonNode jobs = root["jobs"]!;
+        JsonNode candidate = jobs["candidate"]!;
+        JsonArray steps = candidate["steps"]!.AsArray();
+        JsonNode attestation = Step(candidate, "attest_packages");
+        switch (fault)
+        {
+            case "missing": steps.Remove(attestation); break;
+            case "before-content":
+                steps.Remove(attestation);
+                steps.Insert(steps.IndexOf(Step(candidate, "content")), attestation);
+                break;
+            case "after-upload":
+                steps.Remove(attestation);
+                steps.Add(attestation);
+                break;
+            case "other-job": jobs["prerequisites"]!["steps"]!.AsArray().Add(attestation.DeepClone()); break;
+            case "routine-authority":
+                jobs["offline"]!["permissions"] = new JsonObject { ["attestations"] = "write" };
+                break;
+            case "wrong-pin": attestation["uses"] = "actions/attest-build-provenance@v4"; break;
+            case "wrong-subject": attestation["with"]!["subject-path"] = "candidate/**/*"; break;
+            case "extra-input": attestation["with"]!["subject-digest"] = "sha256:other"; break;
+            case "skip": attestation["if"] = "${{ false }}"; break;
+            case "ignore-failure": attestation["continue-on-error"] = true; break;
+            case "read-only": candidate["permissions"]!["attestations"] = "read"; break;
+            case "extra-authority": candidate["permissions"]!["packages"] = "write"; break;
+        }
+
+        await Assert.That(() => WorkflowPolicy.ValidateProducer(JsonSerializer.SerializeToUtf8Bytes(root)))
+            .Throws<ReleaseException>().WithMessage(reason);
+    }
+
+    [Test]
     [Arguments("prerequisites", "preparation")]
     [Arguments("native", "job")]
     [Arguments("native", "harness")]
@@ -27,7 +75,7 @@ public sealed class ProducerWorkflowTests
     [Arguments("candidate", "collect")]
     public async Task ProtectedStepsRejectAdditionalExecutableCommands(string job, string step)
     {
-        JsonNode root = JsonNode.Parse(File.ReadAllBytes(Workflow()))!;
+        JsonNode root = WorkflowTests.ReadWorkflow(File.ReadAllBytes(Workflow()));
         Step(root["jobs"]![job]!, step)["run"] += "\nprintf extra-executable-command";
 
         await Assert.That(() => WorkflowPolicy.ValidateProducer(JsonSerializer.SerializeToUtf8Bytes(root)))
@@ -39,7 +87,7 @@ public sealed class ProducerWorkflowTests
     [Arguments(false)]
     public async Task RequiredWindowsDemoOutcomeControlsActualCandidateAssembly(bool windowsPassed)
     {
-        JsonNode workflow = JsonNode.Parse(File.ReadAllBytes(Workflow()))!;
+        JsonNode workflow = WorkflowTests.ReadWorkflow(File.ReadAllBytes(Workflow()));
         using var bundle = new TestBundle();
         DateTimeOffset now = TestBundle.RunStart.AddMinutes(11);
         bundle.WriteRun("in_progress", null);
@@ -79,7 +127,7 @@ public sealed class ProducerWorkflowTests
         if (windowsPassed)
         {
             Manifest.CheckCandidate(candidate, new IndependentEvidence(bundle.OracleRoot));
-            await Assert.That(Directory.GetFiles(candidate, "*.nupkg").Length).IsEqualTo(7);
+            await Assert.That(Directory.GetFiles(candidate, "*.nupkg").Length).IsEqualTo(9);
         }
     }
 
@@ -87,7 +135,7 @@ public sealed class ProducerWorkflowTests
     public async Task NativeHarnessFileGuardsResolveInTheCheckout()
     {
         string workflow = Workflow();
-        JsonNode root = JsonNode.Parse(File.ReadAllText(workflow))!;
+        JsonNode root = WorkflowTests.ReadWorkflow(File.ReadAllBytes(workflow));
         string script = Step(root["jobs"]!["native"]!, "harness")["run"]!.GetValue<string>();
         string[] files = script.Split('\n')
             .Where(line => line.StartsWith("test -f tests/", StringComparison.Ordinal))
@@ -117,7 +165,7 @@ public sealed class ProducerWorkflowTests
     [Arguments("routine-secret")]
     public async Task UnsafeProducerBranchesAreRejected(string fault)
     {
-        JsonNode root = JsonNode.Parse(File.ReadAllText(Workflow()))!;
+        JsonNode root = WorkflowTests.ReadWorkflow(File.ReadAllBytes(Workflow()));
         JsonNode jobs = root["jobs"]!;
         JsonNode candidate = jobs["candidate"]!;
         switch (fault)
@@ -146,8 +194,8 @@ public sealed class ProducerWorkflowTests
             case "missing-windows": jobs["compatibility"]!["strategy"]!["matrix"]!["include"]!.AsArray().RemoveAt(1); break;
             case "no-live-kind": jobs["native"]!["strategy"]!["matrix"]!["kind"]!.AsArray().RemoveAt(1); break;
             case "native-exclusion":
-                jobs["native"]!["strategy"]!["matrix"]!["exclude"]!.AsArray()
-                    .Add(new JsonObject { ["platform"] = "windows-x64-net10.0" });
+                jobs["native"]!["strategy"]!["matrix"]!["exclude"] =
+                    new JsonArray(new JsonObject { ["platform"] = "windows-x64-net10.0" });
                 break;
             case "report-name":
                 jobs["compatibility"]!["steps"]!.AsArray().Last()!["with"]!["name"] = "offline";

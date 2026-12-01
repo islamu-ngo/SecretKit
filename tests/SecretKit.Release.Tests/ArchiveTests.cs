@@ -13,13 +13,13 @@ namespace SecretKit.Release.Tests;
 public sealed class ArchiveTests
 {
     [Test]
-    public async Task FreshlyPackedSevenPackageFamilyPreservesOriginalsAndEmbeddedMetadata()
+    public async Task FreshlyPackedReleaseFamilyPreservesOriginalsAndEmbeddedMetadata()
     {
         string[] ids =
         [
             "SecretKit.Core", "SecretKit.Infisical", "SecretKit.AzureKeyVault",
-            "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting",
-            "SecretKit.Infisical.Management", "SecretKit.AzureKeyVault.Management"
+            "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical",
+            "SecretKit.Infisical.Management", "SecretKit.AzureKeyVault.Management", "SecretKit.Extensions.Hosting.AzureKeyVault"
         ];
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "SecretKit.slnx")))
@@ -34,7 +34,7 @@ public sealed class ArchiveTests
         string? version = Environment.GetEnvironmentVariable("SECRETKIT_CANDIDATE_VERSION");
         // Native pack includes symbols beside the originals. Never choose another
         // directory, a latest version, or a subset of an ambiguous original family.
-        string[] paths = Directory.EnumerateFiles(directory, "*.nupkg").Take(8).ToArray();
+        string[] paths = Directory.EnumerateFiles(directory, "*.nupkg").Take(ids.Length + 1).ToArray();
         await Assert.That(paths.Length).IsEqualTo(ids.Length);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         string? source = null;

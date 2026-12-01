@@ -13,6 +13,49 @@ namespace SecretKit.Release.Tests;
 public sealed class LocalQualificationTests
 {
     [Test]
+    [Arguments("System.Text.Json.SourceGeneration/System.Text.Json.SourceGeneration.JsonSourceGenerator/Context.g.cs", true)]
+    [Arguments("Other/System.Text.Json.SourceGeneration.JsonSourceGenerator/Context.g.cs", false)]
+    [Arguments("System.Text.Json.SourceGeneration/Other/Context.g.cs", false)]
+    [Arguments("System.Text.Json.SourceGeneration/System.Text.Json.SourceGeneration.JsonSourceGenerator/../../Outside.g.cs", false)]
+    [Arguments("System.Text.Json.SourceGeneration/System.Text.Json.SourceGeneration.JsonSourceGenerator/Context.cs", false)]
+    [Arguments("/_/src/SecretKit.Core/obj/Release/net10.0/NSwag/Client.g.cs", true)]
+    [Arguments("NSwag/Client.g.cs", false)]
+    public async Task GeneratedDocumentAdmissionRequiresOwnedOutputOrKnownCompilerProducer(string document, bool admitted)
+    {
+        using var fixture = new DebuggingFixture();
+        fixture.Write(embeddedGenerated: true, generatedName: document);
+        if (admitted)
+        {
+            LocalDebuggingEvidence evidence = LocalQualification.VerifyDebugging(
+                fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core");
+            await Assert.That(evidence.Documents.Count(d => d.Kind == "generated")).IsEqualTo(1);
+        }
+        else
+        {
+            await Assert.That(() => LocalQualification.VerifyDebugging(
+                fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core")).Throws<ReleaseException>();
+        }
+    }
+
+    [Test]
+    public async Task GeneratedDocumentChecksumRejectsChangedEmbeddedBytes()
+    {
+        using var fixture = new DebuggingFixture();
+        fixture.Write(embeddedGenerated: true, tamperGeneratedBytes: true,
+            generatedName: "System.Text.Json.SourceGeneration/System.Text.Json.SourceGeneration.JsonSourceGenerator/Context.g.cs");
+        ReleaseException? failure = null;
+        try
+        {
+            _ = LocalQualification.VerifyDebugging(fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core");
+        }
+        catch (ReleaseException error)
+        {
+            failure = error;
+        }
+        await Assert.That(failure?.Message).IsEqualTo("debug-document-checksum");
+    }
+
+    [Test]
     public async Task EmbeddedGeneratedPayloadCannotExceedTheDocumentLimit()
     {
         using var fixture = new DebuggingFixture();
@@ -50,6 +93,28 @@ public sealed class LocalQualificationTests
         fixture.Write(unmappedOrdinary: true);
         await Assert.That(() => LocalQualification.VerifyDebugging(
             fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core")).Throws<ReleaseException>();
+    }
+
+    [Test]
+    public async Task SourceLinkCannotAdmitAnEmbeddedPrivateDevDocument()
+    {
+        using var fixture = new DebuggingFixture();
+        const string relative = "dev/active/test-task/Private.g.cs";
+        string local = Path.Combine(fixture.Source, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(local)!);
+        File.Copy(fixture.Input, local);
+        fixture.Write(embeddedGenerated: true, generatedName: "/_/" + relative);
+
+        string? reason = null;
+        try
+        {
+            _ = LocalQualification.VerifyDebugging(fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core");
+        }
+        catch (ReleaseException error)
+        {
+            reason = error.Message;
+        }
+        await Assert.That(reason).IsEqualTo("debug-source-capture");
     }
 
     [Test]
@@ -144,7 +209,7 @@ public sealed class LocalQualificationTests
             string? mappingCommit = null, bool omitMapping = false, string symbolVersion = TestBundle.Version,
             int timestampYear = 2024, string assemblyName = "SecretKit.Core", bool invalidPdb = false,
             bool unmappedOrdinary = false, bool compilerAttribute = false, bool embeddedGenerated = false,
-            bool oversizedEmbedded = false)
+            bool oversizedEmbedded = false, string? generatedName = null, bool tamperGeneratedBytes = false)
         {
             var metadata = new MetadataBuilder();
             metadata.AddModule(0, metadata.GetOrAddString("SecretKit.Core.dll"),
@@ -169,13 +234,14 @@ public sealed class LocalQualificationTests
             }
             if (embeddedGenerated)
             {
-                const string generated = "/_/src/SecretKit.Core/obj/Release/net10.0/Generated.g.cs";
+                string generated = generatedName ?? "/_/src/SecretKit.Core/obj/Release/net10.0/Generated.g.cs";
                 byte[] bytes = oversizedEmbedded ? new byte[4 * 1024 * 1024 + 1] : Encoding.UTF8.GetBytes(Text);
                 DocumentHandle generatedDocument = debugMetadata.AddDocument(
                     debugMetadata.GetOrAddDocumentName(generated),
                     debugMetadata.GetOrAddGuid(new Guid("8829d00f-11b8-4213-878b-770e8597ac16")),
                     debugMetadata.GetOrAddBlob(SHA256.HashData(bytes)),
                     debugMetadata.GetOrAddGuid(new Guid("3f5162f8-07c6-11d3-9053-00c04fa302a1")));
+                if (tamperGeneratedBytes) bytes[0] ^= 1;
                 debugMetadata.AddCustomDebugInformation(generatedDocument,
                     debugMetadata.GetOrAddGuid(new Guid("0e8a571b-6926-466e-b4ad-8ab04611f5fe")),
                     debugMetadata.GetOrAddBlob(new byte[] { 0, 0, 0, 0 }.Concat(bytes).ToArray()));
@@ -266,7 +332,7 @@ public sealed class LocalQualificationTests
         await Assert.That(record.Source.Kind).IsEqualTo("source-content-v1");
         await Assert.That(Manifest.IsHash(record.Source.Sha256)).IsTrue();
         await Assert.That(record.Source.Files.Any(f => f.File == "empty")).IsTrue();
-        await Assert.That(record.Packages.Length).IsEqualTo(4);
+        await Assert.That(record.Packages.Length).IsEqualTo(5);
         await Assert.That(record.Platform.RuntimeIdentifier).IsEqualTo(System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier);
         await Assert.That(record.Platform.Framework).IsEqualTo(System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription);
     }
@@ -278,7 +344,8 @@ public sealed class LocalQualificationTests
         LocalProfile profile = LocalQualification.ReadProfile(fixture.Source);
         Type[] types =
         [
-            typeof(Infisical.InfisicalClient), typeof(Infisical.InfisicalUniversalAuthentication),
+            typeof(Infisical.InfisicalSecretClient), typeof(Infisical.InfisicalInventoryClient),
+            typeof(Infisical.InfisicalUniversalAuthentication),
             typeof(Infisical.InfisicalPeriodicTokenSession)
         ];
         string[] signatures = types.SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Public |
@@ -595,7 +662,7 @@ public sealed class LocalQualificationTests
         public string[] Ids { get; } =
         [
             "SecretKit.Core", "SecretKit.Infisical",
-            "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting"
+            "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical"
         ];
 
         public LocalFixture()
@@ -619,7 +686,7 @@ public sealed class LocalQualificationTests
             string[] dependencies = id switch
             {
                 "SecretKit.Core" => [],
-                "SecretKit.Extensions.Hosting" => ["SecretKit.Core", "SecretKit.Infisical"],
+                "SecretKit.Extensions.Hosting.Infisical" => ["SecretKit.Core", "SecretKit.Extensions.Hosting", "SecretKit.Infisical"],
                 _ => ["SecretKit.Core"]
             };
             string entries = string.Concat(dependencies.Select(d =>
@@ -627,10 +694,26 @@ public sealed class LocalQualificationTests
             string[] external = id switch
             {
                 "SecretKit.Core" => [],
-                "SecretKit.Infisical" => ["Refit"],
+                "SecretKit.Infisical" => [],
                 "SecretKit.Extensions.Configuration" => ["Microsoft.Extensions.Configuration"],
-                _ => ["Microsoft.Extensions.Hosting.Abstractions", "Microsoft.Extensions.Diagnostics.HealthChecks",
-                    "Microsoft.Extensions.DependencyInjection.Abstractions"]
+                "SecretKit.Extensions.Hosting" =>
+                [
+                    "Microsoft.Extensions.DependencyInjection",
+                    "Microsoft.Extensions.DependencyInjection.Abstractions",
+                    "Microsoft.Extensions.Http",
+                    "Microsoft.Extensions.Http.Resilience",
+                    "Polly.Core"
+                ],
+                "SecretKit.Extensions.Hosting.Infisical" =>
+                [
+                    "Microsoft.Extensions.DependencyInjection.Abstractions",
+                    "Microsoft.Extensions.Diagnostics.HealthChecks",
+                    "Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions",
+                    "Microsoft.Extensions.Hosting.Abstractions",
+                    "Microsoft.Extensions.Logging.Abstractions",
+                    "Microsoft.Extensions.Options"
+                ],
+                _ => throw new InvalidOperationException("Unknown local package.")
             };
             entries += string.Concat(external.Select(d => $"""<dependency id="{d}" version="1.0.0" />"""));
             if (dependency is not null) entries += dependency;

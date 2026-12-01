@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace SecretKit.Release.Tests;
 
@@ -74,9 +75,61 @@ public sealed class GateEvidenceTests
     public async Task ControlledIndependentOracleAllowsExactFixtureContentOnly()
     {
         using var bundle = new TestBundle();
-        await Assert.That(bundle.Verify().Packages.Count).IsEqualTo(7);
+        await Assert.That(bundle.Verify().Packages.Count).IsEqualTo(9);
         File.Delete(Path.Combine(bundle.OracleRoot, "evidence-index.json"));
         await Assert.That(bundle.Verify).Throws<ReleaseException>();
+    }
+
+    [Test]
+    public async Task SourceRunMetadataMustMatchReviewedRunAttempt()
+    {
+        using var bundle = new TestBundle();
+        const string file = "run-metadata.json";
+        var run = JsonNode.Parse(File.ReadAllBytes(Path.Combine(bundle.OracleRoot, file)))!;
+        run["run_attempt"] = bundle.Index.RunAttempt + 1;
+        bundle.WriteOracle(file, run);
+
+        await Assert.That(bundle.Verify).Throws<ReleaseException>().WithMessage("report-run-provenance");
+    }
+
+    [Test]
+    public async Task IndependentReviewCannotPredateSourceRun()
+    {
+        using var bundle = new TestBundle();
+        const string file = "run-metadata.json";
+        var run = JsonNode.Parse(File.ReadAllBytes(Path.Combine(bundle.OracleRoot, file)))!;
+        run["created_at"] = bundle.Index.ReviewedAt.AddSeconds(1);
+        bundle.WriteOracle(file, run);
+
+        await Assert.That(bundle.Verify).Throws<ReleaseException>().WithMessage("evidence-review-time");
+    }
+
+    [Test]
+    public async Task IndependentReportArtifactCannotPredateReportCompletion()
+    {
+        using var bundle = new TestBundle();
+        ReportOrigin origin = bundle.Index.Reports[0];
+        MachineReport raw = Manifest.Parse<MachineReport>(
+            File.ReadAllBytes(Path.Combine(bundle.OracleRoot, origin.Report.File)));
+        string file = $"{origin.ArtifactId}-artifact.json";
+        var artifact = JsonNode.Parse(File.ReadAllBytes(Path.Combine(bundle.OracleRoot, file)))!;
+        artifact["created_at"] = raw.CompletedAt.AddSeconds(-1);
+        bundle.WriteOracle(file, artifact);
+
+        await Assert.That(bundle.Verify).Throws<ReleaseException>().WithMessage("report-observation-time");
+    }
+
+    [Test]
+    public async Task RehashedAuthorityRecordCannotSubstituteReviewedEvidenceDigest()
+    {
+        using var bundle = new TestBundle();
+        AuthorityAttestation reviewed = bundle.Index.Attestations[0];
+        bundle.EditRecord(reviewed.Kind, record => record with
+        {
+            Attestation = reviewed with { EvidenceSha256 = new string('f', 64) }
+        });
+
+        await Assert.That(bundle.Verify).Throws<ReleaseException>().WithMessage("independent-attestation-substitution");
     }
 
     [Test]
@@ -366,7 +419,16 @@ public sealed class GateEvidenceTests
         };
         bundle.SaveIndex();
         bundle.EditRecord(original.Kind, r => r with { Attestation = changed });
-        await Assert.That(bundle.Verify).Throws<ReleaseException>();
+        string? expectedReason = fault switch
+        {
+            "missing-check" => "observed-checks",
+            "false-rights" => "observed-check-result",
+            _ => null
+        };
+        if (expectedReason is not null)
+            await Assert.That(bundle.Verify).Throws<ReleaseException>().WithMessage(expectedReason);
+        else
+            await Assert.That(bundle.Verify).Throws<ReleaseException>();
     }
 
     [Test]
@@ -404,7 +466,7 @@ public sealed class GateEvidenceTests
     }
 
     [Test]
-    public void SerializedEvidenceDocumentsMatchTheirPublishedSchemaFields()
+    public async Task SerializedEvidenceDocumentsMatchTheirPublishedSchemaFields()
     {
         using var bundle = new TestBundle();
         DirectoryInfo? root = new(AppContext.BaseDirectory);
@@ -413,6 +475,11 @@ public sealed class GateEvidenceTests
         if (root is null) throw new InvalidOperationException("Repository root unavailable.");
         JsonElement schema = Manifest.Parse<JsonElement>(
             File.ReadAllBytes(Path.Combine(root.FullName, "docs/internal/releases/manifest.schema.json")));
+        ReleaseManifest example = Manifest.Parse<ReleaseManifest>(
+            File.ReadAllBytes(Path.Combine(root.FullName, "docs/internal/releases/manifest.example.json")));
+        await Assert.That(example.Environment).IsEqualTo(Manifest.PublicationEnvironment);
+        await Assert.That(schema.GetProperty("properties").GetProperty("environment").GetProperty("const").GetString())
+            .IsEqualTo(Manifest.PublicationEnvironment);
         JsonElement definitions = schema.GetProperty("$defs");
         void Check(string definition, byte[] bytes)
         {

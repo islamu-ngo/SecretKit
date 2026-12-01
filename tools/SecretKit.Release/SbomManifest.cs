@@ -15,6 +15,7 @@ public static class SbomManifest
 
     private static readonly HashSet<string> BuildOnlyToolIds = new(StringComparer.OrdinalIgnoreCase)
     {
+        "Microsoft.CodeAnalysis.PublicApiAnalyzers",
         "Microsoft.NET.ILLink.Tasks",
         "Microsoft.Sbom.Targets"
     };

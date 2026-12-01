@@ -166,4 +166,35 @@ public sealed class SbomManifestTests
         ArchiveContent archive = PackageArchive.Read(ArchiveTests.Zip([.. entries]));
         await Assert.That(() => SbomManifest.Verify(archive, Id, Version)).Throws<ReleaseException>();
     }
+
+    [Test]
+    [Arguments(true, "sbom-build-tool-dependency")]
+    [Arguments(false, "sbom-build-tool-package")]
+    public async Task PublicApiAnalyzerLeakIsRejectedAtBothPackageSurfaces(bool inNuspec, string expectedReason)
+    {
+        const string analyzer = "microsoft.codeanalysis.publicapianalyzers";
+        const string version = "5.6.0";
+        (string Name, string Content)[] entries = inNuspec
+            ? BaseEntries($"""<dependency id="{analyzer}" version="{version}" />""")
+            : BaseEntries();
+        byte[] manifest = ArchiveTests.CreateSpdxJson(Id, Version, entries,
+            inNuspec ? [("Refit", "16.3.0")] : [("Refit", "16.3.0"), (analyzer, version)]);
+        ArchiveContent archive = PackageArchive.Read(ArchiveTests.Zip(
+        [
+            .. entries,
+            (SbomManifest.ManifestPath, Encoding.UTF8.GetString(manifest)),
+            (SbomManifest.DigestPath, Manifest.Hash(manifest))
+        ]));
+
+        string? reason = null;
+        try
+        {
+            SbomManifest.Verify(archive, Id, Version);
+        }
+        catch (ReleaseException error)
+        {
+            reason = error.Message;
+        }
+        await Assert.That(reason).IsEqualTo(expectedReason);
+    }
 }

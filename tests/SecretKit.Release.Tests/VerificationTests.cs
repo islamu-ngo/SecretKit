@@ -73,12 +73,198 @@ public sealed class VerificationTests
     [Arguments("/*/*/InfisicalRotationCancellationAdmissionTests/*")]
     [Arguments("/*/*/RuntimeHardeningAdmissionTests/*")]
     [Arguments("/*/*/EnterpriseHardeningAdmissionTests/*")]
+    [Arguments("/*/*/PermissionFixtureHttpServerTests/*")]
+    [Arguments("/*/*/InfisicalAuthenticationFieldTransitionTests/SetupStoresTheIdentityNameFromAnExactUtf8Frame")]
+    [Arguments("/*/*/InfisicalAuthenticationFieldTransitionTests/SelectedFieldContrastsRejectNoOpsAndPreserveDeniedBaselines")]
+    [Arguments("/*/*/InfisicalAuthenticationFieldTransitionTests/OmittedLdapLockoutRequiresPreservationOfEnabledBaseline")]
+    [Arguments("/*/*/InfisicalAuthenticationFieldTransitionTests/OmittedLdapLockoutNumberRequiresPreservationOfSeed")]
+    [Arguments("/*/*/InfisicalAuthenticationFieldTransitionTests/OmittedLdapTokenPolicyRequiresPreservationOfSeed")]
+    [Arguments("/*/*/InfisicalAuthenticationFieldTransitionTests/InvalidTransitionWitnessCannotAdmit")]
+    [Arguments("/*/*/InfisicalAuthenticationFieldTransitionTests/UpdatedMetadataWithoutAuthenticationTransitionCannotAdmit")]
+    [Arguments("/*/*/InfisicalAuthenticationFieldTransitionTests/IssuedTokenPolicyMustFollowTheObservedConfiguration")]
+    [Arguments("/*/*/InfisicalIdentityAuthenticationFamilyTests/ConfigurationBoundariesObserveFreshResourcesAndNeverReplay")]
+    [Arguments("/*/*/InfisicalPermissionFamilyTests/OrganizationRoleAccessDoesNotEstablishRuntimePrincipal")]
+    [Arguments("/*/*/InfisicalMemberPermissionEffectTests/EachOrganizationReadNeedsItsOwnIngressRequest")]
+    [Arguments("/*/*/InfisicalGroupPermissionEffectTests/DeniedOrganizationGroupCreatesCannotReuseAnIngressRequest")]
+    [Arguments("/*/*/InfisicalRolePermissionEffectTests/DeniedOrganizationRoleCreatesCannotReuseAnIngressRequest")]
+    [Arguments("/*/*/InfisicalRolePermissionEffectTests/FullPersistedRoleCannotBeReplacedByMetadataEcho")]
+    [Arguments("/*/*/InfisicalGatewayPatchEffectTests/DirectInjectedEvidenceIsValidatedByHost")]
+    [Arguments("/*/*/InfisicalProxyPatchEffectTests/OriginalProxyCleanupRequiresSettlementDeleteAcknowledgmentAndTerminalInventory")]
+    [Arguments("/*/*/InfisicalSqlRotationPatchTests/UnsettledWorkOrBorrowedDamageCannotBeForceCleaned")]
+    [Arguments("/*/*/InfisicalSqlRotationPatchCalibrationTests/PublicManagementSeamCalibratesSeparatePersistenceMaterialBackendAndJobJournals")]
+    [Arguments("/*/*/InfisicalAuditPermissionEffectTests/UnclaimedSignedReadIngressCannotCertifyAuditPermission")]
+    [Arguments("/*/*/InfisicalAuditPermissionEffectTests/SignedAccessSnapshotsMustPreservePriorDecisions")]
+    [Arguments("/*/*/InfisicalAuditPermissionEffectTests/LostOriginalReceiptRemainsImmutableWithoutReplay")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/LostShareCreateCannotSettleCleanupWithoutItsOriginalId")]
+    [Arguments("/*/*/InfisicalShareObserverTests/FiniteShareRejectsMissingOrFalseExhaustion")]
+    [Arguments("/*/*/InfisicalShareObserverTests/ShareDeliveryPreservesExplicitFiniteOrUnlimitedMeasurements")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/FiniteShareDeliveryRespectsCapWithInjectedObserver")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/ShareDeliveryMustStartAtTheObservedAccessCount")]
+    [Arguments("/*/*/InfisicalLifecycleFamilyTests/RuntimeDefinitionCleanupRequiresClearedLeaseInventory")]
+    [Arguments("/*/*/InfisicalDynamicValidationWitnessTests/ValidationCleanupDoesNotDeleteDefinitionOrFolderWithoutLeaseInventory")]
+    [Arguments("/*/*/InfisicalDynamicValidationWitnessTests/ValidationCleanupRetainsDefinitionAndFolderAfterUncertainIssuance")]
+    [Arguments("/*/*/InfisicalDynamicValidationWitnessTests/ValidationCleanupRetainsFolderWhenSeedDispatchIsUnsettled")]
+    [Arguments("/*/*/InfisicalDynamicValidationWitnessTests/ValidationSeedCancellationRetainsFolderOnlyAfterDispatch")]
+    [Arguments("/*/*/InfisicalDynamicValidationWitnessTests/ValidationCleanupRetainsFolderWhenRuleRemovalIsUnconfirmed")]
+    [Arguments("/*/*/InfisicalRotationValidationWitnessTests/RotationValidationRetainsFolderWhenRotationRemovalIsUnconfirmed")]
+    [Arguments("/*/*/InfisicalRotationValidationWitnessTests/RotationValidationRetainsProviderRecordsAfterIndeterminateManualDispatch")]
+    [Arguments("/*/*/InfisicalRotationValidationWitnessTests/RotationValidationRetainsFolderAfterUnacknowledgedSeed")]
+    [Arguments("/*/*/InfisicalDynamicValidationWitnessTests/ValidationRuleCleanupRetainsFolderAfterUnacknowledgedSeed")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/CleanupNeverDeletesASubstitutedResourceId")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/ShareCleanupRequiresConfirmedOrganization")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/RenamedAcknowledgedShareCannotBeCertifiedAsCleaned")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/SqlSeedWithoutTerminalSettlementRetainsDefinitionAndFolder")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/SqlUpdateWithoutTerminalSettlementRetainsDefinitionLeaseAndFolder")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/SqlCleanupRequiresIndependentDefinitionAndLeaseAgreement")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/SqlCleanupRetainsDefinitionWhenLeaseRevocationIsUnconfirmed")]
+    [Arguments("/*/*/InfisicalNonSqlInputEffectTests/UpdateWithoutTerminalSettlementRetainsOwnedDefinition")]
+    [Arguments("/*/*/InfisicalNonSqlInputEffectTests/SeedWithoutTerminalSettlementRetainsOwnedDefinitionAndFolder")]
+    [Arguments("/*/*/InfisicalNonSqlInputEffectTests/CleanupDoesNotDeleteAReplacementDefinitionAtAnOwnedName")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/ScheduledSettlementRejectsContradictoryGenerationAccounting")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/OriginalReceiptDistinguishesBeforeSendCancellationFromPossibleCommit")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/DeferredOriginalBackendWorkSettlesWithoutRedispatch")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/UnknownReceiptRemainsUnknownAcrossOriginalTerminalOutcomes")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/UnknownNonAppliedOriginalSeparatelyAccountsForPreexistingQueuedChange")]
+    [Arguments("/*/*/InfisicalRotationCredentialHistoryTests/TwoSdkRotationsRetainPreviousPairAndRejectOnlyTheOverwrittenPair")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/LostRenewalCertifiesExpiryAtButNotPastTheEstablishedCeiling")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/InterruptedAttemptCannotConsumeAnotherRequestEvent")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/SameCredentialRenewalCleansCopiesWithoutRevokingBorrowedRow")]
+    [Arguments("/*/*/InfisicalAuthenticationExpiryObserverTests/ConfiguredPolicyDoesNotReplaceCapturedResponseLifetime")]
+    [Arguments("/*/*/InfisicalAuthenticationExpiryObserverTests/LostReplyStillClosesOriginalAttemptAndDestroysKey")]
+    [Arguments("/*/*/AzureManagementFixtureReleaseTests/UnsupportedOriginalStatusDenialRefusesBeforeFixtureSetup")]
+    [Arguments("/*/*/AzureRuntimeFamilyTests/TagClearWitnessRequiresAnObservedBaselineAndPreservesUnselectedTags")]
+    [Arguments("/*/*/AzurePropertyCleanupTests/VersionPairRequiresTheCompleteObserverInventory")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/WebhookDoesNotLinkReceiptAdmittedBeforeOriginalTriggerStarts")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/NotificationOriginalTaskMustDrainAfterNativeAcknowledgement")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/NotificationRawProofSurvivesOuterSdkCancellationButNotBeforeDrain")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/NotificationDisposalJoinsEveryOriginalBorrower")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/RejectedWebhookBatchDoesNotPublishItsValidPrefix")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/WebhookAppliesCumulativeEventLimitWithoutPublishingAnOverflowingBatch")]
+    [Arguments("/*/*/AzureNotificationFixtureReleaseTests/NotificationObservationRequiresExactUnorderedTriggerMembership")]
+    [Arguments("/*/*/AzureNotificationFixtureReleaseTests/InstalledNotificationRegistrationRefusesPopulatedFixtureSettings")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/SignedDeliveryRequiresBodyToMatchDeclaredLength")]
+    [Arguments("/*/*/AzureManagementOperationNativeCaptureTests/NotificationWebhookAuthenticationNativePairRoundtrips")]
+    [Arguments("/*/*/AzureManagementOperationNativeCaptureTests/NotificationWebhookAuthenticationNativeReadDoesNotSupplyMissingAuthority")]
+    [Arguments("/*/*/AzureManagementOperationNativeCaptureTests/NotificationWebhookAuthenticationNativeReadReturnsActualFieldsNotRequestedPair")]
+    [Arguments("/*/*/AzureNotificationFixtureReleaseTests/NotificationObservationRejectsEvidenceOutsideTheArmedWindow")]
+    [Arguments("/*/*/AzureNotificationFixtureReleaseTests/MutationObservationRequiresEvidenceStrictlyAfterItsBaseline")]
+    [Arguments("/*/*/AzureManagementFamilyTests/RemovedSubscriptionRequiresAnExclusionForEveryConfiguredEvent")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusUnknownNotificationUpdateHistoricalFlushRetryClosesBeforeReleaseMeasurement")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusUnknownNotificationUpdateIndependentHistoricalFlushRetryClosesBeforeReleaseMeasurement")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusUnknownNotificationUpdateCancellationHistoricalFlushRetryClosesBeforeReleaseMeasurement")]
+    [Arguments("/*/*/InfisicalIdentityFamilyTests/TemplateUnlinkRemovesAuthMethodFromExactIdentityReadback")]
+    [Arguments("/*/*/AzurePropertyCleanupTests/RecoveryWitnessRequiresBothExactVersionsOrNeither")]
+    [Arguments("/*/*/AzurePropertyCleanupTests/TagClearReportsEffectOnlyWithBothExactValues")]
+    [Arguments("/*/*/AzurePropertyCleanupTests/LifecycleStatusCleanupRequiresCompleteActiveAbsence")]
+    [Arguments("/*/*/AzurePropertyCleanupTests/DeleteStatusRequiresExactDeletedSecretEvidence")]
+    [Arguments("/*/*/AzureRecoveryPreflightTests/SelectedRecoveryRequiresAnExactDeletedSeed")]
+    [Arguments("/*/*/AzureBackupRestoreWitnessTests/RestoredVersionMatchesOnlyTheSelectedVaultAndSeededMetadata")]
+    [Arguments("/*/*/AzureRestoreInventoryTests/RestoreRequiresCompleteInventoryOfTheExactDestinationSecret")]
+    [Arguments("/*/*/AzureRestoreInventoryTests/RestoreRejectedBeforeDispatchDoesNotDeleteDestination")]
+    [Arguments("/*/*/AzureRestoreInventoryTests/RestoreWithoutAnAcknowledgedResponseDoesNotDeleteDestination")]
+    [Arguments("/*/*/AzureRestoreInventoryTests/RestoreDeniedByProviderDoesNotDeleteDestination")]
+    [Arguments("/*/*/AzureRestoreInventoryTests/BackupWitnessCleansUpItsAcknowledgedSetupRestore")]
+    [Arguments("/*/*/AzureRestoreInventoryTests/BackupWitnessWithLostSetupRestoreResponseDoesNotDeleteDestination")]
+    [Arguments("/*/*/AzureRestoreInventoryTests/RestoreCleanupRequiresCompleteDestinationAbsence")]
+    [Arguments("/*/*/AzureClientObserverCoordinatesTests/ExactReadRequiresIndependentObserverCoordinates")]
+    [Arguments("/*/*/AzureClientObserverCoordinatesTests/InvalidSeedMustNotReturnSelectedMaterial")]
+    [Arguments("/*/*/AzureClientObserverCoordinatesTests/VaultInventoryRequiresExactIndependentBaseIdentifiers")]
+    [Arguments("/*/*/AzureAuditEffectValidationTests/DeadlineRequiresSelectedTriggerInExactQueryWindow")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/OriginalPurgeStatusRejectsObservationsBeforeTheBaseline")]
+    [Arguments("/*/*/AzureVaultNotificationEffectValidationTests/SingleDeletedVaultRequiresExactIndependentMetadata")]
+    [Arguments("/*/*/AzureManagementFamilyTests/WebhookEvidenceCannotReuseAnEventIdForDifferentTypes")]
+    [Arguments("/*/*/AzureRoleEffectValidationTests/SuccessfulMutationPreservesUnrelatedAssignmentInventory")]
+    [Arguments("/*/*/AzureRoleAdministrationCollectorTests/InjectedDeadlineIsBoundedWithoutSleepingOrPropagationPolling")]
+    [Arguments("/*/*/AzureVaultAdministrationCollectorTests/DeferredTimerCannotExtendTheArmedMetadataWindow")]
+    [Arguments("/*/*/AzureManagementOperationStatusCollectorTests/CredentialAcquisitionCannotExtendTheArmedStatusWindow")]
+    [Arguments("/*/*/InfisicalStaticFamilyTests/AppliedUpdateRequiresChangedValueAndIndependentVersionAdvance")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/FolderDeletionRequiresOriginalIdAndNameToBeAbsent")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ImportDeletionRequiresExactAbsenceAndEmptyOwnedDestination")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/DestinationContractGapStaysUnavailableAfterActualSdkObservation")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/SuccessfulImportDoesNotCertifyPrincipalsOrDeployedApiRevision")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ImportEffectObservationRequiresExactIndependentSeedInventory")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ImportEffectObservationRejectsAReplacementInThePostRemovalInventory")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/UnacknowledgedImportRemovalRequiresConfirmedDestinationCleanup")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/SelectedImportObservationRejectsContradictoryConfiguration")]
+    [Arguments("/*/*/InfisicalStaticFamilyTests/BulkDeletionPreservesUnselectedSeed")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ValidationDeletionRejectsASameNameReplacement")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ExactEventBarriersRetainReceiptsAndNeverReplay")]
+    [Arguments("/*/*/InfisicalStaticFamilyTests/PortableInventoryRequiresExpectedVersionsInBothLists")]
+    [Arguments("/*/*/InfisicalLifecycleFamilyTests/DynamicDeletionRequiresOriginalIdToBeAbsentFromInventory")]
+    [Arguments("/*/*/InfisicalAuthenticationFamilyTests/CanceledRevocationCannotPassFromAnUnfencedSnapshot")]
+    [Arguments("/*/*/InfisicalGatewayInvocationTests/NativeHeartbeatMustWitnessThisInvocation")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/LostGatewayCreationDoesNotAuthenticateAnUnboundGateway")]
+    [Arguments("/*/*/(MetadataPermissionLifecycleTests|PermissionFixtureOwnerCleanupTests)/*")]
+    [Arguments("/*/*/NativeInfrastructureTests/ExactInventoryRegistersEveryAzureCase")]
+    [Arguments("/*/*/NativeInfrastructureTests/ExactInventoryRegistersEveryInfisicalCase")]
     public async Task EverySafeConformanceSelectionIsRequired(string filter)
     {
         using var fixture = new Repository();
+        await Assert.That(Verification.Hosts.Count(host => host.Lane == "offline-conformance" &&
+            host.Filter == filter)).IsEqualTo(1);
         VerificationHost[] omitted = Verification.Hosts.Where(host => host.Filter != filter).ToArray();
 
         await Assert.That(() => Verification.ValidateCoverage(fixture.Root, omitted)).Throws<ReleaseException>();
+    }
+
+    [Test]
+    [Arguments("LocalProfileAdmissionTests", 120)]
+    [Arguments("LocalNativeProofTests", 104)]
+    [Arguments("LocalProfileFunctionalAdmissionTests", 96)]
+    [Arguments("LocalProfileUpdateWitnessTests", 2)]
+    [Arguments("RuntimeHardeningAdmissionTests", 110)]
+    [Arguments("EnterpriseHardeningAdmissionTests", 10)]
+    public async Task OfflineInfisicalProofRejectsOneTestDiscoveryFloor(string suite, int minimum)
+    {
+        using var fixture = new Repository();
+        string filter = $"/*/*/{suite}/*";
+        VerificationHost selected = Verification.Hosts.Single(host => host.Name == "SecretKit.Infisical.Conformance.Tests" &&
+            host.Lane == "offline-conformance" && host.Filter == filter);
+        VerificationHost[] weakened = Verification.Hosts.Select(host => host == selected
+            ? host with { Minimum = 1 }
+            : host).ToArray();
+
+        await Assert.That(() => Verification.ValidateCoverage(fixture.Root, weakened)).Throws<ReleaseException>();
+        await Assert.That(selected.Minimum).IsEqualTo(minimum);
+    }
+
+    [Test]
+    [Arguments("SecretKit.AzureKeyVault.Conformance.Tests", "ExactInventoryRegistersEveryAzureCase")]
+    [Arguments("SecretKit.Infisical.Conformance.Tests", "ExactInventoryRegistersEveryInfisicalCase")]
+    public async Task OfflineRegistrationSelectionCannotIncludeTheNativeGate(string host, string test)
+    {
+        using var fixture = new Repository();
+        string filter = $"/*/*/NativeInfrastructureTests/{test}";
+        var exact = Verification.Hosts.SingleOrDefault(item =>
+            item.Name == host && item.Lane == "offline-conformance" && item.Filter == filter);
+        await Assert.That(exact).IsNotNull();
+        VerificationHost[] broadened = Verification.Hosts.Select(item => item == exact
+            ? item with { Filter = "/*/*/NativeInfrastructureTests/*" }
+            : item).ToArray();
+
+        await Assert.That(() => Verification.ValidateCoverage(fixture.Root, broadened)).Throws<ReleaseException>();
+    }
+
+    [Test]
+    [Arguments("IdentityMembershipRequiresActualRuntimeAccess", 7)]
+    [Arguments("GroupMembershipScenariosUseIndependentGroupAndPrincipalState", 11)]
+    [Arguments("UserMembershipBindsSelectedPrincipalAndDownstreamRead", 5)]
+    [Arguments("MixedPrincipalsMeasureBothMembershipsAndFreshAccess", 10)]
+    [Arguments("DuplicateProjectMembershipsCannotCertifyInventory", 1)]
+    public async Task OfflineProjectMembershipSelectionRequiresExactMethodAndFloor(string method, int minimum)
+    {
+        using var fixture = new Repository();
+        const string host = "SecretKit.Infisical.Conformance.Tests";
+        const string family = "/*/*/InfisicalProjectFamilyTests/";
+        VerificationHost[] lane = Verification.Hosts.Where(item => item.Lane == "offline-conformance" &&
+            item.Name == host && item.Filter == family + method).ToArray();
+        await Assert.That(lane.Select(item => item.Minimum).ToArray()).IsEquivalentTo([minimum]);
+
+        VerificationHost exact = lane.Single();
+        VerificationHost[] broadened = Verification.Hosts.Select(item => item == exact
+            ? item with { Filter = family + "*" }
+            : item).ToArray();
+        await Assert.That(() => Verification.ValidateCoverage(fixture.Root, broadened)).Throws<ReleaseException>();
     }
 
     [Test]
@@ -121,7 +307,7 @@ public sealed class VerificationTests
 
         await Assert.That(exit).IsEqualTo(1);
         await Assert.That(output.Split('\n').Count(line =>
-            line.StartsWith("verification-result:", StringComparison.Ordinal))).IsEqualTo(13);
+            line.StartsWith("verification-result:", StringComparison.Ordinal))).IsEqualTo(142);
         await Assert.That(output.Contains("verification-result:SecretKit.Infisical.Conformance.Tests:0",
             StringComparison.Ordinal)).IsFalse();
         await Assert.That(output.Contains("verification-result:SecretKit.AzureKeyVault.Conformance.Tests:0",

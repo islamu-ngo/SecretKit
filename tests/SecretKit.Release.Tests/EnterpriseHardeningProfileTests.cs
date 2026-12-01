@@ -16,6 +16,38 @@ public sealed class EnterpriseHardeningProfileTests
     }
 
     [Test]
+    public async Task EnterpriseArchiveSchemaAndReaderAcceptTheExactFullFamily()
+    {
+        using var fixture = new Fixture();
+        string schemaPath = Path.Combine(VerificationTests.Repository.Source,
+            "docs/internal/compatibility/enterprise-hardening-profile.schema.json");
+        using var schema = JsonDocument.Parse(File.ReadAllBytes(schemaPath));
+        int maximum = schema.RootElement.GetProperty("$defs").GetProperty("binding")
+            .GetProperty("properties").GetProperty("archives").GetProperty("maxItems").GetInt32();
+        var originals = Manifest.PackageIds.Select(id => new EnterpriseHardeningArchive(id, "0.2.0-test.1",
+            Manifest.Hash(System.Text.Encoding.UTF8.GetBytes(id)))).ToArray();
+        var expected = fixture.Expected with
+        {
+            Kind = "platform-observation",
+            Binding = fixture.Expected.Binding with { Archives = originals }
+        };
+        var wire = fixture.Wire;
+        wire["kind"] = expected.Kind;
+        wire["binding"]!["archives"] = JsonSerializer.SerializeToNode(originals, EnterpriseHardeningProfile.JsonOptions);
+        fixture.Write(wire);
+
+        var admitted = EnterpriseHardeningProfile.Admit(fixture.Directory, "observation.json", expected);
+        await Assert.That(admitted.Status).IsEqualTo("bindings-matched");
+        await Assert.That(admitted.NativeQualified).IsFalse();
+        await Assert.That(maximum).IsEqualTo(originals.Length);
+
+        wire["binding"]!["archives"]!.AsArray().RemoveAt(originals.Length - 1);
+        fixture.Write(wire);
+        await Assert.That(() => EnterpriseHardeningProfile.Admit(fixture.Directory, "observation.json", expected))
+            .Throws<ReleaseException>();
+    }
+
+    [Test]
     [Arguments("profileSha256")]
     [Arguments("sourceRevision")]
     [Arguments("sourceContentSha256")]

@@ -63,9 +63,10 @@ public static class Program
                 return 0;
             }
 
-            if (args is ["admission-refresh-sources", string admissionSource, string admissionInventory])
+            if (args is ["admission-refresh-sources", string admissionSource, string admissionInventory, .. var options])
             {
-                AdmissionSourceRefresh.Refresh(admissionSource, admissionInventory);
+                Guard.Require(options is [] or ["--retire", _, ..], "admission-refresh-arguments");
+                AdmissionSourceRefresh.Refresh(admissionSource, admissionInventory, options.Length == 0 ? [] : options[1..]);
                 Console.WriteLine("admission-sources-refreshed-policy-unchanged");
                 return 0;
             }
@@ -372,7 +373,7 @@ public static class Program
         Guard.Require(Required("GITHUB_ACTIONS") == "true" &&
             Required("GITHUB_REPOSITORY") == Manifest.RepositoryName &&
             Required("GITHUB_EVENT_NAME") == "workflow_dispatch" && Required("GITHUB_REF") == "refs/heads/main" &&
-            Required("GITHUB_REF_PROTECTED") == "true" && Required("SECRETKIT_ENVIRONMENT") == "release" &&
+            Required("GITHUB_REF_PROTECTED") == "true" && Required("SECRETKIT_ENVIRONMENT") == Manifest.PublicationEnvironment &&
             Required("SECRETKIT_ENVIRONMENT_PROTECTED") == "true", "protected-execution");
         string run = Required("GITHUB_RUN_ID");
         string attempt = Required("GITHUB_RUN_ATTEMPT");

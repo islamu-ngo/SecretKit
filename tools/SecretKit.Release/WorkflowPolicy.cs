@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -5,12 +6,30 @@ namespace SecretKit.Release;
 
 public static class WorkflowPolicy
 {
+    private const string AttestAction = "actions/attest-build-provenance";
+    private const string AttestPin = AttestAction + "@4d101475d8b20a2381f78447822ac1eab6504dd8";
+
+    private static readonly (string Id, string Digest)[] ProtectedHashPrograms =
+    [
+        ("input_gate", "637051ad6e9998b6f16c76dce7ec805d89814349beb176fbe49e1b7304e131fc"),
+        ("original_admission", "c6f054b013b05c0d78fa361270648f1043b4044473e21023d055ec663cef68f8"),
+        ("runner_integrity", "27cb71471abd78ad36af657ce7f032a6f206d2dfc5057f7b8c21885be2faebf2"),
+        ("artifact_metadata", "2122ba66de9838b2f4d220d9991d304b560bd6dc9f2a80ec05a25cadfc08135e"),
+        ("producer_job", "4f564472949aedb72d3b1747db37113093807d3f42d84c97c202d3bd46f43cf7"),
+        ("journal_metadata", "1c8b4a359e4328b9a4c6cc185e825ef2d2e6fecb3cbc4e4bf44e995333961cf0"),
+        ("action_authorization", "2d6417ff1f4b169c617a57e183b9601f180d6d86af90f1946ca3799e37338adc"),
+        ("checkpoint_metadata", "a97863c9f9a081676a38c3d68586c25ab8379aacb7e8d44b4d7a9ed64fbc8552"),
+        ("verify_provenance", "d8d8311dff9832b5448515b2caddb82cf41f232be603603913d24ebe72247ccf")
+    ];
+
     public static void ValidateRoutine(byte[] bytes, IReadOnlyCollection<string> testHosts)
     {
-        JsonElement root = Manifest.Parse<JsonElement>(bytes);
+        JsonElement root = WorkflowDocument.Parse(bytes);
         Manifest.ExactSet(root.GetProperty("on").EnumerateObject().Select(p => p.Name),
             ["push", "pull_request"], "routine-events");
-        Manifest.ExactSet(root.GetProperty("on").GetProperty("push").GetProperty("branches")
+        JsonElement push = root.GetProperty("on").GetProperty("push");
+        Manifest.ExactSet(push.EnumerateObject().Select(p => p.Name), ["branches"], "routine-push");
+        Manifest.ExactSet(push.GetProperty("branches")
             .EnumerateArray().Select(p => p.GetString()!), ["main"], "routine-branches");
         Manifest.ExactSet(root.GetProperty("permissions").EnumerateObject().Select(p => p.Name),
             ["contents"], "routine-permissions");
@@ -105,7 +124,7 @@ public static class WorkflowPolicy
                 Matches(installScript, "dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification post-pack \"$PWD/artifacts/local-cohort\" \"$PWD/artifacts/verification/post-pack\""),
             "install-no-repack");
         ValidateDemos(jobs);
-        ValidateProducer(bytes);
+        ValidateProducer(root);
     }
 
     private static void ValidateDemos(JsonElement jobs)
@@ -176,9 +195,10 @@ public static class WorkflowPolicy
         }
     }
 
-    public static void ValidateProducer(byte[] bytes)
+    public static void ValidateProducer(byte[] bytes) => ValidateProducer(WorkflowDocument.Parse(bytes));
+
+    private static void ValidateProducer(JsonElement root)
     {
-        JsonElement root = Manifest.Parse<JsonElement>(bytes);
         Manifest.ExactSet(root.GetProperty("on").EnumerateObject().Select(p => p.Name),
             ["push", "pull_request"], "producer-events");
         Manifest.ExactSet(root.GetProperty("permissions").EnumerateObject().Select(p => p.Name),
@@ -187,6 +207,16 @@ public static class WorkflowPolicy
             "producer-root-permissions");
         Guard.Require(!root.TryGetProperty("env", out _), "producer-root-environment");
         JsonElement jobs = root.GetProperty("jobs");
+        foreach (JsonProperty job in jobs.EnumerateObject().Where(job => job.Name != "candidate"))
+        {
+            Guard.Require(!job.Value.TryGetProperty("permissions", out JsonElement jobPermissions) ||
+                jobPermissions.ValueKind == JsonValueKind.Object && !jobPermissions.TryGetProperty("attestations", out _),
+                "producer-attestation-authority");
+            Guard.Require(!job.Value.GetProperty("steps").EnumerateArray().Any(step =>
+                step.TryGetProperty("uses", out JsonElement action) &&
+                string.Equals(action.GetString()!.Split('@')[0], AttestAction, StringComparison.OrdinalIgnoreCase)),
+                "producer-attestation-step");
+        }
         ValidateExecutableSteps(root, ["prerequisites", "native", "compatibility", "archive_evidence", "candidate"]);
         const string guard = "${{ needs.offline.outputs.candidate == 'true' && github.event_name == 'push' && github.repository == 'islamu-ngo/SecretKit' && github.ref == 'refs/heads/main' && github.ref_protected }}";
         foreach (string name in new[] { "prerequisites", "native", "compatibility", "archive_evidence", "candidate" })
@@ -207,7 +237,8 @@ public static class WorkflowPolicy
             if (name == "prerequisites")
                 Guard.Require(!job.TryGetProperty("permissions", out _), "producer-permissions");
             else
-                Permissions(job.GetProperty("permissions"), publish: false);
+                Permissions(job.GetProperty("permissions"), oidc: name == "candidate",
+                    attestations: name == "candidate" ? "write" : null);
             string[] dependencies = name switch
             {
                 "native" or "compatibility" => ["offline", "prerequisites"],
@@ -249,7 +280,8 @@ public static class WorkflowPolicy
                     "actions/checkout@11d5960a326750d5838078e36cf38b85af677262" or
                     "actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9" or
                     "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" or
-                    "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02", "producer-action");
+                    "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02" or
+                    AttestPin, "producer-action");
                 JsonElement configuration = step.GetProperty("with");
                 if (action.StartsWith("actions/checkout@", StringComparison.Ordinal))
                     Guard.Require(configuration.GetProperty("ref").GetString() == "${{ github.sha }}" &&
@@ -298,7 +330,8 @@ public static class WorkflowPolicy
             .EnumerateArray().Select(k => k.GetString()!), ["native-operations", "live-conformance"], "producer-native-kinds");
         Manifest.ExactSet(native.GetProperty("strategy").GetProperty("matrix").GetProperty("platform")
             .EnumerateArray().Select(k => k.GetString()!), GateSemantics.Platforms, "producer-native-platforms");
-        Guard.Require(native.GetProperty("strategy").GetProperty("matrix").GetProperty("exclude").GetArrayLength() == 0,
+        Guard.Require(!native.GetProperty("strategy").GetProperty("matrix").TryGetProperty("exclude", out JsonElement exclusion) ||
+            exclusion.ValueKind == JsonValueKind.Array && exclusion.GetArrayLength() == 0,
             "producer-native-exclusions");
         JsonElement compatibility = jobs.GetProperty("compatibility");
         Guard.Require(compatibility.GetProperty("name").GetString() == "compatibility-install-${{ matrix.platform }}" &&
@@ -353,11 +386,12 @@ public static class WorkflowPolicy
                     ["fail-fast", "matrix"], "workflow-strategy");
                 string[] dimensions = name switch
                 {
-                    "native" => ["kind", "include", "platform", "exclude"],
+                    "native" => ["kind", "include", "platform"],
                     "archive_evidence" => ["kind"],
                     _ => ["include"]
                 };
-                Manifest.ExactSet(strategy.GetProperty("matrix").EnumerateObject().Select(property => property.Name),
+                Manifest.ExactSet(strategy.GetProperty("matrix").EnumerateObject()
+                    .Where(property => name != "native" || property.Name != "exclude").Select(property => property.Name),
                     dimensions, "workflow-matrix");
             }
             JsonElement[] steps = job.GetProperty("steps").EnumerateArray().ToArray();
@@ -394,10 +428,20 @@ public static class WorkflowPolicy
                     "actions/setup-dotnet" => ["global-json-file"],
                     "actions/download-artifact" => ["name", "path"],
                     "actions/upload-artifact" => ["name", "path", "if-no-files-found", "retention-days"],
+                    AttestAction => ["subject-path"],
                     _ => throw new ReleaseException("workflow-action")
                 };
                 Manifest.ExactSet(configuration.EnumerateObject().Select(property => property.Name), keys,
                     "workflow-action-inputs");
+                if (kind == AttestAction)
+                {
+                    Manifest.ExactSet(step.EnumerateObject().Select(property => property.Name)
+                        .Where(key => key is not ("name" or "if")), ["id", "uses", "with"], "producer-attestation-step");
+                    Guard.Require(name == "candidate" && id == "attest_packages" && action.GetString() == AttestPin,
+                        "producer-attestation-step");
+                    Guard.Require(configuration.GetProperty("subject-path").GetString() == "candidate/*.nupkg",
+                        "producer-attestation-subject");
+                }
                 if (kind == "actions/setup-dotnet")
                     Guard.Require(configuration.GetProperty("global-json-file").GetString() == "global.json",
                         "workflow-sdk-source");
@@ -406,6 +450,7 @@ public static class WorkflowPolicy
                     "actions/checkout" => "checkout",
                     "actions/setup-dotnet" => "sdk",
                     "actions/download-artifact" => "download/" + configuration.GetProperty("path").GetString(),
+                    AttestAction => "attest/packages",
                     _ => "upload/" + configuration.GetProperty("name").GetString()
                 };
                 bool maySkip = kind == "actions/upload-artifact" &&
@@ -587,13 +632,8 @@ public static class WorkflowPolicy
             dotnet tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll verification post-pack "$PWD/artifacts/local-cohort" "$PWD/artifacts/verification/post-pack"
             """,
         ["offline/metadata"] = """
-            mkdir -p artifacts/verification
-            printf 'purpose=%s\nsource=%s\nversion=%s\nrestore=%s\nbuild=%s\npack=%s\ntests=%s\nsamples=%s\n' "$PURPOSE" "$SOURCE" "$SECRETKIT_CANDIDATE_VERSION" "$RESTORE_RESULT" "$BUILD_RESULT" "$PACK_RESULT" "$TEST_RESULT" "$SAMPLE_RESULT" > artifacts/verification/checks.txt
-            dotnet --version > artifacts/verification/sdk.txt
-            for archive in "$SECRETKIT_CANDIDATE_DIRECTORY"/*.nupkg; do
-              [[ -f "$archive" ]] || continue
-              sha256sum "$archive" >> artifacts/verification/packages.sha256
-            done
+            printf '%s  .github/scripts/write-offline-report.sh\n' '501de12c4622f73a80f86c479dbd15a947877075bd61e3b1124c91f758db5d3d' | sha256sum --check --status
+            bash .github/scripts/write-offline-report.sh
             """,
         ["install/restore"] = """
             dotnet restore SecretKit.slnx --locked-mode
@@ -710,7 +750,7 @@ public static class WorkflowPolicy
         ["native"] = ["checkout", "sdk", "download/inputs", "download/preparation", "run/job", "run/harness", "upload/secretkit-report-${{ steps.job.outputs.id }}"],
         ["compatibility"] = ["checkout", "sdk", "download/inputs", "run/job", "run/measured_install", "upload/secretkit-report-${{ steps.job.outputs.id }}"],
         ["archive_evidence"] = ["checkout", "sdk", "download/inputs", "run/job", "run/measure", "upload/secretkit-report-${{ steps.job.outputs.id }}"],
-        ["candidate"] = ["checkout", "sdk", "download/inputs", "download/preparation", "run/runner", "run/collect", "run/content", "upload/candidate-independent-evidence-${{ github.run_id }}-${{ github.run_attempt }}", "upload/secretkit-candidate-${{ github.run_id }}-${{ github.run_attempt }}"],
+        ["candidate"] = ["checkout", "sdk", "download/inputs", "download/preparation", "run/runner", "run/collect", "run/content", "attest/packages", "upload/candidate-independent-evidence-${{ github.run_id }}-${{ github.run_attempt }}", "upload/secretkit-candidate-${{ github.run_id }}-${{ github.run_attempt }}"],
     };
 
     private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Environments =
@@ -806,14 +846,13 @@ public static class WorkflowPolicy
     private static JsonElement Step(JsonElement[] steps, string id) =>
         steps.Single(s => s.TryGetProperty("id", out JsonElement value) && value.GetString() == id);
 
-    // JSON is a YAML 1.2 subset. The workflow intentionally uses it so the BCL
-    // can inspect actual machine values without a YAML dependency or text pins.
     public static void Validate(byte[] bytes)
     {
-        JsonElement root = Manifest.Parse<JsonElement>(bytes);
+        JsonElement root = WorkflowDocument.Parse(bytes);
         Manifest.ExactSet(root.GetProperty("on").EnumerateObject().Select(p => p.Name), ["workflow_dispatch"], "workflow-trigger");
-        Permissions(root.GetProperty("permissions"), publish: false);
+        Permissions(root.GetProperty("permissions"));
         Guard.Require(!root.TryGetProperty("env", out _), "workflow-root-environment");
+        Guard.Require(!root.TryGetProperty("defaults", out _), "workflow-default-override");
         JsonElement inputs = root.GetProperty("on").GetProperty("workflow_dispatch").GetProperty("inputs");
         Manifest.ExactSet(inputs.EnumerateObject().Select(p => p.Name),
             ["source_run_id", "artifact_id", "manifest_sha256", "journal_run_id", "journal_artifact_id", "mode", "package_id", "execute"],
@@ -849,18 +888,25 @@ public static class WorkflowPolicy
         foreach (JsonProperty job in jobs.EnumerateObject())
         {
             bool mutation = job.Name == "publish_one";
+            JsonElement defaults = job.Value.GetProperty("defaults");
+            Manifest.ExactSet(defaults.EnumerateObject().Select(p => p.Name), ["run"], "workflow-publish-defaults");
+            Manifest.ExactSet(defaults.GetProperty("run").EnumerateObject().Select(p => p.Name),
+                ["shell"], "workflow-publish-defaults");
             Guard.Require(job.Value.GetProperty("runs-on").GetString() == "ubuntu-24.04" &&
                 job.Value.GetProperty("timeout-minutes").GetInt32() is > 0 and <= 45 &&
-                job.Value.GetProperty("defaults").GetProperty("run").GetProperty("shell").GetString() == "bash" &&
+                defaults.GetProperty("run").GetProperty("shell").GetString() == "bash" &&
                 !job.Value.TryGetProperty("continue-on-error", out _) &&
-                !job.Value.TryGetProperty("strategy", out _), "workflow-runner");
+                !job.Value.TryGetProperty("strategy", out _) &&
+                !job.Value.TryGetProperty("container", out _) &&
+                !job.Value.TryGetProperty("services", out _) &&
+                !job.Value.TryGetProperty("uses", out _), "workflow-runner");
             if (job.Name == "observe")
                 Guard.Require(!job.Value.TryGetProperty("permissions", out _), "workflow-observation-authority");
             if (mutation)
-                Permissions(job.Value.GetProperty("permissions"), publish: true);
+                Permissions(job.Value.GetProperty("permissions"), oidc: true, attestations: "read");
             if (job.Name != "verify")
             {
-                Guard.Require(job.Value.GetProperty("environment").GetString() == "release" &&
+                Guard.Require(job.Value.GetProperty("environment").GetString() == Manifest.PublicationEnvironment &&
                     job.Value.GetProperty("needs").GetString() == "verify" &&
                     job.Value.GetProperty("if").GetString() == (mutation
                         ? "${{ inputs.mode == 'publish-one' && inputs.execute && github.run_attempt == 1 && " + canonical + " }}"
@@ -881,7 +927,7 @@ public static class WorkflowPolicy
                 {
                     string expected = value.Name switch
                     {
-                        "SECRETKIT_ENVIRONMENT" => "release",
+                        "SECRETKIT_ENVIRONMENT" => Manifest.PublicationEnvironment,
                         "SECRETKIT_EVIDENCE_DIRECTORY" => "independent-evidence",
                         "SECRETKIT_ORIGINAL_ADMISSION_FILE" => "authorization/original-admission.json",
                         "SECRETKIT_ACTION_AUTHORIZATION_FILE" => "authorization/action.json",
@@ -895,6 +941,35 @@ public static class WorkflowPolicy
             foreach (JsonElement step in job.Value.GetProperty("steps").EnumerateArray())
             {
                 Guard.Require(!step.TryGetProperty("continue-on-error", out _), "workflow-ignored-failure");
+                Guard.Require(!step.TryGetProperty("shell", out _) && !step.TryGetProperty("working-directory", out _),
+                    "workflow-publish-step-context");
+                string? stepId = step.TryGetProperty("id", out JsonElement identifier) ? identifier.GetString() : null;
+                string[] environmentNames = stepId switch
+                {
+                    "input_gate" => ["SOURCE_RUN", "ARTIFACT", "MANIFEST", "JOURNAL_RUN", "JOURNAL_ARTIFACT", "MODE"],
+                    "original_admission" => ["ORIGINAL_ADMISSION"],
+                    "runner_integrity" => ["RUNNER_HASH"],
+                    "artifact_metadata" => ["GH_TOKEN", "SOURCE_RUN", "ARTIFACT", "SOURCE_COMMIT", "EVIDENCE_INDEX"],
+                    "producer_job" => ["GH_TOKEN", "SOURCE_RUN", "SOURCE_COMMIT"],
+                    "journal_metadata" => ["GH_TOKEN", "JOURNAL_RUN", "JOURNAL_ARTIFACT", "JOURNAL_DIGEST", "JOURNAL_SHA"],
+                    "verify_provenance" => ["GH_TOKEN"],
+                    "action_authorization" => ["ACTION_AUTHORIZATION"],
+                    "prepare" => ["PACKAGE_ID"],
+                    "checkpoint_metadata" => ["GH_TOKEN", "CHECKPOINT_ID", "CHECKPOINT_DIGEST"],
+                    "dispatch" => ["PACKAGE_ID", "NUGET_API_KEY", "SECRETKIT_CHECKPOINT_ARTIFACT_ID",
+                        "SECRETKIT_CHECKPOINT_ARTIFACT_DIGEST", "SECRETKIT_CHECKPOINT_HEAD", "SECRETKIT_CHECKPOINT_METADATA_FILE"],
+                    _ => []
+                };
+                if (job.Name != "verify" && step.TryGetProperty("env", out JsonElement stepEnvironment))
+                {
+                    JsonElement protectedEnvironment = job.Value.GetProperty("env");
+                    Guard.Require(!stepEnvironment.EnumerateObject().Any(p =>
+                        protectedEnvironment.TryGetProperty(p.Name, out _)), "workflow-protected-environment-shadow");
+                }
+                Manifest.ExactSet(step.TryGetProperty("env", out JsonElement bindings)
+                    ? bindings.EnumerateObject().Select(p => p.Name) : [], environmentNames, "workflow-publish-step-environment");
+                if (job.Name == "verify")
+                    Guard.Require(stepId != "verify_provenance", "workflow-attestation-step");
                 if (step.TryGetProperty("uses", out JsonElement uses))
                 {
                     string[] action = uses.GetString()!.Split('@');
@@ -921,7 +996,8 @@ public static class WorkflowPolicy
                         !script.Contains("dotnet pack", StringComparison.Ordinal) &&
                         !script.Contains("dotnet restore", StringComparison.Ordinal) &&
                         !script.Contains("--skip-duplicate", StringComparison.Ordinal) &&
-                        !script.Contains("GITHUB_ENV", StringComparison.Ordinal), "workflow-rebuild-or-renewal");
+                        !script.Contains("GITHUB_ENV", StringComparison.Ordinal) &&
+                        !script.Contains("GITHUB_PATH", StringComparison.Ordinal), "workflow-rebuild-or-renewal");
                     Guard.Require(mutation || !script.Contains(" dispatch ", StringComparison.Ordinal) &&
                         !script.Contains(" prepare ", StringComparison.Ordinal) && !script.Contains("NUGET_API_KEY", StringComparison.Ordinal),
                         "workflow-observation-mutation");
@@ -941,10 +1017,17 @@ public static class WorkflowPolicy
             string[] common = ["input_gate", "original_admission", "", "runner_download", "runner_integrity", "artifact_download",
                 "artifact_metadata", "producer_job", "journal_download", "journal_metadata", "verify_artifacts"];
             Guard.Require(ids.SequenceEqual(mutation
-                ? [.. common, "action_authorization", "prepare", "before", "checkpoint_metadata", "login", "dispatch", "after"]
+                ? [.. common, "verify_provenance", "action_authorization", "prepare", "before", "checkpoint_metadata", "login", "dispatch", "after"]
                 : [.. common, "initialize", "reconcile", "observed_journal"]), "workflow-transaction-order");
             JsonElement Step(string id) => steps.Single(s => s.TryGetProperty("id", out JsonElement value) && value.GetString() == id);
             string Script(string id) => Step(id).GetProperty("run").GetString()!;
+            // Pin decoded program text, not the surrounding YAML or selected substrings.
+            foreach ((string id, string digest) in ProtectedHashPrograms)
+                if (mutation || id is not ("verify_provenance" or "action_authorization" or "checkpoint_metadata"))
+                {
+                    Guard.Require(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Script(id)))) == digest,
+                        "workflow-required-hash-program");
+                }
             foreach (string id in common.Where(id => id.Length > 0 && id is not "journal_download" and not "journal_metadata"))
                 Guard.Require(!Step(id).TryGetProperty("if", out _), "workflow-required-verification");
             Guard.Require(Step("journal_metadata").GetProperty("if").GetString() == "${{ inputs.mode != 'initial-admission' }}",
@@ -989,6 +1072,11 @@ public static class WorkflowPolicy
             }
             else
             {
+                JsonElement provenance = Step("verify_provenance");
+                Manifest.ExactSet(provenance.EnumerateObject().Select(p => p.Name).Where(key => key != "name"),
+                    ["id", "env", "run"], "workflow-attestation-step");
+                Guard.Require(provenance.GetProperty("env").GetProperty("GH_TOKEN").GetString() == "${{ github.token }}",
+                    "workflow-attestation-token");
                 const string ready = "${{ steps.prepare.outputs.ready == 'true' }}";
                 Guard.Require(Script("verify_artifacts") == "dotnet runner/SecretKit.Release.dll verify bundle journal" &&
                     Script("prepare") == "dotnet runner/SecretKit.Release.dll prepare bundle journal \"$PACKAGE_ID\"" &&
@@ -1034,12 +1122,16 @@ public static class WorkflowPolicy
         }
     }
 
-    private static void Permissions(JsonElement permissions, bool publish)
+    private static void Permissions(JsonElement permissions, bool oidc = false, string? attestations = null)
     {
-        Manifest.ExactSet(permissions.EnumerateObject().Select(p => p.Name),
-            publish ? ["contents", "actions", "id-token"] : ["contents", "actions"], "workflow-permissions");
+        string[] expected = oidc ? ["contents", "actions", "id-token"] : ["contents", "actions"];
+        if (attestations is not null)
+            expected = [.. expected, "attestations"];
+        Manifest.ExactSet(permissions.EnumerateObject().Select(p => p.Name), expected, "workflow-permissions");
         Guard.Require(permissions.GetProperty("contents").GetString() == "read" &&
             permissions.GetProperty("actions").GetString() == "read" &&
-            (!publish || permissions.GetProperty("id-token").GetString() == "write"), "workflow-permissions");
+            (!oidc || permissions.GetProperty("id-token").GetString() == "write") &&
+            (attestations is null || permissions.GetProperty("attestations").GetString() == attestations),
+            "workflow-permissions");
     }
 }

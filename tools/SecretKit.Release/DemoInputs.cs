@@ -180,7 +180,7 @@ public static class DemoInputs
         string[] packages = app switch
         {
             "console" => ["SecretKit.Core", "SecretKit.Infisical"],
-            "worker" => ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Extensions.Hosting"],
+            "worker" => ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical"],
             "web" => ["SecretKit.Core", "SecretKit.Infisical", "SecretKit.Extensions.Configuration"],
             _ => throw new ReleaseException("demo-app")
         };

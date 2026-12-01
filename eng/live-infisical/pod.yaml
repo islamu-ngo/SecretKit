@@ -10,8 +10,8 @@ spec:
   restartPolicy: Never
   containers:
     - name: __OWNER__-app
-      # Infisical v0.167.12, linux/amd64 manifest.
-      image: docker.io/infisical/infisical@sha256:44cf26b0b556bc340fd6f86c17404a2ae9ed73e783d3dcd3a53977c54c9c5e83
+      # Infisical v0.167.14, linux/amd64 manifest.
+      image: docker.io/infisical/infisical@sha256:9f764645381e531586e6a1a1d70baa11957c788ac14ad677e5410d782ac8d204
       ports:
         - containerPort: 8080
           hostIP: 127.0.0.1
@@ -50,17 +50,17 @@ spec:
         - name: POSTGRES_PASSWORD
           value: "__DB_PASSWORD__"
       volumeMounts:
-        - name: postgres-data
+        - name: __OWNER__-postgres-data
           mountPath: /var/lib/postgresql/data
     - name: __OWNER__-redis
       # Redis 7.4.9-alpine index.
       image: docker.io/library/redis@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
       args: ["redis-server", "--bind", "127.0.0.1"]
       volumeMounts:
-        - name: redis-data
+        - name: __OWNER__-redis-data
           mountPath: /data
   volumes:
-    - name: postgres-data
+    - name: __OWNER__-postgres-data
       emptyDir: {}
-    - name: redis-data
+    - name: __OWNER__-redis-data
       emptyDir: {}

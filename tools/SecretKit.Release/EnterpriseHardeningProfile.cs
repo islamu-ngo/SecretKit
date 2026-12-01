@@ -216,7 +216,7 @@ public static class EnterpriseHardeningProfile
             binding.AuthorizationSha256 }.All(hash => hash is null || Manifest.IsHash(hash)),
             "enterprise-digest-shape");
         if (binding.Archives is { } archives)
-            Guard.Require(archives.Length is >= 1 and <= 7 &&
+            Guard.Require(archives.Length >= 1 && archives.Length <= Manifest.PackageIds.Count &&
                 archives.All(a => Label(a.PackageId) && Label(a.Version) && Manifest.IsHash(a.Sha256)) &&
                 archives.Select(a => a.PackageId).Distinct(StringComparer.OrdinalIgnoreCase).Count() == archives.Length,
                 "enterprise-archive-shape");

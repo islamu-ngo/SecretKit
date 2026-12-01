@@ -44,6 +44,38 @@ owned_container() {
     printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
+owned_volume() {
+    local name="$owner-$1-data" evidence
+    evidence=$(podman volume inspect --format \
+        '{{.Name}} {{index .Labels "secretkit-sdk-owner"}} {{.Driver}} {{json .Options}}' "$name" 2>/dev/null) ||
+        fail "Could not inspect the $1 volume."
+    [[ $evidence == "$name $owner local {}" || $evidence == "$name $owner local null" ]] ||
+        fail "The $1 volume does not belong to the selected sandbox."
+    printf '%s\n' "$name"
+}
+
+verified_storage() {
+    local app=$1 postgres=$2 redis=$3 mounts component id destination name
+    mounts=$(podman container inspect --format '{{len .Mounts}}' "$app" 2>/dev/null) ||
+        fail 'Could not inspect app mounts.'
+    [[ $mounts == 0 ]] || fail 'The app must not mount host storage.'
+    for component in postgres redis; do
+        if [[ $component == postgres ]]; then
+            id=$postgres
+            destination=/var/lib/postgresql/data
+        else
+            id=$redis
+            destination=/data
+        fi
+        name=$(owned_volume "$component")
+        mounts=$(podman container inspect --format \
+            '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}} {{.Driver}} {{.RW}}{{end}}' "$id" 2>/dev/null) ||
+            fail "Could not inspect $component mounts."
+        [[ $mounts == "volume $name $destination local true" ]] ||
+            fail "Unexpected $component storage."
+    done
+}
+
 verified_port() {
     local actual expected ingress
     expected=$(awk -F@ '/^[[:space:]]*image: docker\.io\/infisical\/infisical@sha256:/ { print $2 }' "$template")
@@ -102,6 +134,11 @@ up() {
     db_password=$(openssl rand -hex 32) || fail 'Could not generate database password.'
 
     printf 'Creating %s; if startup fails, use down %s to remove it.\n' "$owner" "$owner" >&2
+    # Explicit creation refuses collisions instead of reusing another pod's data.
+    podman volume create --label "secretkit-sdk-owner=$owner" "$owner-postgres-data" >/dev/null ||
+        fail 'Postgres volume creation failed.'
+    podman volume create --label "secretkit-sdk-owner=$owner" "$owner-redis-data" >/dev/null ||
+        fail 'Redis volume creation failed.'
     # Stream secrets without a checkout file, environment export, or command argument.
     render_pod | podman kube play --no-pod-prefix --start=false - >/dev/null 2>&1 ||
         fail 'Pod creation failed.'
@@ -110,6 +147,7 @@ up() {
     postgres_id=$(owned_container postgres)
     redis_id=$(owned_container redis)
     app_id=$(owned_container app)
+    verified_storage "$app_id" "$postgres_id" "$redis_id"
     podman start "$postgres_id" "$redis_id" >/dev/null 2>&1 || fail 'Sidecar startup failed.'
     wait_ready 60 sidecars_ready || fail 'Sidecars did not become ready.'
     podman start "$app_id" >/dev/null 2>&1 || fail 'App startup failed.'
@@ -128,21 +166,41 @@ esac
 
 [[ $# == 2 && $2 =~ ^secretkit-sdk-[0-9a-f]{8}$ ]] || fail 'An exact sandbox owner is required.'
 owner=$2
-owned_pod
 case $1 in
     down)
+        volumes=()
+        for component in postgres redis; do
+            if podman volume exists "$owner-$component-data"; then
+                volumes+=("$(owned_volume "$component")")
+            else
+                code=$?
+                [[ $code == 1 ]] || fail 'Could not determine volume existence.'
+            fi
+        done
         # Act on the inspected ID, never a name that could have been reused.
-        podman pod rm --force "$pod_id" >/dev/null 2>&1 || fail 'Could not remove the owned pod.'
+        if podman pod exists "$owner"; then
+            owned_pod
+            podman pod rm --force "$pod_id" >/dev/null 2>&1 || fail 'Could not remove the owned pod.'
+        else
+            code=$?
+            [[ $code == 1 ]] || fail 'Could not determine pod existence.'
+        fi
+        for volume in "${volumes[@]}"; do
+            podman volume rm "$volume" >/dev/null 2>&1 || fail 'Could not remove the owned volume.'
+        done
         printf 'removed=%s\n' "$owner"
         ;;
     status)
+        owned_pod
         app_id=$(owned_container app)
+        verified_storage "$app_id" "$(owned_container postgres)" "$(owned_container redis)"
         verified_port "$app_id"
         printf 'owner=%s\norigin=http://127.0.0.1:%s\n' "$owner" "$port"
         app_ready || fail 'Infisical is not ready.'
         printf 'health=ready\n'
         ;;
     logs)
+        owned_pod
         for component in app postgres redis; do
             id=$(owned_container "$component")
             count=$(podman logs --tail 100 "$id" 2>&1 | wc -l) || fail "Could not read $component logs."

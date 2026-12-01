@@ -17,7 +17,7 @@ public sealed class CandidateTests
         ReleaseManifest manifest = Manifest.Parse<ReleaseManifest>(
             File.ReadAllBytes(Path.Combine(fixture.Output, "manifest.json")));
         await Assert.That(manifest.Packages).IsEquivalentTo(fixture.Bundle.Data.Packages);
-        await Assert.That(Directory.GetFiles(fixture.Output, "*.nupkg").Length).IsEqualTo(7);
+        await Assert.That(Directory.GetFiles(fixture.Output, "*.nupkg").Length).IsEqualTo(9);
         await Assert.That(File.Exists(Path.Combine(fixture.Output, "artifact-metadata.json"))).IsFalse();
         await Assert.That(File.Exists(Path.Combine(fixture.Output, "evidence-index.json"))).IsFalse();
         await Assert.That(File.Exists(Path.Combine(fixture.Output, "candidate-inputs.json"))).IsFalse();
@@ -85,12 +85,13 @@ public sealed class CandidateTests
     }
 
     [Test]
-    [Arguments("provenance", 8)]
-    [Arguments("notices", 1)]
-    public async Task ArchiveReportsMeasureOriginalBytesAndSource(string kind, int discovered)
+    [Arguments("provenance")]
+    [Arguments("notices")]
+    public async Task ArchiveReportsMeasureOriginalBytesAndSource(string kind)
     {
         using var fixture = new ProducerFixture();
         MachineReport report = Candidate.Measure(fixture.Bundle.Root, kind, "none", 900, fixture.Observations);
+        int discovered = kind == "provenance" ? fixture.Bundle.Data.Packages.Length + 1 : 1;
         await Assert.That(report.Discovered).IsEqualTo(discovered);
         await Assert.That(report.Checks.All(c => c.Passed && c.ReasonCode == "observed")).IsTrue();
         await Assert.That(report.NativeCases.Length).IsEqualTo(0);
@@ -125,6 +126,8 @@ public sealed class CandidateTests
     [Arguments("missing")]
     [Arguments("test-count-only")]
     [Arguments("failed-effect")]
+    [Arguments("missing-check")]
+    [Arguments("failed-check")]
     [Arguments("wrong-job")]
     [Arguments("wrong-attempt")]
     [Arguments("wrong-scope")]
@@ -152,6 +155,15 @@ public sealed class CandidateTests
                 fixture.WriteObservation("Infisical.json", raw with
                 {
                     NativeCases = raw.NativeCases.Select(c => c with { EffectObserved = false }).ToArray()
+                });
+                break;
+            case "missing-check":
+                fixture.WriteObservation("Infisical.json", raw with { Checks = raw.Checks[..^1] });
+                break;
+            case "failed-check":
+                fixture.WriteObservation("Infisical.json", raw with
+                {
+                    Checks = [raw.Checks[0] with { Passed = false }, .. raw.Checks[1..]]
                 });
                 break;
             case "wrong-job": fixture.WriteObservation("Infisical.json", raw with { JobId = 901 }); break;
@@ -219,8 +231,20 @@ public sealed class CandidateTests
             await Assert.That(report.Installation).IsEqualTo(raw.Installation);
         }
         else
-            await Assert.That(() => Candidate.Measure(fixture.Bundle.Root, "native-operations",
-                "linux-x64-net10.0", 900, fixture.Observations)).Throws<ReleaseException>();
+        {
+            Action measure = () => Candidate.Measure(fixture.Bundle.Root, "native-operations",
+                "linux-x64-net10.0", 900, fixture.Observations);
+            string? expectedReason = fault switch
+            {
+                "missing-check" => "candidate-check-coverage",
+                "failed-check" => "candidate-check-failed",
+                _ => null
+            };
+            if (expectedReason is not null)
+                await Assert.That(measure).Throws<ReleaseException>().WithMessage(expectedReason);
+            else
+                await Assert.That(measure).Throws<ReleaseException>();
+        }
     }
 
     [Test]

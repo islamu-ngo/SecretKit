@@ -9,7 +9,7 @@
 
 Run from the SecretKit checkout on Linux x64 with rootless Podman, Bash, curl,
 OpenSSL and the repository's pinned .NET SDK. The sandbox uses Infisical
-`v0.167.12`, PostgreSQL and Redis. Immutable image digests live in
+`v0.167.14`, PostgreSQL and Redis. Immutable image digests live in
 [`pod.yaml`](pod.yaml); the app digest must also match `OwnedSandbox`.
 The service binds to IPv4 loopback. No database or Redis port is published.
 
@@ -30,6 +30,11 @@ bash eng/live-infisical/sandbox.sh logs "$OWNER"
 loopback port mapping and HTTP readiness. `logs` reports recent line counts
 without printing container output, which may contain credentials.
 
+Each pod uses separately named, owner-labeled PostgreSQL and Redis volumes.
+Startup refuses existing volume names and checks the mounted storage before
+starting services. `status` checks that storage again. The app has no host
+storage mounts.
+
 Startup generates encryption, authentication and database secrets and streams
 them to Podman without creating a checkout file. Podman retains those values
 in its private container configuration. Treat access to the container engine
@@ -42,7 +47,9 @@ After your testing is complete, explicitly remove the selected pod:
 bash eng/live-infisical/sandbox.sh down "$OWNER"
 ```
 
-Removal checks exact ownership labels and the inspected pod ID before acting.
+Removal checks exact ownership labels and the inspected pod ID before acting,
+then removes only the selected owner-labeled volumes without forcing in-use
+volume removal. This also supports cleanup after partial startup.
 It destroys the selected sandbox and its running workloads. If startup fails,
 retain the owner printed before the failure for inspection and cleanup.
 Do not remove another contributor's pod.

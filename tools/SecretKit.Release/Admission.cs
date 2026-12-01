@@ -16,9 +16,25 @@ public static class Admission
          "eng/ArmContracts/LockedPackage.fsx", "eng/ArmContracts/ArmContracts.targets",
          "src/SecretKit.AzureKeyVault.Management/packages.lock.json"]);
 
+    internal static IReadOnlyList<string> InfisicalContractInputs { get; } = Array.AsReadOnly<string>(
+        [".config/dotnet-tools.json",
+         "eng/openapi/DeriveWire.cs",
+         "eng/openapi/packages.lock.json",
+         "eng/openapi/infisical-wire-runtime.openapi.json",
+         "eng/openapi/nswag.runtime.json",
+         "eng/openapi/infisical-wire-management.openapi.json",
+         "eng/openapi/nswag.management.json",
+         "eng/openapi/templates/Client.Class.liquid",
+         "eng/openapi/templates/File.liquid",
+         "eng/openapi/templates/WireShape.liquid",
+         "eng/openapi/templates/WireUnion.liquid"]);
+
     public static void Validate(AdmissionInventory inventory, IReadOnlyCollection<string> currentMembers)
     {
         ValidateRefreshInput(inventory, currentMembers);
+        if (inventory.Provider == "Infisical")
+            Guard.Require(!InfisicalContractInputs.Except(inventory.Sources.Select(s => s.File), StringComparer.Ordinal).Any(),
+                "admission-runtime-contract-inputs");
         if (inventory.Provider == "AzureKeyVault")
             Guard.Require(!ArmContractInputs.Except(inventory.Sources.Select(s => s.File), StringComparer.Ordinal).Any(),
                 "admission-arm-contract-inputs");
@@ -34,6 +50,7 @@ public static class Admission
             inventory.Sources.All(s => Manifest.IsHash(s.Sha256) &&
                 ((s.File.StartsWith("src/", StringComparison.Ordinal) && !s.File.Contains("..", StringComparison.Ordinal) &&
                   s.File.EndsWith(".cs", StringComparison.Ordinal)) ||
+                 (inventory.Provider == "Infisical" && InfisicalContractInputs.Contains(s.File, StringComparer.Ordinal)) ||
                  (inventory.Provider == "AzureKeyVault" && ArmContractInputs.Contains(s.File, StringComparer.Ordinal)))) &&
             inventory.Sources.Select(s => s.File).Distinct(StringComparer.Ordinal).Count() == inventory.Sources.Length,
             "admission-sources");

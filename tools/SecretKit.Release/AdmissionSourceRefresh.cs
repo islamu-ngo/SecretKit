@@ -1,11 +1,10 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace SecretKit.Release;
 
 public static class AdmissionSourceRefresh
 {
-    public static void Refresh(string source, string inventoryPath)
+    public static void Refresh(string source, string inventoryPath, params string[] retiredPaths)
     {
         source = Path.GetFullPath(source);
         inventoryPath = Path.GetFullPath(inventoryPath);
@@ -28,20 +27,41 @@ public static class AdmissionSourceRefresh
             NoLinks(assembly);
             return Admission.PublicRemoteMembers(assembly);
         }).ToArray();
-        Admission.ValidateRefreshInput(inventory, members);
-        IReadOnlyList<string> fixedInputs = inventory.Provider == "AzureKeyVault" ? Admission.ArmContractInputs : [];
+        IReadOnlyList<string> fixedInputs = inventory.Provider == "AzureKeyVault" ? Admission.ArmContractInputs : Admission.InfisicalContractInputs;
+        var retired = retiredPaths.ToHashSet(StringComparer.Ordinal);
+        Guard.Require(retired.Count == retiredPaths.Length && retired.IsSubsetOf(inventory.Sources.Select(s => s.File)),
+            "admission-retirement-selection");
+        var originalPaths = new HashSet<string>(StringComparer.Ordinal);
+        Guard.Require(inventory.Sources.Length > 0, "admission-sources");
         foreach (FileDigest item in inventory.Sources)
         {
+            Guard.Require(originalPaths.Add(item.File) && Manifest.IsHash(item.Sha256), "admission-sources");
             string[] segments = item.File.Split('/');
-            Guard.Require(fixedInputs.Contains(item.File, StringComparer.Ordinal) || (segments.Length >= 3 && segments[0] == "src" &&
-                (owners.Contains(segments[1]) || segments[1] == "Shared") &&
-                segments.All(segment => segment.Length > 0 && segment is not "." and not ".." &&
-                    !segment.Contains('\\') && !segment.Contains(':') &&
-                    !segment.Equals("obj", StringComparison.OrdinalIgnoreCase) &&
-                    !segment.Equals("bin", StringComparison.OrdinalIgnoreCase))), "admission-source-owner");
+            bool required = fixedInputs.Contains(item.File, StringComparer.Ordinal);
+            bool retiring = retired.Contains(item.File);
+            bool ownedSource = segments.Length >= 3 && segments[0] == "src" &&
+                (owners.Contains(segments[1]) || segments[1] == "Shared") && item.File.EndsWith(".cs", StringComparison.Ordinal);
+            bool ownedTemplate = inventory.Provider == "Infisical" && segments is ["eng", "openapi", "templates", string name] &&
+                name.Length > ".liquid".Length && name.EndsWith(".liquid", StringComparison.Ordinal);
+            bool ownedGenerator = inventory.Provider == "Infisical" && segments is ["eng", "openapi", string generator] &&
+                generator.Length > ".cs".Length && generator.EndsWith(".cs", StringComparison.Ordinal);
+            Guard.Require(required || ((ownedSource || (retiring && (ownedTemplate || ownedGenerator))) &&
+                !item.File.Contains("..", StringComparison.Ordinal) && segments.All(s => s.Length > 0 && s != "." &&
+                    !s.Contains('\\') && !s.Contains(':') && !s.Equals("obj", StringComparison.OrdinalIgnoreCase) &&
+                    !s.Equals("bin", StringComparison.OrdinalIgnoreCase))), "admission-source-owner");
             string path = Path.Combine(source, item.File);
-            NoLinks(path);
-            Guard.Require(File.Exists(path), "admission-source-missing");
+            if (retiring)
+            {
+                Guard.Require(!required && segments.All(s => !s.EndsWith('.') && !s.EndsWith(' ') &&
+                    s.All(c => !char.IsControl(c) && c is not ('*' or '?' or '"' or '<' or '>' or '|'))),
+                    "admission-retirement-path");
+                Guard.Require(!ExistsWithoutLinks(path), "admission-retirement-present");
+            }
+            else
+            {
+                NoLinks(path);
+                Guard.Require(File.Exists(path), "admission-source-missing");
+            }
         }
         var roots = owners.Select(owner => Path.Combine(source, "src", owner)).ToList();
         string shared = Path.Combine(source, "src", "Shared");
@@ -59,11 +79,14 @@ public static class AdmissionSourceRefresh
         Admission.Validate(inventory with { Sources = sources }, members);
         if (inventory.Sources.SequenceEqual(sources)) return;
 
-        // Keep every non-source JSON value, including operation/case order.
-        // Refreshing hashes cannot mint admission policy.
-        JsonObject document = JsonNode.Parse(original)!.AsObject();
-        document["sources"] = JsonSerializer.SerializeToNode(sources, Manifest.JsonOptions);
-        byte[] updated = JsonSerializer.SerializeToUtf8Bytes(document, Manifest.JsonOptions);
+        // Replace only the array token: even the original policy's whitespace and escapes survive.
+        byte[] generated = JsonSerializer.SerializeToUtf8Bytes(new { sources }, Manifest.JsonOptions);
+        Range oldArray = SourceArray(original);
+        byte[] updated = [.. original.AsSpan(..oldArray.Start), .. generated.AsSpan(SourceArray(generated)),
+            .. original.AsSpan(oldArray.End..)];
+        foreach (string relative in retired)
+            Guard.Require(!ExistsWithoutLinks(Path.Combine(source, relative)), "admission-retirement-present");
+        NoLinks(inventoryPath);
         Guard.Require(File.ReadAllBytes(inventoryPath).SequenceEqual(original), "admission-inventory-changed");
         string temporary = inventoryPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -90,9 +113,37 @@ public static class AdmissionSourceRefresh
         }
     }
 
-    private static void NoLinks(string path)
+    private static Range SourceArray(byte[] document)
     {
+        var reader = new Utf8JsonReader(document);
+        while (reader.Read())
+        {
+            if (reader.CurrentDepth != 1 || reader.TokenType != JsonTokenType.PropertyName ||
+                !reader.ValueTextEquals("sources"u8)) continue;
+            reader.Read();
+            int start = checked((int)reader.TokenStartIndex);
+            reader.Skip();
+            return start..checked((int)reader.BytesConsumed);
+        }
+        throw new ReleaseException("admission-sources");
+    }
+
+    private static void NoLinks(string path) => Guard.Require(ExistsWithoutLinks(path), "admission-source-missing");
+
+    private static bool ExistsWithoutLinks(string path)
+    {
+        var ancestors = new Stack<string>();
         for (string? current = Path.GetFullPath(path); current is not null; current = Path.GetDirectoryName(current))
-            Guard.Require((File.GetAttributes(current) & FileAttributes.ReparsePoint) == 0, "admission-source-link");
+            ancestors.Push(current);
+        while (ancestors.TryPop(out string? entry))
+        {
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(entry); }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+            Guard.Require((attributes & FileAttributes.ReparsePoint) == 0, "admission-source-link");
+            Guard.Require(ancestors.Count == 0 || (attributes & FileAttributes.Directory) != 0, "admission-source-owner");
+        }
+        return true;
     }
 }

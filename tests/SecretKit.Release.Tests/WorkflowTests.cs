@@ -7,6 +7,9 @@ namespace SecretKit.Release.Tests;
 
 public sealed class WorkflowTests
 {
+    internal static JsonObject ReadWorkflow(byte[] bytes) =>
+        JsonNode.Parse(WorkflowDocument.Parse(bytes).GetRawText())!.AsObject();
+
     [Test]
     [Arguments("missing-macos")]
     [Arguments("secret")]
@@ -17,7 +20,7 @@ public sealed class WorkflowTests
     [Arguments("ambient-sdk")]
     public async Task OperatorSourceLaneRejectsMissingCoverageOrAdditionalAuthority(string fault)
     {
-        JsonNode root = JsonNode.Parse(File.ReadAllBytes(
+        JsonNode root = ReadWorkflow(File.ReadAllBytes(
             Path.Combine(RepositoryRoot(), ".github", "workflows", "verify.yml")))!;
         JsonNode job = root["jobs"]!["operator"]!;
         switch (fault)
@@ -53,7 +56,7 @@ public sealed class WorkflowTests
     [Arguments("demos", "dependency_audit_installed", true)]
     public async Task ConnectedAuditCannotBeRemovedOrDemoted(string job, string id, bool demote)
     {
-        JsonObject root = JsonNode.Parse(File.ReadAllBytes(
+        JsonObject root = ReadWorkflow(File.ReadAllBytes(
             Path.Combine(RepositoryRoot(), ".github", "workflows", "verify.yml")))!.AsObject();
         JsonArray steps = root["jobs"]![job]!["steps"]!.AsArray();
         JsonNode selected = steps.Single(step => step!["id"]?.GetValue<string>() == id)!;
@@ -98,7 +101,7 @@ public sealed class WorkflowTests
     [Arguments("comment")]
     public void BenignJsonAndCommandWhitespaceRetainsWorkflowAdmission(string change)
     {
-        JsonObject root = JsonNode.Parse(File.ReadAllBytes(
+        JsonObject root = ReadWorkflow(File.ReadAllBytes(
             Path.Combine(RepositoryRoot(), ".github", "workflows", "verify.yml")))!.AsObject();
         foreach (JsonNode? job in root["jobs"]!.AsObject().Select(pair => pair.Value))
             foreach (JsonNode? step in job!["steps"]!.AsArray())
@@ -122,11 +125,12 @@ public sealed class WorkflowTests
     [Arguments("offline", "tests", "append")]
     [Arguments("offline", "tests", "comment")]
     [Arguments("offline", "local_install", "ignore")]
+    [Arguments("offline", "metadata", "ignore")]
     [Arguments("install", "test", "append")]
     [Arguments("demos", "test", "append")]
     public async Task ExecutableStepsCannotHideExtraCommandsOrIgnoredFailure(string job, string id, string fault)
     {
-        JsonNode root = JsonNode.Parse(File.ReadAllBytes(
+        JsonNode root = ReadWorkflow(File.ReadAllBytes(
             Path.Combine(RepositoryRoot(), ".github", "workflows", "verify.yml")))!;
         JsonNode step = root["jobs"]![job]!["steps"]!.AsArray().First(item =>
             item!["run"] is not null && (id.Length == 0 || item["id"]?.GetValue<string>() == id))!;
@@ -151,7 +155,7 @@ public sealed class WorkflowTests
     [Arguments("cross-run")]
     public async Task StructuralOverridesCannotBypassRequiredVerification(string fault)
     {
-        JsonNode root = JsonNode.Parse(File.ReadAllBytes(
+        JsonNode root = ReadWorkflow(File.ReadAllBytes(
             Path.Combine(RepositoryRoot(), ".github", "workflows", "verify.yml")))!;
         JsonNode install = root["jobs"]!["install"]!;
         JsonNode test = install["steps"]!.AsArray().Single(item => item!["id"]?.GetValue<string>() == "test")!;
@@ -180,6 +184,7 @@ public sealed class WorkflowTests
     [Arguments("omitted-host")]
     [Arguments("zero-discovery")]
     [Arguments("unsafe-authority")]
+    [Arguments("tag-push")]
     [Arguments("wrong-order")]
     [Arguments("release-purpose")]
     [Arguments("ignored-failure")]
@@ -188,7 +193,7 @@ public sealed class WorkflowTests
     [Arguments("wrong-artifact")]
     public async Task RoutineWorkflowRejectsMissingCoverageAndPromotion(string fault)
     {
-        JsonNode root = JsonNode.Parse(await File.ReadAllTextAsync(
+        JsonNode root = ReadWorkflow(await File.ReadAllBytesAsync(
             Path.Combine(RepositoryRoot(), ".github", "workflows", "verify.yml")))!;
         JsonNode offline = root["jobs"]!["offline"]!;
         JsonArray steps = offline["steps"]!.AsArray();
@@ -201,6 +206,7 @@ public sealed class WorkflowTests
                     .Replace("verification ordinary", "verification", StringComparison.Ordinal);
                 break;
             case "unsafe-authority": root["permissions"]!["id-token"] = "write"; break;
+            case "tag-push": root["on"]!["push"]!["tags"] = new JsonArray("v*"); break;
             case "wrong-order":
                 JsonNode pack = Step("pack");
                 steps.Remove(pack);
@@ -231,13 +237,100 @@ public sealed class WorkflowTests
     {
         byte[] bytes = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "publish.yml"));
         WorkflowPolicy.Validate(bytes);
-        using JsonDocument document = JsonDocument.Parse(bytes);
-        await Assert.That(document.RootElement.GetProperty("jobs").EnumerateObject().Count()).IsEqualTo(3);
+        await Assert.That(WorkflowDocument.Parse(bytes).GetProperty("jobs").EnumerateObject().Count()).IsEqualTo(3);
+    }
+
+    [Test]
+    [Arguments("missing", "workflow-transaction-order")]
+    [Arguments("after-authorization", "workflow-transaction-order")]
+    [Arguments("observe", "workflow-transaction-order")]
+    [Arguments("skip", "workflow-attestation-step")]
+    [Arguments("ignore-failure", "workflow-ignored-failure")]
+    [Arguments("wrong-token", "workflow-attestation-token")]
+    [Arguments("write-token", "workflow-permissions")]
+    [Arguments("read-at-root", "workflow-permissions")]
+    [Arguments("read-in-observe", "workflow-observation-authority")]
+    [Arguments("root-working-directory", "workflow-default-override")]
+    public async Task PublicationProvenanceCannotBeSkippedMovedOrGrantedMutationAuthority(string fault,
+        string reason)
+    {
+        JsonNode root = ReadWorkflow(await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "publish.yml")));
+        JsonNode jobs = root["jobs"]!;
+        JsonNode publish = jobs["publish_one"]!;
+        JsonArray steps = publish["steps"]!.AsArray();
+        JsonNode Step(string id) => steps.Single(s => s?["id"]?.GetValue<string>() == id)!;
+        JsonNode attestation = Step("verify_provenance");
+        switch (fault)
+        {
+            case "missing": steps.Remove(attestation); break;
+            case "after-authorization":
+                steps.Remove(attestation);
+                steps.Insert(steps.IndexOf(Step("action_authorization")) + 1, attestation);
+                break;
+            case "observe": jobs["observe"]!["steps"]!.AsArray().Add(attestation.DeepClone()); break;
+            case "skip": attestation["if"] = "${{ false }}"; break;
+            case "ignore-failure": attestation["continue-on-error"] = true; break;
+            case "wrong-token": attestation["env"]!["GH_TOKEN"] = "${{ secrets.OTHER_TOKEN }}"; break;
+            case "write-token": publish["permissions"]!["attestations"] = "write"; break;
+            case "read-at-root": root["permissions"]!["attestations"] = "read"; break;
+            case "read-in-observe": jobs["observe"]!["permissions"] = new JsonObject { ["attestations"] = "read" }; break;
+            case "root-working-directory":
+                root["defaults"] = new JsonObject { ["run"] = new JsonObject { ["working-directory"] = "bundle" } };
+                break;
+        }
+
+        await Assert.That(() => WorkflowPolicy.Validate(JsonSerializer.SerializeToUtf8Bytes(root)))
+            .Throws<ReleaseException>().WithMessage(reason);
+    }
+
+    [Test]
+    [Arguments(".packages[].file", ".packages[0].file")]
+    [Arguments("--repo islamu-ngo/SecretKit", "--repo fork/SecretKit")]
+    [Arguments(".github/workflows/verify.yml", ".github/workflows/publish.yml")]
+    [Arguments("--source-digest \"$SECRETKIT_APPROVED_SOURCE_COMMIT\"", "--source-digest \"$GITHUB_SHA\"")]
+    [Arguments("refs/heads/main", "refs/heads/other")]
+    [Arguments("https://slsa.dev/provenance/v1", "https://example.invalid/other")]
+    [Arguments("-- \"bundle/$file\"", "-- \"bundle/$file\" || true")]
+    public async Task PublicationRejectsAlteredExactByteProvenanceProgram(string expected, string replacement)
+    {
+        JsonNode root = ReadWorkflow(await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "publish.yml")));
+        JsonNode attestation = root["jobs"]!["publish_one"]!["steps"]!.AsArray()
+            .Single(s => s?["id"]?.GetValue<string>() == "verify_provenance")!;
+        string script = attestation["run"]!.GetValue<string>();
+        attestation["run"] = script.Replace(expected, replacement, StringComparison.Ordinal);
+
+        await Assert.That(() => WorkflowPolicy.Validate(JsonSerializer.SerializeToUtf8Bytes(root)))
+            .Throws<ReleaseException>().WithMessage("workflow-required-hash-program");
+    }
+
+    [Test]
+    [Arguments("original_admission", 0)]
+    [Arguments("runner_integrity", 0)]
+    [Arguments("artifact_metadata", 0)]
+    [Arguments("artifact_metadata", 1)]
+    [Arguments("journal_metadata", 0)]
+    [Arguments("action_authorization", 0)]
+    [Arguments("checkpoint_metadata", 0)]
+    public async Task ProtectedPublishRejectsAnIgnoredHashFailure(string stepId, int checkIndex)
+    {
+        JsonNode root = ReadWorkflow(await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "publish.yml")));
+        JsonNode step = root["jobs"]!["publish_one"]!["steps"]!.AsArray()
+            .Single(s => s?["id"]?.GetValue<string>() == stepId)!;
+        string[] lines = step["run"]!.GetValue<string>().Split('\n');
+        int lineIndex = Enumerable.Range(0, lines.Length)
+            .Where(i => lines[i].TrimEnd().EndsWith("sha256sum --check --status", StringComparison.Ordinal))
+            .ElementAt(checkIndex);
+        lines[lineIndex] = lines[lineIndex].TrimEnd() + " || true";
+        step["run"] = string.Join('\n', lines);
+
+        await Assert.That(() => WorkflowPolicy.Validate(JsonSerializer.SerializeToUtf8Bytes(root)))
+            .Throws<ReleaseException>();
     }
 
     [Test]
     [Arguments("pull-request")]
     [Arguments("global-token")]
+    [Arguments("publish-contents-write")]
     [Arguments("environment")]
     [Arguments("floating-action")]
     [Arguments("rebuild")]
@@ -246,6 +339,9 @@ public sealed class WorkflowTests
     [Arguments("ignore-failure")]
     [Arguments("artifact-source")]
     [Arguments("execute-flag")]
+    [Arguments("step-overrides-protected-value")]
+    [Arguments("shell-startup-override")]
+    [Arguments("job-working-directory")]
     [Arguments("login-endpoint")]
     [Arguments("observation-token")]
     [Arguments("observation-login")]
@@ -268,7 +364,7 @@ public sealed class WorkflowTests
     [Arguments("wrong-checkpoint-name")]
     public async Task UnsafeWorkflowMachineValuesAreRejected(string fault)
     {
-        JsonNode root = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "publish.yml")))!;
+        JsonNode root = ReadWorkflow(await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "publish.yml")));
         JsonNode publish = root["jobs"]!["publish_one"]!;
         JsonNode observe = root["jobs"]!["observe"]!;
         JsonArray steps = publish["steps"]!.AsArray();
@@ -277,6 +373,7 @@ public sealed class WorkflowTests
         {
             case "pull-request": root["on"]!["pull_request"] = new JsonObject(); break;
             case "global-token": root["permissions"]!["id-token"] = "write"; break;
+            case "publish-contents-write": publish["permissions"]!["contents"] = "write"; break;
             case "environment": publish["environment"] = "unprotected"; break;
             case "floating-action": root["jobs"]!["verify"]!["steps"]![0]!["uses"] = "actions/checkout@v4"; break;
             case "checkout-credentials": root["jobs"]!["verify"]!["steps"]![0]!["with"]!["persist-credentials"] = true; break;
@@ -285,6 +382,18 @@ public sealed class WorkflowTests
             case "ignore-failure": steps[0]!["continue-on-error"] = true; break;
             case "artifact-source": Step("artifact_download")["with"]!["repository"] = "fork/SecretKit"; break;
             case "execute-flag": publish["env"]!["SECRETKIT_EXECUTE"] = "true"; break;
+            case "step-overrides-protected-value":
+                Step("verify_artifacts")["env"] = new JsonObject
+                {
+                    ["SECRETKIT_APPROVED_MANIFEST_SHA256"] = "${{ inputs.manifest_sha256 }}"
+                };
+                break;
+            case "shell-startup-override":
+                Step("runner_integrity")["env"]!["BASH_ENV"] = "/dev/null";
+                break;
+            case "job-working-directory":
+                publish["defaults"]!["run"]!["working-directory"] = "bundle";
+                break;
             case "login-endpoint": Step("login")["with"]!["token-service-url"] = "https://example.invalid"; break;
             case "observation-token": observe["permissions"] = new JsonObject { ["id-token"] = "write" }; break;
             case "observation-login": observe["steps"]!.AsArray().Add(Step("login").DeepClone()); break;

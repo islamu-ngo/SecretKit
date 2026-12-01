@@ -6,9 +6,10 @@ namespace SecretKit.Release.Tests;
 public sealed class NativeFeedTests
 {
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ExpiryDuringNativeObservationCannotReachPut(bool originalExpires)
+    [Arguments("action-expired", "mutation-authorization-invalid")]
+    [Arguments("original-expired", "recovery-window-expired")]
+    [Arguments("rights-revoked", "mutation-authorization-invalid")]
+    public async Task AuthorityLostDuringNativeObservationCannotReachPut(string fault, string reason)
     {
         using var bundle = new TestBundle();
         DateTimeOffset now = new(2026, 10, 12, 12, 0, 0, TimeSpan.Zero);
@@ -17,12 +18,12 @@ public sealed class NativeFeedTests
         using var journal = new Journal(bundle.JournalPath, release);
         journal.Save(journal.Head.Packages);
         Approval approval = bundle.Approval with { JournalHead = journal.HeadSha256 };
-        DateTimeOffset produced = now - (originalExpires ? TimeSpan.FromDays(90) : TimeSpan.FromDays(30))
+        DateTimeOffset produced = now - (fault == "original-expired" ? TimeSpan.FromDays(90) : TimeSpan.FromDays(30))
             + TimeSpan.FromTicks(1);
         var original = new OriginalAdmission(1, approval.ManifestSha256, approval.EvidenceSha256,
             approval.ArtifactId, approval.ArtifactDigest, produced, produced);
         var action = new ActionAuthorization(1, "protected-mutation-action", release.ManifestSha256,
-            journal.HeadSha256, now - (originalExpires ? TimeSpan.FromHours(1) : TimeSpan.FromHours(24))
+            journal.HeadSha256, now - (fault == "action-expired" ? TimeSpan.FromHours(24) : TimeSpan.FromHours(1))
                 + TimeSpan.FromTicks(1), "independent-reviewer", true, true, false,
             Manifest.PackageIds[0], release.Manifest.Packages[0].Sha256, "12-1", TestBundle.Commit);
         var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -52,9 +53,13 @@ public sealed class NativeFeedTests
         string head = journal.HeadSha256;
         Task dispatch = publication.DispatchAsync(Manifest.PackageIds[0], "12-1", CancellationToken.None);
         await observed.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        clock.Now = now.AddTicks(2);
+        if (fault == "rights-revoked")
+            action = action with { Revoked = true };
+        else
+            clock.Now = now.AddTicks(2);
         resume.TrySetResult();
-        await Assert.That(async () => await dispatch.WaitAsync(TimeSpan.FromSeconds(10))).Throws<ReleaseException>();
+        await Assert.That(async () => await dispatch.WaitAsync(TimeSpan.FromSeconds(10)))
+            .Throws<ReleaseException>().WithMessage(reason);
         await Assert.That(puts).IsEqualTo(0);
         await Assert.That(journal.HeadSha256).IsEqualTo(head);
         await Assert.That(journal.Head.Packages[0].State).IsEqualTo("unknown");
@@ -158,7 +163,7 @@ public sealed class NativeFeedTests
     private static NativeFeed Feed(HttpMessageHandler handler) => new(new string('a', 64), "test-owner", "synthetic-test-key")
     {
         ClientFactory = () => new HttpClient(handler, disposeHandler: false),
-        AuthorizePush = () => { } // Transport-only fixture; expiry uses the real authorization above.
+        AuthorizePush = () => { } // Transport-only fixture; the authority-loss cases use the real validator.
     };
 
     private sealed class Transport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)

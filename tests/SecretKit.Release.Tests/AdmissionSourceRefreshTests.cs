@@ -59,7 +59,7 @@ public sealed class AdmissionSourceRefreshTests
 
         await Assert.That(exit).IsEqualTo(0);
         AdmissionInventory inventory = Manifest.Parse<AdmissionInventory>(File.ReadAllBytes(fixture.Inventory));
-        AdmissionSourceCoverage.Verify(fixture.Root, fixture.SourceRoots, inventory.Sources);
+        AdmissionSourceCoverage.Verify(fixture.Root, fixture.SourceRoots, inventory.Sources, Admission.InfisicalContractInputs);
         JsonObject after = JsonNode.Parse(File.ReadAllBytes(fixture.Inventory))!.AsObject();
         before.Remove("sources");
         after.Remove("sources");
@@ -80,7 +80,7 @@ public sealed class AdmissionSourceRefreshTests
         await Assert.That(exit).IsEqualTo(0);
         AdmissionInventory inventory = Manifest.Parse<AdmissionInventory>(File.ReadAllBytes(fixture.Inventory));
         AdmissionSourceCoverage.Verify(fixture.Root,
-            [.. fixture.SourceRoots, Path.Combine(fixture.Root, "src", "Shared")], inventory.Sources);
+            [.. fixture.SourceRoots, Path.Combine(fixture.Root, "src", "Shared")], inventory.Sources, Admission.InfisicalContractInputs);
         JsonObject after = JsonNode.Parse(File.ReadAllBytes(fixture.Inventory))!.AsObject();
         before.Remove("sources");
         after.Remove("sources");
@@ -90,7 +90,7 @@ public sealed class AdmissionSourceRefreshTests
         await Assert.That(await Program.Main(["admission-refresh-sources", fixture.Root, fixture.Inventory])).IsEqualTo(0);
         AdmissionInventory refreshed = Manifest.Parse<AdmissionInventory>(File.ReadAllBytes(fixture.Inventory));
         AdmissionSourceCoverage.Verify(fixture.Root,
-            [.. fixture.SourceRoots, Path.Combine(fixture.Root, "src", "Shared")], refreshed.Sources);
+            [.. fixture.SourceRoots, Path.Combine(fixture.Root, "src", "Shared")], refreshed.Sources, Admission.InfisicalContractInputs);
     }
 
     [Test]
@@ -159,6 +159,97 @@ public sealed class AdmissionSourceRefreshTests
         await Assert.That(File.ReadAllBytes(fixture.Inventory).SequenceEqual(before)).IsTrue();
     }
 
+    [Test]
+    public async Task OnlyExplicitRetirementsRefreshToCurrentSourcesWithUnchangedPolicy()
+    {
+        using var fixture = new Sources();
+        static byte[] WithPolicyFormatting(string inventory) => System.Text.Encoding.UTF8.GetBytes(
+            inventory.Replace("\"complete-live\"", "\"complete\\u002dlive\"", StringComparison.Ordinal) + "\n");
+        byte[] expected = WithPolicyFormatting(File.ReadAllText(fixture.Inventory));
+        string[] retired = ["src/SecretKit.Infisical/Removed/Api.cs", "src/Shared/Old.cs",
+            "eng/openapi/templates/Previous.liquid", "eng/openapi/PreviousDerivation.cs"];
+        AdmissionInventory current = Manifest.Parse<AdmissionInventory>(expected);
+        // A replacement fixed input is on disk but has never been inventoried.
+        var previous = current.Sources.Where(s =>
+            s.File is not ("eng/openapi/templates/WireShape.liquid" or "eng/openapi/DeriveWire.cs"));
+        fixture.SetSources([.. previous, .. retired.Select(p => new FileDigest(p, Manifest.Hash([1])))]);
+        byte[] before = WithPolicyFormatting(File.ReadAllText(fixture.Inventory));
+        File.WriteAllBytes(fixture.Inventory, before);
+        string[] command = ["admission-refresh-sources", fixture.Root, fixture.Inventory];
+
+        await Assert.That(await Program.Main(command)).IsEqualTo(1);
+        await Assert.That(await Program.Main([.. command, "--retire", retired[0], retired[2]])).IsEqualTo(1);
+        await Assert.That(File.ReadAllBytes(fixture.Inventory).SequenceEqual(before)).IsTrue();
+        await Assert.That(await Program.Main([.. command, "--retire", .. retired])).IsEqualTo(0);
+        await Assert.That(File.ReadAllBytes(fixture.Inventory).SequenceEqual(expected)).IsTrue();
+    }
+
+    [Test]
+    [Arguments("unknown")]
+    [Arguments("duplicate")]
+    [Arguments("required")]
+    [Arguments("missing-replacement")]
+    [Arguments("present")]
+    [Arguments("foreign")]
+    [Arguments("foreign-template")]
+    [Arguments("nested-template")]
+    [Arguments("traversal")]
+    [Arguments("dangling-leaf")]
+    [Arguments("linked-ancestor")]
+    [Arguments("malformed-digest")]
+    [Arguments("duplicate-inventory")]
+    [Arguments("foreign-generator")]
+    [Arguments("nested-generator")]
+    [Arguments("generator-configuration")]
+    [Arguments("required-generator")]
+    [Arguments("present-generator")]
+    [Arguments("linked-generator")]
+    public async Task InvalidRetirementRejectsWithoutWriting(string fault)
+    {
+        using var fixture = new Sources();
+        var rows = Manifest.Parse<AdmissionInventory>(File.ReadAllBytes(fixture.Inventory)).Sources.ToList();
+        string required = fault == "required-generator" ? "eng/openapi/DeriveWire.cs" :
+            "eng/openapi/templates/WireShape.liquid";
+        string path = fault switch
+        {
+            "required" or "required-generator" => required,
+            "present" => "src/SecretKit.Infisical/Client.cs",
+            "foreign" => "src/SecretKit.AzureKeyVault/Old.cs",
+            "foreign-template" => "eng/unowned/Old.liquid",
+            "nested-template" => "eng/openapi/templates/sub/Old.liquid",
+            "foreign-generator" => "eng/ArmContracts/Old.cs",
+            "nested-generator" => "eng/openapi/sub/Old.cs",
+            "generator-configuration" => "eng/openapi/Old.json",
+            "present-generator" or "linked-generator" => "eng/openapi/Old.cs",
+            "traversal" => "src/Shared/../SecretKit.Core/Old.cs",
+            "linked-ancestor" or "dangling-leaf" => "eng/openapi/templates/Old.liquid",
+            _ => "src/SecretKit.Infisical/Old.cs"
+        };
+        if (fault is not ("unknown" or "present" or "required" or "required-generator"))
+            rows.Add(new(path, fault == "malformed-digest" ? "invalid" : Manifest.Hash([1])));
+        if (fault == "duplicate-inventory") rows.Add(rows[^1]);
+        if (fault is "required" or "required-generator" or "missing-replacement")
+            File.Delete(Path.Combine(fixture.Root, required));
+        if (fault == "missing-replacement") rows.RemoveAll(s => s.File == required);
+        if (fault is "dangling-leaf" or "linked-generator")
+            File.CreateSymbolicLink(Path.Combine(fixture.Root, path), Path.Combine(fixture.Root, "absent"));
+        if (fault == "present-generator") File.WriteAllText(Path.Combine(fixture.Root, path), "existing");
+        if (fault == "linked-ancestor")
+        {
+            string templates = Path.Combine(fixture.Root, "eng/openapi/templates");
+            Directory.Move(templates, templates + "-target");
+            Directory.CreateSymbolicLink(templates, templates + "-target");
+        }
+        fixture.SetSources([.. rows]);
+        byte[] before = File.ReadAllBytes(fixture.Inventory);
+        string[] selection = fault == "duplicate" ? [path, path] : [path];
+
+        int exit = await Program.Main(["admission-refresh-sources", fixture.Root, fixture.Inventory, "--retire", .. selection]);
+
+        await Assert.That(exit).IsEqualTo(1);
+        await Assert.That(File.ReadAllBytes(fixture.Inventory).SequenceEqual(before)).IsTrue();
+    }
+
     private sealed class Sources : IDisposable
     {
         internal string Root { get; } = Path.Combine(Path.GetTempPath(), "secretkit-admission-" + Guid.NewGuid().ToString("N"));
@@ -178,7 +269,7 @@ public sealed class AdmissionSourceRefreshTests
             System.Reflection.Assembly[] assemblies = provider == "AzureKeyVault" ?
                 [typeof(SecretKit.AzureKeyVault.AzureKeyVaultClient).Assembly,
                     typeof(SecretKit.AzureKeyVault.Management.VaultAdministration).Assembly] :
-                [typeof(SecretKit.Infisical.InfisicalClient).Assembly,
+                [typeof(SecretKit.Infisical.InfisicalConnection).Assembly,
                     typeof(SecretKit.Infisical.Management.ManagementClient).Assembly];
             foreach (System.Reflection.Assembly assembly in assemblies)
             {
@@ -189,7 +280,13 @@ public sealed class AdmissionSourceRefreshTests
             }
             AdmissionInventory original = Manifest.Parse<AdmissionInventory>(File.ReadAllBytes(
                 Path.Combine(VerificationTests.Repository.Source, "docs/internal/releases/admission", FileName)));
-            FileDigest[] sources = SourceRoots.Select(directory => Path.Combine(directory, "Client.cs"))
+            string[] fixedFiles = provider == "Infisical" ? Admission.InfisicalContractInputs.Select(p => Path.Combine(Root, p)).ToArray() : [];
+            foreach (string path in fixedFiles)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, "build input");
+            }
+            FileDigest[] sources = SourceRoots.Select(directory => Path.Combine(directory, "Client.cs")).Concat(fixedFiles)
                 .Select(path => new FileDigest(Path.GetRelativePath(Root, path).Replace('\\', '/'),
                     Manifest.Hash(File.ReadAllBytes(path)))).OrderBy(item => item.File, StringComparer.Ordinal).ToArray();
             File.WriteAllBytes(Inventory, JsonSerializer.SerializeToUtf8Bytes(original with { Sources = sources }, Manifest.JsonOptions));
@@ -200,6 +297,12 @@ public sealed class AdmissionSourceRefreshTests
             string destination = Path.Combine(SourceRoots[0], path);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.WriteAllText(destination, content);
+        }
+
+        internal void SetSources(FileDigest[] sources)
+        {
+            var inventory = Manifest.Parse<AdmissionInventory>(File.ReadAllBytes(Inventory));
+            File.WriteAllBytes(Inventory, JsonSerializer.SerializeToUtf8Bytes(inventory with { Sources = sources }, Manifest.JsonOptions));
         }
 
         public void Dispose() => Directory.Delete(Root, recursive: true);

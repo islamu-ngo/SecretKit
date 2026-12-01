@@ -126,7 +126,7 @@ public sealed class VerificationCohortTests
     }
 
     [Test]
-    public async Task SelectedFourCannotDivergeEvenWithRecomputedFileDigests()
+    public async Task SelectedLocalOriginalsCannotDivergeEvenWithRecomputedFileDigests()
     {
         using var fixture = new Artifacts();
         string file = "local/SecretKit.Core.0.2.0-integration.9.nupkg";

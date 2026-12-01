@@ -173,7 +173,7 @@ public static class GateSemantics
             AuthorityAttestation approved = independent.Index.Attestations.Single(a => a.Kind == evidence.Kind);
             Guard.Require(JsonSerializer.Serialize(attestation, Manifest.JsonOptions) ==
                 JsonSerializer.Serialize(approved, Manifest.JsonOptions), "independent-attestation-substitution");
-            ValidateChecks(attestation.Checks, evidence.Checks);
+            ValidateChecks(attestation.Checks, evidence.Checks, "observed-checks", "observed-check-result");
             return;
         }
 
@@ -200,7 +200,8 @@ public static class GateSemantics
                 report.Prerequisites.Length <= 65536 &&
                 report.Discovered == (evidence.Kind is "native-operations" or "live-conformance"
                     ? report.NativeCases.Length : report.Checks.Length), "report-discovery");
-            ValidateChecks(report.Checks, evidence.Kind == "compatibility-install" ? [report.Platform] : evidence.Checks);
+            ValidateChecks(report.Checks, evidence.Kind == "compatibility-install" ? [report.Platform] : evidence.Checks,
+                "observed-checks", "observed-check-result");
             ValidateInstallation(report);
             if (evidence.Kind is not ("native-operations" or "live-conformance"))
             {
@@ -217,19 +218,23 @@ public static class GateSemantics
             var expected = scope.NativeOperations.SelectMany(o =>
                 inventories.Single(i => i.Provider == o.Provider).Operations.Single(i => i.Id == o.Operation)
                     .RequiredCases.Select(c => CaseKey(o.Provider, o.Operation, o.Variant, o.Scope, c)));
-            Manifest.ExactSet(report.NativeCases.Select(c => CaseKey(c.Provider, c.Operation, c.Variant, c.Scope, c.Case)),
+            Manifest.ExactSet(report.NativeCases.Select(CaseKey),
                 expected, "native-case-coverage");
             Guard.Require(report.NativeCases.All(c => c.Passed && c.EffectObserved && c.ReasonCode == "observed"),
                 "native-case-effect");
         }
     }
 
-    private static string CaseKey(string provider, string operation, string variant, string scope, string @case) =>
+    internal static string CaseKey(NativeCaseObservation observation) =>
+        CaseKey(observation.Provider, observation.Operation, observation.Variant, observation.Scope, observation.Case);
+
+    internal static string CaseKey(string provider, string operation, string variant, string scope, string @case) =>
         $"{provider}/{operation}/{Uri.EscapeDataString(variant)}/{scope}/{@case}";
 
-    private static void ValidateChecks(CheckObservation[] checks, IEnumerable<string> expected)
+    internal static void ValidateChecks(CheckObservation[] checks, IEnumerable<string> expected,
+        string coverageError, string resultError)
     {
-        Manifest.ExactSet(checks.Select(c => c.Key), expected, "observed-checks");
-        Guard.Require(checks.All(c => c.Passed && c.ReasonCode == "observed"), "observed-check-result");
+        Manifest.ExactSet(checks.Select(c => c.Key), expected, coverageError);
+        Guard.Require(checks.All(c => c.Passed && c.ReasonCode == "observed"), resultError);
     }
 }

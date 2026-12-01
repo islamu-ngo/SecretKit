@@ -225,12 +225,12 @@ public static partial class LocalQualification
     private static bool IsGeneratedDocument(string name, string id)
     {
         string path = name.Replace('\\', '/');
+        if (path.Split('/').Any(segment => segment is "." or "..")) return false;
         return path.StartsWith($"src/{id}/obj/", StringComparison.Ordinal) ||
             path.Contains($"/src/{id}/obj/", StringComparison.Ordinal) ||
             path.StartsWith($"/__secretkit_build__/obj/{id}/", StringComparison.Ordinal) ||
-            (id == "SecretKit.Infisical" && path.EndsWith(".g.cs", StringComparison.Ordinal) &&
-                (path.StartsWith("Refit.Generator/", StringComparison.Ordinal) ||
-                    path.Contains("/Refit.Generator/", StringComparison.Ordinal)));
+            (path.StartsWith("System.Text.Json.SourceGeneration/System.Text.Json.SourceGeneration.JsonSourceGenerator/",
+                StringComparison.Ordinal) && path.EndsWith(".g.cs", StringComparison.Ordinal));
     }
 
     private static byte[] ReadEmbeddedDocument(MetadataReader reader, DocumentHandle handle)
@@ -266,18 +266,18 @@ public static partial class LocalQualification
     public static IReadOnlyList<string> PackageIds { get; } = Array.AsReadOnly(new[]
     {
         "SecretKit.Core", "SecretKit.Infisical",
-        "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting"
+        "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical"
     });
     private static readonly LocalOperation[] Operations =
     [
-        new("read", "SecretKit.Infisical.InfisicalClient.ReadAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)"),
-        new("inspect", "SecretKit.Infisical.InfisicalClient.InspectAsync(SecretKit.Core.SecretInventoryScope,System.Threading.CancellationToken)"),
-        new("create", "SecretKit.Infisical.InfisicalClient.CreateAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)"),
-        new("update-value", "SecretKit.Infisical.InfisicalClient.UpdateValueAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)"),
+        new("read", "SecretKit.Infisical.InfisicalSecretClient.ReadAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)"),
+        new("inspect", "SecretKit.Infisical.InfisicalInventoryClient.InspectAsync(SecretKit.Core.SecretInventoryScope,System.Threading.CancellationToken)"),
+        new("create", "SecretKit.Infisical.InfisicalSecretClient.CreateAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)"),
+        new("update-value", "SecretKit.Infisical.InfisicalSecretClient.UpdateValueAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)"),
         new("universal-login", "SecretKit.Infisical.InfisicalUniversalAuthentication.LoginAsync(System.String,SecretKit.Core.SecretMaterial,SecretKit.Infisical.InfisicalUniversalLoginReceipt,System.String,System.Threading.CancellationToken)"),
         new("get-token", "SecretKit.Infisical.InfisicalPeriodicTokenSession.GetTokenAsync(System.Threading.CancellationToken)"),
         new("renew-token", "SecretKit.Infisical.InfisicalPeriodicTokenSession.RenewAsync(System.Threading.CancellationToken)"),
-        new("read-native", "SecretKit.Infisical.InfisicalClient.ReadNativeAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)")
+        new("read-native", "SecretKit.Infisical.InfisicalSecretClient.ReadNativeAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)")
     ];
 
     public static LocalProfile ReadProfile(string source)
@@ -480,7 +480,7 @@ public static partial class LocalQualification
             string[] internalIds = id switch
             {
                 "SecretKit.Core" => [],
-                "SecretKit.Extensions.Hosting" => ["SecretKit.Core", "SecretKit.Infisical"],
+                "SecretKit.Extensions.Hosting.Infisical" => ["SecretKit.Core", "SecretKit.Extensions.Hosting", "SecretKit.Infisical"],
                 _ => ["SecretKit.Core"]
             };
             Manifest.ExactSet(entries.Where(e => ((string?)e.Attribute("id"))?.StartsWith("SecretKit.",
@@ -489,10 +489,26 @@ public static partial class LocalQualification
             string[] externalIds = id switch
             {
                 "SecretKit.Core" => [],
-                "SecretKit.Infisical" => ["Refit"],
+                "SecretKit.Infisical" => [],
                 "SecretKit.Extensions.Configuration" => ["Microsoft.Extensions.Configuration"],
-                _ => ["Microsoft.Extensions.Hosting.Abstractions", "Microsoft.Extensions.Diagnostics.HealthChecks",
-                    "Microsoft.Extensions.DependencyInjection.Abstractions"]
+                "SecretKit.Extensions.Hosting" =>
+                [
+                    "Microsoft.Extensions.DependencyInjection",
+                    "Microsoft.Extensions.DependencyInjection.Abstractions",
+                    "Microsoft.Extensions.Http",
+                    "Microsoft.Extensions.Http.Resilience",
+                    "Polly.Core"
+                ],
+                "SecretKit.Extensions.Hosting.Infisical" =>
+                [
+                    "Microsoft.Extensions.DependencyInjection.Abstractions",
+                    "Microsoft.Extensions.Diagnostics.HealthChecks",
+                    "Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions",
+                    "Microsoft.Extensions.Hosting.Abstractions",
+                    "Microsoft.Extensions.Logging.Abstractions",
+                    "Microsoft.Extensions.Options"
+                ],
+                _ => throw new ReleaseException("local-dependency-family")
             };
             Manifest.ExactSet(entries.Select(e => (string?)e.Attribute("id") ?? ""),
                 internalIds.Concat(externalIds), "local-dependency-family");

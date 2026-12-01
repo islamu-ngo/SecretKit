@@ -146,10 +146,10 @@ public sealed class ManifestTests
     }
 
     [Test]
-    public async Task ExactSevenPackageFamilyAndAllGatesAreRequired()
+    public async Task ExactReleasePackageFamilyAndAllGatesAreRequired()
     {
         using var bundle = new TestBundle();
-        await Assert.That(bundle.Verify().Packages.Count).IsEqualTo(7);
+        await Assert.That(bundle.Verify().Packages.Count).IsEqualTo(9);
         bundle.Data = bundle.Data with { Packages = bundle.Data.Packages[..^1] };
         bundle.Save();
         await Assert.That(bundle.Verify).Throws<ReleaseException>();

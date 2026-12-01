@@ -9,9 +9,10 @@ public sealed class DependencyAuditTests
 {
     [Test]
     [NotInParallel]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task InstalledGraphCollectorBindsIsolatedAssetsAndCannotReplaceRecordedBytes(bool substitute)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task InstalledGraphCollectorBindsIsolatedAssetsAndCannotReplaceRecordedBytes(bool substitute, bool configuration)
     {
         string directory = Path.Combine(Path.GetTempPath(), "secretkit-installed-audit-" + Guid.NewGuid().ToString("N"));
         string? previous = Environment.GetEnvironmentVariable("SECRETKIT_DEPENDENCY_AUDIT_GRAPHS");
@@ -24,14 +25,17 @@ public sealed class DependencyAuditTests
             Directory.CreateDirectory(intermediate);
             File.WriteAllText(project, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
             string assetsPath = Path.Combine(intermediate, "project.assets.json");
+            var libraries = new Dictionary<string, object>
+            {
+                ["SecretKit.Core/0.2.0"] = new { type = "package" },
+                ["SecretKit.Infisical/0.2.0"] = new { type = "package" },
+                ["SecretKit.Extensions.Hosting/0.2.0"] = new { type = "package" },
+                ["SecretKit.Extensions.Hosting.Infisical/0.2.0"] = new { type = "package" }
+            };
+            if (configuration) libraries.Add("SecretKit.Extensions.Configuration/0.2.0", new { type = "package" });
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
             {
-                libraries = new Dictionary<string, object>
-                {
-                    ["SecretKit.Core/0.2.0"] = new { type = "package" },
-                    ["SecretKit.Infisical/0.2.0"] = new { type = "package" },
-                    ["SecretKit.Extensions.Hosting/0.2.0"] = new { type = "package" }
-                },
+                libraries,
                 project = new
                 {
                     restore = new
@@ -49,13 +53,23 @@ public sealed class DependencyAuditTests
             File.WriteAllBytes(assetsPath, bytes);
             using var assets = JsonDocument.Parse(bytes);
             Environment.SetEnvironmentVariable("SECRETKIT_DEPENDENCY_AUDIT_GRAPHS", reports);
+            foreach (string missing in new[] { "SecretKit.Extensions.Hosting/0.2.0", "SecretKit.Extensions.Hosting.Infisical/0.2.0" })
+            {
+                JsonNode incomplete = JsonNode.Parse(bytes)!;
+                incomplete["libraries"]!.AsObject().Remove(missing);
+                byte[] modified = JsonSerializer.SerializeToUtf8Bytes(incomplete);
+                File.WriteAllBytes(assetsPath, modified);
+                using var torn = JsonDocument.Parse(modified);
+                await Assert.That(() => DependencyAudit.RecordInstalledGraph(assetsPath, torn.RootElement)).Throws<ReleaseException>();
+            }
+            File.WriteAllBytes(assetsPath, bytes);
             DependencyAudit.RecordInstalledGraph(assetsPath, assets.RootElement);
             string selected = Directory.GetFiles(reports).Single();
             byte[] original = File.ReadAllBytes(selected);
             var graph = Manifest.Parse<InstalledAuditGraph>(original);
             await Assert.That(graph.Assets).IsEqualTo(assetsPath);
             await Assert.That(graph.Project).IsEqualTo(project);
-            await Assert.That(graph.Mode).IsEqualTo("hosting");
+            await Assert.That(graph.Mode).IsEqualTo(configuration ? "full" : "hosting");
             await Assert.That(graph.Version).IsEqualTo("0.2.0");
             await Assert.That(graph.Files.Single(file => file.File == assetsPath).Sha256).IsEqualTo(Manifest.Hash(bytes));
             if (substitute)
