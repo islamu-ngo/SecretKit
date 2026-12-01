@@ -27,7 +27,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(tap.Checks.Count).IsEqualTo(1);
         await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Denied);
         await Assert.That(ReferenceEquals(tap.Start!.Result.Value, tap.Checks[0].Handle)).IsTrue();
-        await Assert.That(tap.Checks[0].Handle.State).IsEqualTo(NativeProvisioningState.Failed);
+        await Assert.That(tap.Checks[0].Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.SelectedDeletes).IsEqualTo(1);
         await Assert.That(f.OriginalStatusReads).IsEqualTo(1);
@@ -85,7 +85,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task StatusDeniedNotificationDeleteTerminalStatusCannotReplaceStrictNewChildAbsence(string body)
     {
         await using var f = new PurgeServiceFixture("denied-authority", ManagementMutation.DeleteNotification,
-            statusDeniedNotificationDelete: true) { NotificationDeleteSelected404Body = body };
+            statusDeniedNotificationDelete: true)
+        { NotificationDeleteSelected404Body = body };
         await Assert.That((await f.RunOriginal()).Passed).IsFalse();
         await Assert.That(f.IndependentStatusReads).IsEqualTo(1);
         await Assert.That(f.NotificationDeleteSelectedReads).IsEqualTo(1);
@@ -102,7 +103,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task StatusDeniedNotificationDeleteUncertainStartCannotCreateCleanupAuthority(string fault)
     {
         await using var f = new PurgeServiceFixture("denied-authority", ManagementMutation.DeleteNotification,
-            statusDeniedNotificationDelete: true) { Fault = fault };
+            statusDeniedNotificationDelete: true)
+        { Fault = fault };
         await Assert.That((await f.RunOriginal()).Passed).IsFalse();
         await Assert.That(f.SelectedDeletes).IsEqualTo(1);
         await Assert.That(f.IndependentStatusReads + f.OriginalStatusReads).IsEqualTo(0);
@@ -117,7 +119,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task StatusDeniedNotificationDeleteInvalidOriginalCheckCannotClearDispatch(string fault)
     {
         await using var f = new PurgeServiceFixture("denied-authority", ManagementMutation.DeleteNotification,
-            statusDeniedNotificationDelete: true) { Fault = fault };
+            statusDeniedNotificationDelete: true)
+        { Fault = fault };
         await Assert.That((await f.RunOriginal()).Passed).IsFalse();
         await Assert.That(f.IndependentStatusReads).IsEqualTo(1);
         await Assert.That(f.NotificationDeleteSelectedReads).IsEqualTo(1);

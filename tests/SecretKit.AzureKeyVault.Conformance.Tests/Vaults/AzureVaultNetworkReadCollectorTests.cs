@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -284,7 +285,7 @@ public sealed class AzureVaultNetworkReadCollectorTests
         await Assert.That(result.PublicRead.CanarySha256).IsEqualTo(Digest);
         await Assert.That(f.Private.Requests.Count).IsEqualTo(1);
         await Assert.That(f.Private.LastStream is null || f.Private.LastStream.Disposed).IsTrue();
-        await Assert.That(f.Private.Storage.All(bytes => bytes.All(v => v == 0))).IsTrue();
+        await Assert.That(f.Payloads.AllReturnedCleared).IsTrue();
     }
 
     [Test]
@@ -327,7 +328,7 @@ public sealed class AzureVaultNetworkReadCollectorTests
         await Assert.That(result.PublicRead.NativeRequestIds.Count).IsEqualTo(0);
         await Assert.That(f.Private.Disposed || f.Public.Disposed || f.PrivateCredential.Disposed || f.PublicCredential.Disposed).IsFalse();
         await Assert.That(f.Private.Storage.Count > 0).IsTrue();
-        await Assert.That(f.Private.Storage.All(bytes => bytes.All(v => v == 0))).IsTrue();
+        await Assert.That(f.Payloads.ReturnedCleared(f.Private.Storage.Single())).IsTrue();
         await Assert.That(result.PrincipalQualified || result.EgressQualified).IsFalse();
     }
 
@@ -417,9 +418,11 @@ public sealed class AzureVaultNetworkReadCollectorTests
         await Assert.That(bodyStorageLive && sdkStorageLive).IsTrue();
         await Assert.That(borrowerExit > 0 && collectorExit > borrowerExit).IsTrue();
         await Assert.That(gate.StorageWasLiveAtExit).IsTrue();
-        await Assert.That(f.Private.Storage.All(bytes => bytes.All(v => v == 0))).IsTrue();
+        await Assert.That(f.Payloads.AllReturnedCleared).IsTrue();
         if (phase == "body")
-            await Assert.That(f.Private.LastStream!.Destination!.All(v => v == 0)).IsTrue();
+            await Assert.That(f.Payloads.ReturnedCleared(f.Private.LastStream!.Destination!)).IsTrue();
+        if (phase == "sdk")
+            await Assert.That(f.Payloads.ReturnedCleared(f.Private.Storage.Single())).IsTrue();
         await Assert.That(f.Public.Requests.Count).IsEqualTo(0);
         await Assert.That(f.Private.Disposed || f.PrivateCredential.Disposed).IsFalse();
         await Assert.That(async () => await f.Source.CollectAsync(f.Source.Arm(b), b)).Throws<InvalidOperationException>();
@@ -440,8 +443,7 @@ public sealed class AzureVaultNetworkReadCollectorTests
         using var cancel = new CancellationTokenSource();
         (publicChannel ? f.Public : f.Private).BeforeReturn = cancel.Cancel;
         await Assert.That(async () => await f.Collect(Binding(), cancel.Token)).Throws<OperationCanceledException>();
-        await Assert.That(f.Private.Storage.All(bytes => bytes.All(v => v == 0))).IsTrue();
-        await Assert.That(f.Public.Storage.All(bytes => bytes.All(v => v == 0))).IsTrue();
+        await Assert.That(f.Payloads.AllReturnedCleared).IsTrue();
     }
 
     [Test]
@@ -526,6 +528,7 @@ public sealed class AzureVaultNetworkReadCollectorTests
         internal readonly Backend Private = new("private-request", "private-token");
         internal readonly Backend Public;
         internal readonly C.Authority PrivateAuthority;
+        internal readonly TrackingPayloadPool Payloads = new();
         internal readonly C Source;
         private readonly HttpClient privateClient, publicClient;
         internal Fixture(bool sharedCredential = false)
@@ -537,7 +540,7 @@ public sealed class AzureVaultNetworkReadCollectorTests
             PrivateAuthority = new("private-declaration", PrivateCredential, new SpyTransport(new HttpClientTransport(privateClient), Private));
             Source = new(PrivateAuthority,
                 new("public-declaration", PublicCredential, new SpyTransport(new HttpClientTransport(publicClient), Public)),
-                new(8192, 4096, 128, 8, 8, TimeSpan.FromSeconds(10)), Clock);
+                new(8192, 4096, 128, 8, 8, TimeSpan.FromSeconds(10)), Clock, Payloads);
         }
         internal ValueTask<C.Measurement> Collect(C.Binding b, CancellationToken token = default) =>
             Source.CollectAsync(Source.Arm(b), b, token);
@@ -547,6 +550,31 @@ public sealed class AzureVaultNetworkReadCollectorTests
             publicClient.Dispose();
             PrivateCredential.Dispose();
             if (!ReferenceEquals(PrivateCredential, PublicCredential)) PublicCredential.Dispose();
+        }
+    }
+
+    private sealed class TrackingPayloadPool : ArrayPool<byte>
+    {
+        private readonly HashSet<byte[]> rented = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<byte[], bool> returned = new(ReferenceEqualityComparer.Instance);
+        internal bool ReturnedCleared(byte[] buffer) => returned.TryGetValue(buffer, out bool cleared) && cleared;
+        internal bool AllReturnedCleared => rented.Count > 0 && rented.Count == returned.Count && returned.Values.All(v => v);
+
+        public override byte[] Rent(int minimumLength)
+        {
+            var array = new byte[checked(minimumLength + 16)];
+            array.AsSpan().Fill(0x5a);
+            rented.Add(array);
+            return array;
+        }
+
+        public override void Return(byte[] array, bool clearArray = false)
+        {
+            if (!rented.Contains(array) || !returned.TryAdd(array, array.AsSpan().IndexOfAnyExcept((byte)0) < 0))
+                throw new InvalidOperationException("unexpected-pool-return");
+            // Model the next owner writing immediately; after Return no
+            // assertion may infer erasure from the current contents.
+            array.AsSpan().Fill(0x6b);
         }
     }
 

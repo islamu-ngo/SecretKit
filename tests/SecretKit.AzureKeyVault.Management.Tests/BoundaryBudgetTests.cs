@@ -92,8 +92,9 @@ public sealed class BoundaryBudgetTests
         var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, "eastus", "vault-canary");
         var receipt = client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
         var started = await client.PurgeDeletedVaultAsync(scope, receipt);
+        using var handle = started.Value;
         using var cancellation = new CancellationTokenSource();
-        var check = started.Value.CheckStatusAsync(cancellation.Token).AsTask();
+        var check = handle.CheckStatusAsync(cancellation.Token).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         if (deadline) time.FireDeadline(); else cancellation.Cancel();
         release.SetResult();
@@ -102,7 +103,7 @@ public sealed class BoundaryBudgetTests
         else
             await Assert.That(async () => await check).Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
-        await Assert.That(started.Value.RuntimeDeliveryProven).IsFalse();
+        await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
     }
 
     [Test]

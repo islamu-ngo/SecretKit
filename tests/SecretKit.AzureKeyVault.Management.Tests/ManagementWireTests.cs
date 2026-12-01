@@ -24,7 +24,7 @@ public sealed class ManagementWireTests
         });
         var client = new VaultAdministration(new Credential(), backend);
 
-        var result = await client.ListVaultsAsync(Scope().ResourceGroup, new CollectionLimits(maximumPages: 1));
+        var result = await client.ListVaultsByResourceGroupAsync(Scope().ResourceGroup, new CollectionLimits(maximumPages: 1));
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(reads).IsEqualTo(1);
@@ -61,7 +61,7 @@ public sealed class ManagementWireTests
         var result = await new VaultAdministration(credential, backend).GetVaultAsync(Scope());
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(result.Value.ProvisioningState).IsEqualTo(NativeProvisioningState.Succeeded);
-        await Assert.That(result.Value.RuntimeDeliveryProven).IsFalse();
+        await Assert.That(result.Value.Scope.ExportResourceId()).IsEqualTo(ScopeAuthorityTests.Id);
         await Assert.That(credential.Audiences.All(s => s == Azure.ResourceManager.ArmEnvironment.AzurePublicCloud.DefaultScope)).IsTrue();
         await Assert.That(activities.Count).IsEqualTo(0);
         await Assert.That(JsonSerializer.Serialize(result.Value).Contains("canary", StringComparison.Ordinal)).IsFalse();
@@ -237,6 +237,7 @@ public sealed class ManagementWireTests
         var result = recover
             ? await client.RecoverVaultAsync(scope, Configuration(), receipt)
             : await client.CreateOrUpdateVaultAsync(scope, Configuration(), receipt);
+        using var handle = result.Value;
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(mode).IsEqualTo(recover ? "recover" : "default");
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -342,7 +343,7 @@ public sealed class ManagementWireTests
                 $$$"""{"value":[{{{ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)}}}],"nextLink":"{{{next}}}"}"""));
         });
         var client = new VaultAdministration(new Credential(), backend);
-        var limited = await client.ListVaultsAsync(scope, new CollectionLimits(1, 10));
+        var limited = await client.ListVaultsByResourceGroupAsync(scope, new CollectionLimits(1, 10));
         await Assert.That(limited.Items.Count).IsEqualTo(1);
         await Assert.That(limited.Complete).IsFalse();
         await Assert.That(limited.Status).IsEqualTo(SecretStatus.Unsupported);
@@ -357,7 +358,7 @@ public sealed class ManagementWireTests
                 $$$"""{"value":[{{{ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id)}}}],"nextLink":"https://evil.invalid/steal?api-version=2026-02-01"}"""));
         });
         var invalid = await new VaultAdministration(new Credential(), escaped)
-            .ListVaultsAsync(scope, new CollectionLimits(2, 10));
+            .ListVaultsByResourceGroupAsync(scope, new CollectionLimits(2, 10));
         await Assert.That(invalid.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(invalid.Complete).IsFalse();
         await Assert.That(invalid.Items.Count).IsEqualTo(0);
@@ -435,7 +436,7 @@ public sealed class ManagementWireTests
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateVault);
         var started = await client.CreateOrUpdateVaultAsync(scope, Configuration(), receipt);
         await Assert.That(started.Status).IsEqualTo(SecretStatus.Success);
-        ManagementOperation operation = started.Value;
+        using ManagementOperation operation = started.Value;
         await Assert.That(operation.State).IsEqualTo(NativeProvisioningState.Pending);
 
         Task<SecretStatus> firstCheck = operation.CheckStatusAsync(cancelDuringFinalGet.Token).AsTask();
@@ -493,7 +494,7 @@ public sealed class ManagementWireTests
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateVault);
         var started = await client.CreateOrUpdateVaultAsync(scope, Configuration(), receipt);
         await Assert.That(started.Status).IsEqualTo(SecretStatus.Success);
-        ManagementOperation operation = started.Value;
+        using ManagementOperation operation = started.Value;
         await Assert.That(operation.State).IsEqualTo(NativeProvisioningState.Pending);
 
         // Final resource GET throws HttpRequestException (not HTTP 403 ObservationException):

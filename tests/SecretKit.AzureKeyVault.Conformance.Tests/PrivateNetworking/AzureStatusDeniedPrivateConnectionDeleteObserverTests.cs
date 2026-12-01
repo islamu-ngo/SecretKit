@@ -47,7 +47,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task StatusDeniedPrivateConnectionDeleteIndependentStatusCannotBorrowChildAbsence(string fault)
     {
         await using var f = new PurgeServiceFixture("denied-authority", ManagementMutation.DeletePrivateConnection,
-            statusDeniedPrivateConnectionDelete: true) { Fault = "denied-independent-" + fault };
+            statusDeniedPrivateConnectionDelete: true)
+        { Fault = "denied-independent-" + fault };
         await Assert.That((await f.RunOriginal()).Passed).IsFalse();
         await Assert.That(f.SelectedDeletes).IsEqualTo(1);
         await Assert.That(f.IndependentStatusReads).IsEqualTo(1);
@@ -112,7 +113,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(tap.Checks[0].Canceled).IsFalse();
         await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Denied);
         await Assert.That(tap.Checks.All(c => ReferenceEquals(c.Handle, tap.Start!.Result.Value))).IsTrue();
-        await Assert.That(tap.Start!.Result.Value.State).IsEqualTo(NativeProvisioningState.Failed);
+        await Assert.That(tap.Start!.Result.Value.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(tap.StartReceipt).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.SelectedDeletes).IsEqualTo(1);
@@ -126,8 +127,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(root.Released && root.PrivateEndpointAbsent && f.Prejournaled).IsTrue();
         await Assert.That(root.Resources.Length).IsEqualTo(5);
         await Assert.That(root.PrivateEndpoint!.StatusDeleteSettledDispatch != Guid.Empty).IsTrue();
-        await Assert.That(root.PrivateEndpoint.Connection is { SelectedAttempted: true, DeleteAttempted: true,
-            InvocationTerminated: true, ActiveDispatch: var dispatch } && dispatch == Guid.Empty).IsTrue();
+        await Assert.That(root.PrivateEndpoint.Connection is
+        {
+            SelectedAttempted: true, DeleteAttempted: true,
+            InvocationTerminated: true, ActiveDispatch: var dispatch
+        } && dispatch == Guid.Empty).IsTrue();
     }
 
     [Test]

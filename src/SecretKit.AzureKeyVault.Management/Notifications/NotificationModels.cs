@@ -242,9 +242,6 @@ public sealed class NotificationObservation
     public NotificationDestinationKind Destination { get; }
     /// <summary>Gets the validated Microsoft Entra binding returned by Event Grid; absence proves no delivery authority.</summary>
     [JsonIgnore] public NotificationWebhookAuthentication? WebhookAuthentication { get; }
-    /// <summary>Always false: configured notification metadata does not prove event delivery.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Unproven runtime delivery belongs to each notification observation's evidence contract.")]
-    public bool RuntimeDeliveryProven => false;
     /// <summary>Returns a marker without subscription details.</summary>
     public override string ToString() => "[NotificationObservation]";
 }

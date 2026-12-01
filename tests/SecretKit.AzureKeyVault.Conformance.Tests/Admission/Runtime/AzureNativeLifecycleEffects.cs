@@ -42,8 +42,8 @@ internal static class AzureNativeLifecycleEffects
                                     : Versions(environment, definition, probe, token)));
     }
 
-    private static async ValueTask LifecycleStatus(OwnedAzureEnvironment environment, NativeCaseDefinition definition,
-        NativeCaseProbe probe, CancellationToken token)
+    internal static async ValueTask LifecycleStatus(OwnedAzureEnvironment environment, NativeCaseDefinition definition,
+        NativeCaseProbe probe, CancellationToken token, HttpMessageHandler? handler = null)
     {
         probe.Contract(definition.Member ==
             "SecretKit.AzureKeyVault.AzureKeyVaultClient.CheckLifecycleStatusAsync(SecretKit.AzureKeyVault.AzureLifecycleOperation,System.Threading.CancellationToken)" &&
@@ -61,7 +61,9 @@ internal static class AzureNativeLifecycleEffects
         bool pending = definition.Key.Variant.EndsWith(".Pending", StringComparison.Ordinal);
         string name = sandbox + "-" + Guid.NewGuid().ToString("N");
         string material = Guid.NewGuid().ToString("N");
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        string latestMaterial = delete ? material : Guid.NewGuid().ToString("N");
+        using var http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false },
+            disposeHandler: handler is null);
         var wire = new HttpClientTransport(http);
         var options = new SecretClientOptions(SecretClientOptions.ServiceVersion.V2025_07_01) { Transport = wire };
         options.Retry.MaxRetries = 0;
@@ -72,14 +74,17 @@ internal static class AzureNativeLifecycleEffects
         var observer = new SecretClient(environment.VaultUri, environment.Credential(NativeIdentityRole.Observer), options);
         try
         {
-            string first = (await setup.SetSecretAsync(name, material, token)).Value.Properties.Version;
-            string latest = (await setup.SetSecretAsync(name, material, token)).Value.Properties.Version;
+            SecretProperties first = (await setup.SetSecretAsync(name, material, token)).Value.Properties;
+            SecretProperties latest = (await setup.SetSecretAsync(name, latestMaterial, token)).Value.Properties;
+            probe.Contract(HasSecretCoordinate(first, setup.VaultUri, name, first.Version) &&
+                HasSecretCoordinate(latest, setup.VaultUri, name, latest.Version) &&
+                first.Version != latest.Version, NativeFailure.MissingPrerequisite);
             if (!delete)
             {
                 await setup.StartDeleteSecretAsync(name, token);
-                try { _ = await observer.GetDeletedSecretAsync(name, token); }
-                catch (RequestFailedException error) when (error.Status == 404)
-                { throw new NativeCaseFailureException("observer-unavailable"); }
+                AzureLifecycleState? deletedSeed = await ObserveDeleteStatusAsync(observer, name, latest.Version, token);
+                probe.Contract(deletedSeed == AzureLifecycleState.Applied, deletedSeed == AzureLifecycleState.Pending
+                    ? NativeFailure.ObserverUnavailable : NativeFailure.EffectMismatch);
             }
             var boundary = new AzureKeyVaultClientEffects.ResponseBoundary(wire, name,
                 delete ? "/deletedsecrets/" + name : "/secrets/" + name);
@@ -100,10 +105,7 @@ internal static class AzureNativeLifecycleEffects
             {
                 Task winner = await Task.WhenAny(operation, boundary.Observed.Task).WaitAsync(token);
                 if (winner == boundary.Observed.Task)
-                {
                     cancellation.Cancel();
-                    boundary.Release.TrySetResult();
-                }
             }
             try
             {
@@ -117,33 +119,15 @@ internal static class AzureNativeLifecycleEffects
                 !token.IsCancellationRequested)
             { probe.Contract(boundary.Observed.Task.IsCompletedSuccessfully, NativeFailure.ContractMismatch); }
             probe.Contract(receipt.Evidence == DispatchEvidence.Pending, NativeFailure.ContractMismatch);
-            bool independentlyPending;
-            if (delete)
-            {
-                try
-                {
-                    DeletedSecret measured = (await observer.GetDeletedSecretAsync(name, token)).Value;
-                    probe.Contract(measured.Name == name && measured.DeletedOn is not null, NativeFailure.EffectMismatch);
-                    independentlyPending = false;
-                }
-                catch (RequestFailedException error) when (error.Status == 404) { independentlyPending = true; }
-            }
-            else
-            {
-                try
-                {
-                    foreach (string version in new[] { first, latest })
-                    {
-                        KeyVaultSecret measured = (await observer.GetSecretAsync(name, version, token)).Value;
-                        probe.Contract(measured.Value == material, NativeFailure.EffectMismatch);
-                    }
-                    independentlyPending = false;
-                }
-                catch (RequestFailedException error) when (error.Status == 404) { independentlyPending = true; }
-            }
+            AzureLifecycleState? observedState = delete
+                ? await ObserveDeleteStatusAsync(observer, name, latest.Version, token)
+                 : await ObserveVersionMaterialStateAsync(observer, name,
+                    (first.Version, material), (latest.Version, latestMaterial), token);
+            probe.Contract(observedState is not null, NativeFailure.EffectMismatch);
             // Propagation fixtures must actually expose their declared native state.
             // No delay, replay or substituted response can manufacture a Pending row.
-            probe.Contract(independentlyPending == pending, NativeFailure.MissingPrerequisite);
+            probe.Contract(observedState == (pending ? AzureLifecycleState.Pending : AzureLifecycleState.Applied),
+                NativeFailure.MissingPrerequisite);
             probe.Effect(NativeObservation.Matched);
         }
         finally
@@ -152,18 +136,63 @@ internal static class AzureNativeLifecycleEffects
             bool clean = true;
             try
             {
-                try { await setup.StartDeleteSecretAsync(name, cleanup.Token); }
-                catch (RequestFailedException error) when (error.Status is 404 or 409) { }
-                try { await observer.GetSecretAsync(name, cancellationToken: cleanup.Token); clean = false; }
-                catch (RequestFailedException error) when (error.Status == 404) { }
+                await RequireLifecycleStatusCleanupAsync(setup, observer, name, cleanup.Token);
             }
             catch (Exception) { clean = false; }
             probe.Contract(clean, NativeFailure.CleanupIncomplete);
         }
     }
 
-    private static async ValueTask BackupRestore(OwnedAzureEnvironment environment, NativeCaseDefinition definition,
-        NativeCaseProbe probe, CancellationToken token)
+    internal static async Task<AzureLifecycleState?> ObserveDeleteStatusAsync(SecretClient observer, string name,
+        string latestVersion, CancellationToken token)
+    {
+        try
+        {
+            DeletedSecret measured = (await observer.GetDeletedSecretAsync(name, token)).Value;
+            return measured.DeletedOn is not null &&
+                HasSecretCoordinate(measured.Properties, observer.VaultUri, name, latestVersion) &&
+                measured.Properties.Id is { IsAbsoluteUri: true, UserInfo.Length: 0 } id &&
+                id == new Uri(observer.VaultUri, $"/secrets/{measured.Name}/{latestVersion}") &&
+                measured.RecoveryId is { IsAbsoluteUri: true, UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 } recovery &&
+                recovery == new Uri(observer.VaultUri, $"/deletedsecrets/{measured.Name}")
+                ? AzureLifecycleState.Applied : null;
+        }
+        catch (RequestFailedException error) when (error.Status == 404) { return AzureLifecycleState.Pending; }
+    }
+
+    internal static async Task RequireLifecycleStatusCleanupAsync(SecretClient setup, SecretClient observer,
+        string name, CancellationToken token)
+    {
+        try { await setup.StartDeleteSecretAsync(name, token); }
+        catch (RequestFailedException error) when (error.Status is 404 or 409) { }
+        await RequireSecretAbsent(observer, name, token);
+    }
+
+    internal static async Task<AzureLifecycleState?> ObserveVersionMaterialStateAsync(SecretClient observer, string name,
+        (string Version, string Material) first, (string Version, string Material) latest, CancellationToken token)
+    {
+        int visible = 0;
+        foreach ((string version, string material) in new[] { first, latest })
+        {
+            try
+            {
+                KeyVaultSecret measured = (await observer.GetSecretAsync(name, version, token)).Value;
+                if (!HasSecretCoordinate(measured.Properties, observer.VaultUri, name, version) ||
+                    measured.Value != material) return null;
+                visible++;
+            }
+            catch (RequestFailedException error) when (error.Status == 404) { }
+        }
+        return visible switch
+        {
+            2 => AzureLifecycleState.Applied,
+            0 => AzureLifecycleState.Pending,
+            _ => null
+        };
+    }
+
+    internal static async ValueTask BackupRestore(OwnedAzureEnvironment environment, NativeCaseDefinition definition,
+        NativeCaseProbe probe, CancellationToken token, HttpMessageHandler? handler = null)
     {
         bool restore = definition.Key.Operation == "a.runtime.AzureKeyVaultClient.RestoreSecretBackupAsync";
         probe.Contract(definition.Member == (restore ?
@@ -183,7 +212,8 @@ internal static class AzureNativeLifecycleEffects
         probe.Contract(destination.VaultUri != environment.VaultUri, NativeFailure.MissingInput);
         string name = sandbox + "-" + Guid.NewGuid().ToString("N");
         string[] material = [Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N")];
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        using var http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false },
+            disposeHandler: handler is null);
         var wire = new HttpClientTransport(http);
         var options = new SecretClientOptions(SecretClientOptions.ServiceVersion.V2025_07_01) { Transport = wire };
         options.Retry.MaxRetries = 0;
@@ -194,7 +224,7 @@ internal static class AzureNativeLifecycleEffects
         var sourceObserver = new SecretClient(environment.VaultUri, environment.Credential(NativeIdentityRole.Observer), options);
         var destinationSetup = new SecretClient(destination.VaultUri, destination.Credential(NativeIdentityRole.Setup), options);
         var destinationObserver = new SecretClient(destination.VaultUri, destination.Credential(NativeIdentityRole.Observer), options);
-        bool destinationOwned = false;
+        MutationReceipt? destinationReceipt = null;
         try
         {
             var seeded = new List<SecretProperties>();
@@ -211,7 +241,6 @@ internal static class AzureNativeLifecycleEffects
             catch (RequestFailedException error) when (error.Status == 404) { }
             try { await destinationObserver.GetDeletedSecretAsync(name, token); probe.Contract(false, NativeFailure.MissingPrerequisite); }
             catch (RequestFailedException error) when (error.Status == 404) { }
-            destinationOwned = true;
             bool denied = definition.Key.Case == "denied-authority";
             bool rejected = restore && definition.Key.Variant != "precondition.None";
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -225,6 +254,7 @@ internal static class AzureNativeLifecycleEffects
                 NativeIdentityRole.Denied : NativeIdentityRole.Runtime, boundary);
             var target = new SecretReference(client.Authority, new AzureSecretAddress(name));
             var receipt = client.CreateReceipt(target);
+            if (restore) destinationReceipt = receipt;
             AzureSecretBackup? setupBackup = null;
             if (restore)
             {
@@ -241,10 +271,7 @@ internal static class AzureNativeLifecycleEffects
                 {
                     Task winner = await Task.WhenAny(operation, boundary.Observed.Task).WaitAsync(token);
                     if (winner == boundary.Observed.Task)
-                    {
                         cancellation.Cancel();
-                        boundary.Release.TrySetResult();
-                    }
                 }
                 bool interrupted = false;
                 try { await operation; probe.Contract(!boundary.Hold || rejected, NativeFailure.ContractMismatch); }
@@ -257,37 +284,40 @@ internal static class AzureNativeLifecycleEffects
                 }
                 if (!restore && acquired is not null)
                 {
-                    byte[] bytes = acquired.Export();
-                    try { await destinationSetup.RestoreSecretBackupAsync(bytes, token); }
-                    finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
+                    AzureKeyVaultClient restoreClient = destination.CreateClient(NativeIdentityRole.Setup, wire);
+                    var restoreTarget = new SecretReference(restoreClient.Authority, new AzureSecretAddress(name));
+                    destinationReceipt = restoreClient.CreateReceipt(restoreTarget);
+                    var restored = await restoreClient.RestoreSecretBackupAsync(
+                        new(restoreTarget, acquired), destinationReceipt, token);
+                    probe.Contract(restored.IsSuccess && destinationReceipt.Evidence == DispatchEvidence.Applied,
+                        NativeFailure.MissingPrerequisite);
                 }
                 bool expectedRestored = !rejected && !denied && (restore || acquired is not null);
                 for (int index = 0; index < seeded.Count; index++)
                 {
                     KeyVaultSecret original = (await sourceObserver.GetSecretAsync(name, seeded[index].Version, token)).Value;
-                    probe.Effect(original.Value == material[index] ? NativeObservation.Matched : NativeObservation.Mismatched);
+                    probe.Contract(original.Value == material[index] &&
+                        HasSecretCoordinate(original.Properties, sourceObserver.VaultUri, name, seeded[index].Version) &&
+                        MatchesMetadata(original.Properties, seeded[index], null), NativeFailure.EffectMismatch);
                     if (expectedRestored)
                     {
                         KeyVaultSecret restored = (await destinationObserver.GetSecretAsync(name, seeded[index].Version, token)).Value;
-                        probe.Effect(restored.Value == material[index] && Matches(restored.Properties, seeded[index], null)
-                            ? NativeObservation.Matched : NativeObservation.Mismatched);
+                        probe.Contract(restored.Value == material[index] &&
+                            MatchesRestoredVersion(restored.Properties, seeded[index], destinationObserver.VaultUri),
+                            NativeFailure.EffectMismatch);
                     }
                 }
-                var versions = new List<string>();
                 if (expectedRestored)
                 {
-                    await foreach (SecretProperties property in destinationObserver.GetPropertiesOfSecretVersionsAsync(name, token))
-                        versions.Add(property.Version);
-                    probe.Effect(versions.Count == seeded.Count && seeded.All(p => versions.Contains(p.Version))
-                        ? NativeObservation.Matched : NativeObservation.Mismatched);
+                    _ = await ObserveVersionPairAsync(destinationObserver, name, seeded[0].Version, seeded[1].Version, token);
                 }
                 else
                 {
                     try { await destinationObserver.GetSecretAsync(name, cancellationToken: token); probe.Effect(NativeObservation.Mismatched); }
-                    catch (RequestFailedException error) when (error.Status == 404) { probe.Effect(NativeObservation.Matched); }
+                    catch (RequestFailedException error) when (error.Status == 404) { }
                 }
                 // Interrupted acquisition yields no caller-owned artifact to restore.
-                if (!restore && interrupted) probe.Effect(NativeObservation.Unavailable);
+                probe.Effect(!restore && interrupted ? NativeObservation.Unavailable : NativeObservation.Matched);
 
                 async Task Invoke()
                 {
@@ -320,8 +350,10 @@ internal static class AzureNativeLifecycleEffects
         finally
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            bool clean = true;
-            foreach ((SecretClient setup, SecretClient observer) in destinationOwned ?
+            DispatchEvidence destinationEvidence = destinationReceipt?.Evidence ?? DispatchEvidence.NotDispatched;
+            // Initial absence does not give this trial ownership of a later object.
+            bool clean = destinationEvidence is DispatchEvidence.NotDispatched or DispatchEvidence.Rejected or DispatchEvidence.Applied;
+            foreach ((SecretClient setup, SecretClient observer) in destinationEvidence == DispatchEvidence.Applied ?
                 new[] { (sourceSetup, sourceObserver), (destinationSetup, destinationObserver) } :
                 new[] { (sourceSetup, sourceObserver) })
             {
@@ -329,8 +361,7 @@ internal static class AzureNativeLifecycleEffects
                 {
                     try { await setup.StartDeleteSecretAsync(name, cleanup.Token); }
                     catch (RequestFailedException error) when (error.Status is 404 or 409) { }
-                    try { await observer.GetSecretAsync(name, cancellationToken: cleanup.Token); clean = false; }
-                    catch (RequestFailedException error) when (error.Status == 404) { }
+                    await RequireSecretAbsent(observer, name, cleanup.Token);
                 }
                 catch (Exception) { clean = false; }
             }
@@ -393,10 +424,7 @@ internal static class AzureNativeLifecycleEffects
             {
                 Task winner = await Task.WhenAny(operation, boundary.Observed.Task).WaitAsync(token);
                 if (winner == boundary.Observed.Task)
-                {
                     cancellation.Cancel();
-                    boundary.Release.TrySetResult();
-                }
             }
             try { await operation; probe.Contract(!boundary.Hold, NativeFailure.ContractMismatch); }
             catch (OperationCanceledException) when (boundary.Hold && cancellation.IsCancellationRequested &&
@@ -524,10 +552,7 @@ internal static class AzureNativeLifecycleEffects
             {
                 Task winner = await Task.WhenAny(operation, boundary.Observed.Task).WaitAsync(token);
                 if (winner == boundary.Observed.Task)
-                {
                     cancellation.Cancel();
-                    boundary.Release.TrySetResult();
-                }
             }
             try { await operation; probe.Contract(!boundary.Hold, NativeFailure.ContractMismatch); }
             catch (OperationCanceledException) when (boundary.Hold && cancellation.IsCancellationRequested &&
@@ -661,6 +686,7 @@ internal static class AzureNativeLifecycleEffects
         AzureKeyVaultClient validationClient = environment.CreateClient(NativeIdentityRole.Runtime);
         var validationTarget = new SecretReference(validationClient.Authority,
             new AzureSecretAddress(name, "11111111111111111111111111111111"));
+        string latestMaterial = Guid.NewGuid().ToString("N");
         _ = Patch(validationTarget, definition.Key.Variant, now);
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
         var wire = new HttpClientTransport(http);
@@ -681,9 +707,19 @@ internal static class AzureNativeLifecycleEffects
             seed.Properties.ContentType = "baseline";
             seed.Properties.Tags.Add("baseline", "value");
             SecretProperties first = (await setup.SetSecretAsync(seed, token)).Value.Properties;
-            SecretProperties latest = (await setup.SetSecretAsync(new KeyVaultSecret(name, material), token)).Value.Properties;
-            SecretProperties before = await ExactProperties(observer, name, first.Version, token);
-            SecretProperties latestBefore = (await observer.GetSecretAsync(name, latest.Version, token)).Value.Properties;
+            var latestSeed = new KeyVaultSecret(name, latestMaterial);
+            latestSeed.Properties.Tags.Add("baseline", "latest");
+            SecretProperties latest = (await setup.SetSecretAsync(latestSeed, token)).Value.Properties;
+            probe.Contract(!string.IsNullOrWhiteSpace(first.Version) &&
+                !string.IsNullOrWhiteSpace(latest.Version) && first.Version != latest.Version &&
+                HasSecretCoordinate(first, environment.VaultUri, name, first.Version) &&
+                HasSecretCoordinate(latest, environment.VaultUri, name, latest.Version),
+                NativeFailure.MissingPrerequisite);
+            var (before, latestBefore) = await ObserveVersionPairAsync(observer, name, first.Version, latest.Version, token);
+            probe.Contract(before.Tags.Count == 1 && before.Tags.TryGetValue("baseline", out string? targetTag) &&
+                targetTag == "value" && latestBefore.Tags.Count == 1 &&
+                latestBefore.Tags.TryGetValue("baseline", out string? latestTag) && latestTag == "latest",
+                NativeFailure.ContractMismatch);
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             var boundary = new AzureKeyVaultClientEffects.ResponseBoundary(wire, name)
             {
@@ -702,10 +738,7 @@ internal static class AzureNativeLifecycleEffects
             {
                 Task winner = await Task.WhenAny(operation, boundary.Observed.Task).WaitAsync(token);
                 if (winner == boundary.Observed.Task)
-                {
                     cancellation.Cancel();
-                    boundary.Release.TrySetResult();
-                }
             }
             bool denied = definition.Key.Case == "denied-authority";
             bool applied = false;
@@ -733,23 +766,8 @@ internal static class AzureNativeLifecycleEffects
                 // This boundary is after the authorized PATCH response, not before dispatch.
                 applied = true;
             }
-            SecretProperties after = await ExactProperties(observer, name, first.Version, token);
-            probe.Effect(Matches(after, before, applied ? request : null)
-                ? NativeObservation.Matched : NativeObservation.Mismatched);
-            SecretProperties latestAfter = await ExactProperties(observer, name, latest.Version, token);
-            probe.Effect(Matches(latestAfter, latestBefore, null)
-                ? NativeObservation.Matched : NativeObservation.Mismatched);
-            var versions = new List<string>();
-            await foreach (SecretProperties version in observer.GetPropertiesOfSecretVersionsAsync(name, token))
-                versions.Add(version.Version);
-            probe.Effect(versions.Count == 2 && versions.Contains(first.Version) && versions.Contains(latest.Version)
-                ? NativeObservation.Matched : NativeObservation.Mismatched);
-            // Disabled values cannot be fetched. Restore only the owned version's enable
-            // flag through setup after observing it, then independently verify unchanged material.
-            if (after.Enabled == false)
-                await setup.UpdateSecretPropertiesAsync(new SecretProperties(first.Id) { Enabled = true }, token);
-            KeyVaultSecret read = (await observer.GetSecretAsync(name, first.Version, token)).Value;
-            probe.Effect(read.Value == material ? NativeObservation.Matched : NativeObservation.Mismatched);
+            await ObservePropertyUpdateAsync(setup, observer, (first.Id, before, material), (latestBefore, latestMaterial),
+                applied ? request : null, probe, token);
         }
         finally
         {
@@ -759,8 +777,7 @@ internal static class AzureNativeLifecycleEffects
             {
                 try { await setup.StartDeleteSecretAsync(name, cleanup.Token); }
                 catch (RequestFailedException error) when (error.Status == 404) { }
-                try { await observer.GetSecretAsync(name, cancellationToken: cleanup.Token); clean = false; }
-                catch (RequestFailedException error) when (error.Status == 404) { }
+                await RequireSecretAbsent(observer, name, cleanup.Token);
             }
             catch (Exception) { clean = false; }
             probe.Contract(clean, NativeFailure.CleanupIncomplete);
@@ -768,18 +785,78 @@ internal static class AzureNativeLifecycleEffects
         }
     }
 
-    private static async Task<SecretProperties> ExactProperties(SecretClient observer, string name, string version,
-        CancellationToken token)
+    internal static async Task ObservePropertyUpdateAsync(SecretClient setup, SecretClient observer,
+        (Uri SeedId, SecretProperties Properties, string Material) selected,
+        (SecretProperties Properties, string Material) latest,
+        AzureUpdatePropertiesRequest? appliedPatch, NativeCaseProbe probe, CancellationToken token)
     {
-        await foreach (SecretProperties property in observer.GetPropertiesOfSecretVersionsAsync(name, token))
-            if (property.Version == version) return property;
-        throw new NativeCaseFailureException("effect-mismatch");
+        string name = selected.Properties.Name;
+        var (after, latestAfter) = await ObserveVersionPairAsync(
+            observer, name, selected.Properties.Version, latest.Properties.Version, token);
+        if (!Matches(after, selected.Properties, appliedPatch) || !Matches(latestAfter, latest.Properties, null))
+            probe.Effect(NativeObservation.Mismatched);
+        // Disabled values cannot be fetched. Restore only the owned version's enable
+        // flag through setup after observing it, then independently verify unchanged material.
+        if (after.Enabled == false)
+            await setup.UpdateSecretPropertiesAsync(new SecretProperties(selected.SeedId) { Enabled = true }, token);
+        AzureLifecycleState? materialState = await ObserveVersionMaterialStateAsync(observer, name,
+            (selected.Properties.Version, selected.Material), (latest.Properties.Version, latest.Material), token);
+        probe.Effect(materialState == AzureLifecycleState.Applied
+            ? NativeObservation.Matched : NativeObservation.Mismatched);
     }
 
-    private static bool Matches(SecretProperties actual, SecretProperties before, AzureUpdatePropertiesRequest? patch)
+    internal static async Task RequireSecretAbsent(SecretClient observer, string name, CancellationToken token)
+    {
+        try
+        {
+            await observer.GetSecretAsync(name, cancellationToken: token);
+            throw new NativeCaseFailureException("cleanup-incomplete");
+        }
+        catch (RequestFailedException error) when (error.Status == 404) { }
+        await foreach (SecretProperties secret in observer.GetPropertiesOfSecretsAsync(token))
+            if (secret.Id is null || string.IsNullOrWhiteSpace(secret.Name) ||
+                secret.VaultUri != observer.VaultUri ||
+                string.Equals(secret.Name, name, StringComparison.OrdinalIgnoreCase))
+                throw new NativeCaseFailureException("cleanup-incomplete");
+    }
+
+    internal static async Task<(SecretProperties Selected, SecretProperties Latest)> ObserveVersionPairAsync(
+        SecretClient observer, string name, string selectedVersion, string latestVersion, CancellationToken token)
+    {
+        SecretProperties? selected = null, latest = null;
+        await foreach (SecretProperties property in observer.GetPropertiesOfSecretVersionsAsync(name, token))
+        {
+            if (HasSecretCoordinate(property, observer.VaultUri, name, selectedVersion) && selected is null)
+                selected = property;
+            else if (selectedVersion != latestVersion &&
+                HasSecretCoordinate(property, observer.VaultUri, name, latestVersion) && latest is null)
+                latest = property;
+            else
+                throw new NativeCaseFailureException("effect-mismatch");
+        }
+        if (selected is null || latest is null)
+            throw new NativeCaseFailureException("effect-mismatch");
+        return (selected, latest);
+    }
+
+    internal static bool HasSecretCoordinate(SecretProperties property, Uri vault, string name, string version) =>
+        property.Id is { IsAbsoluteUri: true, UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 } &&
+        property.VaultUri == vault && string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase) &&
+        !string.IsNullOrWhiteSpace(version) && property.Version == version;
+
+    internal static bool MatchesRestoredVersion(SecretProperties actual, SecretProperties source, Uri destinationVault) =>
+        HasSecretCoordinate(actual, destinationVault, source.Name, source.Version) &&
+        MatchesMetadata(actual, source, null);
+
+    internal static bool Matches(SecretProperties actual, SecretProperties before, AzureUpdatePropertiesRequest? patch) =>
+        HasSecretCoordinate(actual, before.VaultUri, before.Name, before.Version) &&
+        MatchesMetadata(actual, before, patch);
+
+    private static bool MatchesMetadata(SecretProperties actual, SecretProperties before, AzureUpdatePropertiesRequest? patch)
     {
         IReadOnlyDictionary<string, string> tags = patch?.Tags ?? new Dictionary<string, string>(before.Tags);
-        return actual.Version == before.Version && actual.Enabled == (patch?.Enabled ?? before.Enabled) &&
+        return before.Tags.Count > 0 &&
+            actual.Enabled == (patch?.Enabled ?? before.Enabled) &&
             actual.NotBefore == (patch?.NotBefore ?? before.NotBefore) &&
             actual.ExpiresOn == (patch?.ExpiresOn ?? before.ExpiresOn) &&
             actual.ContentType == (patch?.ContentType ?? before.ContentType) &&
@@ -850,10 +927,7 @@ internal static class AzureNativeLifecycleEffects
             {
                 Task winner = await Task.WhenAny(operation, boundary.Observed.Task).WaitAsync(token);
                 if (winner == boundary.Observed.Task)
-                {
                     cancellation.Cancel();
-                    boundary.Release.TrySetResult();
-                }
             }
             try
             {
@@ -922,8 +996,8 @@ internal static class AzureNativeLifecycleEffects
                                     p.Enabled == i.Enabled && p.NotBefore == i.NotBefore && p.ExpiresOn == i.ExpiresOn)),
                             NativeFailure.ContractMismatch);
                         probe.Effect(AzureKeyVaultClientEffects.InventoryMatches(result.Value.Items.Select(i =>
-                            (AzureSecretAddress)i.Reference.Address).Select(a => (a.Name, a.Version!)).ToArray(),
-                            before.Select(p => (name, p.Version)).ToArray(), complete) ?
+                            (AzureSecretAddress)i.Reference.Address).Select(a => (a.Name, a.Version)).ToArray(),
+                            before.Select(p => (name, (string?)p.Version)).ToArray(), complete) ?
                             NativeObservation.Matched : NativeObservation.Mismatched);
                     }
                 }

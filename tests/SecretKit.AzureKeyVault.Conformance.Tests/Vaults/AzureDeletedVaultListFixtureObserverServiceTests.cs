@@ -237,8 +237,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         await using var f = new DeletedReadFixture(inventory: true) { DenialStatus = status };
         var lease = await f.PrepareAndBaseline();
+        using var credential = SelectedAudienceCredential.ForArm(new("denied-arm", DateTimeOffset.MaxValue,
+            SelectedAudienceCredential.ArmEnrollmentAudience));
         var result = await f.Source.RunListDeletedVaultsAsync(f.Native.Selector,
-            new(new Credential("denied-arm"), f.Source.SelectedTransport), new(Subscription), f.OriginalLimits, default);
+            new(credential, f.Source.SelectedTransport), new(Subscription), f.OriginalLimits, default);
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
         await Assert.That(result.Complete || result.Items.Count != 0).IsFalse();
         await f.Post();

@@ -32,8 +32,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(root.Released && root.PrivateEndpointAbsent && f.Prejournaled).IsTrue();
         await Assert.That(root.Resources.Length).IsEqualTo(5);
         await Assert.That(root.PrivateEndpoint!.StatusDeleteSettledDispatch != Guid.Empty).IsTrue();
-        await Assert.That(root.PrivateEndpoint.Connection is { SelectedAttempted: true, DeleteAttempted: true,
-            InvocationTerminated: true, ActiveDispatch: var dispatch } && dispatch == Guid.Empty).IsTrue();
+        await Assert.That(root.PrivateEndpoint.Connection is
+        {
+            SelectedAttempted: true, DeleteAttempted: true,
+            InvocationTerminated: true, ActiveDispatch: var dispatch
+        } && dispatch == Guid.Empty).IsTrue();
     }
 
     [Test]

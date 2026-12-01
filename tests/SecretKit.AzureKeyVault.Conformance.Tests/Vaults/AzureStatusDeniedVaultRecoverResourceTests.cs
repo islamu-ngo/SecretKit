@@ -215,23 +215,39 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         var tags = new Dictionary<string, string> { ["secretkit-fixture"] = binding.Selector.Nonce.ToString("N") };
         f.Body = !present ? """{"error":{"code":"ResourceNotFound"}}""" : active ? JsonSerializer.Serialize(new
         {
-            id = vault.ExportResourceId(), name, type = "Microsoft.KeyVault/vaults", location = "eastus", tags,
+            id = vault.ExportResourceId(),
+            name,
+            type = "Microsoft.KeyVault/vaults",
+            location = "eastus",
+            tags,
             properties = new
             {
-                tenantId = Tenant, sku = new { family = "A", name = "standard" },
-                vaultUri = "https://" + name + ".vault.azure.net/", provisioningState = "Succeeded",
-                enableRbacAuthorization = true, enablePurgeProtection = false, enableSoftDelete = true,
-                softDeleteRetentionInDays = 7, publicNetworkAccess = "Enabled",
+                tenantId = Tenant,
+                sku = new { family = "A", name = "standard" },
+                vaultUri = "https://" + name + ".vault.azure.net/",
+                provisioningState = "Succeeded",
+                enableRbacAuthorization = true,
+                enablePurgeProtection = false,
+                enableSoftDelete = true,
+                softDeleteRetentionInDays = 7,
+                publicNetworkAccess = "Enabled",
                 createMode = phase == C.StatusDeniedVaultRecoverReadPhase.ReadyActive ? "default" : "recover",
-                accessPolicies = Array.Empty<object>(), privateEndpointConnections = Array.Empty<object>()
+                accessPolicies = Array.Empty<object>(),
+                privateEndpointConnections = Array.Empty<object>()
             }
         }) : JsonSerializer.Serialize(new
         {
-            id = f.Path, name, type = "Microsoft.KeyVault/locations/deletedVaults",
+            id = f.Path,
+            name,
+            type = "Microsoft.KeyVault/locations/deletedVaults",
             properties = new
             {
-                vaultId = vault.ExportResourceId(), location = "eastus", tags, purgeProtectionEnabled = false,
-                deletionDate = "2026-10-16T00:00:00Z", scheduledPurgeDate = "2026-10-23T00:00:00Z"
+                vaultId = vault.ExportResourceId(),
+                location = "eastus",
+                tags,
+                purgeProtectionEnabled = false,
+                deletionDate = "2026-10-16T00:00:00Z",
+                scheduledPurgeDate = "2026-10-23T00:00:00Z"
             }
         });
         return (binding, expected);

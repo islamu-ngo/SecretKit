@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Azure;
 using Azure.Core;
 using Azure.Core.Pipeline;
+using Azure.ResourceManager;
 using SecretKit.AzureKeyVault.Conformance.Tests.Admission.Management;
 using SecretKit.AzureKeyVault.Management;
 using SecretKit.Core;
@@ -364,7 +365,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             Native.Selector = Native.Selector with
             {
-                Operation = "a.management.VaultAdministration.RecoverVaultAsync", Variant = variant, Case = boundary
+                Operation = "a.management.VaultAdministration.RecoverVaultAsync",
+                Variant = variant,
+                Case = boundary
             };
             Configuration = V.SelectConfiguration(Native.Baseline with
             { Sku = VaultSku.Standard, PublicNetworkAccess = true }, IntendedPolicies, variant);
@@ -420,8 +423,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             using var json = JsonDocument.Parse(JsonSerializer.Serialize(new
             {
                 vaultUri = "https://controlled.vault.azure.net",
-                setup = Runtime("setup-secret"), runtime = Runtime("runtime-secret"), denied = Runtime("denied-secret"),
-                administrative = Runtime("admin-secret"), observer = Runtime("observer-secret"),
+                setup = Runtime("setup-secret"),
+                runtime = Runtime("runtime-secret"),
+                denied = Runtime("denied-secret"),
+                administrative = Runtime("admin-secret"),
+                observer = Runtime("observer-secret"),
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new V.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
@@ -495,8 +501,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 if (Fault == stage + "-malformed") return Reply(200, "{");
                 string state = role == "status-arm" ? Fault switch
                 {
-                    "pending" => "InProgress", "failed" => "Failed", "canceled" => "Canceled",
-                    "unknown" => "future-state", _ => "Succeeded"
+                    "pending" => "InProgress",
+                    "failed" => "Failed",
+                    "canceled" => "Canceled",
+                    "unknown" => "future-state",
+                    _ => "Succeeded"
                 } : "Succeeded";
                 return Reply(200, JsonSerializer.Serialize(new
                 { id = StatusPath, name = StatusPath[(StatusPath.LastIndexOf('/') + 1)..], status = state }));
@@ -536,12 +545,17 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             if (request.Method == HttpMethod.Get && path == DeletedId && Native.Wire.Deleted)
                 return Reply(200, JsonSerializer.Serialize(new
                 {
-                    id = path, name = Native.Wire.VaultName, type = "Microsoft.KeyVault/locations/deletedVaults",
+                    id = path,
+                    name = Native.Wire.VaultName,
+                    type = "Microsoft.KeyVault/locations/deletedVaults",
                     properties = new
                     {
-                        vaultId = Native.Wire.VaultId, location = "eastus", tags = Native.Wire.Vault!["tags"],
+                        vaultId = Native.Wire.VaultId,
+                        location = "eastus",
+                        tags = Native.Wire.Vault!["tags"],
                         purgeProtectionEnabled = Configuration.PurgeProtection,
-                        deletionDate = "2026-10-16T00:00:00Z", scheduledPurgeDate = "2026-11-08T00:00:00Z"
+                        deletionDate = "2026-10-16T00:00:00Z",
+                        scheduledPurgeDate = "2026-11-08T00:00:00Z"
                     }
                 }));
             var native = await Native.Wire.Respond(request, role, token);
@@ -630,7 +644,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext context, CancellationToken cancellationToken)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (context.Scopes.Length != 1 || context.Scopes[0] != "https://management.azure.com/.default")
+                if (context.Scopes.Length != 1 || context.Scopes[0] != ArmEnvironment.AzurePublicCloud.DefaultScope)
                     throw new InvalidOperationException("controlled-arm-audience");
                 return ValueTask.FromResult(new AccessToken(role, DateTimeOffset.MaxValue));
             }

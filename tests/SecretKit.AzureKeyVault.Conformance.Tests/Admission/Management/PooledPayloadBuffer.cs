@@ -5,9 +5,9 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests.Admission.Management;
 
 // Logical capacity stays bounded even when the pool supplies a larger array.
 // Consumers keep this owner alive until every borrowed view has drained.
-internal sealed class PooledPayloadBuffer(int capacity) : IDisposable
+internal sealed class PooledPayloadBuffer(int capacity, ArrayPool<byte>? pool = null) : IDisposable
 {
-    private byte[]? storage = ArrayPool<byte>.Shared.Rent(capacity);
+    private byte[]? storage = (pool ?? ArrayPool<byte>.Shared).Rent(capacity);
     internal byte[] Array => storage ?? throw new ObjectDisposedException(nameof(PooledPayloadBuffer));
     internal Memory<byte> Memory => Array.AsMemory(0, capacity);
 
@@ -30,6 +30,6 @@ internal sealed class PooledPayloadBuffer(int capacity) : IDisposable
         if (released is null) return;
         // A stream may write into capacity and then throw without reporting a count.
         CryptographicOperations.ZeroMemory(released);
-        ArrayPool<byte>.Shared.Return(released);
+        (pool ?? ArrayPool<byte>.Shared).Return(released);
     }
 }

@@ -160,7 +160,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(tap.Checks.Count).IsEqualTo(1);
         await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Denied);
         await Assert.That(ReferenceEquals(tap.Checks[0].Handle, tap.Start!.Result.Value)).IsTrue();
-        await Assert.That(tap.Start.Result.Value.State).IsEqualTo(NativeProvisioningState.Failed);
+        await Assert.That(tap.Start.Result.Value.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(tap.StartReceipt).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.SelectedUpdates).IsEqualTo(1);
@@ -200,7 +200,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task StatusDeniedVaultUpdateRequiresIndependentCompletionAndOwnedConfiguration(string fault)
     {
         await using var f = new PurgeServiceFixture("denied-authority", ManagementMutation.CreateOrUpdateVault,
-            statusDeniedVaultUpdate: true) { Fault = fault };
+            statusDeniedVaultUpdate: true)
+        { Fault = fault };
         await Assert.That((await f.RunOriginal()).Passed).IsFalse();
         await Assert.That(f.SelectedUpdates).IsEqualTo(1);
         await Assert.That(f.SetupDeletes + f.SetupPurges).IsEqualTo(0);

@@ -39,10 +39,15 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         var result = await f.Check(retained: task => check = task);
-        bool denied = status is 401 or 403;
-        await Assert.That(result).IsEqualTo(denied ? SecretStatus.Denied : SecretStatus.Success);
+        var expected = status switch
+        {
+            401 or 403 => SecretStatus.Denied,
+            404 => SecretStatus.Absent,
+            _ => SecretStatus.Success
+        };
+        await Assert.That(result).IsEqualTo(expected);
         await Assert.That(handle.State).IsEqualTo(
-            denied ? NativeProvisioningState.Failed : NativeProvisioningState.Succeeded);
+            expected == SecretStatus.Success ? NativeProvisioningState.Succeeded : NativeProvisioningState.Pending);
         await Assert.That(start!.IsCompletedSuccessfully && check!.IsCompletedSuccessfully).IsTrue();
         var captured = await f.Source.SealAsync(f.Window);
         await Assert.That(ReferenceEquals(captured.Start!.SdkTask, start)).IsTrue();
@@ -59,8 +64,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(read.TransportTerminated && read.ResponseObserved).IsTrue();
         // This diagnostic cannot mint DELETE D settlement, even for a native success.
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsFalse();
-        await Assert.That(await handle.CheckStatusAsync()).IsEqualTo(
-            denied ? SecretStatus.Unknown : SecretStatus.Success);
+        if (expected == SecretStatus.Success)
+            await Assert.That(await handle.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
+        else
+            await Assert.That(async () => await handle.CheckStatusAsync()).Throws<InvalidOperationException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(2);
     }
 }

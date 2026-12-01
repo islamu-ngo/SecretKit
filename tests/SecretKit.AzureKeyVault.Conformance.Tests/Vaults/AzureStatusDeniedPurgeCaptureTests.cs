@@ -62,7 +62,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, selected!, out var denied)).IsTrue();
         await Assert.That(ReferenceEquals(denied!.Start, issued)).IsTrue();
         await Assert.That(denied.Outcome).IsEqualTo(SecretStatus.Denied);
-        await Assert.That(denied.State).IsEqualTo(NativeProvisioningState.Failed);
+        await Assert.That(denied.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(denied.ReceiptEvidence).IsEqualTo(DispatchEvidence.Pending);
         var fabricated = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
         fabricated.SetResult(SecretStatus.Denied);
@@ -70,9 +70,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, fabricated.Task, out _)).IsFalse();
         await Assert.That(f.Source.TryGetStatusDeniedPurgeDenied(f.Window, f.Binding with { }, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, selected!, out _)).IsFalse();
-        await Assert.That(await f.Handle!.CheckStatusAsync()).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(async () => await f.Handle!.CheckStatusAsync()).Throws<InvalidOperationException>();
         await Assert.That(f.Source.OwnsStatusDeniedPurgeDenied(denied, f.Window, f.Binding, f.Client,
-            (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle, selected!)).IsTrue();
+            (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, selected!)).IsTrue();
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsFalse();
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "POST")).IsEqualTo(1);
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "GET")).IsEqualTo(1);

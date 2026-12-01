@@ -237,7 +237,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         internal readonly Credential[] Credentials;
         private readonly HttpClient[] clients;
         private readonly HttpClient selectedHttp;
-        private readonly Credential selectedCredential = new("administrative-arm");
+        private readonly SelectedAudienceCredential selectedCredential = SelectedAudienceCredential.ForArm(
+            new("administrative-arm", DateTimeOffset.MaxValue, SelectedAudienceCredential.ArmEnrollmentAudience));
         internal readonly OriginalNativeBackend SelectedBackend;
         internal readonly HttpPipelineTransport SelectedTransport;
         internal readonly SecretMaterial Capability = SecretMaterial.FromText("private-owner-capability");

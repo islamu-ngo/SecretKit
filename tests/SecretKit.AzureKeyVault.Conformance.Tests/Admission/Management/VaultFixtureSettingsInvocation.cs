@@ -562,7 +562,7 @@ internal sealed partial class VaultFixtureObserverService
         value is not null && ReferenceEquals(value.Scope, scope) &&
         value.ProvisioningState == NativeProvisioningState.Succeeded &&
         value.EnableRbacAuthorization == expected.Rbac && value.EnablePurgeProtection == expected.PurgeProtection &&
-        value.RetentionDays == expected.RetentionDays && !value.RuntimeDeliveryProven;
+        value.RetentionDays == expected.RetentionDays;
 
     private static bool MatchesSettingsPatch(FixtureSelector selector, VaultSettingsPatch patch)
     {

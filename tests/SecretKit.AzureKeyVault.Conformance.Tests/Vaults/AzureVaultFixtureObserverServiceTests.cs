@@ -10,6 +10,7 @@ using System.Text.Json.Nodes;
 using Azure;
 using Azure.Core;
 using Azure.Core.Pipeline;
+using Azure.ResourceManager;
 using SecretKit.AzureKeyVault.Conformance.Tests.Admission.Management;
 using SecretKit.AzureKeyVault.Management;
 using SecretKit.Core;
@@ -967,7 +968,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             throw new InvalidOperationException("async-only");
         public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
         {
-            if (requestContext.Scopes.Single() != "https://management.azure.com/.default")
+            if (requestContext.Scopes.Single() != ArmEnvironment.AzurePublicCloud.DefaultScope)
                 throw new InvalidOperationException("test-selected-audience");
             Entered?.TrySetResult();
             if (Resume is not null) await Resume.Task;

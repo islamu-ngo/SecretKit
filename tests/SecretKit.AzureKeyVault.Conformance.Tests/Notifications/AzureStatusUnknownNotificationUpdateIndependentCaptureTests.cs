@@ -146,7 +146,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateIndependentStart(f.Window, f.Binding,
             f.Client, (NotificationScope)f.Scope, f.Receipt, Task.CompletedTask, f.Handle!, out _)).IsFalse();
         await Assert.That(await f.Check(retained: t => later = t)).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Unknown);
+        await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(2);
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "GET")).IsEqualTo(1);

@@ -70,7 +70,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(ReferenceEquals(result.Value.Scope, f.OriginalScope)).IsTrue();
         await Assert.That(result.Value.EnableRbacAuthorization).IsTrue();
-        await Assert.That(result.Value.RuntimeDeliveryProven).IsFalse();
+        await Assert.That(result.Value.ProvisioningState).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Patches).IsEqualTo(1);
         await Assert.That(f.SelectedGets).IsEqualTo(0);
         var measured = await f.Post(lease);

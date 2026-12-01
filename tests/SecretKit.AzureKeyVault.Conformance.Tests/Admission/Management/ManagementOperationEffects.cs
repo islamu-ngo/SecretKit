@@ -76,9 +76,14 @@ internal static class ManagementOperationEffects
         ManagementMutation operation = definition.Key.Variant.StartsWith("operation.", StringComparison.Ordinal)
             ? Enum.Parse<ManagementMutation>(definition.Key.Variant["operation.".Length..]) : input.StatusOperation;
         ManagementAdmission.Require(Startable(operation));
+        // The pinned original handles do not establish a status-denial continuation for these operations.
+        if (definition.Key.Case == "denied-authority" && operation is
+            (ManagementMutation.DeleteVault or ManagementMutation.UpdatePrivateConnection or ManagementMutation.DeleteRoleAssignment))
+            throw new NativeCaseFailureException("missing-prerequisite");
         using var service = createObserver is null ? new OwnedManagementObserver(input.Observer) : createObserver(input.Observer);
         FixtureSelector selector = FixtureSelector.For(definition);
         LeaseFacts? known = null;
+        ManagementOperation? originalHandle = null;
         try
         {
             Lease lease = await service.PostAsync<Prepare, Lease>("operation/prepare",
@@ -142,13 +147,13 @@ internal static class ManagementOperationEffects
             // never a fabricated successful CheckStatus witness.
             if (definition.Key.Case == "denied-authority" && !started.IsSuccess)
                 throw new NativeCaseFailureException("missing-prerequisite");
-            ManagementOperation handle = ManagementAdmission.Value(started);
+            ManagementOperation handle = originalHandle = ManagementAdmission.Value(started);
             ManagementAdmission.Receipt(receipt, "selected-contract");
             Measurement measured = await service.PostAsync<ObserveLease, Measurement>("operation/observe",
                 new(lease.Facts.LeaseId, selector.Nonce, "selected-state", subscription.SubscriptionId), token).ConfigureAwait(false);
-            ManagementAdmission.Require(measured.LeaseId == lease.Facts.LeaseId && measured.Nonce == selector.Nonce &&
+            probe.Contract(measured.LeaseId == lease.Facts.LeaseId && measured.Nonce == selector.Nonce &&
                 measured.ObserverIdentity == lease.Facts.ObserverIdentity && measured.Operation == operation &&
-                measured.ObservedAt >= subscription.ArmedAt && measured.OperationState == lease.ExpectedState &&
+                measured.ObservedAt >= baseline.ObservedAt && measured.OperationState == lease.ExpectedState &&
                 measured.ResourceId.Equals(resourceId, StringComparison.OrdinalIgnoreCase),
                 NativeFailure.ObserverUnavailable);
             SecretStatus status;
@@ -179,7 +184,14 @@ internal static class ManagementOperationEffects
             }
             NativeProvisioningState expectedState = definition.Key.Variant.StartsWith("status.", StringComparison.Ordinal)
                 ? Enum.Parse<NativeProvisioningState>(definition.Key.Variant["status.".Length..]) : lease.ExpectedState;
-            ManagementAdmission.Require(expectedState == measured.OperationState && handle.State == expectedState &&
+            // An unrecognized notification state does not replace the handle's last known Pending state.
+            var expectedHandleState = expectedState == NativeProvisioningState.Unknown &&
+                operation == ManagementMutation.UpdateNotification &&
+                (NotificationFixtureProvisioner.StatusUnknownNotificationUpdateSelector(selector) ||
+                 NotificationFixtureProvisioner.StatusUnknownNotificationUpdateIndependentSelector(selector) ||
+                 NotificationFixtureProvisioner.StatusUnknownNotificationUpdateCancellationSelector(selector))
+                ? NativeProvisioningState.Pending : expectedState;
+            ManagementAdmission.Require(expectedState == measured.OperationState && handle.State == expectedHandleState &&
                 status == (expectedState switch
                 {
                     NativeProvisioningState.Succeeded => SecretStatus.Success,
@@ -201,7 +213,12 @@ internal static class ManagementOperationEffects
         }
         finally
         {
-            await ManagementOperationFixtureRelease.ReleaseAsync(service, selector, known, probe, env, definition).ConfigureAwait(false);
+            // Release can finish a retained original operation before its handle closes.
+            try
+            {
+                await ManagementOperationFixtureRelease.ReleaseAsync(service, selector, known, probe, env, definition).ConfigureAwait(false);
+            }
+            finally { originalHandle?.Dispose(); }
         }
     }
 

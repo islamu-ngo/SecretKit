@@ -6,12 +6,11 @@ namespace SecretKit.AzureKeyVault.Management.Tests;
 public sealed class NativeLifecycleTests
 {
     [Test]
-    public async Task CanceledQueuedCheckDoesNotAffectActiveOriginalObservation()
+    public async Task ClosingHandleDrainsAdmittedChecksAndPreservesQueuedCancellation()
     {
         const string url = "https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/operations/55555555-5555-5555-5555-555555555555?api-version=2026-02-01";
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        bool terminal = false;
         var backend = new WireBackend(async (request, _) =>
         {
             if (request.Method == HttpMethod.Post)
@@ -22,24 +21,40 @@ public sealed class NativeLifecycleTests
                 return response;
             }
             if (request.RequestUri!.AbsoluteUri != url) throw new InvalidOperationException("Foreign status target.");
-            entered.TrySetResult();
-            await release.Task;
-            return WireBackend.Json(200, terminal ? """{"status":"Succeeded"}""" : """{"status":"InProgress"}""");
+            if (entered.TrySetResult())
+            {
+                await release.Task;
+                return WireBackend.Json(200, """{"status":"InProgress"}""");
+            }
+            return WireBackend.Json(200, """{"status":"Succeeded"}""");
         });
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Deleted();
         var result = await client.PurgeDeletedVaultAsync(scope,
             client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault));
-        var active = result.Value.CheckStatusAsync().AsTask();
+        using var handle = result.Value;
+        var active = handle.CheckStatusAsync().AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         using var canceled = new CancellationTokenSource();
-        var queued = result.Value.CheckStatusAsync(canceled.Token).AsTask();
-        canceled.Cancel();
-        await Assert.That(async () => await queued).Throws<OperationCanceledException>();
-        release.SetResult();
+        var queued = handle.CheckStatusAsync(canceled.Token).AsTask();
+        var completing = handle.CheckStatusAsync().AsTask();
+        try
+        {
+            await Task.Run(handle.Dispose).WaitAsync(TimeSpan.FromSeconds(10));
+            await Assert.That(async () => await handle.CheckStatusAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)))
+                .Throws<ObjectDisposedException>();
+            canceled.Cancel();
+            await Assert.That(async () => await queued).Throws<OperationCanceledException>();
+            handle.Dispose();
+        }
+        finally
+        {
+            release.SetResult();
+        }
         await Assert.That(await active).IsEqualTo(SecretStatus.Pending);
-        terminal = true;
-        await Assert.That(await result.Value.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await completing).IsEqualTo(SecretStatus.Success);
+        await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Succeeded);
+        await Assert.That(async () => await handle.CheckStatusAsync()).Throws<ObjectDisposedException>();
     }
 
     [Test]
@@ -49,6 +64,8 @@ public sealed class NativeLifecycleTests
     [Arguments(503)]
     [Arguments(200)]
     [Arguments(0)]
+    [Arguments(-1)]
+    [Arguments(-2)]
     public async Task FailedObservationDoesNotPoisonOriginalPurgeHandle(int failure)
     {
         const string url = "https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/operations/55555555-5555-5555-5555-555555555555?api-version=2026-02-01";
@@ -72,6 +89,9 @@ public sealed class NativeLifecycleTests
                 cancellation.Cancel();
                 throw new OperationCanceledException(cancellation.Token);
             }
+            if (phase == 1 && failure == -1) throw new OutOfMemoryException();
+            if (phase == 1 && failure == -2) throw new IOException("Status read failed.",
+                new AggregateException(new FormatException(), new OutOfMemoryException()));
             return Task.FromResult(phase switch
             {
                 0 => WireBackend.Json(200, """{"status":"InProgress"}"""),
@@ -83,11 +103,15 @@ public sealed class NativeLifecycleTests
         var scope = Deleted();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
         var result = await client.PurgeDeletedVaultAsync(scope, receipt);
-        var handle = result.Value;
+        using var handle = result.Value;
         await Assert.That(await handle.CheckStatusAsync()).IsEqualTo(SecretStatus.Pending);
         phase = 1;
         if (failure == 0)
             await Assert.That(async () => await handle.CheckStatusAsync(cancellation.Token)).Throws<OperationCanceledException>();
+        else if (failure == -1)
+            await Assert.That(async () => await handle.CheckStatusAsync()).Throws<OutOfMemoryException>();
+        else if (failure == -2)
+            await Assert.That(async () => await handle.CheckStatusAsync()).Throws<IOException>();
         else
             await Assert.That(await handle.CheckStatusAsync()).IsNotEqualTo(SecretStatus.Success);
         await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -122,6 +146,7 @@ public sealed class NativeLifecycleTests
         var configuration = new VaultConfiguration("eastus",
             Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard, true, true, 7, false);
         var result = await client.CreateOrUpdateVaultAsync(scope, configuration, receipt);
+        using var handle = result.Value;
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(await result.Value.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
         await Assert.That(result.Value.State).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -159,6 +184,7 @@ public sealed class NativeLifecycleTests
         var configuration = new VaultConfiguration("eastus",
             Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard, true, true, 7, false);
         var result = await client.CreateOrUpdateVaultAsync(scope, configuration, receipt);
+        using var handle = result.Value;
         await Assert.That(await result.Value.CheckStatusAsync()).IsNotEqualTo(SecretStatus.Success);
         await Assert.That(result.Value.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(reads).IsEqualTo(2);
@@ -196,7 +222,7 @@ public sealed class NativeLifecycleTests
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
             $$$"""{"value":[{{{ScopeAuthorityTests.VaultJson(ScopeAuthorityTests.Id.Replace("11111111", "99999999"))}}}]}""")));
         var result = await new VaultAdministration(new Credential(), backend)
-            .ListVaultsAsync(Scope().ResourceGroup.Subscription, new CollectionLimits());
+            .ListVaultsBySubscriptionAsync(Scope().ResourceGroup.Subscription, new CollectionLimits());
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
         await Assert.That(result.Items.Count).IsEqualTo(0);
     }
@@ -205,18 +231,22 @@ public sealed class NativeLifecycleTests
     public async Task NameAvailabilityIsNotAReservation()
     {
         string? selected = null;
+        bool available = true;
         var backend = new WireBackend(async (request, token) =>
         {
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             selected = body.RootElement.GetProperty("name").GetString();
-            return WireBackend.Json(200, """{"nameAvailable":true}""");
+            return WireBackend.Json(200, JsonSerializer.Serialize(new { nameAvailable = available }));
         });
-        var result = await new VaultAdministration(new Credential(), backend)
-            .CheckNameAvailabilityAsync(Scope().ResourceGroup.Subscription, Scope().VaultName);
+        var client = new VaultAdministration(new Credential(), backend);
+        var result = await client.CheckNameAvailabilityAsync(Scope().ResourceGroup.Subscription, Scope().VaultName);
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(selected).IsEqualTo("vault-canary");
         await Assert.That(result.Value.Available).IsTrue();
-        await Assert.That(result.Value.NameReserved).IsFalse();
+        available = false;
+        var next = await client.CheckNameAvailabilityAsync(Scope().ResourceGroup.Subscription, Scope().VaultName);
+        await Assert.That(next.Value.Available).IsFalse();
+        await Assert.That(result.Value.Available).IsTrue();
     }
 
     [Test]
@@ -239,6 +269,7 @@ public sealed class NativeLifecycleTests
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteVault);
         var result = await client.DeleteVaultAsync(scope, receipt);
+        using var handle = result.Value;
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(exists).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -272,6 +303,7 @@ public sealed class NativeLifecycleTests
         var scope = Deleted();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
         var result = await client.PurgeDeletedVaultAsync(scope, receipt);
+        using var handle = result.Value;
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(result.Value.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -310,7 +342,7 @@ public sealed class NativeLifecycleTests
         var start = client.PurgeDeletedVaultAsync(scope, receipt).AsTask();
         var result = await start;
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
-        var handle = result.Value!;
+        using var handle = result.Value!;
         var pending = handle.CheckStatusAsync().AsTask();
         await Assert.That(await pending).IsEqualTo(SecretStatus.Pending);
         await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -381,6 +413,7 @@ public sealed class NativeLifecycleTests
         var result = await client.PurgeDeletedVaultAsync(scope,
             client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault));
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        using var handle = result.Value;
         allowStatus = true;
         var observed = await result.Value.CheckStatusAsync();
         await Assert.That(observed).IsEqualTo(expected == NativeProvisioningState.Pending ? SecretStatus.Pending : SecretStatus.Unknown);
@@ -437,10 +470,12 @@ public sealed class NativeLifecycleTests
         var scope = Connection();
         var result = await client.UpdatePrivateConnectionAsync(scope, PrivateConnectionState.Approved,
             client.PrepareReceipt(scope, ManagementMutation.UpdatePrivateConnection));
+        using var updatedHandle = result.Value;
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(state).IsEqualTo("Approved");
         var deleted = await client.DeletePrivateConnectionAsync(scope,
             client.PrepareReceipt(scope, ManagementMutation.DeletePrivateConnection));
+        using var deletedHandle = deleted.Value;
         await Assert.That(deleted.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(exists).IsFalse();
     }
@@ -452,6 +487,6 @@ public sealed class NativeLifecycleTests
         await Assert.That(OperationSupport.Inventory.Select(o => o.Operation).Distinct().Count()).IsEqualTo(35);
         await Assert.That(OperationSupport.Inventory.Count(o => o.Support == ManagementSupport.ProjectionNotImplemented))
             .IsEqualTo(0);
-        await Assert.That(OperationSupport.Inventory.All(o => !o.LiveVerified && !o.PermissionChecked)).IsTrue();
+        await Assert.That(OperationSupport.Inventory.All(o => o.Support == ManagementSupport.BoundedNativeSubset)).IsTrue();
     }
 }

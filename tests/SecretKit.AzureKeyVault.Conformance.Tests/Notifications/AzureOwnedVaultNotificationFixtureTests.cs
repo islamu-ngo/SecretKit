@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Azure.Core;
 using Azure.Core.Pipeline;
+using Azure.ResourceManager;
 using SecretKit.AzureKeyVault.Conformance.Tests.Admission.Management;
 using SecretKit.AzureKeyVault.Management;
 using SecretKit.Core;
@@ -804,7 +805,12 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             this.fixture = fixture;
             this.parent = parent;
             configuration = new(Endpoint, events ?? [VaultNotificationEvent.SecretNewVersionCreated]);
-            credentials = [new(this, "notification-setup"), new(this, "notification-observer"), new(this, "notification-selected")];
+            credentials =
+            [
+                new(this, "notification-setup", SelectedAudienceCredential.ArmEnrollmentAudience),
+                new(this, "notification-observer", SelectedAudienceCredential.ArmEnrollmentAudience),
+                new(this, "notification-selected", ArmEnvironment.AzurePublicCloud.DefaultScope)
+            ];
             clients = new[] { "notification-setup", "notification-observer", "notification-selected" }
                 .Select(role => new HttpClient(new OwnedNotificationBackend(this, role))).ToArray();
             transports = clients.Select(c => new HttpClientTransport(c)).ToArray();
@@ -986,13 +992,13 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             }
         }
 
-        private sealed class OwnedNotificationCredential(OwnedNotifications fixture, string role) : TokenCredential
+        private sealed class OwnedNotificationCredential(OwnedNotifications fixture, string role, string scope) : TokenCredential
         {
             public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
                 throw new InvalidOperationException("async-credential-required");
             public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
             {
-                if (requestContext.Scopes.Length != 1 || requestContext.Scopes[0] != "https://management.azure.com/.default")
+                if (requestContext.Scopes.Length != 1 || requestContext.Scopes[0] != scope)
                     throw new InvalidOperationException("owned-notification-audience");
                 await fixture.Pause("credential");
                 return new(role, DateTimeOffset.MaxValue);

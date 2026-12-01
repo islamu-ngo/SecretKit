@@ -52,6 +52,10 @@ evidence; it is not a provider-authenticated endpoint.
 The collector still cannot establish native event emission, exact wrong-event
 exclusion or remote retry-queue closure. Neither successful JWT validation nor
 local receiver shutdown changes those evidence flags.
+The installed notification administration cases remain registered but return
+`missing-prerequisite` before contacting an observer or Azure. Controlled
+tests can exercise the observer protocol without confirming native delivery
+prerequisites.
 
 ## Owned HTTPS receiver
 

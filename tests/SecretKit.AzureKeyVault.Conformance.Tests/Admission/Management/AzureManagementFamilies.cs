@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Azure.Core;
 using Azure.Core.Pipeline;
+using Azure.ResourceManager;
 using SecretKit.AzureKeyVault.Management;
 using SecretKit.Core;
 using SecretKit.TestFixtures;
@@ -156,13 +157,13 @@ internal sealed record ManagementIdentities(AudienceToken Setup, AudienceToken A
     AudienceToken Denied, AudienceToken Observer)
 {
     public override string ToString() => "[ManagementIdentities]";
-    internal SelectedAudienceCredential Select(NativeIdentityRole role, string audience = "https://management.azure.com/.default")
+    internal SelectedAudienceCredential Select(NativeIdentityRole role)
     {
         AudienceToken[] selected = [Setup, Administrative, Denied, Observer];
-        ManagementAdmission.Require(selected.All(t => t.Audience == audience &&
+        ManagementAdmission.Require(selected.All(t => t.Audience == SelectedAudienceCredential.ArmEnrollmentAudience &&
             !string.IsNullOrWhiteSpace(t.Token) && t.ExpiresAt > DateTimeOffset.UtcNow) &&
             selected.Select(t => t.Token).Distinct(StringComparer.Ordinal).Count() == 4);
-        return new(role switch
+        return SelectedAudienceCredential.ForArm(role switch
         {
             NativeIdentityRole.Setup => Setup,
             NativeIdentityRole.Administrative => Administrative,
@@ -175,19 +176,29 @@ internal sealed record ManagementIdentities(AudienceToken Setup, AudienceToken A
 
 internal sealed class SelectedAudienceCredential : TokenCredential, IDisposable
 {
+    internal const string ArmEnrollmentAudience = "https://management.azure.com/.default";
     private readonly SecretMaterial token;
     private readonly DateTimeOffset expires;
-    private readonly string audience;
-    internal SelectedAudienceCredential(AudienceToken input)
+    private readonly string scope;
+    internal SelectedAudienceCredential(AudienceToken input) : this(input, input.Audience) { }
+
+    private SelectedAudienceCredential(AudienceToken input, string scope)
     {
         token = SecretMaterial.FromText(input.Token);
         expires = input.ExpiresAt;
-        audience = input.Audience;
+        this.scope = scope;
     }
+
+    internal static SelectedAudienceCredential ForArm(AudienceToken input)
+    {
+        ManagementAdmission.Require(input.Audience == ArmEnrollmentAudience);
+        return new(input, ArmEnvironment.AzurePublicCloud.DefaultScope);
+    }
+
     public override AccessToken GetToken(TokenRequestContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        ManagementAdmission.Require(context.Scopes.Length == 1 && context.Scopes[0] == audience &&
+        ManagementAdmission.Require(context.Scopes.Length == 1 && context.Scopes[0] == scope &&
             expires > DateTimeOffset.UtcNow);
         return new(token.Reveal(), expires);
     }

@@ -14,7 +14,7 @@ internal sealed partial class RoleAdministrationCollector
     // One narrow transport per inventory/read. The host transport and credential
     // are borrowed. Response storage is ours and is zeroed on all exit paths.
     private sealed class BoundaryTransport(HttpPipelineTransport inner, Binding binding, Limits limits,
-        string path, Collection collection) : HttpPipelineTransport, IDisposable
+        string path, Collection collection, Action requireOpenWindow) : HttpPipelineTransport, IDisposable
     {
         private readonly HashSet<string> visited = new(StringComparer.Ordinal);
         private readonly HashSet<string> rowIds = new(StringComparer.OrdinalIgnoreCase);
@@ -63,6 +63,8 @@ internal sealed partial class RoleAdministrationCollector
             message.BufferResponse = false;
             try
             {
+                message.CancellationToken.ThrowIfCancellationRequested();
+                requireOpenWindow();
                 await inner.ProcessAsync(message).ConfigureAwait(false);
                 response = message.Response;
                 LastStatus = response.Status;

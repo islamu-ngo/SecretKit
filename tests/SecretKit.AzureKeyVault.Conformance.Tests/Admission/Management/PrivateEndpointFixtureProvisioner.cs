@@ -139,11 +139,17 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
             f.ConnectionId is null && stage == DeniedDeleteStage.Absence ||
             f.ReadProof is { } proof && proof.NativeTask.IsCompleted &&
             (stage == DeniedDeleteStage.Drain && !f.Delete
-                ? proof is { HttpStatus: 200, Phase: Resource.StatusDeniedPrivateConnectionDeleteReadPhase.Discovery,
-                    Facts: { State: "Pending", Provisioning: "Succeeded" } } && proof.Facts.Id == f.ConnectionId &&
+                ? proof is
+                {
+                    HttpStatus: 200, Phase: Resource.StatusDeniedPrivateConnectionDeleteReadPhase.Discovery,
+                    Facts: { State: "Pending", Provisioning: "Succeeded" }
+                } && proof.Facts.Id == f.ConnectionId &&
                     proof.Facts.EndpointId == f.Preimage.PrivateEndpoint!.Declaration.EndpointId
-                : proof is { HttpStatus: 404, Facts: null, ErrorCode: "NotFound" or "ResourceNotFound",
-                    Phase: Resource.StatusDeniedPrivateConnectionDeleteReadPhase.Cleanup })) &&
+                : proof is
+                {
+                    HttpStatus: 404, Facts: null, ErrorCode: "NotFound" or "ResourceNotFound",
+                    Phase: Resource.StatusDeniedPrivateConnectionDeleteReadPhase.Cleanup
+                })) &&
         RoleFixtureJournal.SameStatusDeniedPrivateConnectionDeleteSnapshot(postimage ? f.Postimage : f.Preimage, state);
 
     private void TrackDeniedDeleteTokens(VaultFixtureProvisioner.Plan parent, CancellationToken token, CancellationToken caller)
@@ -234,11 +240,20 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         {
             Revision = preimage.Revision + 1,
             Resources = preimage.Resources.Select(r => r.Borrowed ? r : r.Id == slot.Declaration.EndpointId ? r with
-            { CreateAttempted = r.CreateAttempted || !delete, DeleteAttempted = r.DeleteAttempted || delete,
-                InvocationTerminated = false, ActiveDispatch = dispatch, Absent = false } : r with { Absent = false }).ToArray(),
-            PrivateEndpoint = slot with { CreationDispatch = delete ? slot.CreationDispatch : dispatch,
-                DeletionDispatch = delete ? dispatch : slot.DeletionDispatch, NicAbsent = false,
-                Connection = slot.Connection is null ? null : slot.Connection with { Absent = false } }
+            {
+                CreateAttempted = r.CreateAttempted || !delete,
+                DeleteAttempted = r.DeleteAttempted || delete,
+                InvocationTerminated = false,
+                ActiveDispatch = dispatch,
+                Absent = false
+            } : r with { Absent = false }).ToArray(),
+            PrivateEndpoint = slot with
+            {
+                CreationDispatch = delete ? slot.CreationDispatch : dispatch,
+                DeletionDispatch = delete ? dispatch : slot.DeletionDispatch,
+                NicAbsent = false,
+                Connection = slot.Connection is null ? null : slot.Connection with { Absent = false }
+            }
         };
         var admission = new StatusDeniedPrivateConnectionDeleteFixtureAdmission(this);
         Require(deniedDeleteFacts.TryAdd(admission, new(parent, preimage, postimage, dispatch, delete, false,
@@ -259,9 +274,13 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         {
             Revision = preimage.Revision + 1,
             Resources = preimage.Resources.Select(r => r.Id == slot.Declaration.EndpointId ? r with
-                { InvocationTerminated = true, ActiveDispatch = settled ? Guid.Empty : dispatch } : r).ToArray(),
-            PrivateEndpoint = !settled ? slot : slot with { CreationDispatch = Guid.Empty, DeletionDispatch = Guid.Empty,
-                Connection = slot.Connection ?? new(connectionId!, false, CreateAttempted: true, InvocationTerminated: true) }
+            { InvocationTerminated = true, ActiveDispatch = settled ? Guid.Empty : dispatch } : r).ToArray(),
+            PrivateEndpoint = !settled ? slot : slot with
+            {
+                CreationDispatch = Guid.Empty,
+                DeletionDispatch = Guid.Empty,
+                Connection = slot.Connection ?? new(connectionId!, false, CreateAttempted: true, InvocationTerminated: true)
+            }
         };
         var drain = new StatusDeniedPrivateConnectionDeleteFixtureDrain(this);
         Require(deniedDeleteFacts.TryAdd(drain, new(parent, preimage, postimage, dispatch, delete, settled,
@@ -320,9 +339,13 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         RoleFixtureJournal.SameStatusPrivateConnectionUpdateIndependentSnapshot(postimage ? f.Postimage : f.Preimage, state);
     private static RoleFixtureJournal.Snapshot FreezePrivateUpdateIndependent(RoleFixtureJournal.Snapshot state) => state with
     {
-        Selector = state.Selector with { }, Resources = state.Resources.Select(r => r with { }).ToArray(),
-        PrivateEndpoint = state.PrivateEndpoint! with { Declaration = state.PrivateEndpoint.Declaration with { },
-            Connection = state.PrivateEndpoint.Connection is null ? null : state.PrivateEndpoint.Connection with { } }
+        Selector = state.Selector with { },
+        Resources = state.Resources.Select(r => r with { }).ToArray(),
+        PrivateEndpoint = state.PrivateEndpoint! with
+        {
+            Declaration = state.PrivateEndpoint.Declaration with { },
+            Connection = state.PrivateEndpoint.Connection is null ? null : state.PrivateEndpoint.Connection with { }
+        }
     };
     private void RevokePrivateUpdateIndependent(VaultFixtureProvisioner.Plan parent)
     {
@@ -340,11 +363,20 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         {
             Revision = preimage.Revision + 1,
             Resources = preimage.Resources.Select(r => r.Borrowed ? r : r.Id == slot.Declaration.EndpointId ? r with
-            { CreateAttempted = r.CreateAttempted || !delete, DeleteAttempted = r.DeleteAttempted || delete,
-                InvocationTerminated = false, ActiveDispatch = dispatch, Absent = false } : r with { Absent = false }).ToArray(),
-            PrivateEndpoint = slot with { CreationDispatch = delete ? slot.CreationDispatch : dispatch,
-                DeletionDispatch = delete ? dispatch : slot.DeletionDispatch, NicAbsent = false,
-                Connection = slot.Connection is null ? null : slot.Connection with { Absent = false } }
+            {
+                CreateAttempted = r.CreateAttempted || !delete,
+                DeleteAttempted = r.DeleteAttempted || delete,
+                InvocationTerminated = false,
+                ActiveDispatch = dispatch,
+                Absent = false
+            } : r with { Absent = false }).ToArray(),
+            PrivateEndpoint = slot with
+            {
+                CreationDispatch = delete ? slot.CreationDispatch : dispatch,
+                DeletionDispatch = delete ? dispatch : slot.DeletionDispatch,
+                NicAbsent = false,
+                Connection = slot.Connection is null ? null : slot.Connection with { Absent = false }
+            }
         };
         var admission = new StatusPrivateConnectionUpdateIndependentFixtureAdmission(this);
         Require(privateUpdateIndependentFacts.TryAdd(admission, new(parent, preimage, postimage, dispatch, delete, false,
@@ -368,9 +400,13 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         {
             Revision = preimage.Revision + 1,
             Resources = preimage.Resources.Select(r => r.Id == slot.Declaration.EndpointId ? r with
-                { InvocationTerminated = true, ActiveDispatch = Guid.Empty } : r).ToArray(),
-            PrivateEndpoint = slot with { CreationDispatch = Guid.Empty, DeletionDispatch = Guid.Empty,
-                Connection = slot.Connection ?? new(connectionId!, false, CreateAttempted: true, InvocationTerminated: true) }
+            { InvocationTerminated = true, ActiveDispatch = Guid.Empty } : r).ToArray(),
+            PrivateEndpoint = slot with
+            {
+                CreationDispatch = Guid.Empty,
+                DeletionDispatch = Guid.Empty,
+                Connection = slot.Connection ?? new(connectionId!, false, CreateAttempted: true, InvocationTerminated: true)
+            }
         };
         var drain = new StatusPrivateConnectionUpdateIndependentFixtureDrain(this);
         Require(privateUpdateIndependentFacts.TryAdd(drain, new(parent, preimage, postimage, dispatch, delete, true,
@@ -941,8 +977,11 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
                 using var result = await task.ConfigureAwait(false);
                 Require(reader.TryGetStatusDeniedPrivateConnectionDeleteRead(window, binding, task, out childProof) &&
                     reader.OwnsStatusDeniedPrivateConnectionDeleteRead(childProof, window, binding, task) &&
-                    childProof is { HttpStatus: 404, Facts: null, ErrorCode: "NotFound" or "ResourceNotFound",
-                        Phase: Resource.StatusDeniedPrivateConnectionDeleteReadPhase.Cleanup });
+                    childProof is
+                    {
+                        HttpStatus: 404, Facts: null, ErrorCode: "NotFound" or "ResourceNotFound",
+                        Phase: Resource.StatusDeniedPrivateConnectionDeleteReadPhase.Cleanup
+                    });
                 tasks.Add(task);
             }
             token.ThrowIfCancellationRequested();
@@ -1006,8 +1045,11 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         _ = await r.BeforeDeleteChildRead.ConfigureAwait(false);
         Require(reader.TryGetStatusDeniedPrivateConnectionDeleteRead(window, binding, r.BeforeDeleteChildRead, out var proof) &&
             reader.OwnsStatusDeniedPrivateConnectionDeleteRead(proof, window, binding, r.BeforeDeleteChildRead) &&
-            proof is { HttpStatus: 404, Facts: null, ErrorCode: "NotFound" or "ResourceNotFound",
-                Phase: Resource.StatusDeniedPrivateConnectionDeleteReadPhase.Cleanup });
+            proof is
+            {
+                HttpStatus: 404, Facts: null, ErrorCode: "NotFound" or "ResourceNotFound",
+                Phase: Resource.StatusDeniedPrivateConnectionDeleteReadPhase.Cleanup
+            });
         Check();
         r.DeniedDeleteBeforeChild = proof;
     }
@@ -1049,46 +1091,49 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         if (row.CreateAttempted && (!row.DeleteAttempted || !row.InvocationTerminated)) return CleanupFinish(r, CleanupState.Pending);
         try
         {
-        var endpoint = new Endpoint(endpointReader, limits, time);
-        var endpointWindow = endpoint.Arm(r.Binding);
-        var endpointTask = endpoint.CollectAsync(endpointWindow, r.Binding, token).AsTask();
-        var endpointResult = await endpointTask.ConfigureAwait(false);
-        var nic = new Endpoint(endpointReader, limits, time);
-        var nicWindow = nic.ArmNicAbsence(r.Binding);
-        var nicTask = nic.CollectAsync(nicWindow, r.Binding, token).AsTask();
-        var nicResult = await nicTask.ConfigureAwait(false);
-        var tasks = new List<Task> { endpointTask, nicTask };
-        Require(endpointResult is { ResponseComplete: true, Kind: Endpoint.ReadKind.Endpoint, ResourceStatus: SecretStatus.Absent, HttpStatus: 404 } &&
-            nicResult is { ResponseComplete: true, Kind: Endpoint.ReadKind.NicAbsence, ResourceStatus: SecretStatus.Absent, HttpStatus: 404 });
-        if (state.PrivateEndpoint!.Connection is { } child)
-        {
-            var scope = new PrivateConnectionScope(vaultSource.Scope(r.Parent), child.Id.Split('/')[^1]);
-            var binding = new ManagementOperationNativeCapture.Binding(r.Parent.Selector, r.Parent.LeaseId, scope,
-                ManagementMutation.UpdatePrivateConnection, r.Binding.Location, Vault.Revision);
-            var reader = new Resource(new(vaultReader.Label, vaultReader.Credential, vaultReader.Transport), limits, time, vaultSource.FixtureTenantId);
-            var window = reader.ArmStatusPrivateConnectionUpdateIndependent(binding, Resource.StatusPrivateConnectionUpdateIndependentReadPhase.Cleanup);
-            var task = reader.CollectAsync(window, binding, token, r.IndependentTokens[0]).AsTask();
-            using var result = await task.ConfigureAwait(false);
-            Require(reader.TryGetStatusPrivateConnectionUpdateIndependentRead(window, binding, task, out var proof) &&
-                reader.OwnsStatusPrivateConnectionUpdateIndependentRead(proof, window, binding, task) &&
-                proof is { HttpStatus: 404, Facts: null, ErrorCode: "NotFound", Phase: Resource.StatusPrivateConnectionUpdateIndependentReadPhase.Cleanup });
-            tasks.Add(task);
-        }
-        token.ThrowIfCancellationRequested();
-        Require(r.IndependentTokens.All(t => !t.IsCancellationRequested) && RoleFixtureJournal.SameStatusPrivateConnectionUpdateIndependentSnapshot(preimage, CleanupSnapshot(r)));
-        var slot = preimage.PrivateEndpoint!;
-        var postimage = preimage with
-        {
-            Resources = preimage.Resources.Select(row => row.Id == slot.Declaration.EndpointId ? row with { Absent = true } : row).ToArray(),
-            PrivateEndpoint = slot with { NicAbsent = true, Connection = slot.Connection is null ? null : slot.Connection with { Absent = true } }
-        };
-        postimage = postimage with { Revision = preimage.Revision +
-            (RoleFixtureJournal.SameStatusPrivateConnectionUpdateIndependentSnapshot(preimage, postimage) ? 0 : 1) };
-        var absence = new StatusPrivateConnectionUpdateIndependentAbsence(this);
-        Require(privateUpdateIndependentFacts.TryAdd(absence, new(r.Parent, preimage, postimage, Guid.Empty, false, false,
-            slot.Connection?.Id, PrivateUpdateIndependentStage.Absence, [.. privateUpdateIndependentTokens.GetValueOrDefault(r.Parent, []), .. r.IndependentTokens, token], tasks.ToArray())));
-        r.IndependentAbsence = absence;
-        return PersistPrivateUpdateIndependentAbsence(r);
+            var endpoint = new Endpoint(endpointReader, limits, time);
+            var endpointWindow = endpoint.Arm(r.Binding);
+            var endpointTask = endpoint.CollectAsync(endpointWindow, r.Binding, token).AsTask();
+            var endpointResult = await endpointTask.ConfigureAwait(false);
+            var nic = new Endpoint(endpointReader, limits, time);
+            var nicWindow = nic.ArmNicAbsence(r.Binding);
+            var nicTask = nic.CollectAsync(nicWindow, r.Binding, token).AsTask();
+            var nicResult = await nicTask.ConfigureAwait(false);
+            var tasks = new List<Task> { endpointTask, nicTask };
+            Require(endpointResult is { ResponseComplete: true, Kind: Endpoint.ReadKind.Endpoint, ResourceStatus: SecretStatus.Absent, HttpStatus: 404 } &&
+                nicResult is { ResponseComplete: true, Kind: Endpoint.ReadKind.NicAbsence, ResourceStatus: SecretStatus.Absent, HttpStatus: 404 });
+            if (state.PrivateEndpoint!.Connection is { } child)
+            {
+                var scope = new PrivateConnectionScope(vaultSource.Scope(r.Parent), child.Id.Split('/')[^1]);
+                var binding = new ManagementOperationNativeCapture.Binding(r.Parent.Selector, r.Parent.LeaseId, scope,
+                    ManagementMutation.UpdatePrivateConnection, r.Binding.Location, Vault.Revision);
+                var reader = new Resource(new(vaultReader.Label, vaultReader.Credential, vaultReader.Transport), limits, time, vaultSource.FixtureTenantId);
+                var window = reader.ArmStatusPrivateConnectionUpdateIndependent(binding, Resource.StatusPrivateConnectionUpdateIndependentReadPhase.Cleanup);
+                var task = reader.CollectAsync(window, binding, token, r.IndependentTokens[0]).AsTask();
+                using var result = await task.ConfigureAwait(false);
+                Require(reader.TryGetStatusPrivateConnectionUpdateIndependentRead(window, binding, task, out var proof) &&
+                    reader.OwnsStatusPrivateConnectionUpdateIndependentRead(proof, window, binding, task) &&
+                    proof is { HttpStatus: 404, Facts: null, ErrorCode: "NotFound", Phase: Resource.StatusPrivateConnectionUpdateIndependentReadPhase.Cleanup });
+                tasks.Add(task);
+            }
+            token.ThrowIfCancellationRequested();
+            Require(r.IndependentTokens.All(t => !t.IsCancellationRequested) && RoleFixtureJournal.SameStatusPrivateConnectionUpdateIndependentSnapshot(preimage, CleanupSnapshot(r)));
+            var slot = preimage.PrivateEndpoint!;
+            var postimage = preimage with
+            {
+                Resources = preimage.Resources.Select(row => row.Id == slot.Declaration.EndpointId ? row with { Absent = true } : row).ToArray(),
+                PrivateEndpoint = slot with { NicAbsent = true, Connection = slot.Connection is null ? null : slot.Connection with { Absent = true } }
+            };
+            postimage = postimage with
+            {
+                Revision = preimage.Revision +
+                (RoleFixtureJournal.SameStatusPrivateConnectionUpdateIndependentSnapshot(preimage, postimage) ? 0 : 1)
+            };
+            var absence = new StatusPrivateConnectionUpdateIndependentAbsence(this);
+            Require(privateUpdateIndependentFacts.TryAdd(absence, new(r.Parent, preimage, postimage, Guid.Empty, false, false,
+                slot.Connection?.Id, PrivateUpdateIndependentStage.Absence, [.. privateUpdateIndependentTokens.GetValueOrDefault(r.Parent, []), .. r.IndependentTokens, token], tasks.ToArray())));
+            r.IndependentAbsence = absence;
+            return PersistPrivateUpdateIndependentAbsence(r);
         }
         catch
         {
@@ -1130,8 +1175,11 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         var endpointWindow = endpoint.Arm(r.Binding);
         r.IndependentBeforeEndpoint = endpoint.CollectAsync(endpointWindow, r.Binding, message.CancellationToken).AsTask();
         var result = await r.IndependentBeforeEndpoint.ConfigureAwait(false);
-        Require(result is { ResponseComplete: true, Kind: Endpoint.ReadKind.Endpoint, ResourceStatus: SecretStatus.Success,
-            HttpStatus: 200, NativeState: "Succeeded", MatchesDeclarationConfiguration: true } && result.ManualConnectionState == expected);
+        Require(result is
+        {
+            ResponseComplete: true, Kind: Endpoint.ReadKind.Endpoint, ResourceStatus: SecretStatus.Success,
+            HttpStatus: 200, NativeState: "Succeeded", MatchesDeclarationConfiguration: true
+        } && result.ManualConnectionState == expected);
         Check();
     }
     private async Task<bool> CompletePrivateUpdateIndependentDeletion(CleanupRegistration r, CancellationToken token)
@@ -1230,11 +1278,11 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
                 bool statusDelete = VaultFixtureProvisioner.StatusPrivateConnectionDeleteCancellationSelector(r.Parent.Selector);
                 var selector = independentDelete || selectedDelete || statusDelete || VaultFixtureProvisioner.StatusPrivateConnectionUpdateCancellationSelector(r.Parent.Selector)
                     ? r.Parent.Selector : r.Parent.Selector with
-                {
-                    Operation = ManagementOperationEffects.Members[0].Operation,
-                    Variant = "operation.UpdatePrivateConnection",
-                    Case = "independent-effect"
-                };
+                    {
+                        Operation = ManagementOperationEffects.Members[0].Operation,
+                        Variant = "operation.UpdatePrivateConnection",
+                        Case = "independent-effect"
+                    };
                 var binding = new ManagementOperationNativeCapture.Binding(selector, r.Parent.LeaseId, scope,
                     independentDelete || selectedDelete || statusDelete ? ManagementMutation.DeletePrivateConnection : ManagementMutation.UpdatePrivateConnection,
                     r.Binding.Location, Vault.Revision);
@@ -1311,7 +1359,7 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
             child.Result is { ResponseComplete: true, ResourceStatus: SecretStatus.Absent } &&
             (!VaultFixtureProvisioner.StatusPrivateConnectionDeleteIndependentSelector(observation.Registration.Parent.Selector) ||
                 observation.StatusPrivateDeleteIndependentChildAbsence is
-                    { HttpStatus: 404, Facts: null, Phase: Resource.StatusPrivateConnectionDeleteIndependentReadPhase.Cleanup }) &&
+                { HttpStatus: 404, Facts: null, Phase: Resource.StatusPrivateConnectionDeleteIndependentReadPhase.Cleanup }) &&
             (!VaultFixtureProvisioner.StatusPrivateConnectionDeleteSelectedSelector(observation.Registration.Parent.Selector) ||
                 observation.StatusPrivateDeleteSelectedChildAbsence is { HttpStatus: 404, Facts: null }) &&
             (!VaultFixtureProvisioner.StatusPrivateConnectionDeleteCancellationSelector(observation.Registration.Parent.Selector) ||
@@ -1339,7 +1387,7 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
                     ? RoleFixtureJournal.StatusPrivateConnectionDeleteIndependentRoot(snapshot) &&
                         r.BeforeDeleteDrainRevision is { } drained && drained.Matches(snapshot) &&
                         absence.IndependentDeleteProof is
-                            { HttpStatus: 404, Facts: null, Phase: Resource.StatusPrivateConnectionDeleteIndependentReadPhase.Cleanup }
+                        { HttpStatus: 404, Facts: null, Phase: Resource.StatusPrivateConnectionDeleteIndependentReadPhase.Cleanup }
                     : VaultFixtureProvisioner.StatusPrivateConnectionDeleteSelectedSelector(snapshot.Selector)
                     ? RoleFixtureJournal.StatusPrivateConnectionDeleteSelectedRoot(snapshot) &&
                         absence.SelectedDeleteProof is { HttpStatus: 404, Facts: null }
@@ -1435,8 +1483,11 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
             Require(reader.TryGetStatusPrivateConnectionDeleteRead(window, binding, r.BeforeDeleteChildRead, out statusDeleteProof) &&
                 reader.OwnsStatusPrivateConnectionDeleteRead(statusDeleteProof, window, binding, r.BeforeDeleteChildRead) &&
                 statusDeleteProof is { HttpStatus: 404, Facts: null });
-        Require(measured is { ResponseComplete: true, HttpStatus: 404, ResourceStatus: SecretStatus.Absent,
-                ResourceId: null, ConnectionState: null, PrivateEndpointId: null, NativeRequestId: not null } &&
+        Require(measured is
+        {
+            ResponseComplete: true, HttpStatus: 404, ResourceStatus: SecretStatus.Absent,
+            ResourceId: null, ConnectionState: null, PrivateEndpointId: null, NativeRequestId: not null
+        } &&
             ReferenceEquals(measured.Binding, binding) && measured.WindowId == window.Id &&
             measured.ApiRevision == Vault.Revision && measured.StartedAt >= window.ArmedAt &&
             measured.FinishedAt >= measured.StartedAt);
@@ -1625,8 +1676,11 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
                 using var result = await r.ConnectionRead.ConfigureAwait(false);
                 Require(reader.TryGetStatusDeniedPrivateConnectionDeleteRead(window, b, r.ConnectionRead, out var discovery) &&
                     reader.OwnsStatusDeniedPrivateConnectionDeleteRead(discovery, window, b, r.ConnectionRead) &&
-                    discovery is { HttpStatus: 200, Phase: Resource.StatusDeniedPrivateConnectionDeleteReadPhase.Discovery,
-                        Facts: { State: "Pending", Provisioning: "Succeeded" } } &&
+                    discovery is
+                    {
+                        HttpStatus: 200, Phase: Resource.StatusDeniedPrivateConnectionDeleteReadPhase.Discovery,
+                        Facts: { State: "Pending", Provisioning: "Succeeded" }
+                    } &&
                     discovery.Facts.Id == id && discovery.Facts.EndpointId == r.Binding.EndpointId);
                 r.DeniedDeleteDiscovery = discovery;
             }

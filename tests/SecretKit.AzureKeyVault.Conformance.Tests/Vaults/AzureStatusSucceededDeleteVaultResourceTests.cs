@@ -150,12 +150,17 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         if (deleted)
             f.Body = JsonSerializer.Serialize(new
             {
-                id = f.Path, name = "resource-vault", type = "Microsoft.KeyVault/locations/deletedVaults",
+                id = f.Path,
+                name = "resource-vault",
+                type = "Microsoft.KeyVault/locations/deletedVaults",
                 properties = new
                 {
-                    location = "eastus", vaultId = Vault,
+                    location = "eastus",
+                    vaultId = Vault,
                     tags = new Dictionary<string, string> { ["secretkit-fixture"] = f.Binding.Selector.Nonce.ToString("N") },
-                    purgeProtectionEnabled = false, deletionDate = "2026-10-14T00:00:00Z", scheduledPurgeDate = "2026-10-21T00:00:00Z"
+                    purgeProtectionEnabled = false,
+                    deletionDate = "2026-10-14T00:00:00Z",
+                    scheduledPurgeDate = "2026-10-21T00:00:00Z"
                 }
             });
         else

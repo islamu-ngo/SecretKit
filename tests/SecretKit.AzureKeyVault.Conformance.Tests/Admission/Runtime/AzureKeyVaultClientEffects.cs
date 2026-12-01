@@ -14,8 +14,8 @@ internal static class AzureKeyVaultClientEffects
         httpStatus == 403 && (status == SecretStatus.Denied && evidence == DispatchEvidence.Rejected ||
             status == SecretStatus.Unknown && evidence == DispatchEvidence.PossiblyDispatched);
 
-    internal static bool InventoryMatches(IReadOnlyList<(string Name, string Version)> actual,
-        IReadOnlyList<(string Name, string Version)> observed, bool complete)
+    internal static bool InventoryMatches(IReadOnlyList<(string Name, string? Version)> actual,
+        IReadOnlyList<(string Name, string? Version)> observed, bool complete)
     {
         var actualSet = actual.ToHashSet();
         var observedSet = observed.ToHashSet();
@@ -35,8 +35,8 @@ internal static class AzureKeyVaultClientEffects
         }
     }
 
-    private static async ValueTask Execute(OwnedAzureEnvironment environment, NativeCaseDefinition definition,
-        NativeCaseProbe probe, CancellationToken token)
+    internal static async ValueTask Execute(OwnedAzureEnvironment environment, NativeCaseDefinition definition,
+        NativeCaseProbe probe, CancellationToken token, HttpMessageHandler? handler = null)
     {
         string selectedMember = definition.Key.Operation[Prefix.Length..] switch
         {
@@ -55,7 +55,8 @@ internal static class AzureKeyVaultClientEffects
         string initial = Guid.NewGuid().ToString("N");
         string replacement = Guid.NewGuid().ToString("N");
         string written = Guid.NewGuid().ToString("N");
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        using var http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false },
+            disposeHandler: handler is null);
         var wire = new HttpClientTransport(http);
         var options = new SecretClientOptions(SecretClientOptions.ServiceVersion.V2025_07_01) { Transport = wire };
         options.Retry.MaxRetries = 0;
@@ -79,6 +80,12 @@ internal static class AzureKeyVaultClientEffects
             if (definition.Key.Variant == "validity.not-yet-valid") seed.Properties.NotBefore = selectedTime.AddDays(1);
             if (definition.Key.Variant == "validity.expired") seed.Properties.ExpiresOn = selectedTime.AddDays(-1);
             KeyVaultSecret latest = (await setup.SetSecretAsync(seed, token)).Value;
+            string firstVersion = first.Properties.Version;
+            string latestVersion = latest.Properties.Version;
+            probe.Contract(firstVersion != latestVersion &&
+                AzureNativeLifecycleEffects.HasSecretCoordinate(first.Properties, setup.VaultUri, name, firstVersion) &&
+                AzureNativeLifecycleEffects.HasSecretCoordinate(latest.Properties, setup.VaultUri, name, latestVersion),
+                NativeFailure.MissingPrerequisite);
             if (definition.Key.Operation == Prefix + "InspectAsync" && definition.Key.Variant == "page.page-budget")
             {
                 // The SDK requests at most 25 items per page. Own the pagination witness
@@ -92,16 +99,16 @@ internal static class AzureKeyVaultClientEffects
                     await setup.SetSecretAsync(pageSeed, token);
                 }
             }
-            string[] baseline = await Versions(observer, name, token);
-            probe.Contract(baseline.Length == 2 && baseline.Contains(first.Properties.Version) &&
-                baseline.Contains(latest.Properties.Version), NativeFailure.MissingPrerequisite);
+            var baseline = await Versions(observer, name, NativeFailure.MissingPrerequisite, token);
+            probe.Contract(baseline.Count == 2 && baseline.ContainsKey(firstVersion) &&
+                baseline.ContainsKey(latestVersion), NativeFailure.MissingPrerequisite);
 
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             var boundary = new ResponseBoundary(wire, name);
             AzureKeyVaultClient client = environment.CreateClient(definition.Key.Case == "denied-authority"
                 ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime, boundary);
             var target = new SecretReference(client.Authority, new AzureSecretAddress(name,
-                definition.Key.Variant == "version.exact" ? first.Properties.Version : null));
+                definition.Key.Variant == "version.exact" ? firstVersion : null));
             bool cancelled = definition.Key.Case == "cancellation-boundary";
             bool lost = definition.Key.Case == "lost-response-no-replay";
             string operation = definition.Key.Operation[Prefix.Length..];
@@ -115,10 +122,7 @@ internal static class AzureKeyVaultClientEffects
             {
                 Task winner = await Task.WhenAny(execution, boundary.Observed.Task).WaitAsync(token);
                 if (winner == boundary.Observed.Task)
-                {
                     cancellation.Cancel();
-                    boundary.Release.TrySetResult();
-                }
             }
             try
             {
@@ -130,26 +134,27 @@ internal static class AzureKeyVaultClientEffects
                 probe.Contract(true, NativeFailure.ContractMismatch);
             }
 
-            string[] after = await Versions(observer, name, token);
+            var after = await Versions(observer, name, NativeFailure.EffectMismatch, token);
             bool wrote = operation == "SetSecretAsync" && !rejected && definition.Key.Case != "denied-authority";
-            probe.Effect(after.Length == baseline.Length + (wrote ? 1 : 0) &&
-                baseline.All(after.Contains) ? NativeObservation.Matched : NativeObservation.Mismatched);
+            probe.Contract(after.Count == baseline.Count + (wrote ? 1 : 0) &&
+                baseline.Keys.All(after.ContainsKey), NativeFailure.EffectMismatch);
             if (wrote || seed.Properties.Enabled == true && seed.Properties.NotBefore is null &&
                 seed.Properties.ExpiresOn is null)
             {
+                bool exact = definition.Key.Variant == "version.exact";
+                string expectedVersion = wrote ? after.Keys.Except(baseline.Keys).Single() :
+                    exact ? firstVersion : latestVersion;
                 KeyVaultSecret independentlyRead = (await observer.GetSecretAsync(name,
-                    definition.Key.Variant == "version.exact" ? first.Properties.Version : null, token)).Value;
-                probe.Effect(independentlyRead.Value == (wrote ? written :
-                    definition.Key.Variant == "version.exact" ? initial : replacement)
+                    exact ? firstVersion : null, token)).Value;
+                probe.Effect(AzureNativeLifecycleEffects.HasSecretCoordinate(independentlyRead.Properties,
+                    observer.VaultUri, name, expectedVersion) &&
+                    independentlyRead.Value == (wrote ? written : exact ? initial : replacement)
                     ? NativeObservation.Matched : NativeObservation.Mismatched);
             }
             else
             {
-                SecretProperties? independentlyRead = null;
-                await foreach (SecretProperties property in observer.GetPropertiesOfSecretVersionsAsync(name, token))
-                    if (property.Version == latest.Properties.Version) independentlyRead = property;
-                probe.Effect(independentlyRead is not null &&
-                    independentlyRead.Enabled == seed.Properties.Enabled &&
+                SecretProperties independentlyRead = after[latestVersion];
+                probe.Effect(independentlyRead.Enabled == seed.Properties.Enabled &&
                     independentlyRead.NotBefore == seed.Properties.NotBefore &&
                     independentlyRead.ExpiresOn == seed.Properties.ExpiresOn
                     ? NativeObservation.Matched : NativeObservation.Mismatched);
@@ -165,6 +170,7 @@ internal static class AzureKeyVaultClientEffects
                         {
                             using SecretRead owned = read.Value;
                             probe.Contract(definition.Key.Case != "denied-authority" &&
+                                definition.Key.Variant is not ("validity.disabled-denied" or "validity.not-yet-valid" or "validity.expired") &&
                                 owned.Material.Reveal() == (definition.Key.Variant == "version.exact" ? initial : replacement),
                                 NativeFailure.ContractMismatch);
                         }
@@ -223,16 +229,26 @@ internal static class AzureKeyVaultClientEffects
                         else
                         {
                             probe.Contract(inventory.IsSuccess, NativeFailure.ContractMismatch);
-                            var observed = new List<(string Name, string Version)>();
+                            var observed = new List<(string Name, string? Version)>();
                             await foreach (SecretProperties property in observer.GetPropertiesOfSecretsAsync(token))
+                            {
+                                probe.Contract(property.Id is
+                                { IsAbsoluteUri: true, UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 } id &&
+                                    property.VaultUri == observer.VaultUri &&
+                                    property.Name is { Length: >= 1 and <= 127 } &&
+                                    property.Name.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') &&
+                                    (property.Version is null || property.Version.Length == 32 && property.Version.All(char.IsAsciiHexDigit)) &&
+                                    id.AbsolutePath == (property.Version is null ? $"/secrets/{property.Name}" :
+                                        $"/secrets/{property.Name}/{property.Version}"), NativeFailure.EffectMismatch);
                                 observed.Add((property.Name, property.Version));
+                            }
                             probe.Contract(inventory.Value.Items.All(i => i.Reference.Address is AzureSecretAddress address &&
-                                observed.Contains((address.Name, address.Version!))) &&
+                                observed.Contains((address.Name, address.Version))) &&
                                 inventory.Value.Items.Count <= items,
                                 NativeFailure.ContractMismatch);
-                            probe.Effect(InventoryMatches(inventory.Value.Items.Select(i =>
-                                (AzureSecretAddress)i.Reference.Address).Select(a => (a.Name, a.Version!)).ToArray(),
-                                observed, inventory.Value.IsComplete) ? NativeObservation.Matched : NativeObservation.Mismatched);
+                            probe.Contract(InventoryMatches(inventory.Value.Items.Select(i =>
+                                (AzureSecretAddress)i.Reference.Address).Select(a => (a.Name, a.Version)).ToArray(),
+                                observed, inventory.Value.IsComplete), NativeFailure.EffectMismatch);
                             if (definition.Key.Variant is "selector.exact" or "page.complete")
                                 probe.Contract(inventory.Value.IsComplete, NativeFailure.ContractMismatch);
                             else probe.Contract(!inventory.Value.IsComplete, NativeFailure.MissingPrerequisite);
@@ -273,12 +289,15 @@ internal static class AzureKeyVaultClientEffects
         }
     }
 
-    private static async Task<string[]> Versions(SecretClient observer, string name, CancellationToken token)
+    private static async Task<Dictionary<string, SecretProperties>> Versions(SecretClient observer, string name,
+        NativeFailure failure, CancellationToken token)
     {
-        var versions = new List<string>();
+        var versions = new Dictionary<string, SecretProperties>(StringComparer.Ordinal);
         await foreach (SecretProperties property in observer.GetPropertiesOfSecretVersionsAsync(name, token))
-            versions.Add(property.Version);
-        return versions.ToArray();
+            if (!AzureNativeLifecycleEffects.HasSecretCoordinate(property, observer.VaultUri, name, property.Version) ||
+                !versions.TryAdd(property.Version, property))
+                throw new NativeCaseFailureException(NativeCaseProbe.Reason(failure));
+        return versions;
     }
 
     internal sealed class ResponseBoundary(HttpPipelineTransport inner, string name, string? selectedPath = null) : HttpPipelineTransport
@@ -287,7 +306,6 @@ internal static class AzureKeyVaultClientEffects
         public bool Lose { get; set; }
         public int? LastAuthorizedStatus { get; private set; }
         public TaskCompletionSource Observed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override Request CreateRequest() => inner.CreateRequest();
         public override void Process(HttpMessage message) => throw new InvalidOperationException("async-native-only");
         public override async ValueTask ProcessAsync(HttpMessage message)
@@ -298,8 +316,10 @@ internal static class AzureKeyVaultClientEffects
             if ((Hold || Lose) && message.Request.Headers.Contains("Authorization") &&
                 message.Request.Uri.ToUri().AbsolutePath.StartsWith(selectedPath ?? "/secrets/" + name, StringComparison.Ordinal))
             {
+                // The selected response must never resume normally once held for cancellation.
+                Task? held = Hold ? Task.Delay(Timeout.InfiniteTimeSpan, message.CancellationToken) : null;
                 Observed.TrySetResult();
-                if (Hold) await Release.Task.WaitAsync(message.CancellationToken);
+                if (held is not null) await held;
                 if (Lose)
                 {
                     message.Response.Dispose();

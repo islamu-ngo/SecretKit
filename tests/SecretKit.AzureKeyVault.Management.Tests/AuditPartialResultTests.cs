@@ -163,7 +163,7 @@ public sealed class AuditPartialResultTests
         await Assert.That(result.Complete).IsTrue();
         await Assert.That(result.Events.Count).IsEqualTo(1);
         await Assert.That(result.Events[0].Operation).IsEqualTo(AuditOperation.SecretGet);
-        await Assert.That(result.RuntimeDeliveryProven).IsFalse();
+        await Assert.That(result.Error).IsEqualTo(AuditError.None);
         await Assert.That(queryScoped).IsTrue();
         await Assert.That(administrative.Audiences.Count).IsEqualTo(0);
         await Assert.That(monitoring.Audiences.Single()).IsEqualTo(directCredential.Audiences.Single());

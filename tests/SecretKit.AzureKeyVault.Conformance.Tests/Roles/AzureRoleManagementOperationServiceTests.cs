@@ -230,6 +230,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         private readonly HttpClient resourceHttp, selectedHttp;
         private readonly HttpPipelineTransport resourceTransport, selectedTransport;
         private readonly Credential resourceCredential = new("observe-operation-arm");
+        private readonly SelectedAudienceCredential originalCredential = SelectedAudienceCredential.ForArm(
+            new("administrative-arm", DateTimeOffset.MaxValue, SelectedAudienceCredential.ArmEnrollmentAudience));
         private readonly Backend selectedBackend;
         private readonly Op.Input input;
         internal readonly Fixture Native;
@@ -293,7 +295,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         }
         internal Task<SecretOutcome<ManagementOperation>> Start(Op.Lease lease)
         {
-            var client = new VaultAdministration(new Credential("administrative-arm"), Source.SelectedTransport);
+            var client = new VaultAdministration(originalCredential, Source.SelectedTransport);
             var scope = new RoleAssignmentScope(new VaultScope(new(new(Subscription), "fixture-group"), lease.VaultName),
                 lease.RoleAssignmentId ?? throw new InvalidOperationException("missing-role-operation-target"));
             var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteRoleAssignment);
@@ -378,6 +380,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                 Observer.Dispose();
                 resourceHttp.Dispose();
                 selectedHttp.Dispose();
+                originalCredential.Dispose();
                 capability.Dispose();
                 Native.Dispose();
             }

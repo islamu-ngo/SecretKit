@@ -9,6 +9,50 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 public sealed class AzureManagementFixtureReleaseTests
 {
     [Test]
+    [Arguments(ManagementMutation.DeleteVault, false)]
+    [Arguments(ManagementMutation.UpdatePrivateConnection, false)]
+    [Arguments(ManagementMutation.DeleteRoleAssignment, false)]
+    [Arguments(ManagementMutation.DeleteVault, true)]
+    [Arguments(ManagementMutation.UpdatePrivateConnection, true)]
+    [Arguments(ManagementMutation.DeleteRoleAssignment, true)]
+    public async Task UnsupportedOriginalStatusDenialRefusesBeforeFixtureSetup(ManagementMutation operation, bool statusVariant)
+    {
+        var input = new ManagementOperationEffects.Input(
+            new(new("https://fixture.invalid/"), "private-capability", TimeSpan.FromSeconds(5)),
+            new(Token("setup-arm"), Token("admin-arm"), Token("denied-arm"), Token("observer-arm")),
+            Guid.NewGuid(), "owned-group", "eastus", Guid.NewGuid(), VaultSku.Standard, 7, operation,
+            "https://owned.invalid/webhook", Guid.NewGuid());
+        using var settings = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            vaultUri = "https://owned-vault.vault.azure.net",
+            setup = Credential("setup"),
+            runtime = Credential("runtime"),
+            denied = Credential("denied"),
+            administrative = Credential("administrative"),
+            observer = Credential("observer"),
+            families = new Dictionary<string, object> { ["ManagementOperation"] = input }
+        }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
+        using var env = OwnedAzureEnvironment.Create(settings.RootElement);
+        var registry = new NativeCaseRegistry();
+        var member = ManagementOperationEffects.Members.Single();
+        string variant = statusVariant ? "status.Pending" : "operation." + operation;
+        var definition = new NativeCaseDefinition(new("AzureKeyVault", member.Operation,
+            variant, "controlled", "denied-authority"), member.Member);
+        bool fixtureEntered = false;
+        ManagementOperationEffects.Register(registry, env, [definition], _ =>
+        {
+            fixtureEntered = true;
+            throw new InvalidOperationException("fixture-setup-must-not-start");
+        });
+
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
+
+        await Assert.That(fixtureEntered).IsFalse();
+        await Assert.That(result.Passed || result.EffectObserved || result.CleanupIncomplete).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
+    }
+
+    [Test]
     [Arguments("vault", "lost", true)]
     [Arguments("vault", "lost", false)]
     [Arguments("vault", "malformed", true)]

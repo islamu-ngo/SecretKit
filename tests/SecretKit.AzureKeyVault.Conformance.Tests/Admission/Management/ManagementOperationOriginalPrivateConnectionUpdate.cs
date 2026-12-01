@@ -211,8 +211,11 @@ internal sealed partial class ManagementOperationFixtureObserverService
         lock (gate)
         {
             Require(!disposed && privateUpdateSessions.Count < 32 && !privateUpdateSessions.ContainsKey(input.Selection.Nonce));
-            session = new(input.Selection with { }) { Active = 1,
-                Requested = Enum.Parse<PrivateConnectionState>(input.Selection.Variant.Split('.')[1]) };
+            session = new(input.Selection with { })
+            {
+                Active = 1,
+                Requested = Enum.Parse<PrivateConnectionState>(input.Selection.Variant.Split('.')[1])
+            };
             privateUpdateSessions.Add(session.Selector.Nonce, session);
         }
         try

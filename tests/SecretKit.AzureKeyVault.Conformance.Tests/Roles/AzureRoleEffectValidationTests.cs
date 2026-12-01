@@ -143,6 +143,73 @@ public sealed class AzureRoleEffectValidationTests
     }
 
     [Test]
+    [Arguments(true, "unchanged")]
+    [Arguments(false, "unchanged")]
+    [Arguments(true, "metadata")]
+    [Arguments(false, "metadata")]
+    [Arguments(true, "removed")]
+    [Arguments(false, "added")]
+    public async Task SuccessfulMutationPreservesUnrelatedAssignmentInventory(bool create, string collateral)
+    {
+        string? target = create ? null : AssignmentJson(AssignmentId);
+        bool mutated = false;
+        using var backend = new Backend((request, _) =>
+        {
+            if (request.Method == HttpMethod.Put)
+            {
+                target = AssignmentJson(AssignmentId);
+                mutated = true;
+                return Task.FromResult(Json(201, target));
+            }
+            if (request.Method == HttpMethod.Delete)
+            {
+                target = null;
+                mutated = true;
+                return Task.FromResult(Json(204, ""));
+            }
+            var rows = new List<string>();
+            if (target is not null) rows.Add(target);
+            if (!mutated || collateral != "removed")
+                rows.Add(AssignmentJson(OtherId, mutated && collateral == "metadata" ? "changed" : "baseline"));
+            if (mutated && collateral == "added") rows.Add(AssignmentJson(PrincipalId));
+            return Task.FromResult(Json(200, """{"value":[""" + string.Join(",", rows) + "]}"));
+        });
+        using var http = new HttpClient(backend);
+        var transport = new HttpClientTransport(http);
+        var observer = new VaultAdministration(new Credential("observer"), transport);
+        var selected = new VaultAdministration(new Credential("administrative"), transport);
+        var limits = new CollectionLimits(1, 10, TimeSpan.FromSeconds(5));
+        var before = await observer.ListRoleAssignmentsAsync(Vault(), limits);
+        await Assert.That(before.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(before.Complete).IsTrue();
+
+        var scope = Scope();
+        var receipt = selected.PrepareReceipt(scope, create
+            ? ManagementMutation.CreateRoleAssignment : ManagementMutation.DeleteRoleAssignment);
+        SecretStatus status = create
+            ? (await selected.CreateRoleAssignmentAsync(scope, Role(), PrincipalId, receipt)).Status
+            : (await selected.DeleteRoleAssignmentAsync(scope, receipt)).Status;
+        await Assert.That(status).IsEqualTo(SecretStatus.Success);
+        ManagementAdmission.Receipt(receipt, "independent-effect");
+        var after = await observer.ListRoleAssignmentsAsync(Vault(), limits);
+        await Assert.That(after.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(after.Complete).IsTrue();
+        var baseline = before.Items.Select(Assignment).ToArray();
+        var observed = after.Items.Select(Assignment).ToArray();
+
+        if (collateral == "unchanged") Validate();
+        else
+        {
+            var rejection = await Assert.That(Validate).Throws<NativeCaseFailureException>();
+            await Assert.That(rejection!.Message).IsEqualTo("effect-mismatch");
+        }
+
+        void Validate() => RoleAdministrationEffects.ValidateMutation(
+            create ? "CreateRoleAssignmentAsync" : "DeleteRoleAssignmentAsync", false,
+            scope, PrincipalId, DefinitionId, baseline, observed);
+    }
+
+    [Test]
     [Arguments(true, false)]
     [Arguments(false, false)]
     [Arguments(true, true)]

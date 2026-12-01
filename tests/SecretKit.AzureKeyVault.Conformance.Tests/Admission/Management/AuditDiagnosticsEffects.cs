@@ -282,7 +282,7 @@ internal static class AuditDiagnosticsEffects
         MeasuredEvent[] expected = observed.Where(e =>
             e.VaultResourceId.Equals(query.Vault.ExportResourceId(), StringComparison.OrdinalIgnoreCase) &&
             e.WorkspaceId == query.WorkspaceId && e.Timestamp >= query.Start && e.Timestamp < query.End).ToArray();
-        ManagementAdmission.Require(expected.Length > 0, NativeFailure.ObserverUnavailable);
+        ManagementAdmission.Require(expected.Any(e => e.TriggerId == trigger), NativeFailure.ObserverUnavailable);
         if (result.Error != AuditError.Deadline)
         {
             ManagementAdmission.Require(result.Events.Count > 0 &&

@@ -17,11 +17,12 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 public sealed partial class AzureVaultFixtureProvisionerTests
 {
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task NotificationOriginalRuntimeWriteNormalizesColdAndWarmEnvelopes(bool warm)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task NotificationOriginalRuntimeWriteNormalizesColdAndWarmEnvelopes(bool warm, bool escapedValue)
     {
-        await using var f = await NotificationCaptureScope.Create();
+        await using var f = await NotificationCaptureScope.Create(escapedValue ? "escaped-value" : "");
         f.Seam.Warm = warm;
         using var material = SecretMaterial.FromText(NotificationCaptureScope.Value);
         var window = f.Source.Arm(f.Binding, material);
@@ -270,10 +271,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var target = f.Target();
         var result = await f.Source.RunSetAsync(f.Binding.Selector, f.Client, new(target, material), f.Client.CreateReceipt(target), default);
         var measurement = f.Source.Read(window, f.Binding);
-        // Core preserves Unknown for a dispatched SDK RequestFailedException.
-        // Native rejection settlement must not rewrite that actual SDK status.
+        // Validated rejection preserves the SDK's denial, but malformed
+        // evidence cannot settle the original attempt or acknowledge creation.
         await Assert.That(measurement.Status).IsEqualTo(result.Status);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Status).IsEqualTo(malformed ? SecretStatus.Unknown : SecretStatus.Denied);
         await Assert.That(measurement.Version).IsNull();
         await Assert.That(measurement.NativeAcknowledged || measurement.EmissionEstablished).IsFalse();
         await Assert.That(measurement.NativeSettled).IsEqualTo(!malformed);
@@ -631,6 +632,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 value = fault == "wrong-value" ? "foreign" : fixture.Wire.Secret,
                 attributes = new { enabled = true }
             });
+            if (fault == "escaped-value")
+                json = json.Replace("\"notification-original-value\"",
+                    "\"\\u006eotification-original-value\"", StringComparison.Ordinal);
             if (fault == "malformed") json = "{";
             if (fault == "duplicate") json = json[..^1] + ",\"value\":\"duplicate\"}";
             if (fault == "oversized") json = new string(' ', 4097) + json;

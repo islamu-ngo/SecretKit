@@ -37,6 +37,7 @@ public sealed class NotificationAdministrationTests
         var target = Scope();
         var receipt = client.PrepareReceipt(target, ManagementMutation.DeleteNotification);
         var started = await client.DeleteNotificationAsync(target, receipt);
+        using var handle = started.Value;
 
         var firstCheck = await started.Value.CheckStatusAsync();
         var secondCheck = await started.Value.CheckStatusAsync();
@@ -127,6 +128,7 @@ public sealed class NotificationAdministrationTests
         using var configuration = Configuration();
         var create = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
         var created = await client.CreateOrUpdateNotificationAsync(scope, configuration, create);
+        using var createdHandle = created.Value;
         await Assert.That(created.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(created.Value.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(create.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -136,6 +138,7 @@ public sealed class NotificationAdministrationTests
         await Assert.That(created.Value.State).IsEqualTo(NativeProvisioningState.Succeeded);
         var update = await client.UpdateNotificationAsync(scope, configuration,
             client.PrepareReceipt(scope, ManagementMutation.UpdateNotification));
+        using var updatedHandle = update.Value;
         await Assert.That(update.Status).IsEqualTo(SecretStatus.Success);
         var get = await client.GetNotificationAsync(scope);
         await Assert.That(get.Status).IsEqualTo(SecretStatus.Success);
@@ -157,7 +160,9 @@ public sealed class NotificationAdministrationTests
         await Assert.That(first.IsSecret).IsTrue();
         await Assert.That(JsonSerializer.Serialize(first).Contains("canary", StringComparison.Ordinal)).IsFalse();
         var delete = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
-        await Assert.That((await client.DeleteNotificationAsync(scope, delete)).Status).IsEqualTo(SecretStatus.Success);
+        var deleted = await client.DeleteNotificationAsync(scope, delete);
+        using var deletedHandle = deleted.Value;
+        await Assert.That(deleted.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(delete.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(exists).IsFalse();
         await Assert.That((await client.GetNotificationAsync(scope)).Status).IsEqualTo(SecretStatus.Absent);
@@ -236,14 +241,15 @@ public sealed class NotificationAdministrationTests
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
         var result = await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
-        await Assert.That(result.Value.State).IsEqualTo(NativeProvisioningState.Pending);
+        using var handle = result.Value;
+        await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(completed).IsFalse();
         allowStatus = true;
-        await Assert.That(await result.Value.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await handle.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
         await Assert.That(completed).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
-        await Assert.That(result.Value.RuntimeDeliveryProven).IsFalse();
+        await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Succeeded);
     }
 
     [Test]
@@ -267,6 +273,7 @@ public sealed class NotificationAdministrationTests
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
         var result = await client.DeleteNotificationAsync(scope, receipt);
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        using var handle = result.Value;
         await Assert.That(result.Value.State).IsEqualTo(status == 202 ? NativeProvisioningState.Pending : NativeProvisioningState.Succeeded);
         await Assert.That(deleted).IsEqualTo(status != 202);
         await Assert.That(receipt.Evidence).IsEqualTo(status == 202 ? DispatchEvidence.Pending : DispatchEvidence.Applied);
@@ -297,7 +304,11 @@ public sealed class NotificationAdministrationTests
         var result = await client.DeleteNotificationAsync(scope, receipt);
         await Assert.That(result.Status).IsEqualTo(accepted ? SecretStatus.Success : SecretStatus.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(accepted ? DispatchEvidence.Pending : DispatchEvidence.PossiblyDispatched);
-        if (accepted) await Assert.That(await result.Value.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
+        if (accepted)
+        {
+            using var handle = result.Value;
+            await Assert.That(await handle.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
+        }
     }
 
     [Test]

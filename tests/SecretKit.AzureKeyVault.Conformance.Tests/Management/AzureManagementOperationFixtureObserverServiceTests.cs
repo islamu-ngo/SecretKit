@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Azure.Core;
 using Azure.Core.Pipeline;
+using Azure.ResourceManager;
 using SecretKit.AzureKeyVault.Conformance.Tests.Admission.Management;
 using SecretKit.AzureKeyVault.Management;
 using SecretKit.Core;
@@ -31,6 +32,24 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(f.Native.Read().Released).IsTrue();
         await Assert.That(f.SetupPurges).IsEqualTo(0);
         await Assert.That(f.Prejournaled).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false, "observed")]
+    [Arguments(true, "observer-unavailable")]
+    public async Task OriginalPurgeStatusRejectsObservationsBeforeTheBaseline(bool stale, string reason)
+    {
+        await using var f = new PurgeServiceFixture { StatusObservationPredatesBaseline = stale };
+
+        var result = await f.RunOriginal();
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(!stale);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(stale);
+        await Assert.That(f.SelectedPurges).IsEqualTo(1);
+        await Assert.That(f.SetupPurges).IsEqualTo(0);
+        await Assert.That(f.Native.Read().Resources.Any(r => r.ActiveDispatch != Guid.Empty)).IsEqualTo(stale);
+        await Assert.That(f.Native.Read().Released).IsEqualTo(!stale);
     }
 
     [Test]
@@ -361,6 +380,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         internal ObservationSubscription? Armed;
         internal ManagementReceipt? OriginalReceipt;
         internal string? Fault, PrepareReplyFault, Barrier;
+        internal bool? StatusObservationPredatesBaseline;
         internal bool StatusCaptureBypass;
         internal HttpPipelineTransport SelectedBackend => selectedTransport;
         internal int SelectedPurges, SelectedDeletes, SelectedRecoveries, SelectedUpdates, OriginalStatusReads, OriginalResourceReads,
@@ -449,7 +469,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             selectedTransport = Wire("selected-arm");
             statusTransport = Wire("status-arm");
             resourceTransport = Wire("resource-arm");
-            statusCredential = new("status-arm", this);
+            statusCredential = new("status-arm", this, SelectedAudienceCredential.ArmEnrollmentAudience);
             if (statusDeniedVaultRecover)
                 provisioner = VaultFixtureProvisioner.ForStatusDeniedVaultRecover(Native.Journal,
                     new(Subscription, "fixture-group", "eastus", Tenant, true, true), Baseline,
@@ -1220,7 +1240,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         private ManagementOperation? PendingHandle;
         internal async Task<SecretOutcome<ManagementOperation>> Start(Op.Lease lease, CancellationToken token = default)
         {
-            var client = new VaultAdministration(new PurgeCredential(statusDeniedVaultRecover || statusDeniedVaultUpdate || statusDeniedPurge || statusDeniedNotificationUpdate || statusDeniedNotificationDelete || statusDeniedPrivateConnectionDelete ? "denied-arm" : "selected-arm", this),
+            var client = new VaultAdministration(new PurgeCredential(statusDeniedVaultRecover || statusDeniedVaultUpdate || statusDeniedPurge || statusDeniedNotificationUpdate || statusDeniedNotificationDelete || statusDeniedPrivateConnectionDelete ? "denied-arm" : "selected-arm", this,
+                ArmEnvironment.AzurePublicCloud.DefaultScope),
                 new PurgeSdkSeam(Source.SelectedTransport, this));
             ManagementScope scope = Operation is ManagementMutation.UpdateNotification or ManagementMutation.CreateOrUpdateNotification or ManagementMutation.DeleteNotification
                 ? new NotificationScope(new(new(new(Subscription), "fixture-group"), lease.VaultName), lease.NotificationName!)
@@ -1269,6 +1290,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             var definition = new NativeCaseDefinition(new("AzureKeyVault", Op.Members[0].Operation, Native.Selector.Variant,
                 "controlled", Native.Selector.Case), Op.Members[0].Member);
             var registry = new NativeCaseRegistry();
+            DateTimeOffset armedAt = default;
             Op.Register(registry, environment, [definition], endpoint => new(endpoint,
                 new VaultForwarder(async (request, token) =>
                 {
@@ -1277,7 +1299,27 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                         await request.Content!.ReadAsByteArrayAsync(token), ManagementAdmission.Json)!.Selection;
                     var reply = await Source.DispatchAsync(request, token);
                     if (reply.IsSuccessStatusCode && request.RequestUri.AbsolutePath == "/operation/arm")
+                    {
                         notificationSubscribed = true;
+                        if (StatusObservationPredatesBaseline.HasValue)
+                            armedAt = JsonSerializer.Deserialize<ObservationSubscription>(
+                                await reply.Content.ReadAsByteArrayAsync(token), ManagementAdmission.Json)!.ArmedAt;
+                    }
+                    if (reply.IsSuccessStatusCode && request.RequestUri.AbsolutePath == "/operation/observe" &&
+                        StatusObservationPredatesBaseline is { } stale)
+                    {
+                        using (reply)
+                        {
+                            var observation = JsonSerializer.Deserialize<ObserveLease>(
+                                await request.Content!.ReadAsByteArrayAsync(token), ManagementAdmission.Json)!;
+                            var measurement = JsonSerializer.Deserialize<Op.Measurement>(
+                                await reply.Content.ReadAsByteArrayAsync(token), ManagementAdmission.Json)!;
+                            DateTimeOffset observedAt = armedAt.AddTicks(observation.Phase == "baseline-before-dispatch"
+                                ? 2 : stale ? 1 : 3);
+                            return Reply(200, JsonSerializer.Serialize(measurement with { ObservedAt = observedAt },
+                                new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
+                        }
+                    }
                     if (!prepare || PrepareReplyFault is null) return reply;
                     reply.Dispose();
                     if (PrepareReplyFault == "lost") throw new IOException("controlled-lost-prepare");
@@ -1460,7 +1502,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 if ((statusDeniedVaultRecover || statusDeniedVaultUpdate || statusDeniedPurge || statusDeniedPrivateConnectionDelete) && closing && deleted && !deniedFinalAbsenceHookCalled &&
                     !Native.Wire.Active && !Native.Wire.Deleted &&
                     (!statusDeniedVaultRecover || Native.Read().Resources.Single(r => r.Id == plan.DeletedId) is
-                        { DeleteAttempted: true, InvocationTerminated: true, ActiveDispatch: var recoveryFinalPurgeDispatch } &&
+                    { DeleteAttempted: true, InvocationTerminated: true, ActiveDispatch: var recoveryFinalPurgeDispatch } &&
                         recoveryFinalPurgeDispatch == Guid.Empty))
                 {
                     deniedFinalAbsenceHookCalled = true;
@@ -1665,14 +1707,21 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 }
                 string state = fault switch
                 {
-                    "pending" => "InProgress", "failed" => "Failed", "canceled" => "Canceled",
-                    "unknown" => "future-state", _ => "Succeeded"
+                    "pending" => "InProgress",
+                    "failed" => "Failed",
+                    "canceled" => "Canceled",
+                    "unknown" => "future-state",
+                    _ => "Succeeded"
                 };
                 if (!selected && state == "Succeeded") Native.Wire.Deleted = Fault == "deleted-present";
                 var response = Reply(selected && fault == "absent" ? 404 : 200,
                     selected && fault == "absent" ? """{"error":{"code":"ResourceNotFound"}}""" :
-                    JsonSerializer.Serialize(new { id = StatusPath,
-                        name = StatusPath[(StatusPath.LastIndexOf('/') + 1)..], status = state }));
+                    JsonSerializer.Serialize(new
+                    {
+                        id = StatusPath,
+                        name = StatusPath[(StatusPath.LastIndexOf('/') + 1)..],
+                        status = state
+                    }));
                 if (Barrier == (selected ? "original-poll-body" : "status-body"))
                     await Body(response, selected ? "original-poll-body" : "status-body");
                 return response;
@@ -1694,13 +1743,21 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 if (cleanup && fault != "pending") Native.Wire.Deleted = false;
                 string state = TerminalPurgeWire ? fault switch
                 {
-                    "pending" => "InProgress", "succeeded" => "Succeeded", "canceled" => "Canceled",
-                    "unknown" => "future-state", "failed" => "Failed", _ => statusCanceledPurge || statusCanceledPurgeIndependent || statusCanceledPurgeCancellation ? "Canceled" : "Failed"
+                    "pending" => "InProgress",
+                    "succeeded" => "Succeeded",
+                    "canceled" => "Canceled",
+                    "unknown" => "future-state",
+                    "failed" => "Failed",
+                    _ => statusCanceledPurge || statusCanceledPurgeIndependent || statusCanceledPurgeCancellation ? "Canceled" : "Failed"
                 } : cleanup && fault != "pending" || fault == "succeeded" ? "Succeeded" : "InProgress";
                 var response = Reply(200, role == "selected-arm"
                     ? JsonSerializer.Serialize(new { id = StatusPath, status = state })
-                    : JsonSerializer.Serialize(new { id = StatusPath,
-                        name = StatusPath[(StatusPath.LastIndexOf('/') + 1)..], status = state }));
+                    : JsonSerializer.Serialize(new
+                    {
+                        id = StatusPath,
+                        name = StatusPath[(StatusPath.LastIndexOf('/') + 1)..],
+                        status = state
+                    }));
                 if (cleanup && fault == "challenge")
                 {
                     response.StatusCode = HttpStatusCode.Unauthorized;
@@ -1917,8 +1974,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 if (fault == "lost") throw new IOException("controlled-failed-cleanup-loss");
                 var response = Reply(fault == "denied" ? 403 : fault == "async" ? 202 : 200, fault switch
                 {
-                    "empty" => "", "malformed" => "{", "denied" => "{\"error\":{\"code\":\"Forbidden\"}}",
-                    "failed" => "{\"status\":\"Failed\"}", "async" => "{\"status\":\"InProgress\"}",
+                    "empty" => "",
+                    "malformed" => "{",
+                    "denied" => "{\"error\":{\"code\":\"Forbidden\"}}",
+                    "failed" => "{\"status\":\"Failed\"}",
+                    "async" => "{\"status\":\"InProgress\"}",
                     _ => "{\"status\":\"Succeeded\"}"
                 });
                 if (fault is "async" or "continuation")
@@ -2310,13 +2370,13 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         }
     }
 
-    private sealed class PurgeCredential(string role, PurgeServiceFixture fixture) : TokenCredential
+    private sealed class PurgeCredential(string role, PurgeServiceFixture fixture, string scope) : TokenCredential
     {
         public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("async-only");
         public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
         {
-            if (requestContext.Scopes.Single() != "https://management.azure.com/.default") throw new InvalidOperationException("foreign-audience");
+            if (requestContext.Scopes.Single() != scope) throw new InvalidOperationException("foreign-audience");
             await fixture.Pause(role == "selected-arm" ||
                 role == "denied-arm" && (fixture.Operation == ManagementMutation.DeletePrivateConnection || fixture.statusDeniedVaultUpdate || fixture.statusDeniedVaultRecover || fixture.statusDeniedNotificationDelete)
                 ? "selected-credential" : "status-credential");
@@ -2324,6 +2384,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             return new(role, DateTimeOffset.MaxValue);
         }
     }
+
     private sealed class PurgeSdkSeam(HttpPipelineTransport inner, PurgeServiceFixture fixture) : HttpPipelineTransport
     {
         private int calls;

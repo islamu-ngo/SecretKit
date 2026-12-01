@@ -20,7 +20,8 @@ public sealed class AzureRoleFixtureJournalTests
         var selector = Selector() with
         {
             Operation = "a.management.VaultAdministration.RecoverVaultAsync",
-            Variant = "accessPolicies.selected", Case = "selected-contract"
+            Variant = "accessPolicies.selected",
+            Case = "selected-contract"
         };
         SecretPermission[] permissions = [SecretPermission.Get];
         Guid tenant = Guid.NewGuid();

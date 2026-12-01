@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -77,11 +78,13 @@ internal sealed class VaultNetworkReadCollector
     private readonly Authority privateAuthority, publicAuthority;
     private readonly Limits limits;
     private readonly TimeProvider time;
+    private readonly ArrayPool<byte>? payloadPool;
     private readonly object gate = new();
     private readonly Dictionary<Window, Registration> windows = [];
     private readonly HashSet<Guid> nonces = [], leases = [];
 
-    internal VaultNetworkReadCollector(Authority privateAuthority, Authority publicAuthority, Limits limits, TimeProvider time)
+    internal VaultNetworkReadCollector(Authority privateAuthority, Authority publicAuthority, Limits limits, TimeProvider time,
+        ArrayPool<byte>? payloadPool = null)
     {
         if (!ValidAuthority(privateAuthority) || !ValidAuthority(publicAuthority) || limits is null || time is null ||
             limits.MaximumResponseBytes is < 1024 or > 1024 * 1024 ||
@@ -94,6 +97,7 @@ internal sealed class VaultNetworkReadCollector
         this.publicAuthority = publicAuthority;
         this.limits = limits;
         this.time = time;
+        this.payloadPool = payloadPool;
     }
 
     internal Window Arm(Binding binding)
@@ -165,7 +169,7 @@ internal sealed class VaultNetworkReadCollector
         // The transport owns all mutable response storage until this method's
         // actual SDK task has terminated, including SDK parsing/error handling.
         var credential = new BoundCredential(authority.Credential, budget);
-        var boundary = new NativeTransport(authority, credential, binding, limits, budget);
+        var boundary = new NativeTransport(authority, credential, binding, limits, budget, payloadPool);
         try
         {
             using (boundary)
@@ -258,10 +262,11 @@ internal sealed class VaultNetworkReadCollector
         Require(member.Variants.Contains(b.Original.Selector.Variant, StringComparer.Ordinal));
     }
 
-    private sealed class NativeTransport(Authority authority, BoundCredential credential, Binding binding, Limits limits, Budget budget)
+    private sealed class NativeTransport(Authority authority, BoundCredential credential, Binding binding, Limits limits,
+        Budget budget, ArrayPool<byte>? payloadPool)
         : HttpPipelineTransport, IDisposable
     {
-        private readonly PooledPayloadBuffer payloadBuffer = new(limits.MaximumResponseBytes + 1);
+        private readonly PooledPayloadBuffer payloadBuffer = new(limits.MaximumResponseBytes + 1, payloadPool);
         private byte[] storage => payloadBuffer.Array;
         private Response? response;
         private Stream? input;

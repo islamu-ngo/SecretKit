@@ -46,11 +46,11 @@ public sealed class AzureVaultNotificationEffectValidationTests
         });
         using var session = new Session(backend);
         var actual = subscription
-            ? await session.Selected.ListVaultsAsync(new SubscriptionScope(Subscription), Limits(bounded ? 2 : 10))
-            : await session.Selected.ListVaultsAsync(Vault().ResourceGroup, Limits(bounded ? 2 : 10));
+            ? await session.Selected.ListVaultsBySubscriptionAsync(new SubscriptionScope(Subscription), Limits(bounded ? 2 : 10))
+            : await session.Selected.ListVaultsByResourceGroupAsync(Vault().ResourceGroup, Limits(bounded ? 2 : 10));
         var independent = subscription
-            ? await session.Observer.ListVaultsAsync(new SubscriptionScope(Subscription), Limits())
-            : await session.Observer.ListVaultsAsync(Vault().ResourceGroup, Limits());
+            ? await session.Observer.ListVaultsBySubscriptionAsync(new SubscriptionScope(Subscription), Limits())
+            : await session.Observer.ListVaultsByResourceGroupAsync(Vault().ResourceGroup, Limits());
         await Assert.That(actual.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(independent.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(actual.Complete).IsEqualTo(!bounded);
@@ -119,6 +119,57 @@ public sealed class AzureVaultNotificationEffectValidationTests
                 await ValidateAsync(() => VA.MatchResult(result, measured, Vault(), bounded ? 1 : 10), faithful);
             }
         }
+    }
+
+    [Test]
+    [Arguments("exact")]
+    [Arguments("deletion-time")]
+    [Arguments("purge-time")]
+    [Arguments("purge-protection")]
+    [Arguments("foreign-location")]
+    [Arguments("foreign-subscription")]
+    [Arguments("missing-row")]
+    [Arguments("duplicate-row")]
+    public async Task SingleDeletedVaultRequiresExactIndependentMetadata(string observation)
+    {
+        string persisted = DeletedJson("owned-vault");
+        var selectedBody = JsonNode.Parse(persisted)!;
+        var properties = selectedBody["properties"]!;
+        switch (observation)
+        {
+            case "deletion-time": properties["deletionDate"] = Start.AddDays(1).ToString("O"); break;
+            case "purge-time": properties["scheduledPurgeDate"] = Start.AddDays(31).ToString("O"); break;
+            case "purge-protection": properties["purgeProtectionEnabled"] = true; break;
+        }
+        using var backend = new Backend((request, _) =>
+            Task.FromResult(Json(200, IsObserver(request) ? persisted : selectedBody.ToJsonString())));
+        using var session = new Session(backend);
+        var scope = new DeletedVaultScope(new(Subscription), "eastus", "owned-vault");
+        var selected = await session.Selected.GetDeletedVaultAsync(scope);
+        var observed = await session.Observer.GetDeletedVaultAsync(scope);
+        await Assert.That(selected.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(observed.Status).IsEqualTo(SecretStatus.Success);
+        var item = observed.Value;
+        var row = new VA.DeletedVaultRow(item.Scope.Subscription.SubscriptionId, item.Scope.Location,
+            item.Scope.VaultName, item.DeletedOn, item.ScheduledPurgeOn, item.PurgeProtected);
+        VA.DeletedVaultRow[] rows = observation switch
+        {
+            "foreign-location" => [row with { Location = "westus" }],
+            "foreign-subscription" => [row with { SubscriptionId = Other }],
+            "missing-row" => [],
+            "duplicate-row" => [row, row],
+            _ => [row]
+        };
+        var measurement = Measurement(Configuration()) with
+        {
+            VaultStatus = SecretStatus.Absent,
+            DeletedVaultStatus = SecretStatus.Success,
+            Configuration = null,
+            DeletedVaults = rows
+        };
+
+        await ValidateAsync(() => VA.MatchResult(new(selected.Status, DeletedVault: selected.Value), measurement,
+            Vault(), 10), observation == "exact");
     }
 
     [Test]
@@ -581,7 +632,7 @@ public sealed class AzureVaultNotificationEffectValidationTests
         switch (kind)
         {
             case "vault":
-                var vaults = await client.ListVaultsAsync(Vault().ResourceGroup, limits);
+                var vaults = await client.ListVaultsByResourceGroupAsync(Vault().ResourceGroup, limits);
                 return (new(vaults.Status, Vaults: vaults),
                     measured with { Vaults = vaults.Items.Select(VaultRow).ToArray() });
             case "deleted":
@@ -718,10 +769,10 @@ public sealed class AzureVaultNotificationEffectValidationTests
     private sealed class Session : IDisposable
     {
         private readonly HttpClient http;
-        private readonly SelectedAudienceCredential selected = new(new("administrative", DateTimeOffset.MaxValue,
-            "https://management.azure.com/.default"));
-        private readonly SelectedAudienceCredential observer = new(new("observer", DateTimeOffset.MaxValue,
-            "https://management.azure.com/.default"));
+        private readonly SelectedAudienceCredential selected = SelectedAudienceCredential.ForArm(
+            new("administrative", DateTimeOffset.MaxValue, SelectedAudienceCredential.ArmEnrollmentAudience));
+        private readonly SelectedAudienceCredential observer = SelectedAudienceCredential.ForArm(
+            new("observer", DateTimeOffset.MaxValue, SelectedAudienceCredential.ArmEnrollmentAudience));
         internal Session(HttpMessageHandler backend)
         {
             http = new(backend);

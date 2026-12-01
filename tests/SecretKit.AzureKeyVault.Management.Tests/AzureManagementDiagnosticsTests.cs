@@ -166,6 +166,7 @@ public sealed class AzureManagementDiagnosticsTests
         var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, "eastus", "vault-canary");
         var receipt = client.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
         var result = await client.PurgeDeletedVaultAsync(scope, receipt);
+        using var handle = result.Value;
         using var caller = new Activity("caller").Start();
         using var probe = new Probe { Hostile = hostile };
         probe.Reenter = () =>

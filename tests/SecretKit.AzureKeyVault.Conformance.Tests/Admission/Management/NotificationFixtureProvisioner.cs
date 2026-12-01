@@ -1410,8 +1410,11 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
             Revision = preimage.Revision + 1,
             Resources = preimage.Resources.Select(r => r.Id == plan.ResourceId ? r with
             {
-                CreateAttempted = r.CreateAttempted || !delete, DeleteAttempted = delete,
-                InvocationTerminated = false, ActiveDispatch = dispatch, Absent = false
+                CreateAttempted = r.CreateAttempted || !delete,
+                DeleteAttempted = delete,
+                InvocationTerminated = false,
+                ActiveDispatch = dispatch,
+                Absent = false
             } : r with { Absent = false }).ToArray()
         };
         var capability = new StatusDeniedNotificationDeleteFixtureAdmission(this);
@@ -1611,10 +1614,15 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
                     {
                         State = phase == StatusDeniedNotificationDeleteReadPhase.Baseline ? State.Ready :
                             phase == StatusDeniedNotificationDeleteReadPhase.Selected ? State.Pending : State.Closing,
-                        Journal = initial, Receipts = plan.Receipts, Present = read.Present,
+                        Journal = initial,
+                        Receipts = plan.Receipts,
+                        Present = read.Present,
                         Configuration = read.Configuration is null ? null : Copy(read.Configuration),
-                        NativeState = read.NativeState, ObservedAt = time.GetUtcNow(),
-                        SelectedPlan = plan, SelectedDispatch = dispatch, StatusDeniedDeleteRead = read.StatusDeniedDeleteRead
+                        NativeState = read.NativeState,
+                        ObservedAt = time.GetUtcNow(),
+                        SelectedPlan = plan,
+                        SelectedDispatch = dispatch,
+                        StatusDeniedDeleteRead = read.StatusDeniedDeleteRead
                     };
                 }
                 read.Dispose();
@@ -1711,7 +1719,7 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
             Require(Interlocked.CompareExchange(ref plan.Consumed, 1, 0) == 0);
             var image = ReadPlan(plan.Owner, plan.Selector);
             Require(!image.Closing && image.Idle && image.Resources.Single(r => r.Id == plan.ResourceId) is
-                { CreateAttempted: false, DeleteAttempted: false, SelectedAttempted: false, Absent: false });
+            { CreateAttempted: false, DeleteAttempted: false, SelectedAttempted: false, Absent: false });
             using var before = await Read(plan, linked.Token, caller: caller).ConfigureAwait(false);
             Require(!before.Present);
             outcome = await Mutate(plan, false, linked.Token, caller).ConfigureAwait(false);
@@ -1736,8 +1744,12 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
             lock (plans) prepared.Add(plan);
             return new()
             {
-                State = State.Ready, Journal = image, Receipts = plan.Receipts,
-                Present = true, Configuration = Copy(read.Configuration), ObservedAt = time.GetUtcNow()
+                State = State.Ready,
+                Journal = image,
+                Receipts = plan.Receipts,
+                Present = true,
+                Configuration = Copy(read.Configuration),
+                ObservedAt = time.GetUtcNow()
             };
         }
         finally { Exit(plan); }
@@ -1867,8 +1879,14 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
         if (observed.Present == false)
         {
             var committed = RecordDeniedNotificationDeleteAbsence(plan, observed, token, caller);
-            return new() { State = State.Closing, Journal = committed, Receipts = plan.Receipts,
-                Present = false, ObservedAt = time.GetUtcNow() };
+            return new()
+            {
+                State = State.Closing,
+                Journal = committed,
+                Receipts = plan.Receipts,
+                Present = false,
+                ObservedAt = time.GetUtcNow()
+            };
         }
         // Selection consumed the only child DELETE. Reappearance cannot grant
         // another one, even when its name/label looks owned.
@@ -1890,8 +1908,14 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
         using var absence = await RunDeniedNotificationDeleteRead(plan, Guid.Empty,
             StatusDeniedNotificationDeleteReadPhase.Cleanup, token, caller).ConfigureAwait(false);
         if (absence.Present != false) return Finish(State.Uncertain, plan, absence.Present);
-        return new() { State = State.Closing, Journal = RecordDeniedNotificationDeleteAbsence(plan, absence, token, caller),
-            Receipts = plan.Receipts, Present = false, ObservedAt = time.GetUtcNow() };
+        return new()
+        {
+            State = State.Closing,
+            Journal = RecordDeniedNotificationDeleteAbsence(plan, absence, token, caller),
+            Receipts = plan.Receipts,
+            Present = false,
+            ObservedAt = time.GetUtcNow()
+        };
     }
 
     private readonly RoleFixtureJournal journal;
@@ -2156,10 +2180,10 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
+    // This profile admits known empty mappings only.
     internal static string ConfigurationDigest(NotificationConfiguration configuration) =>
         Digest(configuration.Endpoint.Reveal(),
             string.Join(",", configuration.EventTypes.Order().Select(e => e.ToString())),
-            // This profile admits known empty mappings only.
             configuration.DeliveryAttributes.Count == 0 ? "empty" : throw Failure());
 
     internal static NotificationFixtureProvisioner ForOwnedCleanup(VaultFixtureProvisioner vaultSource,
@@ -2475,8 +2499,8 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
                 read = await readTask.ConfigureAwait(false);
                 if (read.StatusUnknownIndependentRead is { } independentUnknownProof) lock (plans) statusUnknownIndependentOuterTasks.Add(independentUnknownProof, readTask);
                 if (read.StatusUnknownCancellationRead is { } cancellationUnknownProof) lock (plans) statusUnknownCancellationOuterTasks.Add(cancellationUnknownProof, readTask);
-        if (read.StatusDeniedUpdateRead is { } deniedProof) lock (plans) statusDeniedUpdateOuterTasks.Add(deniedProof, readTask);
-        if (read.StatusUnknownRead is { } unknownProof) lock (plans) statusUnknownOuterTasks.Add(unknownProof, readTask);
+                if (read.StatusDeniedUpdateRead is { } deniedProof) lock (plans) statusDeniedUpdateOuterTasks.Add(deniedProof, readTask);
+                if (read.StatusUnknownRead is { } unknownProof) lock (plans) statusUnknownOuterTasks.Add(unknownProof, readTask);
                 linked.Token.ThrowIfCancellationRequested();
             }
             // The host clock can reenter and close either source.
@@ -2590,7 +2614,7 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
             var snapshot = ReadPlan(originalPlan.Owner, originalPlan.Selector);
             Require(RoleFixtureJournal.StatusDeniedNotificationUpdateRoot(snapshot) && snapshot.Closing && snapshot.Idle && prepared.Contains(originalPlan) &&
                 snapshot.Resources.Single(r => r.Id == originalPlan.ResourceId) is
-                    { InvocationTerminated: true, SelectedAttempted: true, DeleteAttempted: false } row &&
+                { InvocationTerminated: true, SelectedAttempted: true, DeleteAttempted: false } row &&
                 row.ActiveDispatch == Guid.Empty && snapshot.Resources.Where(r => r.Id != originalPlan.ResourceId)
                     .All(r => r.ActiveDispatch == Guid.Empty));
             lock (plans) Require(statusDeniedUpdateReads.Keys.Any(p => ReferenceEquals(p.Plan, originalPlan) &&
@@ -2614,11 +2638,16 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
             token.ThrowIfCancellationRequested();
             return new()
             {
-                State = State.Closing, Journal = ReadPlan(originalPlan.Owner, originalPlan.Selector),
-                Receipts = originalPlan.Receipts, Present = read.Present,
+                State = State.Closing,
+                Journal = ReadPlan(originalPlan.Owner, originalPlan.Selector),
+                Receipts = originalPlan.Receipts,
+                Present = read.Present,
                 Configuration = read.Configuration is null ? null : Copy(read.Configuration),
-                ObservedAt = time.GetUtcNow(), SelectedPlan = originalPlan, SelectedDispatch = originalDispatch,
-                NativeState = read.NativeState, StatusDeniedUpdateRead = read.StatusDeniedUpdateRead
+                ObservedAt = time.GetUtcNow(),
+                SelectedPlan = originalPlan,
+                SelectedDispatch = originalDispatch,
+                NativeState = read.NativeState,
+                StatusDeniedUpdateRead = read.StatusDeniedUpdateRead
             };
         }
         catch (Exception exception)
@@ -2650,7 +2679,7 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
             var snapshot = ReadPlan(originalPlan.Owner, originalPlan.Selector);
             Require(snapshot.Closing && prepared.Contains(originalPlan) &&
                 snapshot.Resources.Single(r => r.Id == originalPlan.ResourceId) is
-                    { InvocationTerminated: true, SelectedAttempted: true, DeleteAttempted: false } row &&
+                { InvocationTerminated: true, SelectedAttempted: true, DeleteAttempted: false } row &&
                 row.ActiveDispatch == originalDispatch && snapshot.Resources.Where(r => r.Id != originalPlan.ResourceId)
                     .All(r => r.ActiveDispatch == Guid.Empty));
             lock (plans) Require(statusUnknownReads.Keys.Any(p => ReferenceEquals(p.Plan, originalPlan) &&
@@ -2674,11 +2703,16 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
             token.ThrowIfCancellationRequested();
             return new()
             {
-                State = State.Pending, Journal = ReadPlan(originalPlan.Owner, originalPlan.Selector),
-                Receipts = originalPlan.Receipts, Present = read.Present,
+                State = State.Pending,
+                Journal = ReadPlan(originalPlan.Owner, originalPlan.Selector),
+                Receipts = originalPlan.Receipts,
+                Present = read.Present,
                 Configuration = read.Configuration is null ? null : Copy(read.Configuration),
-                ObservedAt = time.GetUtcNow(), SelectedPlan = originalPlan, SelectedDispatch = originalDispatch,
-                NativeState = read.NativeState, StatusUnknownRead = read.StatusUnknownRead
+                ObservedAt = time.GetUtcNow(),
+                SelectedPlan = originalPlan,
+                SelectedDispatch = originalDispatch,
+                NativeState = read.NativeState,
+                StatusUnknownRead = read.StatusUnknownRead
             };
         }
         catch (Exception exception)
@@ -2710,7 +2744,7 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
             var snapshot = ReadPlan(originalPlan.Owner, originalPlan.Selector);
             Require(snapshot.Closing && prepared.Contains(originalPlan) &&
                 snapshot.Resources.Single(r => r.Id == originalPlan.ResourceId) is
-                    { InvocationTerminated: true, SelectedAttempted: true, DeleteAttempted: false } row &&
+                { InvocationTerminated: true, SelectedAttempted: true, DeleteAttempted: false } row &&
                 row.ActiveDispatch == originalDispatch && snapshot.Resources.Where(r => r.Id != originalPlan.ResourceId)
                     .All(r => r.ActiveDispatch == Guid.Empty));
             lock (plans) Require(statusUnknownIndependentReads.Keys.Any(p => ReferenceEquals(p.Plan, originalPlan) &&
@@ -2734,11 +2768,16 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
             token.ThrowIfCancellationRequested();
             return new()
             {
-                State = State.Pending, Journal = ReadPlan(originalPlan.Owner, originalPlan.Selector),
-                Receipts = originalPlan.Receipts, Present = read.Present,
+                State = State.Pending,
+                Journal = ReadPlan(originalPlan.Owner, originalPlan.Selector),
+                Receipts = originalPlan.Receipts,
+                Present = read.Present,
                 Configuration = read.Configuration is null ? null : Copy(read.Configuration),
-                ObservedAt = time.GetUtcNow(), SelectedPlan = originalPlan, SelectedDispatch = originalDispatch,
-                NativeState = read.NativeState, StatusUnknownIndependentRead = read.StatusUnknownIndependentRead
+                ObservedAt = time.GetUtcNow(),
+                SelectedPlan = originalPlan,
+                SelectedDispatch = originalDispatch,
+                NativeState = read.NativeState,
+                StatusUnknownIndependentRead = read.StatusUnknownIndependentRead
             };
         }
         catch (Exception exception)
@@ -2770,7 +2809,7 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
             var snapshot = ReadPlan(originalPlan.Owner, originalPlan.Selector);
             Require(snapshot.Closing && prepared.Contains(originalPlan) &&
                 snapshot.Resources.Single(r => r.Id == originalPlan.ResourceId) is
-                    { InvocationTerminated: true, SelectedAttempted: true, DeleteAttempted: false } row &&
+                { InvocationTerminated: true, SelectedAttempted: true, DeleteAttempted: false } row &&
                 row.ActiveDispatch == originalDispatch && snapshot.Resources.Where(r => r.Id != originalPlan.ResourceId)
                     .All(r => r.ActiveDispatch == Guid.Empty));
             lock (plans) Require(statusUnknownCancellationReads.Keys.Any(p => ReferenceEquals(p.Plan, originalPlan) &&
@@ -2794,11 +2833,16 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
             token.ThrowIfCancellationRequested();
             return new()
             {
-                State = State.Pending, Journal = ReadPlan(originalPlan.Owner, originalPlan.Selector),
-                Receipts = originalPlan.Receipts, Present = read.Present,
+                State = State.Pending,
+                Journal = ReadPlan(originalPlan.Owner, originalPlan.Selector),
+                Receipts = originalPlan.Receipts,
+                Present = read.Present,
                 Configuration = read.Configuration is null ? null : Copy(read.Configuration),
-                ObservedAt = time.GetUtcNow(), SelectedPlan = originalPlan, SelectedDispatch = originalDispatch,
-                NativeState = read.NativeState, StatusUnknownCancellationRead = read.StatusUnknownCancellationRead
+                ObservedAt = time.GetUtcNow(),
+                SelectedPlan = originalPlan,
+                SelectedDispatch = originalDispatch,
+                NativeState = read.NativeState,
+                StatusUnknownCancellationRead = read.StatusUnknownCancellationRead
             };
         }
         catch (Exception exception)
@@ -3763,8 +3807,8 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
             StatusUpdateIndependentRead = read.StatusUpdateIndependentRead,
             StatusUnknownIndependentRead = read.StatusUnknownIndependentRead,
             StatusUnknownCancellationRead = read.StatusUnknownCancellationRead,
-                StatusDeniedUpdateRead = read.StatusDeniedUpdateRead,
-                StatusUnknownRead = read.StatusUnknownRead,
+            StatusDeniedUpdateRead = read.StatusDeniedUpdateRead,
+            StatusUnknownRead = read.StatusUnknownRead,
             StatusCreateIndependentRead = read.StatusCreateIndependentRead,
             StatusUpdateRead = read.StatusUpdateRead,
             StatusCreateRead = read.StatusCreateRead,
@@ -4490,12 +4534,12 @@ internal sealed class NotificationFixtureProvisioner : IAsyncDisposable
         private OwnedArmResponse.ParserCustody? parser;
         private readonly List<OwnedArmResponse.ParserCustody> fixtureParsers = [];
         private bool fixtureDisposed, fixtureDisposalFailed, fixtureEmpty;
+        // A lazy201 can be ignored by the SDK. Only its actual native
+        // status GET may supply the downstream parse, never a readback.
         internal bool FixtureDrainComplete => ((StatusNotificationUpdateIndependentSelector(plan.Selector) || StatusDeniedNotificationUpdateSelector(plan.Selector) || StatusDeniedNotificationDeleteSelector(plan.Selector) || StatusUnknownNotificationUpdateSelector(plan.Selector) || StatusUnknownNotificationUpdateIndependentSelector(plan.Selector) || StatusUnknownNotificationUpdateCancellationSelector(plan.Selector)) || StatusNotificationCreateIndependentSelector(plan.Selector)) &&
             fixtureDisposed && !fixtureDisposalFailed && Valid &&
             (fixtureEmpty && fixtureParsers.Count == 0 ||
                 fixtureParsers.Count != 0 && fixtureParsers.All(p => p.Complete && !p.Invalid) ||
-                // A lazy201 can be ignored by the SDK. Only its actual native
-                // status GET may supply the downstream parse, never a readback.
                 method == RequestMethod.Put && StatusSent && fixtureParsers is [var initial, var final] &&
                     !initial.Invalid && final.Complete && !final.Invalid);
         private System.Action? validateReadCompletion;

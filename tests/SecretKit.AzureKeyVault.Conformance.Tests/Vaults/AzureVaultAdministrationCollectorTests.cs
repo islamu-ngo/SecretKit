@@ -665,6 +665,33 @@ public sealed class AzureVaultAdministrationCollectorTests
     }
 
     [Test]
+    [Arguments(false, 200, 1, true, 1)]
+    [Arguments(false, 404, 1, true, 1)]
+    [Arguments(true, 200, 1, true, 2)]
+    [Arguments(false, 200, 2, false, 1)]
+    [Arguments(false, 404, 2, false, 1)]
+    [Arguments(true, 200, 2, false, 1)]
+    public async Task DeferredTimerCannotExtendTheArmedMetadataWindow(
+        bool paged, int status, int secondsDuringRequest, bool complete, int requests)
+    {
+        using var f = new Fixture();
+        var b = Binding(paged ? C.ReadKind.ListVaultsGroup : C.ReadKind.GetVault);
+        var window = f.Source.Arm(b);
+        f.Clock.Advance(TimeSpan.FromSeconds(8));
+        f.Backend.Status = status;
+        if (paged) f.Backend.Next = Next();
+        f.Backend.OnFirstSend = () => f.Clock.Advance(TimeSpan.FromSeconds(secondsDuringRequest), fireTimers: false);
+
+        var result = await f.Source.CollectAsync(window, b);
+
+        await Assert.That(result.Failure).IsEqualTo(complete ? C.Failure.None : C.Failure.Deadline);
+        await Assert.That(result.ResponseComplete).IsEqualTo(complete);
+        await Assert.That(result.ResourceAbsent).IsEqualTo(complete && !paged ? status == 404 : (bool?)null);
+        await Assert.That(result.InventoryComplete).IsEqualTo(complete && paged);
+        await Assert.That(f.Backend.Requests.Count).IsEqualTo(requests);
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task OwnedResponseBuffersAreClearedOnSuccessAndFailure(bool malformed)
@@ -792,11 +819,13 @@ public sealed class AzureVaultAdministrationCollectorTests
         internal int Status = 200;
         internal bool Empty, Throw, PauseRead, Disposed, IgnoreCancellationUntilReleased, Available = true;
         internal ReadStream? LastStream;
+        internal Action? OnFirstSend;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var uri = request.RequestUri!;
             Requests.Add(new(request.Method, uri.GetLeftPart(UriPartial.Authority), uri.AbsolutePath, uri.Query,
                 request.Content is null ? null : await request.Content.ReadAsStringAsync(token), request.Headers.Authorization?.ToString()));
+            if (Requests.Count == 1) OnFirstSend?.Invoke();
             if (Throw) throw new HttpRequestException("protected-native-payload");
             int status = Status;
             bool second = uri.Query.Contains("skiptoken", StringComparison.Ordinal);
@@ -962,9 +991,10 @@ public sealed class AzureVaultAdministrationCollectorTests
             timers.Add(timer);
             return timer;
         }
-        internal void Advance(TimeSpan duration)
+        internal void Advance(TimeSpan duration, bool fireTimers = true)
         {
             ticks += duration.Ticks;
+            if (!fireTimers) return;
             foreach (var timer in timers.ToArray())
                 if (timer.Due <= ticks) { timer.Due = long.MaxValue; timer.Fire(); }
         }

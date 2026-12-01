@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Azure;
@@ -611,9 +611,11 @@ internal sealed class NotificationRuntimeTriggerCapture :
 
     private static void MatchMaterial(JsonElement value, Call call)
     {
-        byte[] bytes = Encoding.UTF8.GetBytes(value.GetString()!);
-        try { Require(CryptographicOperations.FixedTimeEquals(bytes, call.Expected)); }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
+        var reader = new Utf8JsonReader(JsonMarshal.GetRawUtf8Value(value));
+        Require(reader.Read() && reader.TokenType == JsonTokenType.String);
+        using var decoded = new PooledPayloadBuffer(reader.ValueSpan.Length);
+        int length = reader.CopyString(decoded.Memory.Span);
+        Require(CryptographicOperations.FixedTimeEquals(decoded.Memory.Span[..length], call.Expected));
     }
 
     private byte[] Export(SecretMaterial material)

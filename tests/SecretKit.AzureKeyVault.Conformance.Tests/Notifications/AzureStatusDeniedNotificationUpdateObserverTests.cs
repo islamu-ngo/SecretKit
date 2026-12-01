@@ -13,13 +13,14 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task StatusDeniedNotificationUpdateOriginalJoinsIndependentCompletionBeforeCleanup(bool unauthorized)
     {
         await using var f = new PurgeServiceFixture("denied-authority", ManagementMutation.UpdateNotification,
-            statusDeniedNotificationUpdate: true) { Fault = unauthorized ? "original-unauthorized" : null };
+            statusDeniedNotificationUpdate: true)
+        { Fault = unauthorized ? "original-unauthorized" : null };
         var tap = new CancellationStatusTap(f.Source);
         await Assert.That((await f.RunOriginal(tap)).Passed).IsTrue();
         await Assert.That(tap.Checks.Count).IsEqualTo(1);
         await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Denied);
         await Assert.That(ReferenceEquals(tap.Start!.Result.Value, tap.Checks[0].Handle)).IsTrue();
-        await Assert.That(tap.Checks[0].Handle.State).IsEqualTo(NativeProvisioningState.Failed);
+        await Assert.That(tap.Checks[0].Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.SelectedUpdates).IsEqualTo(1);
         await Assert.That(f.OriginalStatusReads).IsEqualTo(1);
@@ -45,7 +46,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task StatusDeniedNotificationUpdateStatusOnlyFaultCannotBorrowValidNativeRead(string fault)
     {
         await using var f = new PurgeServiceFixture("denied-authority", ManagementMutation.UpdateNotification,
-            statusDeniedNotificationUpdate: true) { Fault = fault };
+            statusDeniedNotificationUpdate: true)
+        { Fault = fault };
         await Assert.That((await f.RunOriginal()).Passed).IsFalse();
         await Assert.That(f.SelectedUpdates).IsEqualTo(1);
         await Assert.That(f.OriginalStatusReads).IsEqualTo(0);
@@ -60,7 +62,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task StatusDeniedNotificationUpdateNativeReadFaultCannotBorrowValidStatus(string fault)
     {
         await using var f = new PurgeServiceFixture("denied-authority", ManagementMutation.UpdateNotification,
-            statusDeniedNotificationUpdate: true) { Fault = fault };
+            statusDeniedNotificationUpdate: true)
+        { Fault = fault };
         await Assert.That((await f.RunOriginal()).Passed).IsFalse();
         await Assert.That(f.SelectedUpdates).IsEqualTo(1);
         await Assert.That(f.IndependentStatusReads).IsEqualTo(1);
@@ -79,7 +82,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task StatusDeniedNotificationUpdateOtherSelectedResultCannotSettleOriginal(string fault)
     {
         await using var f = new PurgeServiceFixture("denied-authority", ManagementMutation.UpdateNotification,
-            statusDeniedNotificationUpdate: true) { Fault = fault };
+            statusDeniedNotificationUpdate: true)
+        { Fault = fault };
         await Assert.That((await f.RunOriginal()).Passed).IsFalse();
         await Assert.That(f.SelectedUpdates).IsEqualTo(1);
         await Assert.That(f.OriginalStatusReads).IsEqualTo(1);

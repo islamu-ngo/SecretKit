@@ -37,7 +37,8 @@ internal sealed class RoleFixtureJournal(string directory)
     }
     internal static Snapshot CopyStatusDeniedVaultRecoverSnapshot(Snapshot state) => state with
     {
-        Selector = state.Selector with { }, Resources = state.Resources.Select(r => r with { }).ToArray(),
+        Selector = state.Selector with { },
+        Resources = state.Resources.Select(r => r with { }).ToArray(),
         RecoverVault = state.RecoverVault is not { } slot ? null : slot with
         { Baseline = CopySettings(slot.Baseline), Selected = CopySettings(slot.Selected) }
     };
@@ -73,8 +74,11 @@ internal sealed class RoleFixtureJournal(string directory)
             v[5] == "providers" && v[6] == "Microsoft.KeyVault" && v[7] == "vaults" &&
             v[8].Length == 24 && v[8].StartsWith("skv", StringComparison.Ordinal) && v[8][3..].All(char.IsAsciiHexDigit) &&
             state.Resources[0].Id == slot.VaultId && !state.Resources[0].CleanupOnly &&
-            state.Resources[1] is { CleanupOnly: true, CreateAttempted: false, DeleteAttempted: false,
-                SelectedAttempted: false, InvocationTerminated: false } secret &&
+            state.Resources[1] is
+            {
+                CleanupOnly: true, CreateAttempted: false, DeleteAttempted: false,
+                SelectedAttempted: false, InvocationTerminated: false
+            } secret &&
             secret.ActiveDispatch == Guid.Empty && secret.Id == slot.VaultId + "/secrets/" + VaultFixtureProvisioner.Canary &&
             state.Resources[2] is { CleanupOnly: false, SelectedAttempted: false } deleted &&
             deleted.Id == slot.DeletedVaultId &&
@@ -116,16 +120,20 @@ internal sealed class RoleFixtureJournal(string directory)
 
     internal static Snapshot StatusDeniedVaultRecoverFixtureImage(Snapshot a, string id, Guid dispatch,
         VaultFixtureProvisioner.StatusDeniedVaultRecoverFixtureAction action, bool end, bool settled) => a with
-    {
-        Revision = a.Revision + 1,
-        Resources = a.Resources.Select(r => r.Id != id ? r : end
-            ? r with { InvocationTerminated = true, ActiveDispatch = settled ? Guid.Empty : dispatch }
-            : r with { CreateAttempted = r.CreateAttempted || action is VaultFixtureProvisioner.StatusDeniedVaultRecoverFixtureAction.PrepareVault or
-                    VaultFixtureProvisioner.StatusDeniedVaultRecoverFixtureAction.PrepareDeleted,
-                DeleteAttempted = r.DeleteAttempted || action is VaultFixtureProvisioner.StatusDeniedVaultRecoverFixtureAction.CleanupDelete or
-                    VaultFixtureProvisioner.StatusDeniedVaultRecoverFixtureAction.CleanupPurge,
-                InvocationTerminated = false, ActiveDispatch = dispatch }).ToArray()
-    };
+        {
+            Revision = a.Revision + 1,
+            Resources = a.Resources.Select(r => r.Id != id ? r : end
+                ? r with { InvocationTerminated = true, ActiveDispatch = settled ? Guid.Empty : dispatch }
+                : r with
+                {
+                    CreateAttempted = r.CreateAttempted || action is VaultFixtureProvisioner.StatusDeniedVaultRecoverFixtureAction.PrepareVault or
+                        VaultFixtureProvisioner.StatusDeniedVaultRecoverFixtureAction.PrepareDeleted,
+                    DeleteAttempted = r.DeleteAttempted || action is VaultFixtureProvisioner.StatusDeniedVaultRecoverFixtureAction.CleanupDelete or
+                        VaultFixtureProvisioner.StatusDeniedVaultRecoverFixtureAction.CleanupPurge,
+                    InvocationTerminated = false,
+                    ActiveDispatch = dispatch
+                }).ToArray()
+        };
     private static bool DeniedVaultRecoverFixtureEdge(Snapshot a, Snapshot b, string id, Guid dispatch,
         VaultFixtureProvisioner.StatusDeniedVaultRecoverFixtureAction action, bool end, bool settled)
     {
@@ -185,8 +193,13 @@ internal sealed class RoleFixtureJournal(string directory)
             var maximum = next with
             {
                 Resources = next.Resources.Select(r => r with { ActiveDispatch = next.LeaseId }).ToArray(),
-                RecoverVault = next.RecoverVault! with { InvocationDispatch = next.LeaseId,
-                    SettledDispatch = next.LeaseId, Disposition = RecoverVaultDisposition.Recovered, DeletedBaselineSha256 = new string('F', 64) }
+                RecoverVault = next.RecoverVault! with
+                {
+                    InvocationDispatch = next.LeaseId,
+                    SettledDispatch = next.LeaseId,
+                    Disposition = RecoverVaultDisposition.Recovered,
+                    DeletedBaselineSha256 = new string('F', 64)
+                }
             };
             Require(JsonSerializer.SerializeToUtf8Bytes(new Frame(long.MaxValue, new string('F', 64), maximum),
                 ManagementAdmission.Json).Length <= MaximumFrame);
@@ -237,8 +250,11 @@ internal sealed class RoleFixtureJournal(string directory)
         Require(StatusDeniedVaultRecoverRoot(state));
         if (previous is null)
         {
-            Require(!state.Closing && state.RecoverVault is { InvocationDispatch: var d, SettledDispatch: var s,
-                Disposition: RecoverVaultDisposition.None, DeletedBaselineSha256: null } && d == Guid.Empty && s == Guid.Empty &&
+            Require(!state.Closing && state.RecoverVault is
+            {
+                InvocationDispatch: var d, SettledDispatch: var s,
+                Disposition: RecoverVaultDisposition.None, DeletedBaselineSha256: null
+            } && d == Guid.Empty && s == Guid.Empty &&
                 state.Resources.All(r => !r.CreateAttempted && !r.DeleteAttempted && !r.SelectedAttempted &&
                     !r.InvocationTerminated && !r.Absent && r.ActiveDispatch == Guid.Empty));
             return;
@@ -343,7 +359,8 @@ internal sealed class RoleFixtureJournal(string directory)
     }
     internal static Snapshot CopyStatusDeniedVaultUpdateSnapshot(Snapshot state) => state with
     {
-        Selector = state.Selector with { }, Resources = state.Resources.Select(r => r with { }).ToArray(),
+        Selector = state.Selector with { },
+        Resources = state.Resources.Select(r => r with { }).ToArray(),
         CreateOrUpdateVault = state.CreateOrUpdateVault is not { } slot ? null : slot with
         { Baseline = CopySettings(slot.Baseline), Selected = CopySettings(slot.Selected) }
     };
@@ -376,8 +393,11 @@ internal sealed class RoleFixtureJournal(string directory)
             v[5] == "providers" && v[6] == "Microsoft.KeyVault" && v[7] == "vaults" &&
             v[8].Length == 24 && v[8].StartsWith("skv", StringComparison.Ordinal) && v[8][3..].All(char.IsAsciiHexDigit) &&
             state.Resources[0].Id == slot.VaultId && !state.Resources[0].CleanupOnly &&
-            state.Resources[1] is { CleanupOnly: true, CreateAttempted: false, DeleteAttempted: false,
-                SelectedAttempted: false, InvocationTerminated: false } secret &&
+            state.Resources[1] is
+            {
+                CleanupOnly: true, CreateAttempted: false, DeleteAttempted: false,
+                SelectedAttempted: false, InvocationTerminated: false
+            } secret &&
             secret.ActiveDispatch == Guid.Empty && secret.Id == slot.VaultId + "/secrets/" + VaultFixtureProvisioner.Canary &&
             state.Resources[2] is { CleanupOnly: true, CreateAttempted: false, SelectedAttempted: false } deleted &&
             deleted.Id == $"/subscriptions/{v[2]}/providers/Microsoft.KeyVault/locations/{b.Location}/deletedVaults/{v[8]}" &&
@@ -406,10 +426,19 @@ internal sealed class RoleFixtureJournal(string directory)
         SameStatusDeniedVaultUpdateSnapshot(StatusDeniedVaultUpdateSelectedImage(a, dispatch, edge), b);
 
     internal static Snapshot StatusDeniedVaultUpdateFixtureImage(Snapshot a, string id, Guid dispatch, bool delete, bool end, bool settled) =>
-        a with { Revision = a.Revision + 1, Resources = a.Resources.Select(r => r.Id != id ? r : end
+        a with
+        {
+            Revision = a.Revision + 1,
+            Resources = a.Resources.Select(r => r.Id != id ? r : end
             ? r with { InvocationTerminated = true, ActiveDispatch = settled ? Guid.Empty : dispatch }
-            : r with { CreateAttempted = r.CreateAttempted || !delete, DeleteAttempted = delete,
-                InvocationTerminated = false, ActiveDispatch = dispatch }).ToArray() };
+            : r with
+            {
+                CreateAttempted = r.CreateAttempted || !delete,
+                DeleteAttempted = delete,
+                InvocationTerminated = false,
+                ActiveDispatch = dispatch
+            }).ToArray()
+        };
     private static bool DeniedVaultUpdateFixtureEdge(Snapshot a, Snapshot b, string id, Guid dispatch, bool delete, bool end, bool settled)
     {
         var row = a.Resources.SingleOrDefault(r => r.Id == id);
@@ -453,8 +482,12 @@ internal sealed class RoleFixtureJournal(string directory)
             var maximum = next with
             {
                 Resources = next.Resources.Select(r => r with { ActiveDispatch = next.LeaseId }).ToArray(),
-                CreateOrUpdateVault = next.CreateOrUpdateVault! with { InvocationDispatch = next.LeaseId,
-                    SettledDispatch = next.LeaseId, Disposition = CreateOrUpdateVaultDisposition.Updated }
+                CreateOrUpdateVault = next.CreateOrUpdateVault! with
+                {
+                    InvocationDispatch = next.LeaseId,
+                    SettledDispatch = next.LeaseId,
+                    Disposition = CreateOrUpdateVaultDisposition.Updated
+                }
             };
             Require(JsonSerializer.SerializeToUtf8Bytes(new Frame(long.MaxValue, new string('F', 64), maximum),
                 ManagementAdmission.Json).Length <= MaximumFrame);
@@ -505,8 +538,11 @@ internal sealed class RoleFixtureJournal(string directory)
         Require(StatusDeniedVaultUpdateRoot(state));
         if (previous is null)
         {
-            Require(!state.Closing && state.CreateOrUpdateVault is { InvocationDispatch: var d, SettledDispatch: var s,
-                Disposition: CreateOrUpdateVaultDisposition.None } && d == Guid.Empty && s == Guid.Empty &&
+            Require(!state.Closing && state.CreateOrUpdateVault is
+            {
+                InvocationDispatch: var d, SettledDispatch: var s,
+                Disposition: CreateOrUpdateVaultDisposition.None
+            } && d == Guid.Empty && s == Guid.Empty &&
                 state.Resources.All(r => !r.CreateAttempted && !r.DeleteAttempted && !r.SelectedAttempted &&
                     !r.InvocationTerminated && !r.Absent && r.ActiveDispatch == Guid.Empty));
             return;
@@ -624,7 +660,8 @@ internal sealed class RoleFixtureJournal(string directory)
 
     internal static Snapshot CopyStatusDeniedPrivateConnectionDeleteSnapshot(Snapshot state) => state with
     {
-        Selector = state.Selector with { }, Resources = state.Resources.Select(r => r with { }).ToArray(),
+        Selector = state.Selector with { },
+        Resources = state.Resources.Select(r => r with { }).ToArray(),
         PrivateEndpoint = state.PrivateEndpoint is not { } slot ? null : slot with
         { Declaration = slot.Declaration with { }, Connection = slot.Connection is null ? null : slot.Connection with { } }
     };
@@ -650,15 +687,21 @@ internal sealed class RoleFixtureJournal(string directory)
     private static Snapshot DeniedPrivateDeleteSelectedImage(Snapshot state, Guid dispatch, int edge)
     {
         var slot = state.PrivateEndpoint!;
-        return state with { Revision = state.Revision + 1, PrivateEndpoint = slot with
+        return state with
         {
-            StatusDeleteSettledDispatch = edge == 4 ? dispatch : slot.StatusDeleteSettledDispatch,
-            Connection = slot.Connection! with
+            Revision = state.Revision + 1,
+            PrivateEndpoint = slot with
             {
-                SelectedAttempted = true, DeleteAttempted = true,
-                InvocationTerminated = edge is 2 or 4 or 5, ActiveDispatch = edge == 4 ? Guid.Empty : dispatch
+                StatusDeleteSettledDispatch = edge == 4 ? dispatch : slot.StatusDeleteSettledDispatch,
+                Connection = slot.Connection! with
+                {
+                    SelectedAttempted = true,
+                    DeleteAttempted = true,
+                    InvocationTerminated = edge is 2 or 4 or 5,
+                    ActiveDispatch = edge == 4 ? Guid.Empty : dispatch
+                }
             }
-        } };
+        };
     }
     private static bool DeniedPrivateDeleteSelectedEdge(Snapshot state, Snapshot next, Guid dispatch, int edge) =>
         dispatch != Guid.Empty && (edge == 5 || !state.Closing) && StatusPrivateConnectionReadyRows(state) &&
@@ -1412,7 +1455,8 @@ internal sealed class RoleFixtureJournal(string directory)
                 Resources = prepared.Resources.Select(r => r with { ActiveDispatch = prepared.LeaseId }).ToArray(),
                 PurgeDeletedVault = prepared.PurgeDeletedVault! with
                 {
-                    InvocationDispatch = prepared.LeaseId, SettledDispatch = prepared.LeaseId,
+                    InvocationDispatch = prepared.LeaseId,
+                    SettledDispatch = prepared.LeaseId,
                     CanceledStage = StatusCanceledPurgeStage.OriginalAdmitted
                 }
             };
@@ -1512,7 +1556,8 @@ internal sealed class RoleFixtureJournal(string directory)
                 Resources = prepared.Resources.Select(r => r with { ActiveDispatch = prepared.LeaseId }).ToArray(),
                 PurgeDeletedVault = prepared.PurgeDeletedVault! with
                 {
-                    InvocationDispatch = prepared.LeaseId, SettledDispatch = prepared.LeaseId,
+                    InvocationDispatch = prepared.LeaseId,
+                    SettledDispatch = prepared.LeaseId,
                     CanceledStage = StatusCanceledPurgeStage.OriginalAdmitted
                 }
             };
@@ -1613,7 +1658,8 @@ internal sealed class RoleFixtureJournal(string directory)
                 Resources = prepared.Resources.Select(r => r with { ActiveDispatch = prepared.LeaseId }).ToArray(),
                 PurgeDeletedVault = prepared.PurgeDeletedVault! with
                 {
-                    InvocationDispatch = prepared.LeaseId, SettledDispatch = prepared.LeaseId,
+                    InvocationDispatch = prepared.LeaseId,
+                    SettledDispatch = prepared.LeaseId,
                     CanceledStage = StatusCanceledPurgeStage.OriginalAdmitted
                 }
             };
@@ -1705,9 +1751,16 @@ internal sealed class RoleFixtureJournal(string directory)
             if (state is not null) { Require(preparation.AcceptPostimage(this, state)); return state; }
             Require(preparation.ValidateInitial(this, owner, selector));
             var prepared = preparation.Postimage;
-            var maximum = prepared with { PurgeDeletedVault = prepared.PurgeDeletedVault! with
-                { DeniedStage = StatusDeniedPurgeStage.DeniedObserved, InvocationDispatch = prepared.LeaseId,
-                    SettledDispatch = prepared.LeaseId, Disposition = PurgeDeletedVaultDisposition.Purged } };
+            var maximum = prepared with
+            {
+                PurgeDeletedVault = prepared.PurgeDeletedVault! with
+                {
+                    DeniedStage = StatusDeniedPurgeStage.DeniedObserved,
+                    InvocationDispatch = prepared.LeaseId,
+                    SettledDispatch = prepared.LeaseId,
+                    Disposition = PurgeDeletedVaultDisposition.Purged
+                }
+            };
             Require(JsonSerializer.SerializeToUtf8Bytes(new Frame(long.MaxValue, new string('F', 64), maximum),
                 ManagementAdmission.Json).Length <= MaximumFrame);
             return prepared;
@@ -1946,7 +1999,8 @@ internal sealed class RoleFixtureJournal(string directory)
                 Resources = prepared.Resources.Select(r => r with { ActiveDispatch = prepared.LeaseId }).ToArray(),
                 PurgeDeletedVault = prepared.PurgeDeletedVault! with
                 {
-                    InvocationDispatch = prepared.LeaseId, SettledDispatch = prepared.LeaseId,
+                    InvocationDispatch = prepared.LeaseId,
+                    SettledDispatch = prepared.LeaseId,
                     PendingStage = failed || failedIndependent || failedCancellation ? default : StatusPendingPurgeStage.OriginalAdmitted,
                     FailedStage = failed || failedIndependent || failedCancellation ? StatusFailedPurgeStage.OriginalAdmitted : default,
                     Disposition = failed || failedIndependent || failedCancellation ? PurgeDeletedVaultDisposition.None : PurgeDeletedVaultDisposition.Purged
@@ -2349,8 +2403,13 @@ internal sealed class RoleFixtureJournal(string directory)
                 Resources = [previous.Resources[0], previous.Resources[1],
                     row with { ActiveDispatch = active, InvocationTerminated = terminated,
                         SelectedAttempted = invocation != Guid.Empty }],
-                PurgeDeletedVault = old with { CanceledStage = stage, InvocationDispatch = invocation,
-                    SettledDispatch = settled, Disposition = disposition }
+                PurgeDeletedVault = old with
+                {
+                    CanceledStage = stage,
+                    InvocationDispatch = invocation,
+                    SettledDispatch = settled,
+                    Disposition = disposition
+                }
             };
         if (old.CanceledStage == StatusCanceledPurgeStage.Prepared)
         {
@@ -2366,15 +2425,24 @@ internal sealed class RoleFixtureJournal(string directory)
                 var nextRow = state.Resources[index];
                 bool cleanup = previous.Closing;
                 bool eligible = !cleanup ? !priorRow.CreateAttempted &&
-                    (index == 0 || previous.Resources[0] is { CreateAttempted: true, InvocationTerminated: true,
-                        ActiveDispatch: var first } && first == Guid.Empty)
+                    (index == 0 || previous.Resources[0] is
+                    {
+                        CreateAttempted: true, InvocationTerminated: true,
+                        ActiveDispatch: var first
+                    } && first == Guid.Empty)
                     : index == 2 && priorRow is { CreateAttempted: true, InvocationTerminated: true, DeleteAttempted: false } &&
                         previous.Resources[0] is { CreateAttempted: true, InvocationTerminated: true };
                 if (previous.Idle && eligible && nextRow.ActiveDispatch != Guid.Empty)
                 {
                     var rows = previous.Resources.Select(r => r with { Absent = false }).ToArray();
-                    rows[index] = priorRow with { CreateAttempted = priorRow.CreateAttempted || !cleanup,
-                        DeleteAttempted = cleanup, ActiveDispatch = nextRow.ActiveDispatch, InvocationTerminated = false, Absent = false };
+                    rows[index] = priorRow with
+                    {
+                        CreateAttempted = priorRow.CreateAttempted || !cleanup,
+                        DeleteAttempted = cleanup,
+                        ActiveDispatch = nextRow.ActiveDispatch,
+                        InvocationTerminated = false,
+                        Absent = false
+                    };
                     if (Same(previous with { Resources = rows })) return;
                 }
                 if (priorRow.ActiveDispatch != Guid.Empty && !priorRow.InvocationTerminated)
@@ -2502,8 +2570,13 @@ internal sealed class RoleFixtureJournal(string directory)
                 Resources = [previous.Resources[0], previous.Resources[1],
                     row with { ActiveDispatch = active, InvocationTerminated = terminated,
                         SelectedAttempted = invocation != Guid.Empty }],
-                PurgeDeletedVault = old with { CanceledStage = stage, InvocationDispatch = invocation,
-                    SettledDispatch = settled, Disposition = disposition }
+                PurgeDeletedVault = old with
+                {
+                    CanceledStage = stage,
+                    InvocationDispatch = invocation,
+                    SettledDispatch = settled,
+                    Disposition = disposition
+                }
             };
         if (old.CanceledStage == StatusCanceledPurgeStage.Prepared)
         {
@@ -2519,15 +2592,24 @@ internal sealed class RoleFixtureJournal(string directory)
                 var nextRow = state.Resources[index];
                 bool cleanup = previous.Closing;
                 bool eligible = !cleanup ? !priorRow.CreateAttempted &&
-                    (index == 0 || previous.Resources[0] is { CreateAttempted: true, InvocationTerminated: true,
-                        ActiveDispatch: var first } && first == Guid.Empty)
+                    (index == 0 || previous.Resources[0] is
+                    {
+                        CreateAttempted: true, InvocationTerminated: true,
+                        ActiveDispatch: var first
+                    } && first == Guid.Empty)
                     : index == 2 && priorRow is { CreateAttempted: true, InvocationTerminated: true, DeleteAttempted: false } &&
                         previous.Resources[0] is { CreateAttempted: true, InvocationTerminated: true };
                 if (previous.Idle && eligible && nextRow.ActiveDispatch != Guid.Empty)
                 {
                     var rows = previous.Resources.Select(r => r with { Absent = false }).ToArray();
-                    rows[index] = priorRow with { CreateAttempted = priorRow.CreateAttempted || !cleanup,
-                        DeleteAttempted = cleanup, ActiveDispatch = nextRow.ActiveDispatch, InvocationTerminated = false, Absent = false };
+                    rows[index] = priorRow with
+                    {
+                        CreateAttempted = priorRow.CreateAttempted || !cleanup,
+                        DeleteAttempted = cleanup,
+                        ActiveDispatch = nextRow.ActiveDispatch,
+                        InvocationTerminated = false,
+                        Absent = false
+                    };
                     if (Same(previous with { Resources = rows })) return;
                 }
                 if (priorRow.ActiveDispatch != Guid.Empty && !priorRow.InvocationTerminated)
@@ -2656,8 +2738,13 @@ internal sealed class RoleFixtureJournal(string directory)
                 Resources = [previous.Resources[0], previous.Resources[1],
                     row with { ActiveDispatch = active, InvocationTerminated = terminated,
                         SelectedAttempted = invocation != Guid.Empty }],
-                PurgeDeletedVault = old with { CanceledStage = stage, InvocationDispatch = invocation,
-                    SettledDispatch = settled, Disposition = disposition }
+                PurgeDeletedVault = old with
+                {
+                    CanceledStage = stage,
+                    InvocationDispatch = invocation,
+                    SettledDispatch = settled,
+                    Disposition = disposition
+                }
             };
         if (old.CanceledStage == StatusCanceledPurgeStage.Prepared)
         {
@@ -2673,15 +2760,24 @@ internal sealed class RoleFixtureJournal(string directory)
                 var nextRow = state.Resources[index];
                 bool cleanup = previous.Closing;
                 bool eligible = !cleanup ? !priorRow.CreateAttempted &&
-                    (index == 0 || previous.Resources[0] is { CreateAttempted: true, InvocationTerminated: true,
-                        ActiveDispatch: var first } && first == Guid.Empty)
+                    (index == 0 || previous.Resources[0] is
+                    {
+                        CreateAttempted: true, InvocationTerminated: true,
+                        ActiveDispatch: var first
+                    } && first == Guid.Empty)
                     : index == 2 && priorRow is { CreateAttempted: true, InvocationTerminated: true, DeleteAttempted: false } &&
                         previous.Resources[0] is { CreateAttempted: true, InvocationTerminated: true };
                 if (previous.Idle && eligible && nextRow.ActiveDispatch != Guid.Empty)
                 {
                     var rows = previous.Resources.Select(r => r with { Absent = false }).ToArray();
-                    rows[index] = priorRow with { CreateAttempted = priorRow.CreateAttempted || !cleanup,
-                        DeleteAttempted = cleanup, ActiveDispatch = nextRow.ActiveDispatch, InvocationTerminated = false, Absent = false };
+                    rows[index] = priorRow with
+                    {
+                        CreateAttempted = priorRow.CreateAttempted || !cleanup,
+                        DeleteAttempted = cleanup,
+                        ActiveDispatch = nextRow.ActiveDispatch,
+                        InvocationTerminated = false,
+                        Absent = false
+                    };
                     if (Same(previous with { Resources = rows })) return;
                 }
                 if (priorRow.ActiveDispatch != Guid.Empty && !priorRow.InvocationTerminated)
@@ -2804,8 +2900,13 @@ internal sealed class RoleFixtureJournal(string directory)
                 Resources = [previous.Resources[0], previous.Resources[1],
                     row with { ActiveDispatch = active, InvocationTerminated = terminated,
                         SelectedAttempted = invocation != Guid.Empty }],
-                PurgeDeletedVault = old with { DeniedStage = stage, InvocationDispatch = invocation,
-                    SettledDispatch = settled, Disposition = disposition }
+                PurgeDeletedVault = old with
+                {
+                    DeniedStage = stage,
+                    InvocationDispatch = invocation,
+                    SettledDispatch = settled,
+                    Disposition = disposition
+                }
             };
         if (old.DeniedStage == StatusDeniedPurgeStage.Prepared)
         {
@@ -2821,15 +2922,24 @@ internal sealed class RoleFixtureJournal(string directory)
                 var nextRow = state.Resources[index];
                 bool cleanup = previous.Closing;
                 bool eligible = !cleanup ? !priorRow.CreateAttempted &&
-                    (index == 0 || previous.Resources[0] is { CreateAttempted: true, InvocationTerminated: true,
-                        ActiveDispatch: var first } && first == Guid.Empty)
+                    (index == 0 || previous.Resources[0] is
+                    {
+                        CreateAttempted: true, InvocationTerminated: true,
+                        ActiveDispatch: var first
+                    } && first == Guid.Empty)
                     : index == 2 && priorRow is { CreateAttempted: true, InvocationTerminated: true, DeleteAttempted: false } &&
                         previous.Resources[0] is { CreateAttempted: true, InvocationTerminated: true };
                 if (previous.Idle && eligible && nextRow.ActiveDispatch != Guid.Empty)
                 {
                     var rows = previous.Resources.Select(r => r with { Absent = false }).ToArray();
-                    rows[index] = priorRow with { CreateAttempted = priorRow.CreateAttempted || !cleanup,
-                        DeleteAttempted = cleanup, ActiveDispatch = nextRow.ActiveDispatch, InvocationTerminated = false, Absent = false };
+                    rows[index] = priorRow with
+                    {
+                        CreateAttempted = priorRow.CreateAttempted || !cleanup,
+                        DeleteAttempted = cleanup,
+                        ActiveDispatch = nextRow.ActiveDispatch,
+                        InvocationTerminated = false,
+                        Absent = false
+                    };
                     if (Same(previous with { Resources = rows })) return;
                 }
                 if (priorRow.ActiveDispatch != Guid.Empty && !priorRow.InvocationTerminated)
@@ -2864,8 +2974,11 @@ internal sealed class RoleFixtureJournal(string directory)
     }
 
     private static bool DeniedAbsenceEligible(Snapshot state) =>
-        state.PurgeDeletedVault is { DeniedStage: StatusDeniedPurgeStage.DeniedObserved,
-            Disposition: PurgeDeletedVaultDisposition.Purged } ||
+        state.PurgeDeletedVault is
+        {
+            DeniedStage: StatusDeniedPurgeStage.DeniedObserved,
+            Disposition: PurgeDeletedVaultDisposition.Purged
+        } ||
         state.PurgeDeletedVault is { DeniedStage: StatusDeniedPurgeStage.Prepared, InvocationDispatch: var dispatch } &&
         dispatch == Guid.Empty && state.Idle && (!state.Resources.Any(r => r.CreateAttempted) ||
             state.Resources[0] is { CreateAttempted: true, InvocationTerminated: true } &&
@@ -2945,8 +3058,13 @@ internal sealed class RoleFixtureJournal(string directory)
                 Resources = [previous.Resources[0], previous.Resources[1],
                     row with { ActiveDispatch = active, InvocationTerminated = terminated,
                         SelectedAttempted = invocation != Guid.Empty }],
-                PurgeDeletedVault = old with { FailedStage = stage, InvocationDispatch = invocation,
-                    SettledDispatch = settled, Disposition = disposition }
+                PurgeDeletedVault = old with
+                {
+                    FailedStage = stage,
+                    InvocationDispatch = invocation,
+                    SettledDispatch = settled,
+                    Disposition = disposition
+                }
             };
         if (old.FailedStage == StatusFailedPurgeStage.Prepared)
         {
@@ -2962,15 +3080,24 @@ internal sealed class RoleFixtureJournal(string directory)
                 var nextRow = state.Resources[index];
                 bool cleanup = previous.Closing;
                 bool eligible = !cleanup ? !priorRow.CreateAttempted &&
-                    (index == 0 || previous.Resources[0] is { CreateAttempted: true, InvocationTerminated: true,
-                        ActiveDispatch: var first } && first == Guid.Empty)
+                    (index == 0 || previous.Resources[0] is
+                    {
+                        CreateAttempted: true, InvocationTerminated: true,
+                        ActiveDispatch: var first
+                    } && first == Guid.Empty)
                     : index == 2 && priorRow is { CreateAttempted: true, InvocationTerminated: true, DeleteAttempted: false } &&
                         previous.Resources[0] is { CreateAttempted: true, InvocationTerminated: true };
                 if (previous.Idle && eligible && nextRow.ActiveDispatch != Guid.Empty)
                 {
                     var rows = previous.Resources.Select(r => r with { Absent = false }).ToArray();
-                    rows[index] = priorRow with { CreateAttempted = priorRow.CreateAttempted || !cleanup,
-                        DeleteAttempted = cleanup, ActiveDispatch = nextRow.ActiveDispatch, InvocationTerminated = false, Absent = false };
+                    rows[index] = priorRow with
+                    {
+                        CreateAttempted = priorRow.CreateAttempted || !cleanup,
+                        DeleteAttempted = cleanup,
+                        ActiveDispatch = nextRow.ActiveDispatch,
+                        InvocationTerminated = false,
+                        Absent = false
+                    };
                     if (Same(previous with { Resources = rows })) return;
                 }
                 if (priorRow.ActiveDispatch != Guid.Empty && !priorRow.InvocationTerminated)
@@ -3117,8 +3244,13 @@ internal sealed class RoleFixtureJournal(string directory)
                 Resources = [previous.Resources[0], previous.Resources[1],
                     row with { ActiveDispatch = active, InvocationTerminated = terminated,
                         SelectedAttempted = invocation != Guid.Empty }],
-                PurgeDeletedVault = old with { PendingStage = stage, InvocationDispatch = invocation,
-                    SettledDispatch = settled, Disposition = disposition }
+                PurgeDeletedVault = old with
+                {
+                    PendingStage = stage,
+                    InvocationDispatch = invocation,
+                    SettledDispatch = settled,
+                    Disposition = disposition
+                }
             };
         if (old.PendingStage == StatusPendingPurgeStage.Prepared)
         {
@@ -3134,15 +3266,24 @@ internal sealed class RoleFixtureJournal(string directory)
                 var nextRow = state.Resources[index];
                 bool cleanup = previous.Closing;
                 bool eligible = !cleanup ? !priorRow.CreateAttempted &&
-                    (index == 0 || previous.Resources[0] is { CreateAttempted: true, InvocationTerminated: true,
-                        ActiveDispatch: var first } && first == Guid.Empty)
+                    (index == 0 || previous.Resources[0] is
+                    {
+                        CreateAttempted: true, InvocationTerminated: true,
+                        ActiveDispatch: var first
+                    } && first == Guid.Empty)
                     : index == 2 && priorRow is { CreateAttempted: true, InvocationTerminated: true, DeleteAttempted: false } &&
                         previous.Resources[0] is { CreateAttempted: true, InvocationTerminated: true };
                 if (previous.Idle && eligible && nextRow.ActiveDispatch != Guid.Empty)
                 {
                     var rows = previous.Resources.Select(r => r with { Absent = false }).ToArray();
-                    rows[index] = priorRow with { CreateAttempted = priorRow.CreateAttempted || !cleanup,
-                        DeleteAttempted = cleanup, ActiveDispatch = nextRow.ActiveDispatch, InvocationTerminated = false, Absent = false };
+                    rows[index] = priorRow with
+                    {
+                        CreateAttempted = priorRow.CreateAttempted || !cleanup,
+                        DeleteAttempted = cleanup,
+                        ActiveDispatch = nextRow.ActiveDispatch,
+                        InvocationTerminated = false,
+                        Absent = false
+                    };
                     if (Same(previous with { Resources = rows })) return;
                 }
                 if (priorRow.ActiveDispatch != Guid.Empty && !priorRow.InvocationTerminated)
@@ -3829,7 +3970,8 @@ internal sealed class RoleFixtureJournal(string directory)
                 if (!deniedPrivateDeletePreparations.TryGetValue((owner, selector.Nonce), out var prepared))
                 {
                     prepared = CopyStatusDeniedPrivateConnectionDeleteSnapshot(new(owner, selector, Guid.NewGuid(), false,
-                        resources, new(privateEndpoint)) { Revision = 1 });
+                        resources, new(privateEndpoint))
+                    { Revision = 1 });
                     int initial = 0;
                     ValidateDeniedPrivateDeleteState(prepared, null, ref initial);
                     deniedPrivateDeletePreparations.Add((owner, selector.Nonce), prepared);
@@ -5240,8 +5382,14 @@ internal sealed class RoleFixtureJournal(string directory)
                 { SelectedAttempted: false, DeleteAttempted: false, Absent: false, InvocationTerminated: true } &&
                 state.PrivateEndpoint.ApprovalSettledDispatch == Guid.Empty);
             var slot = state.PrivateEndpoint!;
-            return state with { PrivateEndpoint = slot with { Connection = slot.Connection! with
-                { SelectedAttempted = true, InvocationTerminated = false, ActiveDispatch = admission.Dispatch } } };
+            return state with
+            {
+                PrivateEndpoint = slot with
+                {
+                    Connection = slot.Connection! with
+                    { SelectedAttempted = true, InvocationTerminated = false, ActiveDispatch = admission.Dispatch }
+                }
+            };
         }, privateIndependent: true);
     internal Snapshot EndStatusPrivateConnectionUpdateIndependentStart(string owner, FixtureSelector selector, Guid leaseId, Guid dispatch,
         ManagementOperationFixtureObserverService.StatusPrivateConnectionUpdateIndependentStartDrain drain) =>
@@ -5252,9 +5400,12 @@ internal sealed class RoleFixtureJournal(string directory)
                 !state.Closing && dispatch != Guid.Empty && drain is not null && drain.Dispatch == dispatch);
             if (drain.AcceptPostimage(this, state)) return state;
             Require(drain.Validate(this, state) && state.PrivateEndpoint!.Connection is
-                { SelectedAttempted: true, InvocationTerminated: false } && state.PrivateEndpoint.Connection.ActiveDispatch == dispatch);
-            return state with { PrivateEndpoint = state.PrivateEndpoint with
-                { Connection = state.PrivateEndpoint.Connection with { InvocationTerminated = true } } };
+            { SelectedAttempted: true, InvocationTerminated: false } && state.PrivateEndpoint.Connection.ActiveDispatch == dispatch);
+            return state with
+            {
+                PrivateEndpoint = state.PrivateEndpoint with
+                { Connection = state.PrivateEndpoint.Connection with { InvocationTerminated = true } }
+            };
         }, privateIndependent: true);
     internal Snapshot AdmitStatusPrivateConnectionUpdateIndependentRead(string owner, FixtureSelector selector, Guid leaseId, Guid dispatch,
         ManagementOperationFixtureObserverService.StatusPrivateConnectionUpdateIndependentReadAdmission admission) =>
@@ -5265,8 +5416,11 @@ internal sealed class RoleFixtureJournal(string directory)
                 !state.Closing && dispatch != Guid.Empty && admission is not null && admission.Dispatch == dispatch &&
                 admission.Validate(this, state) && state.PrivateEndpoint!.Connection is
                 { SelectedAttempted: true, InvocationTerminated: true } && state.PrivateEndpoint.Connection.ActiveDispatch == dispatch);
-            return state with { PrivateEndpoint = state.PrivateEndpoint with
-                { Connection = state.PrivateEndpoint.Connection with { InvocationTerminated = false } } };
+            return state with
+            {
+                PrivateEndpoint = state.PrivateEndpoint with
+                { Connection = state.PrivateEndpoint.Connection with { InvocationTerminated = false } }
+            };
         }, privateIndependent: true);
     internal Snapshot CompleteStatusPrivateConnectionUpdateIndependentRead(string owner, FixtureSelector selector, Guid leaseId, Guid dispatch,
         ManagementOperationFixtureObserverService.StatusPrivateConnectionUpdateIndependentSettlement completion) =>
@@ -5279,9 +5433,15 @@ internal sealed class RoleFixtureJournal(string directory)
             Require(completion.Validate(this, state) && state.PrivateEndpoint!.ApprovalSettledDispatch == Guid.Empty &&
                 state.PrivateEndpoint.Connection is { SelectedAttempted: true, InvocationTerminated: false } &&
                 state.PrivateEndpoint.Connection.ActiveDispatch == dispatch);
-            return state with { PrivateEndpoint = state.PrivateEndpoint with
-            { ApprovalSettledDispatch = dispatch, Connection = state.PrivateEndpoint.Connection with
-                { InvocationTerminated = true, ActiveDispatch = Guid.Empty } } };
+            return state with
+            {
+                PrivateEndpoint = state.PrivateEndpoint with
+                {
+                    ApprovalSettledDispatch = dispatch,
+                    Connection = state.PrivateEndpoint.Connection with
+                    { InvocationTerminated = true, ActiveDispatch = Guid.Empty }
+                }
+            };
         }, privateIndependent: true);
 
     private static bool PrivateUpdateIndependentFixtureAllowed(Snapshot state, string id, bool delete)
@@ -5305,13 +5465,19 @@ internal sealed class RoleFixtureJournal(string directory)
         return state with
         {
             Resources = state.Resources.Select(r => r.Borrowed ? r : r.Id == id ? r with
-            { CreateAttempted = r.CreateAttempted || !delete, DeleteAttempted = r.DeleteAttempted || delete,
-                InvocationTerminated = false, ActiveDispatch = dispatch, Absent = false } : r with { Absent = false }).ToArray(),
+            {
+                CreateAttempted = r.CreateAttempted || !delete,
+                DeleteAttempted = r.DeleteAttempted || delete,
+                InvocationTerminated = false,
+                ActiveDispatch = dispatch,
+                Absent = false
+            } : r with { Absent = false }).ToArray(),
             PrivateEndpoint = slot with
             {
                 CreationDispatch = id == slot.Declaration.EndpointId && !delete ? dispatch : slot.CreationDispatch,
                 DeletionDispatch = id == slot.Declaration.EndpointId && delete ? dispatch : slot.DeletionDispatch,
-                NicAbsent = false, Connection = slot.Connection is null ? null : slot.Connection with { Absent = false }
+                NicAbsent = false,
+                Connection = slot.Connection is null ? null : slot.Connection with { Absent = false }
             }
         };
     }
@@ -5322,10 +5488,11 @@ internal sealed class RoleFixtureJournal(string directory)
         return state with
         {
             Resources = state.Resources.Select(r => r.Id == id ? r with
-                { InvocationTerminated = true, ActiveDispatch = settled ? Guid.Empty : dispatch } : r).ToArray(),
+            { InvocationTerminated = true, ActiveDispatch = settled ? Guid.Empty : dispatch } : r).ToArray(),
             PrivateEndpoint = !endpoint || !settled ? slot : slot with
             {
-                CreationDispatch = Guid.Empty, DeletionDispatch = Guid.Empty,
+                CreationDispatch = Guid.Empty,
+                DeletionDispatch = Guid.Empty,
                 Connection = slot.Connection ?? new(connectionId!, false, CreateAttempted: true, InvocationTerminated: true)
             }
         };
@@ -5407,7 +5574,7 @@ internal sealed class RoleFixtureJournal(string directory)
         {
             RequirePrivateUpdateIndependentHistory(owner, selector);
             Require(state is not null && StatusPrivateConnectionUpdateIndependentRoot(state) && state.LeaseId == leaseId &&
-                state.PrivateEndpointCleanupEligible && absence is not null );
+                state.PrivateEndpointCleanupEligible && absence is not null);
             if (absence.AcceptPostimage(this, state)) return state;
             Require(absence.Validate(this, state));
             return PrivateUpdateIndependentAbsenceImage(state, final: false);
@@ -5445,8 +5612,14 @@ internal sealed class RoleFixtureJournal(string directory)
             if (!child.SelectedAttempted && next.SelectedAttempted)
             {
                 Require(!state.Closing && stage == 0 && previous.Idle && StatusPrivateConnectionReadyRows(previous) &&
-                    next.ActiveDispatch != Guid.Empty && Image(previous with { PrivateEndpoint = old with { Connection = child with
-                    { SelectedAttempted = true, InvocationTerminated = false, ActiveDispatch = next.ActiveDispatch } } }));
+                    next.ActiveDispatch != Guid.Empty && Image(previous with
+                    {
+                        PrivateEndpoint = old with
+                        {
+                            Connection = child with
+                            { SelectedAttempted = true, InvocationTerminated = false, ActiveDispatch = next.ActiveDispatch }
+                        }
+                    }));
                 stage = 1;
                 return;
             }
@@ -5456,8 +5629,11 @@ internal sealed class RoleFixtureJournal(string directory)
                 { Require(stage is 1 or 3); stage = stage == 1 ? 2 : -1; return; }
                 if (child.InvocationTerminated && Image(previous with { PrivateEndpoint = old with { Connection = child with { InvocationTerminated = false } } }))
                 { Require(!state.Closing && stage == 2); stage = 3; return; }
-                Require(!state.Closing && stage == 3 && !child.InvocationTerminated && Image(previous with { PrivateEndpoint = old with
-                { ApprovalSettledDispatch = child.ActiveDispatch, Connection = child with { InvocationTerminated = true, ActiveDispatch = Guid.Empty } } }));
+                Require(!state.Closing && stage == 3 && !child.InvocationTerminated && Image(previous with
+                {
+                    PrivateEndpoint = old with
+                    { ApprovalSettledDispatch = child.ActiveDispatch, Connection = child with { InvocationTerminated = true, ActiveDispatch = Guid.Empty } }
+                }));
                 stage = 4;
                 return;
             }
@@ -5487,7 +5663,7 @@ internal sealed class RoleFixtureJournal(string directory)
             PrivateEndpoint = old with { NicAbsent = false, Connection = old.Connection is null ? null : old.Connection with { Absent = false } }
         };
         if (Image(invalidated) || previous.Resources.Where(r => !r.Borrowed).Any(row => Image(invalidated with
-            { Resources = invalidated.Resources.Select(r => r.Id == row.Id ? r with { Absent = false } : r).ToArray() }))) return;
+        { Resources = invalidated.Resources.Select(r => r.Id == row.Id ? r with { Absent = false } : r).ToArray() }))) return;
         var active = previous.Resources.Where(r => r.ActiveDispatch != Guid.Empty).ToArray();
         Require(active.Length == 1);
         var before = active[0];
@@ -6972,7 +7148,7 @@ internal sealed class RoleFixtureJournal(string directory)
                 dispatch != Guid.Empty && completion is not null && completion.Dispatch == dispatch);
             if (completion.AcceptPostimage(this, state)) return state;
             Require(completion.Validate(this, state) && state.Resources[1] is
-                { CreateAttempted: true, SelectedAttempted: true, DeleteAttempted: false, InvocationTerminated: true, Absent: false } &&
+            { CreateAttempted: true, SelectedAttempted: true, DeleteAttempted: false, InvocationTerminated: true, Absent: false } &&
                 state.Resources[1].ActiveDispatch == dispatch && state.Resources.Where((_, i) => i != 1).All(r =>
                     r.ActiveDispatch == Guid.Empty && !r.SelectedAttempted && !r.DeleteAttempted && !r.Absent));
             return state with { Resources = state.Resources.Select((r, i) => i == 1 ? r with { ActiveDispatch = Guid.Empty } : r).ToArray() };
@@ -7338,7 +7514,7 @@ internal sealed class RoleFixtureJournal(string directory)
                 dispatch != Guid.Empty && completion is not null && completion.Dispatch == dispatch);
             if (completion.AcceptPostimage(this, state)) return state;
             Require(completion.Validate(this, state) && state.Resources[1] is
-                { CreateAttempted: true, SelectedAttempted: true, DeleteAttempted: false, InvocationTerminated: true, Absent: false } &&
+            { CreateAttempted: true, SelectedAttempted: true, DeleteAttempted: false, InvocationTerminated: true, Absent: false } &&
                 state.Resources[1].ActiveDispatch == dispatch && state.Resources.Where((_, i) => i != 1).All(r =>
                     r.ActiveDispatch == Guid.Empty && !r.SelectedAttempted && !r.DeleteAttempted && !r.Absent));
             return state with { Resources = state.Resources.Select((r, i) => i == 1 ? r with { ActiveDispatch = Guid.Empty } : r).ToArray() };
@@ -7704,7 +7880,7 @@ internal sealed class RoleFixtureJournal(string directory)
                 dispatch != Guid.Empty && completion is not null && completion.Dispatch == dispatch);
             if (completion.AcceptPostimage(this, state)) return state;
             Require(completion.Validate(this, state) && state.Resources[1] is
-                { CreateAttempted: true, SelectedAttempted: true, DeleteAttempted: false, InvocationTerminated: true, Absent: false } &&
+            { CreateAttempted: true, SelectedAttempted: true, DeleteAttempted: false, InvocationTerminated: true, Absent: false } &&
                 state.Resources[1].ActiveDispatch == dispatch && state.Resources.Where((_, i) => i != 1).All(r =>
                     r.ActiveDispatch == Guid.Empty && !r.SelectedAttempted && !r.DeleteAttempted && !r.Absent));
             return state with { Resources = state.Resources.Select((r, i) => i == 1 ? r with { ActiveDispatch = Guid.Empty } : r).ToArray() };

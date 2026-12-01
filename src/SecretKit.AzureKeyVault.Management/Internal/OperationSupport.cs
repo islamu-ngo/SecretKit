@@ -104,12 +104,6 @@ public sealed class OperationSupport
     public string? ApiRevision { get; }
     /// <summary>Gets accepted successful wire statuses; receipt classification still depends on the response.</summary>
     public IReadOnlyList<int> SuccessfulHttpStatuses { get; }
-    /// <summary>Always false: static inventory does not inspect the selected identity's permissions.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Unverified permission belongs to each operation's support descriptor.")]
-    public bool PermissionChecked => false;
-    /// <summary>Always false: contract availability is not a live-conformance record.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Unverified live behavior belongs to each operation's support descriptor.")]
-    public bool LiveVerified => false;
 
     /// <summary>Gets immutable descriptions of all projected families without performing provider calls.</summary>
     public static IReadOnlyList<OperationSupport> Inventory { get; } = Array.AsReadOnly(

@@ -85,19 +85,25 @@ internal static class RoleAdministrationEffects
     {
         ValidateBaseline(operation, scope, principalId, definitionId, baseline);
         ValidateAssignments(observed);
+        string parentId = ParentId(scope.Parent);
+        bool IsTarget(Assignment assignment) => assignment.Id == scope.AssignmentId &&
+            assignment.ParentResourceId.Equals(parentId, StringComparison.OrdinalIgnoreCase);
         if (denied)
         {
-            ManagementAdmission.Require(baseline!.Length == observed.Length &&
-                baseline.All(a => observed.Any(b => SameAssignment(a, b))), NativeFailure.EffectMismatch);
+            ManagementAdmission.Require(SameInventory(baseline!, observed), NativeFailure.EffectMismatch);
             return;
         }
-        Assignment? exact = observed.SingleOrDefault(a => a.Id == scope.AssignmentId &&
-            a.ParentResourceId.Equals(ParentId(scope.Parent), StringComparison.OrdinalIgnoreCase));
+        Assignment? exact = observed.SingleOrDefault(IsTarget);
         if (operation == "DeleteRoleAssignmentAsync")
             ManagementAdmission.Require(exact is null, NativeFailure.EffectMismatch);
         else if (operation == "CreateRoleAssignmentAsync")
             ManagementAdmission.Require(exact is not null && exact.PrincipalId == principalId &&
                 exact.DefinitionId == definitionId, NativeFailure.EffectMismatch);
+        ManagementAdmission.Require(SameInventory(baseline!.Where(a => !IsTarget(a)).ToArray(),
+            observed.Where(a => !IsTarget(a)).ToArray()), NativeFailure.EffectMismatch);
+
+        static bool SameInventory(Assignment[] before, Assignment[] after) =>
+            before.Length == after.Length && before.All(a => after.Any(b => SameAssignment(a, b)));
     }
 
     internal static void ValidateBaseline(string operation, RoleAssignmentScope scope, Guid principalId,
@@ -167,6 +173,7 @@ internal static class RoleAdministrationEffects
         using OwnedManagementObserver service = createObserver is null ? new(input.Observer) : createObserver(input.Observer);
         FixtureSelector selector = FixtureSelector.For(definition);
         LeaseFacts? known = null;
+        Result? result = null;
         try
         {
             Lease lease = await service.PostAsync<Prepare, Lease>("role/prepare",
@@ -219,7 +226,6 @@ internal static class RoleAdministrationEffects
                 ValidateReads(baseline, lease.BaselineRuntimeStatus, lease.RuntimeSecretSha256);
             }
             Task boundary = clients.Boundary.ResponseReceived;
-            Result? result = null;
             bool canceled = false;
             try
             {
@@ -291,6 +297,7 @@ internal static class RoleAdministrationEffects
         }
         finally
         {
+            result?.Operation?.Dispose();
             await RoleFixtureRelease.ReleaseAsync(service, selector, known, probe, env, definition).ConfigureAwait(false);
         }
     }

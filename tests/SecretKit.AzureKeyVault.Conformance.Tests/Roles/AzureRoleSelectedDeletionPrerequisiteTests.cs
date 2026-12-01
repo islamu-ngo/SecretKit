@@ -48,7 +48,9 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         await Assert.That(before).IsNotNull();
         await Assert.That(before!.Action).IsEqualTo(RoleFixtureProvisioner.Action.DeleteAssignment);
         await Assert.That(before.Attempted && !before.Terminated && !before.RemoteSettled).IsTrue();
-        await Assert.That((await f.Start()).IsSuccess).IsTrue();
+        var started = await f.Start();
+        await Assert.That(f.SelectedRequests.Count).IsEqualTo(1);
+        await Assert.That(started.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(ReferenceEquals(before, f.ObservedReceipt)).IsTrue();
         f.End(true);
         await Assert.That(ReferenceEquals(before, f.Plan.Receipts.Single(r => r.Dispatch == f.Dispatch))).IsTrue();
@@ -269,6 +271,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         internal readonly RoleAssignmentScope Scope;
         private readonly Backend backend;
         private readonly HttpClient http;
+        private readonly SelectedAudienceCredential credential = SelectedAudienceCredential.ForArm(
+            new("administrative-arm", DateTimeOffset.MaxValue, SelectedAudienceCredential.ArmEnrollmentAudience));
         private readonly VaultAdministration client;
         private readonly ManagementReceipt receipt;
         internal Guid Dispatch;
@@ -283,7 +287,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                 Guid.Parse(plan.AssignmentId.Split('/')[^1]));
             backend = new("administrative-arm", native.State);
             http = new(backend);
-            client = new(new Credential("administrative-arm"), new HttpClientTransport(http));
+            client = new(credential, new HttpClientTransport(http));
             receipt = client.PrepareReceipt(Scope, ManagementMutation.DeleteRoleAssignment);
             var before = native.State.BeforeMutation;
             native.State.BeforeMutation = id =>
@@ -316,6 +320,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         public void Dispose()
         {
             http.Dispose();
+            credential.Dispose();
             Native.Dispose();
         }
     }

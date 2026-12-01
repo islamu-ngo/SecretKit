@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Azure;
 using Azure.Core;
 using Azure.Core.Pipeline;
+using Azure.ResourceManager;
 using SecretKit.AzureKeyVault.Conformance.Tests.Admission.Management;
 using SecretKit.AzureKeyVault.Management;
 using SecretKit.Core;
@@ -803,7 +804,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(wire.ResponseSha256).IsEqualTo(Convert.ToHexString(SHA256.HashData(fixture.Backend.ResponseBytes)));
         await Assert.That(fixture.Backend.Requests.Single())
             .IsEqualTo((fixture.Backend.ExpectedMethod, fixture.Backend.ExpectedPath, "?api-version=" + fixture.Revision));
-        await Assert.That(fixture.Credential.Audiences.Single()).IsEqualTo("https://management.azure.com/.default");
+        await Assert.That(fixture.Credential.Audiences.Single()).IsEqualTo(ArmEnvironment.AzurePublicCloud.DefaultScope);
         await Assert.That(fixture.Backend.Authorizations.Single()).IsEqualTo("Bearer selected-capture-token");
         if (name is "CreateOrUpdateVault" or "RecoverVault")
         {
@@ -1997,15 +1998,25 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             {
                 Backend.StartBody = JsonSerializer.Serialize(new
                 {
-                    id = Vault, name = "capture-vault", type = "Microsoft.KeyVault/vaults", location = "eastus",
+                    id = Vault,
+                    name = "capture-vault",
+                    type = "Microsoft.KeyVault/vaults",
+                    location = "eastus",
                     tags = new Dictionary<string, string> { ["secretkit-fixture"] = Binding.Selector.Nonce.ToString("N") },
                     properties = new
                     {
-                        tenantId = Tenant, sku = new { family = "A", name = "standard" },
-                        provisioningState = "Updating", vaultUri = "https://capture-vault.vault.azure.net/",
-                        enableRbacAuthorization = true, enableSoftDelete = true, enablePurgeProtection = false,
-                        softDeleteRetentionInDays = 7, publicNetworkAccess = "Enabled", createMode = statusDeniedVaultRecover ? "recover" : "default",
-                        accessPolicies = Array.Empty<object>(), privateEndpointConnections = Array.Empty<object>()
+                        tenantId = Tenant,
+                        sku = new { family = "A", name = "standard" },
+                        provisioningState = "Updating",
+                        vaultUri = "https://capture-vault.vault.azure.net/",
+                        enableRbacAuthorization = true,
+                        enableSoftDelete = true,
+                        enablePurgeProtection = false,
+                        softDeleteRetentionInDays = 7,
+                        publicNetworkAccess = "Enabled",
+                        createMode = statusDeniedVaultRecover ? "recover" : "default",
+                        accessPolicies = Array.Empty<object>(),
+                        privateEndpointConnections = Array.Empty<object>()
                     }
                 });
                 Backend.StartStatus = 201;

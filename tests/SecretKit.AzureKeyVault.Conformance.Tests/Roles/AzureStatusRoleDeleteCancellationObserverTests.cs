@@ -341,7 +341,8 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         await Assert.That(f.Source.OwnsStatusRoleDeleteRead(proof, plan, Guid.NewGuid(), Guid.Empty)).IsFalse();
         await Assert.That(f.Source.OwnsStatusRoleDeleteRead(proof, plan, subscription, Guid.NewGuid())).IsFalse();
         var clone = new RoleFixtureProvisioner.Plan(plan.Source, plan.Owner, plan.Selector, plan.LeaseId,
-            plan.VaultId, plan.AssignmentId, plan.CreateAssignment) { Consumed = 1 };
+            plan.VaultId, plan.AssignmentId, plan.CreateAssignment)
+        { Consumed = 1 };
         await Assert.That(f.Source.OwnsStatusRoleDeleteRead(proof, clone, subscription, Guid.Empty)).IsFalse();
         await Assert.That(f.Reopen().OwnsStatusRoleDeleteRead(proof, plan, subscription, Guid.Empty)).IsFalse();
         await Assert.That(async () => await f.Source.ObserveStatusRoleDeleteCancellationAsync(plan, Guid.Empty, default))

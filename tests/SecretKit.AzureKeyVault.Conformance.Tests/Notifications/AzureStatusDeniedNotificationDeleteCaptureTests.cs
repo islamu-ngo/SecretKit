@@ -1,3 +1,4 @@
+using System.Text;
 using SecretKit.AzureKeyVault.Conformance.Tests.Admission.Management;
 using SecretKit.AzureKeyVault.Management;
 using SecretKit.Core;
@@ -6,6 +7,9 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 
 public sealed partial class AzureManagementOperationNativeCaptureTests
 {
+    private const string NotificationDeleteDenialBody =
+        """{"error":{"code":"AuthorizationFailed","message":"controlled-denied"}}""";
+
     [Test]
     [Arguments(401, false)]
     [Arguments(403, false)]
@@ -38,10 +42,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, out _)).IsFalse();
 
         f.Backend.StatusStatus = denial;
-        f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-denied"}}""";
+        f.Backend.StatusBody = NotificationDeleteDenialBody;
         await Assert.That(await f.Check(retained: task => check = task)).IsEqualTo(SecretStatus.Denied);
         await Assert.That(check!.IsCompletedSuccessfully).IsTrue();
-        await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Failed);
+        await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.Source.TryGetStatusDeniedNotificationDeleteDenied(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, check!, out var denied)).IsTrue();
@@ -53,6 +57,29 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(2);
         await Assert.That(f.Backend.Requests[1].Path).IsEqualTo(new Uri(EventGridAsyncOperation).AbsolutePath);
         await Assert.That(f.Backend.Authorizations.Distinct().Count()).IsEqualTo(1);
+        await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsFalse();
+        await f.Source.SealAsync(f.Window);
+    }
+
+    [Test]
+    [Arguments("response")]
+    [Arguments("stream")]
+    [Arguments("null-stream")]
+    public async Task StatusDeniedNotificationDeleteRejectsDisplacedDenialResponse(string change)
+    {
+        NotificationUpdateSubstitution? substitution = null;
+        using var f = new Fixture("DeleteNotification", boundary: "denied-authority",
+            statusDeniedNotificationDelete: true,
+            decorate: inner => substitution = new(inner, 2, change));
+        f.Backend.StatusStatus = 403;
+        f.Backend.StatusBody = NotificationDeleteDenialBody;
+        substitution!.Bytes = Encoding.UTF8.GetBytes(NotificationDeleteDenialBody);
+        Task? start = null, check = null;
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Check(retained: task => check = task)).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(substitution.Replacements).IsEqualTo(1);
+        await Assert.That(f.Source.TryGetStatusDeniedNotificationDeleteDenied(f.Window, f.Binding, f.Client,
+            (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, check!, out _)).IsFalse();
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsFalse();
         await f.Source.SealAsync(f.Window);
     }
@@ -105,8 +132,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
         f.Backend.StatusStatus = code;
         f.Backend.StatusBody = body;
-        try { await f.Check(retained: task => check = task); }
-        catch (InvalidOperationException) { }
+        await Assert.That(await f.Check(retained: task => check = task)).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(f.Backend.Requests.Count(r => r.Method == "GET")).IsEqualTo(1);
         await Assert.That(f.Source.TryGetStatusDeniedNotificationDeleteDenied(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, check!, out _)).IsFalse();
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsFalse();

@@ -121,7 +121,7 @@ public sealed class NotificationWebhookAuthenticationTests
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(result.Value.WebhookAuthentication?.TenantId).IsEqualTo(absent ? (Guid?)null : Guid.Parse(Tenant));
         await Assert.That(result.Value.WebhookAuthentication?.ApplicationIdOrUri).IsEqualTo(absent ? null : returnedAudience);
-        await Assert.That(result.Value.RuntimeDeliveryProven).IsFalse();
+        await Assert.That(result.Value.ProvisioningState).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(JsonSerializer.Serialize(result.Value).Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -157,6 +157,7 @@ public sealed class NotificationWebhookAuthenticationTests
 
         var result = patch ? await client.UpdateNotificationAsync(scope, configuration, receipt) :
             await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
+        using var handle = result.Value;
 
         await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
         await Assert.That(destinationWritten).IsTrue();

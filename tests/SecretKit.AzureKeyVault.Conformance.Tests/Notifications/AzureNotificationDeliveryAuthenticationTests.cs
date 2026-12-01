@@ -514,6 +514,32 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(measured.UnlinkedEvents).IsEqualTo(fault == "version" ? 1 : 0);
     }
 
+    [Test]
+    [Arguments(-1, HttpStatusCode.BadRequest)]
+    [Arguments(0, HttpStatusCode.OK)]
+    [Arguments(1, HttpStatusCode.BadRequest)]
+    public async Task SignedDeliveryRequiresBodyToMatchDeclaredLength(int adjustment, HttpStatusCode expected)
+    {
+        await using var f = await NotificationCaptureScope.Create(notifications: ["owned-notification"]);
+        using var signing = RSA.Create(2048);
+        await using var receiver = Receiver(f, DeliveryTrust(signing, f.Clock));
+        var binding = WebhookBinding(f);
+        var window = receiver.Arm(binding, []);
+        receiver.AttachCapture(window, f.Source, await Trigger(f));
+        using var request = Packet(f);
+        request.Headers.Authorization = new("Bearer", SignDelivery(signing, DeliveryClaims(f.Clock).ToJsonString()));
+        var content = request.Content!;
+        content.Headers.ContentLength = (await content.ReadAsByteArrayAsync()).Length + adjustment;
+
+        using var response = await receiver.ReceiveAsync(window, request, default);
+        var measured = await receiver.CloseAsync(window, binding, default);
+
+        await Assert.That(response.StatusCode).IsEqualTo(expected);
+        await Assert.That(measured.Failure).IsEqualTo(adjustment == 0 ? Webhook.Failure.None : Webhook.Failure.Protocol);
+        await Assert.That(measured.Deliveries.Count).IsEqualTo(adjustment == 0 ? 1 : 0);
+        await Assert.That(measured.UnlinkedEvents).IsEqualTo(0);
+    }
+
     private sealed class UnreadDeliveryContent : HttpContent
     {
         internal bool Read;

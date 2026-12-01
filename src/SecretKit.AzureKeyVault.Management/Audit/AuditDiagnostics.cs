@@ -71,7 +71,7 @@ public enum AuditError
 }
 
 /// <summary>
-/// One bounded AzureDiagnostics AuditEvent window for exactly one vault. There is no raw KQL,
+/// One single-page AzureDiagnostics AuditEvent window for exactly one vault. There is no raw KQL,
 /// additional workspace, arbitrary column selection, cross-resource query or synthetic cursor.
 /// </summary>
 public sealed class AuditQuery
@@ -122,9 +122,6 @@ public sealed class AuditQuery
     public DateTimeOffset End { get; }
     /// <summary>Gets the retained-row limit; one extra row is requested to detect truncation.</summary>
     public int MaximumRows { get; }
-    /// <summary>Gets the single-page contract; no synthetic continuation cursor is supported.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "The one-page bound belongs to each query's instance budget contract.")]
-    public int MaximumPages => 1;
     /// <summary>Gets the cooperative query deadline and native server timeout.</summary>
     public TimeSpan Timeout { get; }
     /// <summary>Gets the selected workspace identifier, or null for resource-scoped querying.</summary>
@@ -181,9 +178,6 @@ public sealed class AuditQueryResult
     public AuditError Error { get; }
     /// <summary>Gets one for an accepted query response and zero for a failed query.</summary>
     public int Pages => Status == SecretStatus.Success ? 1 : 0;
-    /// <summary>Always false: historical audit events do not prove current intended-identity secret delivery.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "The absence of runtime-delivery proof belongs to each query result's evidence contract.")]
-    public bool RuntimeDeliveryProven => false;
     /// <summary>Returns status and completeness without events or resource coordinates.</summary>
     public override string ToString() => $"[AuditQueryResult:{Status}:{Complete}]";
 }

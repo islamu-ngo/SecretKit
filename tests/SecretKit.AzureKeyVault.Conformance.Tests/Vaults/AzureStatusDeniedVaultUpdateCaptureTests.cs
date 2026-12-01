@@ -43,7 +43,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(await f.Check(retained: task => check = task)).IsEqualTo(SecretStatus.Denied);
         await Assert.That(f.Source.TryGetStatusDeniedVaultUpdateDenied(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle, check!, out var proof)).IsTrue();
-        await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Failed);
+        await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         var fake = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
         fake.SetResult(SecretStatus.Denied);
@@ -51,7 +51,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle, fake.Task, out _)).IsFalse();
         await Assert.That(f.Source.TryGetStatusDeniedVaultUpdateDenied(f.Window, f.Binding with { }, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle, check!, out _)).IsFalse();
-        await Assert.That(await f.Handle.CheckStatusAsync()).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(async () => await f.Handle.CheckStatusAsync()).Throws<InvalidOperationException>();
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "PUT")).IsEqualTo(1);
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "GET")).IsEqualTo(1);
         await Assert.That(f.Backend.Authorizations.Distinct().Count()).IsEqualTo(1);

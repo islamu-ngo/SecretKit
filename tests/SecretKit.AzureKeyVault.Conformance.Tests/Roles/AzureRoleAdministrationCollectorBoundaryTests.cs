@@ -265,8 +265,9 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         await Assert.That(before.Intended.Status).IsEqualTo(SecretStatus.Denied);
         using var handler = new MutationBackend(() => assigned = persist);
         using var http = new HttpClient(handler);
-        var selected = new VaultAdministration(new Credential("administrative", "https://management.azure.com/.default"),
-            new HttpClientTransport(http));
+        using var credential = SelectedAudienceCredential.ForArm(new("administrative", DateTimeOffset.MaxValue,
+            SelectedAudienceCredential.ArmEnrollmentAudience));
+        var selected = new VaultAdministration(credential, new HttpClientTransport(http));
         var receipt = selected.PrepareReceipt(binding.Target, ManagementMutation.CreateRoleAssignment);
         var echoed = await selected.CreateRoleAssignmentAsync(binding.Target, new(new(SubscriptionId), DefinitionId),
             PrincipalId, receipt);

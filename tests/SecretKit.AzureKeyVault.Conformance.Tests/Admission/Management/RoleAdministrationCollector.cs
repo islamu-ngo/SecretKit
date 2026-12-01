@@ -152,29 +152,38 @@ internal sealed partial class RoleAdministrationCollector
             window.LastPhase = (int)phase;
             long number = Interlocked.Increment(ref sequence);
             DateTimeOffset started = time.GetUtcNow();
-            using var deadline = new CancellationTokenSource(limits.Timeout, time);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
             var assignments = new List<RoleAdministrationEffects.Assignment>();
             var definitions = new List<RoleAdministrationEffects.Definition>();
             ReadEvidence a = new(SecretStatus.Unknown, null, null, false);
             ReadEvidence d = a;
             ReadEvidence o = a;
             Failure failure = Failure.None;
+            TimeSpan Remaining() => limits.Timeout - time.GetElapsedTime(window.Timestamp);
+            void RequireOpenWindow()
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (Remaining() <= TimeSpan.Zero) throw new Boundary(Failure.Deadline);
+            }
+            TimeSpan remaining = Remaining();
+            using var deadline = new CancellationTokenSource(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, time);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
             try
             {
-                if (time.GetElapsedTime(window.Timestamp) > limits.Timeout) throw new Boundary(Failure.Deadline);
-                await CollectAssignments(binding, assignments, linked.Token).ConfigureAwait(false);
-                await CollectDefinitions(binding, definitions, linked.Token).ConfigureAwait(false);
-                a = await ReadSecret(intended, binding, linked.Token).ConfigureAwait(false);
-                d = await ReadSecret(denied, binding, linked.Token).ConfigureAwait(false);
-                o = await ReadSecret(observer, binding, linked.Token).ConfigureAwait(false);
+                RequireOpenWindow();
                 linked.Token.ThrowIfCancellationRequested();
+                await CollectAssignments(binding, assignments, RequireOpenWindow, linked.Token).ConfigureAwait(false);
+                await CollectDefinitions(binding, definitions, RequireOpenWindow, linked.Token).ConfigureAwait(false);
+                a = await ReadSecret(intended, binding, RequireOpenWindow, linked.Token).ConfigureAwait(false);
+                d = await ReadSecret(denied, binding, RequireOpenWindow, linked.Token).ConfigureAwait(false);
+                o = await ReadSecret(observer, binding, RequireOpenWindow, linked.Token).ConfigureAwait(false);
+                linked.Token.ThrowIfCancellationRequested();
+                RequireOpenWindow();
                 if (!a.Complete || !d.Complete || !o.Complete) failure = Failure.Boundary;
             }
             catch (Exception exception)
             {
                 if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
-                failure = deadline.IsCancellationRequested ? Failure.Deadline : FailureOf(exception);
+                failure = deadline.IsCancellationRequested || Remaining() <= TimeSpan.Zero ? Failure.Deadline : FailureOf(exception);
             }
             return new()
             {
@@ -209,10 +218,11 @@ internal sealed partial class RoleAdministrationCollector
         return new(new AudienceCredential(arm.Credential, ArmOrigin + "/.default"), null, options);
     }
 
-    private async Task CollectAssignments(Binding binding, List<RoleAdministrationEffects.Assignment> rows, CancellationToken token)
+    private async Task CollectAssignments(Binding binding, List<RoleAdministrationEffects.Assignment> rows,
+        Action requireOpenWindow, CancellationToken token)
     {
         string path = binding.Vault.ExportResourceId() + "/providers/Microsoft.Authorization/roleAssignments";
-        using var boundary = new BoundaryTransport(arm.Transport, binding, limits, path, Collection.Assignments);
+        using var boundary = new BoundaryTransport(arm.Transport, binding, limits, path, Collection.Assignments, requireOpenWindow);
         var client = ArmClient(boundary);
         await foreach (var page in client.GetRoleAssignments(new ResourceIdentifier(binding.Vault.ExportResourceId()))
             .GetAllAsync(filter: "atScope()", cancellationToken: token).AsPages().ConfigureAwait(false))
@@ -234,11 +244,12 @@ internal sealed partial class RoleAdministrationCollector
         boundary.RequireComplete(rows.Count);
     }
 
-    private async Task CollectDefinitions(Binding binding, List<RoleAdministrationEffects.Definition> rows, CancellationToken token)
+    private async Task CollectDefinitions(Binding binding, List<RoleAdministrationEffects.Definition> rows,
+        Action requireOpenWindow, CancellationToken token)
     {
         string subscription = Subscription(binding);
         using var boundary = new BoundaryTransport(arm.Transport, binding, limits,
-            subscription + "/providers/Microsoft.Authorization/roleDefinitions", Collection.Definitions);
+            subscription + "/providers/Microsoft.Authorization/roleDefinitions", Collection.Definitions, requireOpenWindow);
         var client = ArmClient(boundary);
         await foreach (var page in client.GetAuthorizationRoleDefinitions(new ResourceIdentifier(subscription))
             .GetAllAsync(cancellationToken: token).AsPages().ConfigureAwait(false))
@@ -259,10 +270,10 @@ internal sealed partial class RoleAdministrationCollector
         boundary.RequireComplete(rows.Count);
     }
 
-    private async Task<ReadEvidence> ReadSecret(Authority authority, Binding binding, CancellationToken token)
+    private async Task<ReadEvidence> ReadSecret(Authority authority, Binding binding, Action requireOpenWindow, CancellationToken token)
     {
         using var boundary = new BoundaryTransport(authority.Transport, binding, limits,
-            $"/secrets/{binding.SecretName}/{binding.SecretVersion}", Collection.Secret);
+            $"/secrets/{binding.SecretName}/{binding.SecretVersion}", Collection.Secret, requireOpenWindow);
         var options = new SecretClientOptions(SecretClientOptions.ServiceVersion.V2025_07_01)
         {
             Transport = boundary,

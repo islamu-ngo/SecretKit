@@ -394,12 +394,14 @@ public sealed partial class VaultAdministration
         using var deadline = new CancellationTokenSource(_timeout, _time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         ControlledTransport? transport = null;
+        IDisposable? unpublished = null;
         try
         {
             transport = Route(target, method, statuses, receipt);
             T value;
             using (AzureCallPipeline.Bind(transport))
                 value = await dispatch(_client, transport, linked.Token).ConfigureAwait(false);
+            unpublished = value as IDisposable;
             if (receipt.Evidence != DispatchEvidence.PossiblyDispatched)
             {
                 return observation.Record(SecretOutcome<T>.Failure(SecretStatus.Unknown));
@@ -419,7 +421,9 @@ public sealed partial class VaultAdministration
                 ? DispatchEvidence.Pending : DispatchEvidence.Applied;
             receipt.Record(evidence);
             cancellationToken.ThrowIfCancellationRequested();
-            return observation.Record(SecretOutcome<T>.Success(value));
+            var result = observation.Record(SecretOutcome<T>.Success(value));
+            unpublished = null;
+            return result;
         }
         catch (OperationCanceledException)
         {
@@ -442,6 +446,10 @@ public sealed partial class VaultAdministration
                     ? SecretKit.AzureKeyVault.AzureFailureClassification.Status(observed)
                     : ControlledTransport.Failure(exception)));
         }
+        finally
+        {
+            unpublished?.Dispose();
+        }
     }
 
     /// <summary>Collects bounded vault metadata in one resource group, without testing secret access.</summary>
@@ -451,7 +459,7 @@ public sealed partial class VaultAdministration
     /// <returns>Validated observations with explicit completeness and bounded failure status.</returns>
     /// <exception cref="ArgumentNullException">The scope or limits is null.</exception>
     /// <exception cref="OperationCanceledException">Caller cancellation was observed.</exception>
-    public ValueTask<ManagementInventory<VaultObservation>> ListVaultsAsync(ResourceGroupScope scope,
+    public ValueTask<ManagementInventory<VaultObservation>> ListVaultsByResourceGroupAsync(ResourceGroupScope scope,
         CollectionLimits limits, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
@@ -469,7 +477,7 @@ public sealed partial class VaultAdministration
     /// <returns>Validated observations with explicit completeness and bounded failure status.</returns>
     /// <exception cref="ArgumentNullException">The scope or limits is null.</exception>
     /// <exception cref="OperationCanceledException">Caller cancellation was observed.</exception>
-    public ValueTask<ManagementInventory<VaultObservation>> ListVaultsAsync(SubscriptionScope scope,
+    public ValueTask<ManagementInventory<VaultObservation>> ListVaultsBySubscriptionAsync(SubscriptionScope scope,
         CollectionLimits limits, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);

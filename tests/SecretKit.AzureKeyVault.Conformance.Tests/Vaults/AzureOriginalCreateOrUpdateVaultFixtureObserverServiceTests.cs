@@ -568,8 +568,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             using var json = JsonDocument.Parse(JsonSerializer.Serialize(new
             {
                 vaultUri = "https://controlled.vault.azure.net",
-                setup = Runtime("setup-secret"), runtime = Runtime("runtime-secret"), denied = Runtime("denied-secret"),
-                administrative = Runtime("admin-secret"), observer = Runtime("observer-secret"),
+                setup = Runtime("setup-secret"),
+                runtime = Runtime("runtime-secret"),
+                denied = Runtime("denied-secret"),
+                administrative = Runtime("admin-secret"),
+                observer = Runtime("observer-secret"),
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new V.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
@@ -666,8 +669,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 if (Fault == stage + "-malformed") return Reply(200, "{");
                 string state = role == "status-arm" ? Fault switch
                 {
-                    "pending" => "InProgress", "failed" => "Failed", "canceled" => "Canceled",
-                    "unknown" => "future-state", _ => "Succeeded"
+                    "pending" => "InProgress",
+                    "failed" => "Failed",
+                    "canceled" => "Canceled",
+                    "unknown" => "future-state",
+                    _ => "Succeeded"
                 } : "Succeeded";
                 return await Body(Reply(200, JsonSerializer.Serialize(new
                 {
@@ -708,12 +714,17 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             if (request.Method == HttpMethod.Get && path == DeletedId && Native.Wire.Deleted)
                 return Reply(200, JsonSerializer.Serialize(new
                 {
-                    id = path, name = Native.Wire.VaultName, type = "Microsoft.KeyVault/locations/deletedVaults",
+                    id = path,
+                    name = Native.Wire.VaultName,
+                    type = "Microsoft.KeyVault/locations/deletedVaults",
                     properties = new
                     {
-                        vaultId = Native.Wire.VaultId, location = "eastus", tags = Native.Wire.Vault!["tags"],
+                        vaultId = Native.Wire.VaultId,
+                        location = "eastus",
+                        tags = Native.Wire.Vault!["tags"],
                         purgeProtectionEnabled = Native.Wire.Vault!["properties"]!["enablePurgeProtection"]!.GetValue<bool>(),
-                        deletionDate = "2026-10-16T00:00:00Z", scheduledPurgeDate = "2026-11-08T00:00:00Z"
+                        deletionDate = "2026-10-16T00:00:00Z",
+                        scheduledPurgeDate = "2026-11-08T00:00:00Z"
                     }
                 }));
             var native = await Native.Wire.Respond(request, role, token);

@@ -1,9 +1,11 @@
+using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Azure;
 using Azure.Core;
 using Azure.Core.Pipeline;
 using Azure.ResourceManager;
@@ -66,11 +68,13 @@ internal sealed class ManagementOperationStatusCollector
     private readonly Authority authority;
     private readonly Limits limits;
     private readonly TimeProvider time;
+    private readonly ArrayPool<byte>? payloadPool;
     private readonly object gate = new();
     private readonly Dictionary<Window, Registration> windows = [];
     private readonly HashSet<Guid> nonces = [], leases = [];
 
-    internal ManagementOperationStatusCollector(Capture source, Authority authority, Limits limits, TimeProvider? time = null)
+    internal ManagementOperationStatusCollector(Capture source, Authority authority, Limits limits, TimeProvider? time = null,
+        ArrayPool<byte>? payloadPool = null)
     {
         if (source is null || authority is null || authority.Credential is null || authority.Transport is null ||
             string.IsNullOrWhiteSpace(authority.Label) || authority.Label.Length > 128 || authority.Label.Any(char.IsControl) ||
@@ -82,6 +86,7 @@ internal sealed class ManagementOperationStatusCollector
         this.authority = authority;
         this.limits = limits;
         this.time = time ?? TimeProvider.System;
+        this.payloadPool = payloadPool;
     }
 
     // Only the capture owner can qualify a target. Mutable Window fields are never
@@ -140,11 +145,11 @@ internal sealed class ManagementOperationStatusCollector
         using var deadline = new CancellationTokenSource(limits.Timeout -
             (elapsed > wallElapsed ? elapsed : wallElapsed), time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        var payloadBuffer = new PooledPayloadBuffer(limits.MaximumResponseBytes + 1);
+        var payloadBuffer = new PooledPayloadBuffer(limits.MaximumResponseBytes + 1, payloadPool);
         byte[] storage = payloadBuffer.Array;
         try
         {
-            var boundary = new ReadTransport(authority.Transport, window.Target);
+            var boundary = new ReadTransport(authority.Transport, window.Target, RequireOpenWindow);
             var options = new ArmClientOptions { Transport = boundary };
             options.Retry.MaxRetries = 0;
             options.Diagnostics.IsLoggingEnabled = false;
@@ -233,6 +238,7 @@ internal sealed class ManagementOperationStatusCollector
             if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
             Failure failure = deadline.IsCancellationRequested ? Failure.Deadline :
                 exception is Boundary b ? b.Reason :
+                exception is RequestFailedException { InnerException: Boundary inner } ? inner.Reason :
                 httpStatus is 401 or 403 ? Failure.Denied : Failure.Unavailable;
             return Finish(failure, NativeProvisioningState.Unknown);
         }
@@ -243,15 +249,26 @@ internal sealed class ManagementOperationStatusCollector
             payloadBuffer.Dispose();
         }
 
+        Failure CheckWindow(DateTimeOffset observedAt, TimeSpan duration)
+        {
+            if (observedAt < started || duration < elapsed) return Failure.Boundary;
+            return duration >= limits.Timeout || observedAt - window.ArmedAt >= limits.Timeout
+                ? Failure.Deadline : Failure.None;
+        }
+
+        void RequireOpenWindow()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Failure failure = CheckWindow(time.GetUtcNow(), time.GetElapsedTime(registration.Timestamp));
+            if (failure != Failure.None) throw new Boundary(failure);
+        }
+
         Measurement Finish(Failure failure, NativeProvisioningState state)
         {
             cancellationToken.ThrowIfCancellationRequested();
             DateTimeOffset finished = time.GetUtcNow();
             TimeSpan duration = time.GetElapsedTime(registration.Timestamp);
-            if (failure == Failure.None && (finished < started || duration < TimeSpan.Zero))
-                failure = Failure.Boundary;
-            if (failure == Failure.None && duration >= limits.Timeout) failure = Failure.Deadline;
-            if (failure == Failure.None && finished - window.ArmedAt >= limits.Timeout) failure = Failure.Deadline;
+            if (failure == Failure.None) failure = CheckWindow(finished, duration);
             if (failure != Failure.None) state = NativeProvisioningState.Unknown;
             return new()
             {
@@ -481,7 +498,8 @@ internal sealed class ManagementOperationStatusCollector
 
     // No policy can change the closed GET after the credential has supplied its
     // explicit ARM audience. The host transport remains borrowed and unqualified.
-    private sealed class ReadTransport(HttpPipelineTransport inner, Capture.StatusTarget target) : HttpPipelineTransport
+    private sealed class ReadTransport(HttpPipelineTransport inner, Capture.StatusTarget target,
+        Action requireOpenWindow) : HttpPipelineTransport
     {
         private int sent;
         public override Request CreateRequest() => inner.CreateRequest();
@@ -496,6 +514,7 @@ internal sealed class ManagementOperationStatusCollector
             if (message.Request.Headers.TryGetValue("Host", out var host)) Require(host == "management.azure.com");
             message.CancellationToken.ThrowIfCancellationRequested();
             message.BufferResponse = false;
+            requireOpenWindow();
             await inner.ProcessAsync(message).ConfigureAwait(false);
             Require(message.Request.Method == RequestMethod.Get && message.Request.Content is null &&
                 message.Request.Uri.ToUri().AbsoluteUri == target.TargetUri.AbsoluteUri);

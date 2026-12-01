@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -5,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Azure.Core;
 using Azure.Core.Pipeline;
+using Azure.ResourceManager;
 using SecretKit.AzureKeyVault.Conformance.Tests.Admission.Management;
 using SecretKit.AzureKeyVault.Management;
 using SecretKit.Core;
@@ -70,7 +72,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
         await Assert.That(request.Body).IsNull();
         await Assert.That(request.Authorization).IsEqualTo("Bearer independent-reader");
         await Assert.That(f.ReaderCredential.Scopes.Single()).IsEqualTo(Origin + "/.default");
-        await Assert.That(f.SelectedCredential.Scopes.Single()).IsEqualTo(Origin + "/.default");
+        await Assert.That(f.SelectedCredential.Scopes.Single()).IsEqualTo(ArmEnvironment.AzurePublicCloud.DefaultScope);
         await Assert.That(result.ApiRevision).IsEqualTo(f.Binding.ApiRevision);
         await Assert.That(result.Identity).IsEqualTo("host-reader");
         await Assert.That(result.ArmedAt).IsEqualTo(Now);
@@ -591,6 +593,48 @@ public sealed class AzureManagementOperationStatusCollectorTests
     }
 
     [Test]
+    [Arguments(false, "within")]
+    [Arguments(true, "within")]
+    [Arguments(false, "expiry")]
+    [Arguments(true, "expiry")]
+    [Arguments(false, "rollback")]
+    [Arguments(true, "rollback")]
+    public async Task CredentialAcquisitionCannotExtendTheArmedStatusWindow(bool wallOnly, string boundary)
+    {
+        using var f = new Fixture();
+        var target = await f.Target();
+        var window = f.Collector.Arm(target, f.Binding);
+        if (boundary == "rollback") f.Clock.Advance(Limits.Timeout / 2);
+        f.ReadState.Body = """{"status":"Succeeded"}""";
+        f.ReaderCredential.BeforeToken = () =>
+        {
+            long ticks = boundary switch
+            {
+                "within" => Limits.Timeout.Ticks - 1,
+                "expiry" => Limits.Timeout.Ticks,
+                "rollback" => 0,
+                _ => throw new ArgumentOutOfRangeException(nameof(boundary))
+            };
+            if (wallOnly) f.Clock.WallTicks = ticks;
+            else f.Clock.Ticks = ticks;
+        };
+
+        var result = await f.Collector.CollectAsync(window, f.Binding);
+
+        await Assert.That(result.Failure).IsEqualTo(boundary switch
+        {
+            "expiry" => C.Failure.Deadline,
+            "rollback" => C.Failure.Boundary,
+            _ => C.Failure.None
+        });
+        bool dispatched = boundary == "within";
+        await Assert.That(result.OperationState).IsEqualTo(dispatched
+            ? NativeProvisioningState.Succeeded : NativeProvisioningState.Unknown);
+        await Assert.That(f.Reader.Requests.Count).IsEqualTo(dispatched ? 1 : 0);
+        await ClearedAndBorrowed(f);
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task WallClockChangesDuringReadCannotProduceTimelySuccessfulEvidence(bool forward)
@@ -819,7 +863,8 @@ public sealed class AzureManagementOperationStatusCollectorTests
 
     private static async Task ClearedAndBorrowed(Fixture f)
     {
-        await Assert.That(f.Reader.Buffers.All(bytes => bytes.All(b => b == 0))).IsTrue();
+        await Assert.That(f.PayloadPool.Returned).IsEqualTo(f.PayloadPool.Rented);
+        await Assert.That(f.PayloadPool.AllReturnsCleared).IsTrue();
         await Assert.That(f.Reader.Disposed || f.ReaderCredential.Disposed).IsFalse();
     }
 
@@ -839,6 +884,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
 
     private sealed class Fixture : IDisposable
     {
+        internal readonly TrackingPayloadPool PayloadPool = new();
         internal readonly Credential SelectedCredential = new("selected-start"), ReaderCredential = new("independent-reader");
         internal readonly ResponseState StartState = new(), ReadState = new();
         internal readonly Backend Native, Reader;
@@ -919,7 +965,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
             NativeWindow = Source.Arm(Binding);
             Client = new(SelectedCredential, Source.SelectedTransport);
             Receipt = Client.PrepareReceipt(resource, mutation);
-            Collector = new(Source, new("host-reader", ReaderCredential, Reader), Limits, Clock);
+            Collector = new(Source, new("host-reader", ReaderCredential, Reader), Limits, Clock, PayloadPool);
         }
         internal async Task<SecretStatus> Start(CancellationToken token = default)
         {
@@ -1037,6 +1083,27 @@ public sealed class AzureManagementOperationStatusCollectorTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             send(request, cancellationToken);
+    }
+
+    private sealed class TrackingPayloadPool : ArrayPool<byte>
+    {
+        internal int Rented { get; private set; }
+        internal int Returned { get; private set; }
+        internal bool AllReturnsCleared { get; private set; } = true;
+
+        public override byte[] Rent(int minimumLength)
+        {
+            Rented++;
+            var buffer = new byte[checked(minimumLength + 16)];
+            buffer.AsSpan().Fill(0x5a);
+            return buffer;
+        }
+
+        public override void Return(byte[] array, bool clearArray = false)
+        {
+            Returned++;
+            AllReturnsCleared &= array.AsSpan().IndexOfAnyExcept((byte)0) < 0;
+        }
     }
 
     private sealed class ReadStream(byte[] bytes, Backend backend, bool barrier, CancellationToken actualToken) : Stream

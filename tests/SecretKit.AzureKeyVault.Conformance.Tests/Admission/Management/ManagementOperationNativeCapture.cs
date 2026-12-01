@@ -55,7 +55,7 @@ internal sealed class ManagementOperationNativeCapture
         internal string ResponseSha256 { get; } = responseSha256;
         internal string NativeRequestId { get; } = nativeRequestId;
         internal SecretStatus Outcome => SecretStatus.Denied;
-        internal NativeProvisioningState State => NativeProvisioningState.Failed;
+        internal NativeProvisioningState State => NativeProvisioningState.Pending;
         internal DispatchEvidence ReceiptEvidence => DispatchEvidence.Pending;
         public override string ToString() => "[StatusDeniedVaultRecoverDeniedProof]";
     }
@@ -106,8 +106,11 @@ internal sealed class ManagementOperationNativeCapture
         new(ReferenceEqualityComparer.Instance);
 
     private static bool StatusDeniedVaultRecoverSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "operation.RecoverVault", Case: "denied-authority" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "operation.RecoverVault", Case: "denied-authority"
+        };
 
     internal Window ArmStatusDeniedVaultRecover(Binding binding)
     {
@@ -244,7 +247,7 @@ internal sealed class ManagementOperationNativeCapture
                 var result = await task.ConfigureAwait(false);
                 slot.Invocation.Outcome = result;
                 slot.Invocation.WrapperState = handle.State;
-                slot.Success = result == SecretStatus.Denied && handle.State == NativeProvisioningState.Failed &&
+                slot.Success = result == SecretStatus.Denied && handle.State == NativeProvisioningState.Pending &&
                     r.Receipt!.Evidence == DispatchEvidence.Pending;
             }
             return await task.ConfigureAwait(false);
@@ -353,7 +356,7 @@ internal sealed class ManagementOperationNativeCapture
                 !statusDeniedVaultRecovers.TryGetValue(window, out var r) ||
                 r.Selected is not { Finished: true, HookReturned: true, Success: true } selected ||
                 !selected.Drained.Task.IsCompletedSuccessfully || !ReferenceEquals(selected.NativeTask, checkTask) ||
-                !checkTask.IsCompletedSuccessfully || handle.State != NativeProvisioningState.Failed ||
+                !checkTask.IsCompletedSuccessfully || handle.State != NativeProvisioningState.Pending ||
                 r.DeniedProof is not { } issued || !ReferenceEquals(issued.Start, start) ||
                 !ReferenceEquals(issued.CheckTask, checkTask))
                 return false;
@@ -479,8 +482,11 @@ internal sealed class ManagementOperationNativeCapture
             Require(r.Receipt!.Evidence == (start ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Pending));
             byte[] requestIdentity = System.Text.Encoding.UTF8.GetBytes(request.Method + " " + request.Uri.ToUri().AbsoluteUri);
             storage.Own(requestIdentity);
-            attempt = new() { Dispatch = attempt.Dispatch,
-                RequestSha256 = Convert.ToHexString(SHA256.HashData(start ? dispatchBytes! : requestIdentity)) };
+            attempt = new()
+            {
+                Dispatch = attempt.Dispatch,
+                RequestSha256 = Convert.ToHexString(SHA256.HashData(start ? dispatchBytes! : requestIdentity))
+            };
             lock (gate)
             {
                 slot.RequestSha256 = attempt.RequestSha256;
@@ -544,8 +550,10 @@ internal sealed class ManagementOperationNativeCapture
                     error.TryGetProperty("message", out var text) && text.ValueKind == JsonValueKind.String &&
                     text.GetString() is { Length: > 0 and <= 2048 } errorMessage && !errorMessage.Any(char.IsControl));
             }
-            var parser = OwnedArmResponse.ParserCustody.Install(message, body.Response, body.Bytes, storage,
-                requireRebuffer: true, requireDownstreamRead: !start);
+            var parser = start
+                ? OwnedArmResponse.ParserCustody.Install(message, body.Response, body.Bytes, storage,
+                    requireRebuffer: true, requireDownstreamRead: false)
+                : OwnedArmResponse.ParserCustody.InstallStatusRejection(message, body, storage);
             var frame = new StatusPendingPurgeResponse(body, parser, storage);
             lock (gate)
             {
@@ -636,7 +644,7 @@ internal sealed class ManagementOperationNativeCapture
         internal string ResponseSha256 { get; } = responseSha256;
         internal string NativeRequestId { get; } = nativeRequestId;
         internal SecretStatus Outcome => SecretStatus.Denied;
-        internal NativeProvisioningState State => NativeProvisioningState.Failed;
+        internal NativeProvisioningState State => NativeProvisioningState.Pending;
         internal DispatchEvidence ReceiptEvidence => DispatchEvidence.Pending;
         public override string ToString() => "[StatusDeniedVaultUpdateDeniedProof]";
     }
@@ -686,8 +694,11 @@ internal sealed class ManagementOperationNativeCapture
         new(ReferenceEqualityComparer.Instance);
 
     private static bool StatusDeniedVaultUpdateSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "operation.CreateOrUpdateVault", Case: "denied-authority" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "operation.CreateOrUpdateVault", Case: "denied-authority"
+        };
 
     internal Window ArmStatusDeniedVaultUpdate(Binding binding)
     {
@@ -824,7 +835,7 @@ internal sealed class ManagementOperationNativeCapture
                 var result = await task.ConfigureAwait(false);
                 slot.Invocation.Outcome = result;
                 slot.Invocation.WrapperState = handle.State;
-                slot.Success = result == SecretStatus.Denied && handle.State == NativeProvisioningState.Failed &&
+                slot.Success = result == SecretStatus.Denied && handle.State == NativeProvisioningState.Pending &&
                     r.Receipt!.Evidence == DispatchEvidence.Pending;
             }
             return await task.ConfigureAwait(false);
@@ -931,7 +942,7 @@ internal sealed class ManagementOperationNativeCapture
                 !statusDeniedVaultUpdates.TryGetValue(window, out var r) ||
                 r.Selected is not { Finished: true, HookReturned: true, Success: true } selected ||
                 !selected.Drained.Task.IsCompletedSuccessfully || !ReferenceEquals(selected.NativeTask, checkTask) ||
-                !checkTask.IsCompletedSuccessfully || handle.State != NativeProvisioningState.Failed ||
+                !checkTask.IsCompletedSuccessfully || handle.State != NativeProvisioningState.Pending ||
                 r.DeniedProof is not { } issued || !ReferenceEquals(issued.Start, start) ||
                 !ReferenceEquals(issued.CheckTask, checkTask))
                 return false;
@@ -1056,8 +1067,11 @@ internal sealed class ManagementOperationNativeCapture
             Require(r.Receipt!.Evidence == (start ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Pending));
             byte[] requestIdentity = System.Text.Encoding.UTF8.GetBytes(request.Method + " " + request.Uri.ToUri().AbsoluteUri);
             storage.Own(requestIdentity);
-            attempt = new() { Dispatch = attempt.Dispatch,
-                RequestSha256 = Convert.ToHexString(SHA256.HashData(start ? dispatchBytes! : requestIdentity)) };
+            attempt = new()
+            {
+                Dispatch = attempt.Dispatch,
+                RequestSha256 = Convert.ToHexString(SHA256.HashData(start ? dispatchBytes! : requestIdentity))
+            };
             lock (gate)
             {
                 slot.RequestSha256 = attempt.RequestSha256;
@@ -1121,8 +1135,10 @@ internal sealed class ManagementOperationNativeCapture
                     error.TryGetProperty("message", out var text) && text.ValueKind == JsonValueKind.String &&
                     text.GetString() is { Length: > 0 and <= 2048 } errorMessage && !errorMessage.Any(char.IsControl));
             }
-            var parser = OwnedArmResponse.ParserCustody.Install(message, body.Response, body.Bytes, storage,
-                requireRebuffer: true, requireDownstreamRead: !start);
+            var parser = start
+                ? OwnedArmResponse.ParserCustody.Install(message, body.Response, body.Bytes, storage,
+                    requireRebuffer: true, requireDownstreamRead: false)
+                : OwnedArmResponse.ParserCustody.InstallStatusRejection(message, body, storage);
             var frame = new StatusPendingPurgeResponse(body, parser, storage);
             lock (gate)
             {
@@ -1179,7 +1195,7 @@ internal sealed class ManagementOperationNativeCapture
         internal string ResponseSha256 { get; } = responseSha256;
         internal string NativeRequestId { get; } = nativeRequestId;
         internal SecretStatus Outcome => SecretStatus.Denied;
-        internal NativeProvisioningState State => NativeProvisioningState.Failed;
+        internal NativeProvisioningState State => NativeProvisioningState.Pending;
         internal DispatchEvidence ReceiptEvidence => DispatchEvidence.Pending;
         public override string ToString() => "[StatusDeniedPrivateConnectionDeleteDeniedProof]";
     }
@@ -1228,8 +1244,11 @@ internal sealed class ManagementOperationNativeCapture
         new(ReferenceEqualityComparer.Instance);
 
     private static bool StatusDeniedPrivateConnectionDeleteSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "operation.DeletePrivateConnection", Case: "denied-authority" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "operation.DeletePrivateConnection", Case: "denied-authority"
+        };
 
     internal Window ArmStatusDeniedPrivateConnectionDelete(Binding binding)
     {
@@ -1366,7 +1385,7 @@ internal sealed class ManagementOperationNativeCapture
                 var result = await task.ConfigureAwait(false);
                 slot.Invocation.Outcome = result;
                 slot.Invocation.WrapperState = handle.State;
-                slot.Success = result == SecretStatus.Denied && handle.State == NativeProvisioningState.Failed &&
+                slot.Success = result == SecretStatus.Denied && handle.State == NativeProvisioningState.Pending &&
                     r.Receipt!.Evidence == DispatchEvidence.Pending;
             }
             return await task.ConfigureAwait(false);
@@ -1480,7 +1499,7 @@ internal sealed class ManagementOperationNativeCapture
                 !statusDeniedPrivateConnectionDeletes.TryGetValue(window, out var r) ||
                 r.Selected is not { Finished: true, HookReturned: true, Success: true } selected ||
                 !selected.Drained.Task.IsCompletedSuccessfully || !ReferenceEquals(selected.NativeTask, checkTask) ||
-                !checkTask.IsCompletedSuccessfully || handle.State != NativeProvisioningState.Failed ||
+                !checkTask.IsCompletedSuccessfully || handle.State != NativeProvisioningState.Pending ||
                 r.DeniedProof is not { } issued || !ReferenceEquals(issued.Start, start) ||
                 !ReferenceEquals(issued.CheckTask, checkTask))
                 return false;
@@ -1697,8 +1716,7 @@ internal sealed class ManagementOperationNativeCapture
                     code.GetString() is { Length: > 0 and <= 128 } errorCode && !errorCode.Any(char.IsControl) &&
                     error.TryGetProperty("message", out var text) && text.ValueKind == JsonValueKind.String &&
                     text.GetString() is { Length: > 0 and <= 2048 } errorMessage && !errorMessage.Any(char.IsControl));
-                var parser = OwnedArmResponse.ParserCustody.Install(message, body.Response, body.Bytes, storage,
-                    requireRebuffer: true, requireDownstreamRead: true);
+                var parser = OwnedArmResponse.ParserCustody.InstallStatusRejection(message, body, storage);
                 var frame = new StatusPendingPurgeResponse(body, parser, storage);
                 lock (gate)
                 {
@@ -1758,7 +1776,7 @@ internal sealed class ManagementOperationNativeCapture
         internal string ResponseSha256 { get; } = responseSha256;
         internal string NativeRequestId { get; } = nativeRequestId;
         internal SecretStatus Outcome => SecretStatus.Denied;
-        internal NativeProvisioningState State => NativeProvisioningState.Failed;
+        internal NativeProvisioningState State => NativeProvisioningState.Pending;
         internal DispatchEvidence ReceiptEvidence => DispatchEvidence.Pending;
         public override string ToString() => "[StatusDeniedPurgeDeniedProof]";
     }
@@ -1801,9 +1819,12 @@ internal sealed class ManagementOperationNativeCapture
         new(ReferenceEqualityComparer.Instance);
 
     private static bool StatusDeniedPurgeSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
             Variant: "operation.PurgeDeletedVault" or "status.Succeeded" or "status.Pending" or
-                "status.Failed" or "status.Canceled" or "status.Unknown", Case: "denied-authority" };
+                "status.Failed" or "status.Canceled" or "status.Unknown", Case: "denied-authority"
+        };
 
     internal Window ArmStatusDeniedPurge(Binding binding)
     {
@@ -1928,7 +1949,7 @@ internal sealed class ManagementOperationNativeCapture
                 var result = await task.ConfigureAwait(false);
                 slot.Invocation.Outcome = result;
                 slot.Invocation.WrapperState = handle.State;
-                slot.Success = result == SecretStatus.Denied && handle.State == NativeProvisioningState.Failed &&
+                slot.Success = result == SecretStatus.Denied && handle.State == NativeProvisioningState.Pending &&
                     r.Receipt!.Evidence == DispatchEvidence.Pending;
             }
             return await task.ConfigureAwait(false);
@@ -2026,7 +2047,7 @@ internal sealed class ManagementOperationNativeCapture
                 !statusDeniedPurges.TryGetValue(window, out var r) ||
                 r.Selected is not { Finished: true, HookReturned: true, Success: true } selected ||
                 !selected.Drained.Task.IsCompletedSuccessfully || !ReferenceEquals(selected.NativeTask, checkTask) ||
-                !checkTask.IsCompletedSuccessfully || handle.State != NativeProvisioningState.Failed ||
+                !checkTask.IsCompletedSuccessfully || handle.State != NativeProvisioningState.Pending ||
                 r.DeniedProof is not { } issued || !ReferenceEquals(issued.Start, start) ||
                 !ReferenceEquals(issued.CheckTask, checkTask))
                 return false;
@@ -2184,8 +2205,10 @@ internal sealed class ManagementOperationNativeCapture
                     error.TryGetProperty("message", out var text) && text.ValueKind == JsonValueKind.String &&
                     text.GetString() is { Length: > 0 and <= 2048 } errorMessage && !errorMessage.Any(char.IsControl));
             }
-            var parser = OwnedArmResponse.ParserCustody.Install(message, body.Response, body.Bytes, storage,
-                requireRebuffer: true, requireDownstreamRead: !start);
+            var parser = start
+                ? OwnedArmResponse.ParserCustody.Install(message, body.Response, body.Bytes, storage,
+                    requireRebuffer: true, requireDownstreamRead: false)
+                : OwnedArmResponse.ParserCustody.InstallStatusRejection(message, body, storage);
             var frame = new StatusPendingPurgeResponse(body, parser, storage);
             lock (gate)
             {
@@ -2945,40 +2968,67 @@ internal sealed class ManagementOperationNativeCapture
         new(ReferenceEqualityComparer.Instance);
 
     private static bool StatusPendingPurgeSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "status.Pending", Case: "selected-contract" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "status.Pending", Case: "selected-contract"
+        };
 
     private static bool StatusPendingPurgeIndependentSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "status.Pending", Case: "independent-effect" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "status.Pending", Case: "independent-effect"
+        };
 
     private static bool StatusPendingPurgeCancellationSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "status.Pending", Case: "cancellation-boundary" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "status.Pending", Case: "cancellation-boundary"
+        };
 
     private static bool StatusFailedPurgeSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "status.Failed", Case: "selected-contract" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "status.Failed", Case: "selected-contract"
+        };
 
     private static bool StatusCanceledPurgeSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "status.Canceled", Case: "selected-contract" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "status.Canceled", Case: "selected-contract"
+        };
 
     private static bool StatusCanceledPurgeIndependentSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "status.Canceled", Case: "independent-effect" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "status.Canceled", Case: "independent-effect"
+        };
 
     private static bool StatusFailedPurgeIndependentSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "status.Failed", Case: "independent-effect" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "status.Failed", Case: "independent-effect"
+        };
 
     private static bool StatusFailedPurgeCancellationSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "status.Failed", Case: "cancellation-boundary" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "status.Failed", Case: "cancellation-boundary"
+        };
 
     private static bool StatusCanceledPurgeCancellationSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "status.Canceled", Case: "cancellation-boundary" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "status.Canceled", Case: "cancellation-boundary"
+        };
 
     // Only clock, issued-target inspection and physical sealing may join registries.
     // Typed entry points and proof ownership always choose their own registry.
@@ -3602,7 +3652,8 @@ internal sealed class ManagementOperationNativeCapture
             {
                 try { await slot.NativeTask.ConfigureAwait(false); }
                 catch (OperationCanceledException) when (slot.Phase == StatusPendingPurgePhase.Canceled &&
-                    slot.CancellationObserved && slot.Token.IsCancellationRequested && slot.NativeTask.IsCanceled) { }
+                    slot.CancellationObserved && slot.Token.IsCancellationRequested && slot.NativeTask.IsCanceled)
+                { }
                 catch { r.Invalid = true; }
             }
             Task[] sends;
@@ -4028,8 +4079,11 @@ internal sealed class ManagementOperationNativeCapture
         var r = registration.Run;
         return registration.StartProof is not null && registration.CanceledProof is { } proof &&
             ReferenceEquals(proof.Start, registration.StartProof) &&
-            r.Canceled is { Finished: true, HookReturned: true, Success: true, CancellationObserved: true,
-                FactoryActive: false, Sending: false, Factories: 0, SendCount: 0 } slot &&
+            r.Canceled is
+            {
+                Finished: true, HookReturned: true, Success: true, CancellationObserved: true,
+                FactoryActive: false, Sending: false, Factories: 0, SendCount: 0
+            } slot &&
             slot.Drained.Task.IsCompletedSuccessfully && slot.Token.IsCancellationRequested &&
             slot.NativeTask is { IsCanceled: true } && slot.Requests.Count == 0 &&
             slot.Sends.Count == 0 && slot.Responses.Count == 0;
@@ -4153,8 +4207,11 @@ internal sealed class ManagementOperationNativeCapture
             proof = null;
             if (!TryGetStatusCanceledPurgeStart(window, binding, client, scope, receipt, startTask, handle, out var start) ||
                 !statusCanceledPurges.TryGetValue(window, out var r) ||
-                r.Run.Selected is not { Phase: StatusPendingPurgePhase.TerminalCancellation, Finished: true,
-                    HookReturned: true, Success: true } selected ||
+                r.Run.Selected is not
+                {
+                    Phase: StatusPendingPurgePhase.TerminalCancellation, Finished: true,
+                    HookReturned: true, Success: true
+                } selected ||
                 !selected.Drained.Task.IsCompletedSuccessfully || !ReferenceEquals(selected.NativeTask, checkTask) ||
                 !checkTask.IsCompletedSuccessfully || handle.State != NativeProvisioningState.Canceled ||
                 r.Run.Canceled is not null || r.Run.Cleanup is not null ||
@@ -4202,8 +4259,11 @@ internal sealed class ManagementOperationNativeCapture
             proof = null;
             if (!TryGetStatusCanceledPurgeIndependentStart(window, binding, client, scope, receipt, startTask, handle, out var start) ||
                 !statusCanceledPurgeIndependents.TryGetValue(window, out var r) ||
-                r.Run.Selected is not { Phase: StatusPendingPurgePhase.TerminalCancellation, Finished: true,
-                    HookReturned: true, Success: true } selected ||
+                r.Run.Selected is not
+                {
+                    Phase: StatusPendingPurgePhase.TerminalCancellation, Finished: true,
+                    HookReturned: true, Success: true
+                } selected ||
                 !selected.Drained.Task.IsCompletedSuccessfully || !ReferenceEquals(selected.NativeTask, checkTask) ||
                 !checkTask.IsCompletedSuccessfully || handle.State != NativeProvisioningState.Canceled ||
                 r.Run.Canceled is not null || r.Run.Cleanup is not null ||
@@ -4251,8 +4311,11 @@ internal sealed class ManagementOperationNativeCapture
             proof = null;
             if (!TryGetStatusFailedPurgeStart(window, binding, client, scope, receipt, startTask, handle, out var start) ||
                 !statusFailedPurges.TryGetValue(window, out var r) ||
-                r.Run.Selected is not { Phase: StatusPendingPurgePhase.TerminalFailure, Finished: true,
-                    HookReturned: true, Success: true } selected ||
+                r.Run.Selected is not
+                {
+                    Phase: StatusPendingPurgePhase.TerminalFailure, Finished: true,
+                    HookReturned: true, Success: true
+                } selected ||
                 !selected.Drained.Task.IsCompletedSuccessfully || !ReferenceEquals(selected.NativeTask, checkTask) ||
                 !checkTask.IsCompletedSuccessfully || handle.State != NativeProvisioningState.Failed ||
                 r.Run.Canceled is not null || r.Run.Cleanup is not null ||
@@ -4300,8 +4363,11 @@ internal sealed class ManagementOperationNativeCapture
             proof = null;
             if (!TryGetStatusFailedPurgeIndependentStart(window, binding, client, scope, receipt, startTask, handle, out var start) ||
                 !statusFailedPurgeIndependents.TryGetValue(window, out var r) ||
-                r.Run.Selected is not { Phase: StatusPendingPurgePhase.TerminalFailure, Finished: true,
-                    HookReturned: true, Success: true } selected ||
+                r.Run.Selected is not
+                {
+                    Phase: StatusPendingPurgePhase.TerminalFailure, Finished: true,
+                    HookReturned: true, Success: true
+                } selected ||
                 !selected.Drained.Task.IsCompletedSuccessfully || !ReferenceEquals(selected.NativeTask, checkTask) ||
                 !checkTask.IsCompletedSuccessfully || handle.State != NativeProvisioningState.Failed ||
                 r.Run.Canceled is not null || r.Run.Cleanup is not null ||
@@ -4328,8 +4394,11 @@ internal sealed class ManagementOperationNativeCapture
         var r = registration.Run;
         return registration.StartProof is not null && registration.CanceledProof is { } proof &&
             ReferenceEquals(proof.Start, registration.StartProof) &&
-            r.Canceled is { Finished: true, HookReturned: true, Success: true, CancellationObserved: true,
-                FactoryActive: false, Sending: false, Factories: 0, SendCount: 0 } slot &&
+            r.Canceled is
+            {
+                Finished: true, HookReturned: true, Success: true, CancellationObserved: true,
+                FactoryActive: false, Sending: false, Factories: 0, SendCount: 0
+            } slot &&
             slot.Drained.Task.IsCompletedSuccessfully && slot.Token.IsCancellationRequested &&
             slot.NativeTask is { IsCanceled: true } && slot.Requests.Count == 0 &&
             slot.Sends.Count == 0 && slot.Responses.Count == 0;
@@ -4379,8 +4448,11 @@ internal sealed class ManagementOperationNativeCapture
             if (!TryGetStatusFailedPurgeCancellationCanceled(window, binding, client, scope, receipt, startTask,
                     handle, canceledTask, out var canceled) ||
                 !statusFailedPurgeCancellations.TryGetValue(window, out var r) ||
-                r.Run.Selected is not { Phase: StatusPendingPurgePhase.TerminalFailure, Finished: true,
-                    HookReturned: true, Success: true } selected ||
+                r.Run.Selected is not
+                {
+                    Phase: StatusPendingPurgePhase.TerminalFailure, Finished: true,
+                    HookReturned: true, Success: true
+                } selected ||
                 !selected.Drained.Task.IsCompletedSuccessfully || !ReferenceEquals(selected.NativeTask, checkTask) ||
                 !checkTask.IsCompletedSuccessfully || ReferenceEquals(canceledTask, checkTask) ||
                 handle.State != NativeProvisioningState.Failed || r.Run.Cleanup is not null ||
@@ -4415,8 +4487,11 @@ internal sealed class ManagementOperationNativeCapture
         var r = registration.Run;
         return registration.StartProof is not null && registration.CanceledProof is { } proof &&
             ReferenceEquals(proof.Start, registration.StartProof) &&
-            r.Canceled is { Finished: true, HookReturned: true, Success: true, CancellationObserved: true,
-                FactoryActive: false, Sending: false, Factories: 0, SendCount: 0 } slot &&
+            r.Canceled is
+            {
+                Finished: true, HookReturned: true, Success: true, CancellationObserved: true,
+                FactoryActive: false, Sending: false, Factories: 0, SendCount: 0
+            } slot &&
             slot.Drained.Task.IsCompletedSuccessfully && slot.Token.IsCancellationRequested &&
             slot.NativeTask is { IsCanceled: true } && slot.Requests.Count == 0 &&
             slot.Sends.Count == 0 && slot.Responses.Count == 0;
@@ -4466,8 +4541,11 @@ internal sealed class ManagementOperationNativeCapture
             if (!TryGetStatusCanceledPurgeCancellationCanceled(window, binding, client, scope, receipt, startTask,
                     handle, canceledTask, out var canceled) ||
                 !statusCanceledPurgeCancellations.TryGetValue(window, out var r) ||
-                r.Run.Selected is not { Phase: StatusPendingPurgePhase.TerminalCancellation, Finished: true,
-                    HookReturned: true, Success: true } selected ||
+                r.Run.Selected is not
+                {
+                    Phase: StatusPendingPurgePhase.TerminalCancellation, Finished: true,
+                    HookReturned: true, Success: true
+                } selected ||
                 !selected.Drained.Task.IsCompletedSuccessfully || !ReferenceEquals(selected.NativeTask, checkTask) ||
                 !checkTask.IsCompletedSuccessfully || ReferenceEquals(canceledTask, checkTask) ||
                 handle.State != NativeProvisioningState.Canceled || r.Run.Cleanup is not null ||
@@ -5332,7 +5410,7 @@ internal sealed class ManagementOperationNativeCapture
                 !ReferenceEquals(r.StartTask, startTask) || !ReferenceEquals(r.Handle, handle) ||
                 !StatusUnknownNotificationUpdateCancellationStartValid(r) ||
                 receipt.Evidence != DispatchEvidence.Pending ||
-                !(handle.State == NativeProvisioningState.Pending || r.Complete && handle.State == NativeProvisioningState.Unknown) ||
+                handle.State != NativeProvisioningState.Pending ||
                 !ReferenceEquals(targets.GetValueOrDefault(window), r.Target)) return false;
             proof = r.StartProof;
             return proof is not null;
@@ -5353,7 +5431,7 @@ internal sealed class ManagementOperationNativeCapture
                 !ReferenceEquals(r.Completion?.Canceled, canceled) ||
                 !r.Checked.Task.IsCompletedSuccessfully || r.StatusTask is not { IsCompletedSuccessfully: true } ||
                 r.StatusToken.IsCancellationRequested || r.StatusCallerToken.IsCancellationRequested ||
-                handle.State != NativeProvisioningState.Unknown || receipt.Evidence != DispatchEvidence.Pending) return false;
+                handle.State != NativeProvisioningState.Pending || receipt.Evidence != DispatchEvidence.Pending) return false;
             proof = r.Completion;
             return proof is not null;
         }
@@ -5586,7 +5664,7 @@ internal sealed class ManagementOperationNativeCapture
                     invocation.Outcome = outcome;
                     invocation.WrapperState = handle.State;
                     r.StatusCompleted = task.IsCompletedSuccessfully && outcome == SecretStatus.Unknown &&
-                        handle.State == NativeProvisioningState.Unknown;
+                        handle.State == NativeProvisioningState.Pending;
                 }
             }
             return await task.ConfigureAwait(false);
@@ -5672,7 +5750,7 @@ internal sealed class ManagementOperationNativeCapture
                 r.Complete = StatusUnknownNotificationUpdateCancellationCanceledValid(r) && StatusUnknownNotificationUpdateCancellationStartValid(r) && r.StatusHookReturned && r.StatusCompleted &&
                     r.StatusTask is { IsCompletedSuccessfully: true } && !r.StatusToken.IsCancellationRequested &&
                     !r.StatusCallerToken.IsCancellationRequested &&
-                    r.Receipt.Evidence == DispatchEvidence.Pending && r.Handle?.State == NativeProvisioningState.Unknown &&
+                    r.Receipt.Evidence == DispatchEvidence.Pending && r.Handle?.State == NativeProvisioningState.Pending &&
                     r.StatusSends == 1 && r.StatusWire is { Ordinal: 1, HttpStatus: 200, State: WireState.Unknown, Complete: true } wire &&
                     r.Target is { } target && r.Wire is { } originalWire &&
                     wire.Uri == target.TargetUri.AbsoluteUri && wire.Dispatch != originalWire.Dispatch &&
@@ -5992,7 +6070,7 @@ internal sealed class ManagementOperationNativeCapture
                 !ReferenceEquals(r.StartTask, startTask) || !ReferenceEquals(r.Handle, handle) ||
                 !StatusUnknownNotificationUpdateIndependentStartValid(r) ||
                 receipt.Evidence != DispatchEvidence.Pending ||
-                !(handle.State == NativeProvisioningState.Pending || r.Complete && handle.State == NativeProvisioningState.Unknown) ||
+                handle.State != NativeProvisioningState.Pending ||
                 !ReferenceEquals(targets.GetValueOrDefault(window), r.Target)) return false;
             proof = r.StartProof;
             return proof is not null;
@@ -6012,7 +6090,7 @@ internal sealed class ManagementOperationNativeCapture
                 !ReferenceEquals(r.StatusTask, statusTask) || !r.Complete ||
                 !r.Checked.Task.IsCompletedSuccessfully || r.StatusTask is not { IsCompletedSuccessfully: true } ||
                 r.StatusToken.IsCancellationRequested || r.StatusCallerToken.IsCancellationRequested ||
-                handle.State != NativeProvisioningState.Unknown || receipt.Evidence != DispatchEvidence.Pending) return false;
+                handle.State != NativeProvisioningState.Pending || receipt.Evidence != DispatchEvidence.Pending) return false;
             proof = r.Completion;
             return proof is not null;
         }
@@ -6135,7 +6213,7 @@ internal sealed class ManagementOperationNativeCapture
                     invocation.Outcome = outcome;
                     invocation.WrapperState = handle.State;
                     r.StatusCompleted = task.IsCompletedSuccessfully && outcome == SecretStatus.Unknown &&
-                        handle.State == NativeProvisioningState.Unknown;
+                        handle.State == NativeProvisioningState.Pending;
                 }
             }
             return await task.ConfigureAwait(false);
@@ -6209,7 +6287,7 @@ internal sealed class ManagementOperationNativeCapture
                 r.Complete = StatusUnknownNotificationUpdateIndependentStartValid(r) && r.StatusHookReturned && r.StatusCompleted &&
                     r.StatusTask is { IsCompletedSuccessfully: true } && !r.StatusToken.IsCancellationRequested &&
                     !r.StatusCallerToken.IsCancellationRequested &&
-                    r.Receipt.Evidence == DispatchEvidence.Pending && r.Handle?.State == NativeProvisioningState.Unknown &&
+                    r.Receipt.Evidence == DispatchEvidence.Pending && r.Handle?.State == NativeProvisioningState.Pending &&
                     r.StatusSends == 1 && r.StatusWire is { Ordinal: 1, HttpStatus: 200, State: WireState.Unknown, Complete: true } wire &&
                     r.Target is { } target && r.Wire is { } originalWire &&
                     wire.Uri == target.TargetUri.AbsoluteUri && wire.Dispatch != originalWire.Dispatch &&
@@ -6479,14 +6557,17 @@ internal sealed class ManagementOperationNativeCapture
         internal string ResponseSha256 { get; } = responseSha256;
         internal string NativeRequestId { get; } = nativeRequestId;
         internal SecretStatus Outcome => SecretStatus.Denied;
-        internal NativeProvisioningState State => NativeProvisioningState.Failed;
+        internal NativeProvisioningState State => NativeProvisioningState.Pending;
         internal DispatchEvidence ReceiptEvidence => DispatchEvidence.Pending;
         public override string ToString() => "[StatusDeniedNotificationDeleteDeniedProof]";
     }
 
     private static bool StatusDeniedNotificationDeleteSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "operation.DeleteNotification", Case: "denied-authority" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "operation.DeleteNotification", Case: "denied-authority"
+        };
 
     private sealed class StatusDeniedNotificationDeleteRegistration(Window window, Invocation start,
         VaultAdministration client, NotificationScope scope, ManagementReceipt receipt, CancellationToken token,
@@ -6547,7 +6628,7 @@ internal sealed class ManagementOperationNativeCapture
                 !ReferenceEquals(r.Scope, scope) || !ReferenceEquals(r.Receipt, receipt) ||
                 !ReferenceEquals(r.StartTask, startTask) || !ReferenceEquals(r.Handle, handle) ||
                 !StatusDeniedNotificationDeleteStartValid(r) || receipt.Evidence != DispatchEvidence.Pending ||
-                !(handle.State == NativeProvisioningState.Pending || r.Complete && handle.State == NativeProvisioningState.Failed) ||
+                handle.State != NativeProvisioningState.Pending ||
                 !ReferenceEquals(targets.GetValueOrDefault(window), r.Target)) return false;
             proof = r.StartProof;
             return proof is not null;
@@ -6567,7 +6648,7 @@ internal sealed class ManagementOperationNativeCapture
                 !ReferenceEquals(r.StatusTask, checkTask) || !r.Checked.Task.IsCompletedSuccessfully ||
                 r.StatusTask is not { IsCompletedSuccessfully: true } || r.StatusTask.Result != SecretStatus.Denied ||
                 r.StatusToken.IsCancellationRequested || r.StatusCallerToken.IsCancellationRequested ||
-                handle.State != NativeProvisioningState.Failed || receipt.Evidence != DispatchEvidence.Pending) return false;
+                handle.State != NativeProvisioningState.Pending || receipt.Evidence != DispatchEvidence.Pending) return false;
             proof = r.Denied;
             return proof is not null && ReferenceEquals(proof.Start, r.StartProof) &&
                 ReferenceEquals(proof.CheckTask, checkTask);
@@ -6698,7 +6779,7 @@ internal sealed class ManagementOperationNativeCapture
                     invocation.Outcome = outcome;
                     invocation.WrapperState = handle.State;
                     r.StatusSucceeded = task.IsCompletedSuccessfully && outcome == SecretStatus.Denied &&
-                        handle.State == NativeProvisioningState.Failed;
+                        handle.State == NativeProvisioningState.Pending;
                 }
             }
             return await task.ConfigureAwait(false);
@@ -6781,7 +6862,7 @@ internal sealed class ManagementOperationNativeCapture
                 r.Complete = StatusDeniedNotificationDeleteStartValid(r) && !r.Window.Closed &&
                     r.StorageDisposed && r.StatusHookReturned && r.StatusSucceeded &&
                     r.StatusTask is { IsCompletedSuccessfully: true } && r.StatusTask.Result == SecretStatus.Denied &&
-                    r.Receipt.Evidence == DispatchEvidence.Pending && r.Handle?.State == NativeProvisioningState.Failed &&
+                    r.Receipt.Evidence == DispatchEvidence.Pending && r.Handle?.State == NativeProvisioningState.Pending &&
                     r.StatusSends == 1 && r.StatusWire is { HttpStatus: 401 or 403, State: WireState.Denied, Complete: true } wire &&
                     r.StartWire is { } original && wire.Uri == r.IssuedAsyncOperation &&
                     wire.Dispatch != original.Dispatch && !ReferenceEquals(wire.Request, original.Request);
@@ -6956,8 +7037,7 @@ internal sealed class ManagementOperationNativeCapture
                     code.GetString() is { Length: > 0 and <= 128 } errorCode && !errorCode.Any(char.IsControl) &&
                     error.TryGetProperty("message", out var text) && text.ValueKind == JsonValueKind.String &&
                     text.GetString() is { Length: > 0 and <= 2048 } errorMessage && !errorMessage.Any(char.IsControl));
-                r.ErrorCustody = OwnedArmResponse.ParserCustody.Install(message, body.Response, body.Bytes, r.Storage,
-                    requireRebuffer: true, requireDownstreamRead: true);
+                r.ErrorCustody = OwnedArmResponse.ParserCustody.InstallStatusRejection(message, body, r.Storage);
                 httpStatus = body.Response.Status;
                 responseHash = body.Sha256;
                 nativeId = body.NativeRequestId;
@@ -7044,14 +7124,17 @@ internal sealed class ManagementOperationNativeCapture
         internal string ResponseSha256 { get; } = responseSha256;
         internal string NativeRequestId { get; } = nativeRequestId;
         internal SecretStatus Outcome => SecretStatus.Denied;
-        internal NativeProvisioningState State => NativeProvisioningState.Failed;
+        internal NativeProvisioningState State => NativeProvisioningState.Pending;
         internal DispatchEvidence ReceiptEvidence => DispatchEvidence.Pending;
         public override string ToString() => "[StatusDeniedNotificationUpdateDeniedProof]";
     }
 
     private static bool StatusDeniedNotificationUpdateSelector(FixtureSelector selector) =>
-        selector is { Operation: "a.management.ManagementOperation.CheckStatusAsync",
-            Variant: "operation.UpdateNotification" or "operation.CreateOrUpdateNotification", Case: "denied-authority" };
+        selector is
+        {
+            Operation: "a.management.ManagementOperation.CheckStatusAsync",
+            Variant: "operation.UpdateNotification" or "operation.CreateOrUpdateNotification", Case: "denied-authority"
+        };
 
     private sealed class StatusDeniedNotificationUpdateRegistration(Window window, Invocation start,
         VaultAdministration client, NotificationScope scope, ManagementReceipt receipt, CancellationToken token,
@@ -7107,7 +7190,7 @@ internal sealed class ManagementOperationNativeCapture
                 !ReferenceEquals(r.StartTask, startTask) || !ReferenceEquals(r.Handle, handle) ||
                 !StatusDeniedNotificationUpdateStartValid(r) ||
                 receipt.Evidence != DispatchEvidence.Pending ||
-                !(handle.State == NativeProvisioningState.Pending || r.Complete && handle.State == NativeProvisioningState.Failed) ||
+                handle.State != NativeProvisioningState.Pending ||
                 !ReferenceEquals(targets.GetValueOrDefault(window), r.Target)) return false;
             proof = r.StartProof;
             return proof is not null;
@@ -7127,7 +7210,7 @@ internal sealed class ManagementOperationNativeCapture
                 !ReferenceEquals(r.StatusTask, checkTask) || !r.Complete ||
                 !r.Checked.Task.IsCompletedSuccessfully || r.StatusTask is not { IsCompletedSuccessfully: true } ||
                 r.StatusToken.IsCancellationRequested || r.StatusCallerToken.IsCancellationRequested ||
-                handle.State != NativeProvisioningState.Failed || receipt.Evidence != DispatchEvidence.Pending) return false;
+                handle.State != NativeProvisioningState.Pending || receipt.Evidence != DispatchEvidence.Pending) return false;
             proof = r.Denied;
             return proof is not null && ReferenceEquals(proof.Start, r.StartProof) &&
                 ReferenceEquals(proof.CheckTask, checkTask);
@@ -7270,7 +7353,7 @@ internal sealed class ManagementOperationNativeCapture
                     invocation.Outcome = outcome;
                     invocation.WrapperState = handle.State;
                     r.StatusCompleted = task.IsCompletedSuccessfully && outcome == SecretStatus.Denied &&
-                        handle.State == NativeProvisioningState.Failed;
+                        handle.State == NativeProvisioningState.Pending;
                 }
             }
             return await task.ConfigureAwait(false);
@@ -7344,7 +7427,7 @@ internal sealed class ManagementOperationNativeCapture
                 r.Complete = StatusDeniedNotificationUpdateStartValid(r) && r.StatusHookReturned && r.StatusCompleted &&
                     r.StatusTask is { IsCompletedSuccessfully: true } && !r.StatusToken.IsCancellationRequested &&
                     !r.StatusCallerToken.IsCancellationRequested &&
-                    r.Receipt.Evidence == DispatchEvidence.Pending && r.Handle?.State == NativeProvisioningState.Failed &&
+                    r.Receipt.Evidence == DispatchEvidence.Pending && r.Handle?.State == NativeProvisioningState.Pending &&
                     r.StatusSends == 1 && r.StatusWire is { Ordinal: 1, HttpStatus: 401 or 403, State: WireState.Denied, Complete: true } wire &&
                     r.Target is { } target && r.Wire is { } originalWire &&
                     wire.Uri == target.TargetUri.AbsoluteUri && wire.Dispatch != originalWire.Dispatch &&
@@ -7528,8 +7611,10 @@ internal sealed class ManagementOperationNativeCapture
                     native.Destination is WebHookEventSubscriptionDestination webhook &&
                     webhook.Endpoint?.OriginalString == r.Configuration.Endpoint.Reveal() && webhook.DeliveryAttributeMappings.Count == 0);
             }
-            r.Parsers.Add(OwnedArmResponse.ParserCustody.Install(message, body.Response, body.Bytes, r.Storage,
-                requireRebuffer: true, requireDownstreamRead: status));
+            r.Parsers.Add(status
+                ? OwnedArmResponse.ParserCustody.InstallStatusRejection(message, body, r.Storage)
+                : OwnedArmResponse.ParserCustody.Install(message, body.Response, body.Bytes, r.Storage,
+                    requireRebuffer: true, requireDownstreamRead: false));
             attempt.HttpStatus = body.Response.Status;
             attempt.ResponseObserved = true;
             attempt.ResponseSha256 = body.Sha256;
@@ -7689,7 +7774,7 @@ internal sealed class ManagementOperationNativeCapture
                 !ReferenceEquals(r.StartTask, startTask) || !ReferenceEquals(r.Handle, handle) ||
                 !StatusUnknownNotificationUpdateStartValid(r) ||
                 receipt.Evidence != DispatchEvidence.Pending ||
-                !(handle.State == NativeProvisioningState.Pending || r.Complete && handle.State == NativeProvisioningState.Unknown) ||
+                handle.State != NativeProvisioningState.Pending ||
                 !ReferenceEquals(targets.GetValueOrDefault(window), r.Target)) return false;
             proof = r.StartProof;
             return proof is not null;
@@ -7709,7 +7794,7 @@ internal sealed class ManagementOperationNativeCapture
                 !ReferenceEquals(r.StatusTask, statusTask) || !r.Complete ||
                 !r.Checked.Task.IsCompletedSuccessfully || r.StatusTask is not { IsCompletedSuccessfully: true } ||
                 r.StatusToken.IsCancellationRequested || r.StatusCallerToken.IsCancellationRequested ||
-                handle.State != NativeProvisioningState.Unknown || receipt.Evidence != DispatchEvidence.Pending) return false;
+                handle.State != NativeProvisioningState.Pending || receipt.Evidence != DispatchEvidence.Pending) return false;
             proof = r.Completion;
             return proof is not null;
         }
@@ -7832,7 +7917,7 @@ internal sealed class ManagementOperationNativeCapture
                     invocation.Outcome = outcome;
                     invocation.WrapperState = handle.State;
                     r.StatusCompleted = task.IsCompletedSuccessfully && outcome == SecretStatus.Unknown &&
-                        handle.State == NativeProvisioningState.Unknown;
+                        handle.State == NativeProvisioningState.Pending;
                 }
             }
             return await task.ConfigureAwait(false);
@@ -7906,7 +7991,7 @@ internal sealed class ManagementOperationNativeCapture
                 r.Complete = StatusUnknownNotificationUpdateStartValid(r) && r.StatusHookReturned && r.StatusCompleted &&
                     r.StatusTask is { IsCompletedSuccessfully: true } && !r.StatusToken.IsCancellationRequested &&
                     !r.StatusCallerToken.IsCancellationRequested &&
-                    r.Receipt.Evidence == DispatchEvidence.Pending && r.Handle?.State == NativeProvisioningState.Unknown &&
+                    r.Receipt.Evidence == DispatchEvidence.Pending && r.Handle?.State == NativeProvisioningState.Pending &&
                     r.StatusSends == 1 && r.StatusWire is { Ordinal: 1, HttpStatus: 200, State: WireState.Unknown, Complete: true } wire &&
                     r.Target is { } target && r.Wire is { } originalWire &&
                     wire.Uri == target.TargetUri.AbsoluteUri && wire.Dispatch != originalWire.Dispatch &&
@@ -12576,11 +12661,11 @@ internal sealed class ManagementOperationNativeCapture
                 r.ResponseSha256 = body.Sha256;
                 r.NativeRequestId = body.NativeRequestId;
             }
+            // A 201 Pending start reads/parses the body in ControlledTransport
+            // and installs its exact rebuffer; the native LRO retains only its
+            // continuation. Poll/final/native-error paths still require the
+            // downstream native parser's actual byte read.
             r.Responses.Add(OwnedArmResponse.ParserCustody.Install(message, body.Response, body.Bytes,
-                // A 201 Pending start reads/parses the body in ControlledTransport
-                // and installs its exact rebuffer; the native LRO retains only its
-                // continuation. Poll/final/native-error paths still require the
-                // downstream native parser's actual byte read.
                 r.Storage, requireRebuffer: true, requireDownstreamRead: context.Check || status != 201));
         }
         catch { r.Invalid = true; throw; }
@@ -16977,14 +17062,14 @@ internal sealed class ManagementOperationNativeCapture
                 }
                 var buffer = new MemoryStream(storage, 0, count, false, true);
                 source.OwnSnapshot(invocation, buffer);
+                // The Pending start retains its continuation, not a parsed
+                // resource. The non-generic final fetch likewise returns
+                // a Response without parsing its body. Require the adapter's
+                // actual EOF and exact rebuffer on all three responses,
+                // plus the native parser's byte read on the status poll
+                // and R/U's generic final-resource fetch.
                 if (purgeBody is not null)
                     statusDeletion!.Parsers.Add(OwnedArmResponse.ParserCustody.Install(message, purgeBody.Response,
-                        // The Pending start retains its continuation, not a parsed
-                        // resource. The non-generic final fetch likewise returns
-                        // a Response without parsing its body. Require the adapter's
-                        // actual EOF and exact rebuffer on all three responses,
-                        // plus the native parser's byte read on the status poll
-                        // and R/U's generic final-resource fetch.
                         purgeBody.Bytes, statusDeletion.ParserStorage, requireRebuffer: true,
                         requireDownstreamRead: privateCancellation || status &&
                             (notificationUpdateCancellation || configurationCancellation || statusOrdinal == 1)));

@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Azure;
 using Azure.Core;
 using Azure.Core.Pipeline;
+using Azure.ResourceManager;
 using SecretKit.AzureKeyVault.Conformance.Tests.Admission.Management;
 using SecretKit.AzureKeyVault.Management;
 using SecretKit.Core;
@@ -354,7 +355,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             Native.Selector = Native.Selector with
             {
                 Operation = "a.management.VaultAdministration." + (delete ? "DeletePrivateConnectionAsync" : "UpdatePrivateConnectionAsync"),
-                Variant = delete ? "input.scope" : variant, Case = boundary
+                Variant = delete ? "input.scope" : variant,
+                Case = boundary
             };
             Requested = variant switch
             {
@@ -421,7 +423,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         }
         internal Task<SecretOutcome<ManagementOperation>> Start(V.Lease lease, bool denied = false)
         {
-            var client = new VaultAdministration(new UpdateCredential(denied ? "denied-arm" : "selected-arm", () => SelectedCredentialCalls++),
+            var client = new VaultAdministration(new UpdateCredential(denied ? "denied-arm" : "selected-arm",
+                () => SelectedCredentialCalls++, ArmEnvironment.AzurePublicCloud.DefaultScope),
                 new UpdateSdk(Source.SelectedTransport, this));
             var scope = new PrivateConnectionScope(new(new(new(Subscription), "fixture-group"), lease.VaultName),
                 lease.PrivateConnectionName!);
@@ -457,8 +460,11 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             using var json = JsonDocument.Parse(JsonSerializer.Serialize(new
             {
                 vaultUri = "https://controlled.vault.azure.net",
-                setup = Runtime("setup-secret"), runtime = Runtime("runtime-secret"), denied = Runtime("denied-secret"),
-                administrative = Runtime("admin-secret"), observer = Runtime("observer-secret"),
+                setup = Runtime("setup-secret"),
+                runtime = Runtime("runtime-secret"),
+                denied = Runtime("denied-secret"),
+                administrative = Runtime("admin-secret"),
+                observer = Runtime("observer-secret"),
                 families = new Dictionary<string, object>
                 {
                     ["VaultAdministration"] = new V.Input(new(Origin, Capability, TimeSpan.FromSeconds(20)),
@@ -669,12 +675,17 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             if (arm && request.Method == HttpMethod.Get && path.Contains("/deletedVaults/", StringComparison.Ordinal) && Native.Wire.Deleted)
                 return Reply(200, JsonSerializer.Serialize(new
                 {
-                    id = path, name = Native.Wire.VaultName, type = "Microsoft.KeyVault/locations/deletedVaults",
+                    id = path,
+                    name = Native.Wire.VaultName,
+                    type = "Microsoft.KeyVault/locations/deletedVaults",
                     properties = new
                     {
-                        vaultId = Native.Wire.VaultId, location = "eastus", tags = Native.Wire.Vault!["tags"],
+                        vaultId = Native.Wire.VaultId,
+                        location = "eastus",
+                        tags = Native.Wire.Vault!["tags"],
                         purgeProtectionEnabled = Baseline.PurgeProtection,
-                        deletionDate = "2026-10-16T00:00:00Z", scheduledPurgeDate = "2026-11-08T00:00:00Z"
+                        deletionDate = "2026-10-16T00:00:00Z",
+                        scheduledPurgeDate = "2026-11-08T00:00:00Z"
                     }
                 }));
             if (role == "read-arm" && request.Method == HttpMethod.Get && path == Native.Wire.VaultId && Native.Wire.Active)
@@ -799,15 +810,15 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             protected override bool TryGetHeaderValues(string name, [NotNullWhen(true)] out IEnumerable<string>? values) =>
                 original.Headers.TryGetValues(name, out values);
         }
-        private sealed class UpdateCredential(string role, Action? onToken = null) : TokenCredential
+        private sealed class UpdateCredential(string role, Action? onToken = null, string? expectedScope = null) : TokenCredential
         {
             public override AccessToken GetToken(TokenRequestContext context, CancellationToken cancellationToken) =>
                 throw new InvalidOperationException("async-only");
             public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext context, CancellationToken cancellationToken)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                string audience = role.EndsWith("-secret", StringComparison.Ordinal) ?
-                    "https://vault.azure.net/.default" : "https://management.azure.com/.default";
+                string audience = expectedScope ?? (role.EndsWith("-secret", StringComparison.Ordinal)
+                    ? "https://vault.azure.net/.default" : SelectedAudienceCredential.ArmEnrollmentAudience);
                 if (context.Scopes.Length != 1 || context.Scopes[0] != audience)
                     throw new InvalidOperationException("original-update-audience");
                 onToken?.Invoke();

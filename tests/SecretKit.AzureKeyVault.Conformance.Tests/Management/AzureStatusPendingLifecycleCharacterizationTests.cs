@@ -79,7 +79,7 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
         await Assert.That(probe.ObserverStatusGets).IsEqualTo(1);
         await Assert.That(probe.Remaining.Contains(probe.DeletedId)).IsTrue();
         await Assert.That(probe.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
-        await Assert.That(probe.CleanupTask!.IsCompletedSuccessfully).IsTrue();
+        await Assert.That(() => probe.CleanupTask!).Throws<NativeCaseFailureException>();
     }
 
     [Test]
@@ -156,7 +156,7 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
             }
             selectedHttp = new(new Forwarder(Backend));
             Transport = new(new HttpClientTransport(selectedHttp), this, substitution);
-            observerCredential = new(input.Arm.Observer);
+            observerCredential = SelectedAudienceCredential.ForArm(input.Arm.Observer);
             observerStatus = new(new Forwarder(Backend));
             observerStatus.DefaultRequestHeaders.Authorization = new("Bearer", input.Arm.Observer.Token);
             observerHttp = new(new Forwarder(Backend));
@@ -176,8 +176,10 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
             using var document = JsonDocument.Parse(JsonSerializer.Serialize(new
             {
                 vaultUri = "https://pending-characterization.vault.azure.net",
-                setup = Runtime("controlled-runtime-setup"), runtime = Runtime("controlled-runtime"),
-                denied = Runtime("controlled-runtime-denied"), administrative = Runtime("controlled-runtime-admin"),
+                setup = Runtime("controlled-runtime-setup"),
+                runtime = Runtime("controlled-runtime"),
+                denied = Runtime("controlled-runtime-denied"),
+                administrative = Runtime("controlled-runtime-admin"),
                 observer = Runtime("controlled-runtime-observer"),
                 families = new Dictionary<string, object> { ["ManagementOperation"] = input }
             }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
@@ -191,13 +193,23 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
                 typeof(Azure.ResourceManager.KeyVault.KeyVaultResource).Assembly })
                 Console.WriteLine(JsonSerializer.Serialize(new
                 {
-                    Assembly = assembly.GetName().Name, Version = assembly.GetName().Version?.ToString(),
+                    Assembly = assembly.GetName().Name,
+                    Version = assembly.GetName().Version?.ToString(),
                     Informational = assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
                         .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().SingleOrDefault()?.InformationalVersion
                 }));
             var result = (await NativeCaseRunner.RunAsync(registry, [definition], default)).Single();
-            Console.WriteLine(JsonSerializer.Serialize(new { result.Passed, result.ReasonCode, SelectedPosts, SelectedGets,
-                ObserverStatusGets, SelectedStatus, CleanupStatus, SelectedState }));
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                result.Passed,
+                result.ReasonCode,
+                SelectedPosts,
+                SelectedGets,
+                ObserverStatusGets,
+                SelectedStatus,
+                CleanupStatus,
+                SelectedState
+            }));
             return result;
         }
 
@@ -263,23 +275,30 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
             }
             if (path == "/operation/release")
             {
-                if (Handle is not null)
+                try
                 {
-                    if (expireBeforeCleanup) await expired.Task.WaitAsync(TimeSpan.FromSeconds(90), token);
-                    terminal = true;
-                    Transport.Current = Phase.Cleanup;
-                    CleanupTask = Handle.CheckStatusAsync(CancellationToken.None).AsTask();
-                    Transport.Assign(Phase.Cleanup, CleanupTask);
-                    CleanupStatus = await CleanupTask;
+                    if (Handle is not null)
+                    {
+                        if (expireBeforeCleanup) await expired.Task.WaitAsync(TimeSpan.FromSeconds(90), token);
+                        terminal = true;
+                        Transport.Current = Phase.Cleanup;
+                        CleanupTask = Handle.CheckStatusAsync(CancellationToken.None).AsTask();
+                        Transport.Assign(Phase.Cleanup, CleanupTask);
+                        CleanupStatus = await CleanupTask;
+                    }
                 }
-                var deleted = await observer.GetDeletedVaultAsync(DeletedScope, token);
-                var vault = await observer.GetVaultAsync(new(new(new(Subscription), "pending-group"), VaultName), token);
-                var missing = new List<string>();
-                if (deleted.Status == SecretStatus.Absent) missing.Add(DeletedId);
-                if (vault.Status == SecretStatus.Absent) missing.Add(VaultId);
-                Remaining = lease!.Facts.OwnedResourceIds.Except(missing).ToArray();
+                finally
+                {
+                    var deleted = await observer.GetDeletedVaultAsync(DeletedScope, token);
+                    var vault = await observer.GetVaultAsync(new(new(new(Subscription), "pending-group"), VaultName), token);
+                    var missing = new List<string>();
+                    if (deleted.Status == SecretStatus.Absent) missing.Add(DeletedId);
+                    if (vault.Status == SecretStatus.Absent) missing.Add(VaultId);
+                    Remaining = lease!.Facts.OwnedResourceIds.Except(missing).ToArray();
+                }
                 return Json(new RoleFixtureRelease.Measurement(selector!, true,
-                    CleanupStatus == SecretStatus.Success ? 0 : 1, lease.Facts.OwnedResourceIds, [], missing.ToArray(), Remaining));
+                    CleanupStatus == SecretStatus.Success ? 0 : 1, lease!.Facts.OwnedResourceIds, [],
+                    lease.Facts.OwnedResourceIds.Except(Remaining).ToArray(), Remaining));
             }
             throw new InvalidOperationException("unexpected-characterization-observer-request");
         }
@@ -322,7 +341,9 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
             if (request.RequestUri.AbsolutePath != DeletedId) throw new InvalidOperationException("foreign-resource-read");
             return Task.FromResult(Raw(200, JsonSerializer.Serialize(new
             {
-                id = DeletedId, name = VaultName, type = "Microsoft.KeyVault/deletedVaults",
+                id = DeletedId,
+                name = VaultName,
+                type = "Microsoft.KeyVault/deletedVaults",
                 properties = new { vaultId = VaultId, location = "eastus", purgeProtectionEnabled = false }
             })));
         }
@@ -365,6 +386,11 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
         public override async ValueTask ProcessAsync(HttpMessage message)
         {
             await inner.ProcessAsync(message);
+            // A real cleanup challenge must reach the SDK boundary, not the
+            // fixture's parser for successful, source-owned responses.
+            if (Current == Phase.Cleanup && message.Response.Status == 401 &&
+                message.Response.Headers.Contains("WWW-Authenticate"))
+                return;
             var storage = new OwnedArmResponse.Storage();
             var snapshot = await OwnedArmResponse.CaptureAsync(message, 65536, storage,
                 allowContinuation: Current == Phase.Start);

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Azure.Core;
 using Azure.Core.Pipeline;
+using Azure.ResourceManager;
 using SecretKit.AzureKeyVault.Conformance.Tests.Admission;
 using SecretKit.AzureKeyVault.Conformance.Tests.Admission.Management;
 using SecretKit.AzureKeyVault.Management;
@@ -305,7 +306,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     subscription!.SubscriptionId), default);
         internal Task<SecretOutcome<PrivateConnectionObservation>> Start(Effects.Lease lease) =>
             Source.RunGetPrivateConnectionAsync(Native.Selector, Client(), Scope(lease), default).AsTask();
-        internal VaultAdministration Client(string role = "selected-arm", bool bypassSource = false) => new(CredentialFor(role),
+        internal VaultAdministration Client(string role = "selected-arm", bool bypassSource = false) => new(
+            new PrivateReadCredential(role, this, ArmEnvironment.AzurePublicCloud.DefaultScope),
             new PrivateReadSdk(bypassSource ? Transport("selected-arm") : Source.SelectedTransport, this, "selected-original"));
         internal PrivateConnectionScope Scope(Effects.Lease lease) =>
             new(new(new(new(Subscription), "fixture-group"), lease.VaultName), lease.PrivateConnectionName!);
@@ -607,13 +609,14 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             }
         }
     }
-    private sealed class PrivateReadCredential(string role, PrivateReadFixture fixture) : TokenCredential
+    private sealed class PrivateReadCredential(string role, PrivateReadFixture fixture, string? expectedScope = null) : TokenCredential
     {
         public override AccessToken GetToken(TokenRequestContext context, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("controlled-async-only");
         public override async ValueTask<AccessToken> GetTokenAsync(TokenRequestContext context, CancellationToken cancellationToken)
         {
-            string audience = role.EndsWith("arm", StringComparison.Ordinal) ? "https://management.azure.com/.default" : "https://vault.azure.net/.default";
+            string audience = expectedScope ?? (role.EndsWith("arm", StringComparison.Ordinal)
+                ? SelectedAudienceCredential.ArmEnrollmentAudience : "https://vault.azure.net/.default");
             if (context.Scopes.Length != 1 || context.Scopes[0] != audience) throw new InvalidOperationException("controlled-audience");
             await fixture.Block(fixture.BarrierRole(role, fixture.CurrentConnectionRequest), "credential");
             return new(role, DateTimeOffset.MaxValue);

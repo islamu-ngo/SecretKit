@@ -112,8 +112,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         bool pending = status == 202 || asyncHeader && status == 200 && state != "Succeeded";
         await Assert.That(outcome).IsEqualTo(status is 401 or 403 ? SecretStatus.Denied :
             pending ? SecretStatus.Pending : SecretStatus.Success);
-        await Assert.That(handle.State).IsEqualTo(status is 401 or 403 ? NativeProvisioningState.Failed :
-            pending ? NativeProvisioningState.Pending : NativeProvisioningState.Succeeded);
+        await Assert.That(handle.State).IsEqualTo(status is 401 or 403 || pending
+            ? NativeProvisioningState.Pending : NativeProvisioningState.Succeeded);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(transport.Requests.Count).IsEqualTo(2);
         await Assert.That(transport.Requests[1].Uri).IsEqualTo(
@@ -152,7 +152,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             "encoded-region" => EventGridLocation.Replace("eastus", "%65astus"),
             "empty-region" => EventGridLocation.Replace("/eastus/", "//"),
             "trailing-path" => EventGridLocation.Replace("?api-version", "/extra?api-version"),
-            "wrong-result-suffix" => EventGridAsyncOperation.Replace("/Spring/default", "/foreign/default"),
+            "wrong-result-suffix" => EventGridAsyncOperation.Replace("/Spring/default", "/Spring/foreign"),
             "wrong-status-suffix" => EventGridLocation.Replace("/operationId/", "/foreign/"),
             "relative-url" => new Uri(EventGridLocation).PathAndQuery,
             "explicit-port" => EventGridLocation.Replace("management.azure.com", "management.azure.com:443"),

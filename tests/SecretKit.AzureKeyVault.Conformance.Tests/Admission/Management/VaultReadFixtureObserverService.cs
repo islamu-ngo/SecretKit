@@ -519,7 +519,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                         Require(row == session.DeletedBaseline);
                         if (session.Selected!.RawDeleted is { } raw) Require(row == raw);
                         if (session.Selected.OriginalDeletedObservation is { } original)
-                            Require(SameDeleted(original, row) &&
+                            Require(row.Matches(original) &&
                                 ReferenceEquals(original.Scope, session.Selected.Scope));
                         if (session.Selected.OriginalDeletedVaults is { Status: SecretStatus.Success } inventory)
                         {
@@ -681,7 +681,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 call.Session.Stop.Token, lifetime.Token);
             selected.Value = call;
             linked.Token.ThrowIfCancellationRequested();
-            call.OriginalVaultsTask = call.Client.ListVaultsAsync(originalScope, originalLimits, linked.Token).AsTask();
+            call.OriginalVaultsTask = call.Client.ListVaultsByResourceGroupAsync(originalScope, originalLimits, linked.Token).AsTask();
             var result = await call.OriginalVaultsTask.ConfigureAwait(false);
             call.OriginalVaults = result;
             linked.Token.ThrowIfCancellationRequested();
@@ -766,7 +766,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 call.Session.Stop.Token, lifetime.Token);
             selected.Value = call;
             linked.Token.ThrowIfCancellationRequested();
-            call.OriginalVaultsTask = originalClient.ListVaultsAsync(originalSubscriptionScope, originalLimits, linked.Token).AsTask();
+            call.OriginalVaultsTask = originalClient.ListVaultsBySubscriptionAsync(originalSubscriptionScope, originalLimits, linked.Token).AsTask();
             var result = await call.OriginalVaultsTask.ConfigureAwait(false);
             call.OriginalVaults = result;
             linked.Token.ThrowIfCancellationRequested();
@@ -907,7 +907,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
     private void MatchDeletedSubscriptionItem(DeletedVaultObservation item, SubscriptionScope originalSubscription,
         E.DeletedVaultRow raw) =>
         Require(ReferenceEquals(item.Scope.Subscription, originalSubscription) &&
-            originalSubscription.SubscriptionId == host.SubscriptionId && SameDeleted(item, raw));
+            originalSubscription.SubscriptionId == host.SubscriptionId && raw.Matches(item));
 
     private string DeletedListPath() =>
         $"/subscriptions/{host.SubscriptionId:D}/providers/Microsoft.KeyVault/deletedVaults";
@@ -1496,7 +1496,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
             {
                 Require(call.ValidReply && call.NativeStatus == 200 && ReferenceEquals(result.Value.Scope, scope) &&
                     call.RawDeleted is not null && call.RawDeleted == call.Session.DeletedBaseline &&
-                    SameDeleted(result.Value, call.RawDeleted));
+                    call.RawDeleted.Matches(result.Value));
                 call.OriginalDeletedObservation = result.Value;
             }
             if (result.Status == SecretStatus.Denied)
@@ -2611,11 +2611,6 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
         selector.Operation == M.Operation(M.QueryKind.ListPrivateConnections) && selector.Variant == "collection.bounded";
     private static bool IsPrivateLinkList(FixtureSelector selector) =>
         selector.Operation == M.Operation(M.QueryKind.ListPrivateLinkResources) && selector.Variant == "collection.bounded";
-    private static bool SameDeleted(DeletedVaultObservation observation, E.DeletedVaultRow row) =>
-        observation.Scope.Subscription.SubscriptionId == row.SubscriptionId &&
-        observation.Scope.Location == row.Location && observation.Scope.VaultName == row.Name &&
-        observation.DeletedOn == row.DeletedOn && observation.ScheduledPurgeOn == row.ScheduledPurgeOn &&
-        observation.PurgeProtected == row.PurgeProtected;
     private static void ValidateSelector(FixtureSelector selector) =>
         Require(selector is not null && selector.Nonce != Guid.Empty &&
             new[] { selector.Scope, selector.Operation, selector.Variant, selector.Case }.All(v => Text(v, 512)) &&

@@ -177,7 +177,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         {
             Before = facts.Before is null ? null : RoleFixtureJournal.CopyStatusDeniedVaultRecoverSnapshot(facts.Before),
             After = RoleFixtureJournal.CopyStatusDeniedVaultRecoverSnapshot(facts.After),
-            Tokens = facts.Tokens.ToArray(), Tasks = facts.Tasks.ToArray()
+            Tokens = facts.Tokens.ToArray(),
+            Tasks = facts.Tasks.ToArray()
         };
         Require(deniedVaultRecoverFacts.TryAdd(candidate, frozen) && deniedVaultRecoverPending.TryAdd(facts.Plan, candidate));
     }
@@ -215,7 +216,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                 new(deleted, false)];
             var plan = new Plan(source, owner, selector with { }, Guid.NewGuid(), vault, deleted, Preparation.Deleted, false, manifest: rows);
             var image = new RoleFixtureJournal.Snapshot(owner, selector with { }, plan.LeaseId, false, rows,
-                RecoverVault: new(vault, deleted, CopyConfiguration(baseline), CopyConfiguration(baseline))) { Revision = 1 };
+                RecoverVault: new(vault, deleted, CopyConfiguration(baseline), CopyConfiguration(baseline)))
+            { Revision = 1 };
             plans.Add(selector.Nonce, plan);
             TrackDeniedVaultRecover(plan, token, caller);
             IssueDeniedVaultRecoverFixture(new StatusDeniedVaultRecoverPreparation(this),
@@ -795,7 +797,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         {
             Before = facts.Before is null ? null : RoleFixtureJournal.CopyStatusDeniedVaultUpdateSnapshot(facts.Before),
             After = RoleFixtureJournal.CopyStatusDeniedVaultUpdateSnapshot(facts.After),
-            Tokens = facts.Tokens.ToArray(), Tasks = facts.Tasks.ToArray()
+            Tokens = facts.Tokens.ToArray(),
+            Tasks = facts.Tasks.ToArray()
         };
         Require(deniedVaultUpdateFacts.TryAdd(candidate, frozen) && deniedVaultUpdatePending.TryAdd(facts.Plan, candidate));
     }
@@ -833,7 +836,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                 new(deleted, false, CleanupOnly: true)];
             var plan = new Plan(source, owner, selector with { }, Guid.NewGuid(), vault, deleted, Preparation.Active, false, manifest: rows);
             var image = new RoleFixtureJournal.Snapshot(owner, selector with { }, plan.LeaseId, false, rows,
-                CreateOrUpdateVault: new(vault, CopyConfiguration(baseline), CopyConfiguration(baseline) with { PublicNetworkAccess = true })) { Revision = 1 };
+                CreateOrUpdateVault: new(vault, CopyConfiguration(baseline), CopyConfiguration(baseline) with { PublicNetworkAccess = true }))
+            { Revision = 1 };
             plans.Add(selector.Nonce, plan);
             TrackDeniedVaultUpdate(plan, token, caller);
             IssueDeniedVaultUpdateFixture(new StatusDeniedVaultUpdatePreparation(this),
@@ -1286,10 +1290,18 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         {
             Revision = pre.Revision + 1,
             Resources = pre.Resources.Select(r => r.Borrowed ? r : r.Id == id ? r with
-            { CreateAttempted = r.CreateAttempted || !delete, DeleteAttempted = delete, InvocationTerminated = false,
-                ActiveDispatch = dispatch, Absent = false } : r with { Absent = false }).ToArray(),
-            PrivateEndpoint = pre.PrivateEndpoint! with { NicAbsent = false,
-                Connection = pre.PrivateEndpoint.Connection is null ? null : pre.PrivateEndpoint.Connection with { Absent = false } }
+            {
+                CreateAttempted = r.CreateAttempted || !delete,
+                DeleteAttempted = delete,
+                InvocationTerminated = false,
+                ActiveDispatch = dispatch,
+                Absent = false
+            } : r with { Absent = false }).ToArray(),
+            PrivateEndpoint = pre.PrivateEndpoint! with
+            {
+                NicAbsent = false,
+                Connection = pre.PrivateEndpoint.Connection is null ? null : pre.PrivateEndpoint.Connection with { Absent = false }
+            }
         };
         var admission = new StatusDeniedPrivateConnectionDeleteFixtureAdmission(this);
         RegisterDeniedPrivateDeleteFixture(admission, new(plan, pre, post, id, dispatch, delete, false,
@@ -1346,9 +1358,12 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                 // is frozen against that actual image, never a stale admission.
                 var drainedPre = RoleFixtureJournal.CopyStatusDeniedPrivateConnectionDeleteSnapshot(ReadPlan(plan.Owner, plan.Selector));
                 Require(drainedPre.Resources.Single(r => r.Id == id).ActiveDispatch == dispatch);
-                var drainedPost = drainedPre with { Revision = drainedPre.Revision + 1,
+                var drainedPost = drainedPre with
+                {
+                    Revision = drainedPre.Revision + 1,
                     Resources = drainedPre.Resources.Select(r => r.Id == id ? r with
-                    { InvocationTerminated = true, ActiveDispatch = settled ? Guid.Empty : dispatch } : r).ToArray() };
+                    { InvocationTerminated = true, ActiveDispatch = settled ? Guid.Empty : dispatch } : r).ToArray()
+                };
                 var drain = new StatusDeniedPrivateConnectionDeleteFixtureDrain(this);
                 RegisterDeniedPrivateDeleteFixture(drain, new(plan, drainedPre, drainedPost, id, dispatch, delete, settled,
                     DeniedPrivateDeleteFixtureStage.Drain, deniedPrivateDeleteTokens[plan].ToArray(),
@@ -1448,8 +1463,11 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
             RoleFixtureJournal.SameStatusDeniedPrivateConnectionDeleteSnapshot(pre, activeRead.Image) &&
             RoleFixtureJournal.SameStatusDeniedPrivateConnectionDeleteSnapshot(pre, deletedRead.Image));
         Require(deniedPrivateDeleteAbsences.TryGetValue(plan, out var dependency) && dependency.ValidateParentDependency(journal, pre, plan));
-        var post = pre with { Revision = pre.Revision + (pre.Released ? 0 : 1),
-            Resources = pre.Resources.Select(r => r.Borrowed ? r : r with { Absent = true }).ToArray() };
+        var post = pre with
+        {
+            Revision = pre.Revision + (pre.Released ? 0 : 1),
+            Resources = pre.Resources.Select(r => r.Borrowed ? r : r with { Absent = true }).ToArray()
+        };
         var absence = new StatusDeniedPrivateConnectionDeleteAbsence(this);
         RegisterDeniedPrivateDeleteFixture(absence, new(plan, pre, post, plan.VaultId, Guid.Empty, false, false,
             DeniedPrivateDeleteFixtureStage.Absence, deniedPrivateDeleteTokens[plan].ToArray(),
@@ -1772,7 +1790,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         Authority observerArm, Authority observerSecret, Limits limits, TimeProvider? time = null)
     {
         var parent = new VaultFixtureProvisioner(journal, host, baseline, setupArm, setupSecret,
-            observerArm, observerSecret, limits, time) { failedCancellationProfile = new() };
+            observerArm, observerSecret, limits, time)
+        { failedCancellationProfile = new() };
         Require(ReferenceEquals(parent.time, TimeProvider.System) && host.AllowPurge &&
             parent.baseline is { Rbac: true, PurgeProtection: false, PublicNetworkAccess: true, Policies.Length: 0 } &&
             typeof(TokenCredential).Assembly.GetName().Version == new Version(1, 63, 0, 0) &&
@@ -1848,7 +1867,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         Authority observerArm, Authority observerSecret, Limits limits, TimeProvider? time = null)
     {
         var parent = new VaultFixtureProvisioner(journal, host, baseline, setupArm, setupSecret,
-            observerArm, observerSecret, limits, time) { failedIndependentProfile = new() };
+            observerArm, observerSecret, limits, time)
+        { failedIndependentProfile = new() };
         Require(ReferenceEquals(parent.time, TimeProvider.System) && host.AllowPurge &&
             parent.baseline is { Rbac: true, PurgeProtection: false, PublicNetworkAccess: true, Policies.Length: 0 } &&
             typeof(TokenCredential).Assembly.GetName().Version == new Version(1, 63, 0, 0) &&
@@ -1924,7 +1944,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         Authority observerArm, Authority observerSecret, Limits limits, TimeProvider? time = null)
     {
         var parent = new VaultFixtureProvisioner(journal, host, baseline, setupArm, setupSecret,
-            observerArm, observerSecret, limits, time) { canceledCancellationProfile = new() };
+            observerArm, observerSecret, limits, time)
+        { canceledCancellationProfile = new() };
         Require(ReferenceEquals(parent.time, TimeProvider.System) && host.AllowPurge &&
             parent.baseline is { Rbac: true, PurgeProtection: false, PublicNetworkAccess: true, Policies.Length: 0 } &&
             typeof(TokenCredential).Assembly.GetName().Version == new Version(1, 63, 0, 0) &&
@@ -2000,7 +2021,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         Authority observerArm, Authority observerSecret, Limits limits, TimeProvider? time = null)
     {
         var parent = new VaultFixtureProvisioner(journal, host, baseline, setupArm, setupSecret,
-            observerArm, observerSecret, limits, time) { canceledIndependentProfile = new() };
+            observerArm, observerSecret, limits, time)
+        { canceledIndependentProfile = new() };
         Require(ReferenceEquals(parent.time, TimeProvider.System) && host.AllowPurge &&
             parent.baseline is { Rbac: true, PurgeProtection: false, PublicNetworkAccess: true, Policies.Length: 0 } &&
             typeof(TokenCredential).Assembly.GetName().Version == new Version(1, 63, 0, 0) &&
@@ -2077,7 +2099,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         Authority observerArm, Authority observerSecret, Limits limits, TimeProvider? time = null)
     {
         var parent = new VaultFixtureProvisioner(journal, host, baseline, setupArm, setupSecret,
-            observerArm, observerSecret, limits, time) { canceledProfile = new() };
+            observerArm, observerSecret, limits, time)
+        { canceledProfile = new() };
         Require(ReferenceEquals(parent.time, TimeProvider.System) && host.AllowPurge &&
             parent.baseline is { Rbac: true, PurgeProtection: false, PublicNetworkAccess: true, Policies.Length: 0 } &&
             typeof(TokenCredential).Assembly.GetName().Version == new Version(1, 63, 0, 0) &&
@@ -2156,7 +2179,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         Authority observerArm, Authority observerSecret, Limits limits, TimeProvider? time = null)
     {
         var parent = new VaultFixtureProvisioner(journal, host, baseline, setupArm, setupSecret,
-            observerArm, observerSecret, limits, time) { deniedProfile = new() };
+            observerArm, observerSecret, limits, time)
+        { deniedProfile = new() };
         Require(host.AllowPurge &&
             parent.baseline is { Rbac: true, PurgeProtection: false, PublicNetworkAccess: true, Policies.Length: 0 } &&
             typeof(TokenCredential).Assembly.GetName().Version == new Version(1, 63, 0, 0) &&
@@ -2243,7 +2267,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         Authority observerArm, Authority observerSecret, Limits limits, TimeProvider? time = null)
     {
         var parent = new VaultFixtureProvisioner(journal, host, baseline, setupArm, setupSecret,
-            observerArm, observerSecret, limits, time) { failedProfile = new() };
+            observerArm, observerSecret, limits, time)
+        { failedProfile = new() };
         Require(ReferenceEquals(parent.time, TimeProvider.System) && host.AllowPurge &&
             parent.baseline is { Rbac: true, PurgeProtection: false, PublicNetworkAccess: true, Policies.Length: 0 } &&
             typeof(TokenCredential).Assembly.GetName().Version == new Version(1, 63, 0, 0) &&
@@ -2364,9 +2389,9 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         Require(PendingProfile && !plan.Restored && validate is not null &&
             ReadPlan(plan.Owner, plan.Selector).PurgeDeletedVault is
             ({ DeniedStage: RoleFixtureJournal.StatusDeniedPurgeStage.Prepared } or
-             { PendingStage: RoleFixtureJournal.StatusPendingPurgeStage.Prepared } or
-             { FailedStage: RoleFixtureJournal.StatusFailedPurgeStage.Prepared } or
-             { CanceledStage: RoleFixtureJournal.StatusCanceledPurgeStage.Prepared }));
+            { PendingStage: RoleFixtureJournal.StatusPendingPurgeStage.Prepared } or
+            { FailedStage: RoleFixtureJournal.StatusFailedPurgeStage.Prepared } or
+            { CanceledStage: RoleFixtureJournal.StatusCanceledPurgeStage.Prepared }));
         Require(pendingLifetimeChecks.TryAdd(plan, validate));
         validate();
     }
@@ -2835,7 +2860,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         Authority observerArm, Authority observerSecret, Limits limits, TimeProvider? time = null)
     {
         var parent = new VaultFixtureProvisioner(journal, host, baseline, setupArm, setupSecret,
-            observerArm, observerSecret, limits, time) { statusPendingPurgeProfile = true };
+            observerArm, observerSecret, limits, time)
+        { statusPendingPurgeProfile = true };
         Require(ReferenceEquals(parent.time, TimeProvider.System) && host.AllowPurge &&
             parent.baseline is { Rbac: true, PurgeProtection: false, PublicNetworkAccess: true, Policies.Length: 0 } &&
             typeof(TokenCredential).Assembly.GetName().Version == new Version(1, 63, 0, 0) &&
@@ -2848,7 +2874,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         Authority observerArm, Authority observerSecret, Limits limits, TimeProvider? time = null)
     {
         var parent = new VaultFixtureProvisioner(journal, host, baseline, setupArm, setupSecret,
-            observerArm, observerSecret, limits, time) { pendingIndependentProfile = new() };
+            observerArm, observerSecret, limits, time)
+        { pendingIndependentProfile = new() };
         Require(ReferenceEquals(parent.time, TimeProvider.System) && host.AllowPurge &&
             parent.baseline is { Rbac: true, PurgeProtection: false, PublicNetworkAccess: true, Policies.Length: 0 } &&
             typeof(TokenCredential).Assembly.GetName().Version == new Version(1, 63, 0, 0) &&
@@ -2861,7 +2888,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         Authority observerArm, Authority observerSecret, Limits limits, TimeProvider? time = null)
     {
         var parent = new VaultFixtureProvisioner(journal, host, baseline, setupArm, setupSecret,
-            observerArm, observerSecret, limits, time) { pendingCancellationProfile = new() };
+            observerArm, observerSecret, limits, time)
+        { pendingCancellationProfile = new() };
         Require(ReferenceEquals(parent.time, TimeProvider.System) && host.AllowPurge &&
             parent.baseline is { Rbac: true, PurgeProtection: false, PublicNetworkAccess: true, Policies.Length: 0 } &&
             typeof(TokenCredential).Assembly.GetName().Version == new Version(1, 63, 0, 0) &&
@@ -3021,10 +3049,11 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                 DeniedStage: deniedProfile is not null ? RoleFixtureJournal.StatusDeniedPurgeStage.Prepared : default,
                 PendingStage: deniedProfile is null && canceledCancellationProfile is null && canceledIndependentProfile is null && canceledProfile is null && failedProfile is null && failedIndependentProfile is null && failedCancellationProfile is null ? RoleFixtureJournal.StatusPendingPurgeStage.Prepared : default,
                 FailedStage: failedProfile is not null || failedIndependentProfile is not null || failedCancellationProfile is not null ? RoleFixtureJournal.StatusFailedPurgeStage.Prepared : default,
-                CanceledStage: canceledCancellationProfile is not null || canceledIndependentProfile is not null || canceledProfile is not null ? RoleFixtureJournal.StatusCanceledPurgeStage.Prepared : default)) { Revision = 1 };
+                CanceledStage: canceledCancellationProfile is not null || canceledIndependentProfile is not null || canceledProfile is not null ? RoleFixtureJournal.StatusCanceledPurgeStage.Prepared : default))
+        { Revision = 1 };
         Require(!token.IsCancellationRequested && !caller.IsCancellationRequested);
         var facts = new PendingFixtureFacts(null, null, image, [token, caller], [])
-            { Profile = pendingIndependentProfile, CancellationProfile = pendingCancellationProfile, CanceledCancellationProfile = canceledCancellationProfile, CanceledIndependentProfile = canceledIndependentProfile, CanceledProfile = canceledProfile, DeniedProfile = deniedProfile, FailedProfile = failedProfile, FailedIndependentProfile = failedIndependentProfile, FailedCancellationProfile = failedCancellationProfile };
+        { Profile = pendingIndependentProfile, CancellationProfile = pendingCancellationProfile, CanceledCancellationProfile = canceledCancellationProfile, CanceledIndependentProfile = canceledIndependentProfile, CanceledProfile = canceledProfile, DeniedProfile = deniedProfile, FailedProfile = failedProfile, FailedIndependentProfile = failedIndependentProfile, FailedCancellationProfile = failedCancellationProfile };
         if (failedCancellationProfile is not null)
         {
             Require(StatusFailedPurgeCancellationSelector(selector));
@@ -3200,8 +3229,18 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         Require(facts.Plan is not null);
         bool independent = IndependentPending(facts.Plan);
         bool cancellation = CancellationPending(facts.Plan);
-        facts = facts with { Profile = independent ? pendingIndependentProfile : null,
-            CancellationProfile = cancellation ? pendingCancellationProfile : null, CanceledCancellationProfile = canceledCancellationProfile, CanceledIndependentProfile = canceledIndependentProfile, CanceledProfile = canceledProfile, DeniedProfile = deniedProfile, FailedProfile = failedProfile, FailedIndependentProfile = failedIndependentProfile, FailedCancellationProfile = failedCancellationProfile };
+        facts = facts with
+        {
+            Profile = independent ? pendingIndependentProfile : null,
+            CancellationProfile = cancellation ? pendingCancellationProfile : null,
+            CanceledCancellationProfile = canceledCancellationProfile,
+            CanceledIndependentProfile = canceledIndependentProfile,
+            CanceledProfile = canceledProfile,
+            DeniedProfile = deniedProfile,
+            FailedProfile = failedProfile,
+            FailedIndependentProfile = failedIndependentProfile,
+            FailedCancellationProfile = failedCancellationProfile
+        };
         object candidate = facts.DeniedProfile is not null ? publication switch
         {
             PendingFixturePublication.Admission => new StatusDeniedPurgeFixtureAdmission(this),
@@ -3375,12 +3414,15 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         {
             Revision = before.Revision + 1,
             PurgeDeletedVault = canceledCleanupDispatch ? before.PurgeDeletedVault! with
-                { CanceledStage = RoleFixtureJournal.StatusCanceledPurgeStage.CleanupAdmitted } : failedCleanupDispatch ? before.PurgeDeletedVault! with
-                { FailedStage = RoleFixtureJournal.StatusFailedPurgeStage.CleanupAdmitted } : before.PurgeDeletedVault,
+            { CanceledStage = RoleFixtureJournal.StatusCanceledPurgeStage.CleanupAdmitted } : failedCleanupDispatch ? before.PurgeDeletedVault! with
+            { FailedStage = RoleFixtureJournal.StatusFailedPurgeStage.CleanupAdmitted } : before.PurgeDeletedVault,
             Resources = before.Resources.Select(r => r.Id == id ? r with
             {
-                CreateAttempted = r.CreateAttempted || !delete, DeleteAttempted = delete,
-                ActiveDispatch = dispatch, InvocationTerminated = false, Absent = false
+                CreateAttempted = r.CreateAttempted || !delete,
+                DeleteAttempted = delete,
+                ActiveDispatch = dispatch,
+                InvocationTerminated = false,
+                Absent = false
             } : r with { Absent = false }).ToArray()
         };
         PendingFixtureFacts? ready = null;
@@ -3394,14 +3436,16 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         var candidate = RegisterPendingFixture(new PendingFixtureFacts(plan, before, after,
             ready is null ? [token, caller] : [.. ready.Tokens, token, caller], ready?.Tasks ?? [],
             Proofs: ready?.Proofs)
-            { Started = ready?.Started ?? TimeProvider.System.GetTimestamp(),
-                CanceledCancellationCleanupAuthorization = canceledCleanupDispatch && StatusCanceledPurgeCancellationSelector(plan.Selector) ? canceledCancellationCleanupAuthority.Authorization : null,
-                CanceledIndependentCleanupAuthorization = canceledCleanupDispatch && StatusCanceledPurgeIndependentSelector(plan.Selector) ? canceledIndependentCleanupAuthority.Authorization : null,
-                CanceledCleanupAuthorization = canceledCleanupDispatch && StatusCanceledPurgeSelector(plan.Selector) ? canceledCleanupAuthority.Authorization : null,
-                CleanupAuthorization = failedCleanupDispatch ? cleanupAuthority.Authorization : null,
-                IndependentCleanupAuthorization = failedCleanupDispatch ? independentCleanupAuthority.Authorization : null,
-                CancellationCleanupAuthorization = failedCleanupDispatch ? cancellationCleanupAuthority.Authorization : null,
-                CleanupClosed = canceledCleanupDispatch || failedCleanupDispatch ? RoleFixtureJournal.CopyStatusPendingPurgeSnapshot(before) : null }, PendingFixturePublication.Admission);
+        {
+            Started = ready?.Started ?? TimeProvider.System.GetTimestamp(),
+            CanceledCancellationCleanupAuthorization = canceledCleanupDispatch && StatusCanceledPurgeCancellationSelector(plan.Selector) ? canceledCancellationCleanupAuthority.Authorization : null,
+            CanceledIndependentCleanupAuthorization = canceledCleanupDispatch && StatusCanceledPurgeIndependentSelector(plan.Selector) ? canceledIndependentCleanupAuthority.Authorization : null,
+            CanceledCleanupAuthorization = canceledCleanupDispatch && StatusCanceledPurgeSelector(plan.Selector) ? canceledCleanupAuthority.Authorization : null,
+            CleanupAuthorization = failedCleanupDispatch ? cleanupAuthority.Authorization : null,
+            IndependentCleanupAuthorization = failedCleanupDispatch ? independentCleanupAuthority.Authorization : null,
+            CancellationCleanupAuthorization = failedCleanupDispatch ? cancellationCleanupAuthority.Authorization : null,
+            CleanupClosed = canceledCleanupDispatch || failedCleanupDispatch ? RoleFixtureJournal.CopyStatusPendingPurgeSnapshot(before) : null
+        }, PendingFixturePublication.Admission);
         pendingPersistence[plan] = candidate;
         return RetryPendingFixturePersistence(plan);
     }
@@ -3441,7 +3485,8 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
             IndependentPending(plan) ? pendingIndependentFixtureAdmissions.Values : pendingFixtureAdmissions.Values)
             .Single(f => ReferenceEquals(f.Plan, plan) && f.After.Resources.Any(r => r.ActiveDispatch == dispatch)).Started;
         var candidate = RegisterPendingFixture(new PendingFixtureFacts(plan, before, after, [token, caller],
-            statusTask is null ? [nativeTask] : [nativeTask, statusTask], !terminal, [boundary]) { Started = origin },
+            statusTask is null ? [nativeTask] : [nativeTask, statusTask], !terminal, [boundary])
+        { Started = origin },
             PendingFixturePublication.Drain);
         pendingPersistence[plan] = candidate;
         try { RetryPendingFixturePersistence(plan); }
@@ -3894,7 +3939,7 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
             pendingReadyReads[plan] = new PendingFixtureFacts(plan, before, before, [token, caller],
                 [activeTask, deletedTask], Proofs:
                 [active, activeBinding, activeWindow, activeProof!, deleted, deletedBinding, deletedWindow, deletedProof!])
-                { Started = epoch, Profile = pendingIndependentProfile, CancellationProfile = pendingCancellationProfile, CanceledCancellationProfile = canceledCancellationProfile, CanceledIndependentProfile = canceledIndependentProfile, CanceledProfile = canceledProfile, DeniedProfile = deniedProfile, FailedProfile = failedProfile, FailedIndependentProfile = failedIndependentProfile, FailedCancellationProfile = failedCancellationProfile };
+            { Started = epoch, Profile = pendingIndependentProfile, CancellationProfile = pendingCancellationProfile, CanceledCancellationProfile = canceledCancellationProfile, CanceledIndependentProfile = canceledIndependentProfile, CanceledProfile = canceledProfile, DeniedProfile = deniedProfile, FailedProfile = failedProfile, FailedIndependentProfile = failedIndependentProfile, FailedCancellationProfile = failedCancellationProfile };
             Require(RoleFixtureJournal.SameStatusPendingPurgeSnapshot(before, ReadPlan(plan.Owner, plan.Selector)));
             return true;
         }
@@ -3904,13 +3949,16 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
             return true;
         }
         CheckPendingLifetime(plan);
-        var after = before with { Revision = before.Revision + 1,
-            Resources = before.Resources.Select(r => r with { Absent = true }).ToArray() };
+        var after = before with
+        {
+            Revision = before.Revision + 1,
+            Resources = before.Resources.Select(r => r with { Absent = true }).ToArray()
+        };
         // The retained tasks and closed immutable image are authority; returned
         // measurements and caller flags cannot publish any part of this tuple.
         var candidate = RegisterPendingFixture(new PendingFixtureFacts(plan, before, after, [token, caller], [activeTask, deletedTask],
             Proofs: [active, activeBinding, activeWindow, activeProof!, deleted, deletedBinding, deletedWindow, deletedProof!])
-            { Started = epoch }, PendingFixturePublication.Absence);
+        { Started = epoch }, PendingFixturePublication.Absence);
         pendingPersistence[plan] = candidate;
         RetryPendingFixturePersistence(plan);
         CheckPendingLifetime(plan);
@@ -4002,8 +4050,14 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
             if (pendingPersistence.ContainsKey(plan))
             {
                 var persisted = RetryPendingFixturePersistence(plan);
-                return new() { State = persisted.Released ? State.Released : State.Closing, Journal = persisted,
-                    Receipts = plan.Receipts, CanarySha256 = plan.CanarySha256, CanaryVersion = plan.CanaryVersion };
+                return new()
+                {
+                    State = persisted.Released ? State.Released : State.Closing,
+                    Journal = persisted,
+                    Receipts = plan.Receipts,
+                    CanarySha256 = plan.CanarySha256,
+                    CanaryVersion = plan.CanaryVersion
+                };
             }
             var snapshot = ReadPlan(plan.Owner, plan.Selector);
             Require(authorization.Validate(this, plan, journal, snapshot));
@@ -4035,8 +4089,14 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
             if (pendingPersistence.ContainsKey(plan))
             {
                 var persisted = RetryPendingFixturePersistence(plan);
-                return new() { State = persisted.Released ? State.Released : State.Closing, Journal = persisted,
-                    Receipts = plan.Receipts, CanarySha256 = plan.CanarySha256, CanaryVersion = plan.CanaryVersion };
+                return new()
+                {
+                    State = persisted.Released ? State.Released : State.Closing,
+                    Journal = persisted,
+                    Receipts = plan.Receipts,
+                    CanarySha256 = plan.CanarySha256,
+                    CanaryVersion = plan.CanaryVersion
+                };
             }
             var snapshot = ReadPlan(plan.Owner, plan.Selector);
             Require(authorization.Validate(this, plan, journal, snapshot));
@@ -4069,8 +4129,14 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
             if (pendingPersistence.ContainsKey(plan))
             {
                 var persisted = RetryPendingFixturePersistence(plan);
-                return new() { State = persisted.Released ? State.Released : State.Closing, Journal = persisted,
-                    Receipts = plan.Receipts, CanarySha256 = plan.CanarySha256, CanaryVersion = plan.CanaryVersion };
+                return new()
+                {
+                    State = persisted.Released ? State.Released : State.Closing,
+                    Journal = persisted,
+                    Receipts = plan.Receipts,
+                    CanarySha256 = plan.CanarySha256,
+                    CanaryVersion = plan.CanaryVersion
+                };
             }
             var snapshot = ReadPlan(plan.Owner, plan.Selector);
             Require(authorization.Validate(this, plan, journal, snapshot));
@@ -4127,8 +4193,14 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         if (pendingPersistence.ContainsKey(plan))
         {
             var persisted = RetryPendingFixturePersistence(plan);
-            return new() { State = persisted.Released ? State.Released : State.Closing, Journal = persisted,
-                Receipts = plan.Receipts, CanarySha256 = plan.CanarySha256, CanaryVersion = plan.CanaryVersion };
+            return new()
+            {
+                State = persisted.Released ? State.Released : State.Closing,
+                Journal = persisted,
+                Receipts = plan.Receipts,
+                CanarySha256 = plan.CanarySha256,
+                CanaryVersion = plan.CanaryVersion
+            };
         }
         var snapshot = ReadPlan(plan.Owner, plan.Selector);
         Require(RoleFixtureJournal.StatusCanceledPurgeCancellationRoot(snapshot) && snapshot.Closing);
@@ -4179,8 +4251,14 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         if (pendingPersistence.ContainsKey(plan))
         {
             var persisted = RetryPendingFixturePersistence(plan);
-            return new() { State = persisted.Released ? State.Released : State.Closing, Journal = persisted,
-                Receipts = plan.Receipts, CanarySha256 = plan.CanarySha256, CanaryVersion = plan.CanaryVersion };
+            return new()
+            {
+                State = persisted.Released ? State.Released : State.Closing,
+                Journal = persisted,
+                Receipts = plan.Receipts,
+                CanarySha256 = plan.CanarySha256,
+                CanaryVersion = plan.CanaryVersion
+            };
         }
         var snapshot = ReadPlan(plan.Owner, plan.Selector);
         Require(RoleFixtureJournal.StatusCanceledPurgeIndependentRoot(snapshot) && snapshot.Closing);
@@ -4232,8 +4310,14 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         if (pendingPersistence.ContainsKey(plan))
         {
             var persisted = RetryPendingFixturePersistence(plan);
-            return new() { State = persisted.Released ? State.Released : State.Closing, Journal = persisted,
-                Receipts = plan.Receipts, CanarySha256 = plan.CanarySha256, CanaryVersion = plan.CanaryVersion };
+            return new()
+            {
+                State = persisted.Released ? State.Released : State.Closing,
+                Journal = persisted,
+                Receipts = plan.Receipts,
+                CanarySha256 = plan.CanarySha256,
+                CanaryVersion = plan.CanaryVersion
+            };
         }
         var snapshot = ReadPlan(plan.Owner, plan.Selector);
         Require(RoleFixtureJournal.StatusCanceledPurgeRoot(snapshot) && snapshot.Closing);
@@ -4463,9 +4547,16 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         RoleFixtureJournal.SameStatusPrivateConnectionUpdateIndependentSnapshot(postimage ? f.Postimage : f.Preimage, state);
 
     private static RoleFixtureJournal.Snapshot FreezePrivateUpdateIndependentFixture(RoleFixtureJournal.Snapshot state) =>
-        state with { Selector = state.Selector with { }, Resources = state.Resources.Select(r => r with { }).ToArray(),
-            PrivateEndpoint = state.PrivateEndpoint! with { Declaration = state.PrivateEndpoint.Declaration with { },
-                Connection = state.PrivateEndpoint.Connection is null ? null : state.PrivateEndpoint.Connection with { } } };
+        state with
+        {
+            Selector = state.Selector with { },
+            Resources = state.Resources.Select(r => r with { }).ToArray(),
+            PrivateEndpoint = state.PrivateEndpoint! with
+            {
+                Declaration = state.PrivateEndpoint.Declaration with { },
+                Connection = state.PrivateEndpoint.Connection is null ? null : state.PrivateEndpoint.Connection with { }
+            }
+        };
 
     private void RevokePrivateUpdateIndependentFixture(FixtureSelector selector)
     {
@@ -4492,8 +4583,11 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                 ActiveDispatch = dispatch,
                 Absent = false
             } : r.Borrowed ? r : r with { Absent = false }).ToArray(),
-            PrivateEndpoint = preimage.PrivateEndpoint! with { NicAbsent = false,
-                Connection = preimage.PrivateEndpoint.Connection is null ? null : preimage.PrivateEndpoint.Connection with { Absent = false } }
+            PrivateEndpoint = preimage.PrivateEndpoint! with
+            {
+                NicAbsent = false,
+                Connection = preimage.PrivateEndpoint.Connection is null ? null : preimage.PrivateEndpoint.Connection with { Absent = false }
+            }
         };
         var capability = new StatusPrivateConnectionUpdateIndependentFixtureAdmission(this);
         privateUpdateIndependentAbsences.TryGetValue(plan, out var childAbsence);
@@ -7977,8 +8071,11 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
             if (ready) lock (plans) prepared.Add(plan);
             return new()
             {
-                State = ready ? State.Ready : State.Incomplete, Journal = ReadPlan(plan.Owner, plan.Selector),
-                VaultPresent = false, DeletedVaultPresent = ready, Receipts = plan.Receipts
+                State = ready ? State.Ready : State.Incomplete,
+                Journal = ReadPlan(plan.Owner, plan.Selector),
+                VaultPresent = false,
+                DeletedVaultPresent = ready,
+                Receipts = plan.Receipts
             };
         }
         foreach (var child in plan.PolicyChildren)
@@ -8022,8 +8119,11 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                 bool ready = await ReadPendingPair(plan, false, linked.Token, cancellationToken).ConfigureAwait(false);
                 return new()
                 {
-                    State = ready ? State.Ready : State.Incomplete, Journal = ReadPlan(owner, selector),
-                    VaultPresent = false, DeletedVaultPresent = ready, Receipts = plan.Receipts
+                    State = ready ? State.Ready : State.Incomplete,
+                    Journal = ReadPlan(owner, selector),
+                    VaultPresent = false,
+                    DeletedVaultPresent = ready,
+                    Receipts = plan.Receipts
                 };
             }
             if ((SettingsSelector(selector) || DeleteVaultSelector(selector) || PurgeDeletedVaultSelector(selector) ||
@@ -8108,8 +8208,14 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                     pendingCallers.AddOrUpdate(retained, [cancellationToken, originalCallerToken ?? cancellationToken],
                         (_, old) => [.. old, cancellationToken, originalCallerToken ?? cancellationToken]);
                     var persisted = RetryPendingFixturePersistence(retained);
-                    return new() { State = persisted.Released ? State.Released : State.Closing, Journal = persisted,
-                        Receipts = retained.Receipts, CanarySha256 = retained.CanarySha256, CanaryVersion = retained.CanaryVersion };
+                    return new()
+                    {
+                        State = persisted.Released ? State.Released : State.Closing,
+                        Journal = persisted,
+                        Receipts = retained.Receipts,
+                        CanarySha256 = retained.CanarySha256,
+                        CanaryVersion = retained.CanaryVersion
+                    };
                 }
                 finally { Exit(retained); }
             }
@@ -8152,8 +8258,12 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                     {
                         var committed = absence is not null ? PersistUnknownNotificationUpdateCancellationAbsence(retained, absence) :
                             PersistUnknownNotificationUpdateCancellationFixture(drain!);
-                        return new() { State = committed.Released ? State.Released : committed.Closing ? State.Closing : State.Ready,
-                            Journal = committed, Receipts = retained.Receipts };
+                        return new()
+                        {
+                            State = committed.Released ? State.Released : committed.Closing ? State.Closing : State.Ready,
+                            Journal = committed,
+                            Receipts = retained.Receipts
+                        };
                     }
                     finally { Exit(retained); }
                 }
@@ -8178,8 +8288,12 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                     {
                         var committed = absence is not null ? PersistUnknownNotificationUpdateIndependentAbsence(retained, absence) :
                             PersistUnknownNotificationUpdateIndependentFixture(drain!);
-                        return new() { State = committed.Released ? State.Released : committed.Closing ? State.Closing : State.Ready,
-                            Journal = committed, Receipts = retained.Receipts };
+                        return new()
+                        {
+                            State = committed.Released ? State.Released : committed.Closing ? State.Closing : State.Ready,
+                            Journal = committed,
+                            Receipts = retained.Receipts
+                        };
                     }
                     finally { Exit(retained); }
                 }
@@ -8212,8 +8326,12 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                         }
                         else committed = absence is not null ? PersistDeniedNotificationDeleteAbsence(retained, absence) :
                             PersistDeniedNotificationDeleteFixture(drain!);
-                        return new() { State = !committed.Idle ? State.Pending : committed.Released ? State.Released : committed.Closing ? State.Closing : State.Ready,
-                            Journal = committed, Receipts = retained.Receipts };
+                        return new()
+                        {
+                            State = !committed.Idle ? State.Pending : committed.Released ? State.Released : committed.Closing ? State.Closing : State.Ready,
+                            Journal = committed,
+                            Receipts = retained.Receipts
+                        };
                     }
                     finally { Exit(retained); }
                 }
@@ -8238,8 +8356,12 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                     {
                         var committed = absence is not null ? PersistDeniedNotificationUpdateAbsence(retained, absence) :
                             PersistDeniedNotificationUpdateFixture(drain!);
-                        return new() { State = committed.Released ? State.Released : committed.Closing ? State.Closing : State.Ready,
-                            Journal = committed, Receipts = retained.Receipts };
+                        return new()
+                        {
+                            State = committed.Released ? State.Released : committed.Closing ? State.Closing : State.Ready,
+                            Journal = committed,
+                            Receipts = retained.Receipts
+                        };
                     }
                     finally { Exit(retained); }
                 }
@@ -8264,8 +8386,12 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                     {
                         var committed = absence is not null ? PersistUnknownNotificationUpdateAbsence(retained, absence) :
                             PersistUnknownNotificationUpdateFixture(drain!);
-                        return new() { State = committed.Released ? State.Released : committed.Closing ? State.Closing : State.Ready,
-                            Journal = committed, Receipts = retained.Receipts };
+                        return new()
+                        {
+                            State = committed.Released ? State.Released : committed.Closing ? State.Closing : State.Ready,
+                            Journal = committed,
+                            Receipts = retained.Receipts
+                        };
                     }
                     finally { Exit(retained); }
                 }

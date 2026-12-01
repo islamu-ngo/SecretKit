@@ -157,15 +157,24 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         f.Status = present ? 200 : 404;
         f.Body = !present ? """{"error":{"code":"ResourceNotFound"}}""" : JsonSerializer.Serialize(new
         {
-            id = vault.ExportResourceId(), name, type = "Microsoft.KeyVault/vaults", location = "eastus",
+            id = vault.ExportResourceId(),
+            name,
+            type = "Microsoft.KeyVault/vaults",
+            location = "eastus",
             tags = new Dictionary<string, string> { ["secretkit-fixture"] = binding.Selector.Nonce.ToString("N") },
             properties = new
             {
-                tenantId = Tenant, sku = new { family = "A", name = "standard" },
-                vaultUri = "https://" + name + ".vault.azure.net/", provisioningState = "Succeeded",
-                enableRbacAuthorization = true, enablePurgeProtection = false, enableSoftDelete = true,
-                softDeleteRetentionInDays = 7, publicNetworkAccess = expected.PublicNetworkAccess ? "Enabled" : "Disabled",
-                accessPolicies = Array.Empty<object>(), privateEndpointConnections = Array.Empty<object>()
+                tenantId = Tenant,
+                sku = new { family = "A", name = "standard" },
+                vaultUri = "https://" + name + ".vault.azure.net/",
+                provisioningState = "Succeeded",
+                enableRbacAuthorization = true,
+                enablePurgeProtection = false,
+                enableSoftDelete = true,
+                softDeleteRetentionInDays = 7,
+                publicNetworkAccess = expected.PublicNetworkAccess ? "Enabled" : "Disabled",
+                accessPolicies = Array.Empty<object>(),
+                privateEndpointConnections = Array.Empty<object>()
             }
         });
         return (binding, expected);

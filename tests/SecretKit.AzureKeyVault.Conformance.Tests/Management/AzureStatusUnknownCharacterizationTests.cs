@@ -57,7 +57,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     [Arguments("CreateOrUpdateNotification", "future-state")]
     [Arguments("UpdateNotification", "Unknown")]
     [Arguments("UpdateNotification", "future-state")]
-    public async Task StatusUnknownNotificationFinalValueCanMakeHandleUnknown(string operation, string state)
+    public async Task StatusUnknownNotificationFinalValueRetainsLastKnownPendingState(string operation, string state)
     {
         using var f = new Fixture(operation);
         var body = JsonNode.Parse(f.Backend.StartBody)!;
@@ -81,7 +81,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(await f.Check(retained: task => selected = task)).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(start!.IsCompletedSuccessfully && selected!.IsCompletedSuccessfully).IsTrue();
-        await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Unknown);
+        await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "PUT" || r.Method == "PATCH")).IsEqualTo(1);
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "GET")).IsEqualTo(1);

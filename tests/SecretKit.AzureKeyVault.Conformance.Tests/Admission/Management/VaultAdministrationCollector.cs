@@ -210,7 +210,13 @@ internal sealed class VaultAdministrationCollector
             Interlocked.Exchange(ref window.Consumed, 1) != 0)
             throw new InvalidOperationException("vault-metadata-window");
         DateTimeOffset started = time.GetUtcNow();
-        TimeSpan remaining = limits.Timeout - time.GetElapsedTime(window.Timestamp);
+        TimeSpan Remaining() => limits.Timeout - time.GetElapsedTime(window.Timestamp);
+        void RequireOpenWindow()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Remaining() <= TimeSpan.Zero) throw new Boundary(Failure.Deadline);
+        }
+        TimeSpan remaining = Remaining();
         var vaults = new List<VaultMetadata>();
         var deleted = new List<DeletedVaultRow>();
         var connections = new List<ConnectionRow>();
@@ -219,7 +225,7 @@ internal sealed class VaultAdministrationCollector
         if (remaining <= TimeSpan.Zero) return Finish(Failure.Deadline, SecretStatus.Unavailable, []);
         using var deadline = new CancellationTokenSource(remaining, time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        using var boundary = new BoundaryTransport(authority.Transport, binding, limits);
+        using var boundary = new BoundaryTransport(authority.Transport, binding, limits, RequireOpenWindow);
         var options = new ArmClientOptions { Environment = new(new Uri(ArmOrigin), ArmOrigin), Transport = boundary };
         options.Retry.MaxRetries = 0;
         options.Diagnostics.IsLoggingEnabled = false;
@@ -283,12 +289,14 @@ internal sealed class VaultAdministrationCollector
             }
             linked.Token.ThrowIfCancellationRequested();
             Require(boundary.Valid && boundary.Status == 200);
+            RequireOpenWindow();
             return Finish(Failure.None, SecretStatus.Success, boundary.RequestIds);
         }
         catch (Exception exception)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (deadline.IsCancellationRequested) return Finish(Failure.Deadline, SecretStatus.Unavailable, boundary.RequestIds);
+            if (deadline.IsCancellationRequested || Remaining() <= TimeSpan.Zero)
+                return Finish(Failure.Deadline, SecretStatus.Unavailable, boundary.RequestIds);
             if (exception is RequestFailedException && boundary.Valid && boundary.Status == 404 && IsConcrete(binding.Read))
                 return Finish(Failure.None, SecretStatus.Absent, boundary.RequestIds);
             Failure failure = exception is Boundary b ? b.Reason :
@@ -456,7 +464,8 @@ internal sealed class VaultAdministrationCollector
         _ => throw new Boundary()
     };
 
-    private sealed class BoundaryTransport(HttpPipelineTransport inner, Binding binding, Limits limits) : HttpPipelineTransport, IDisposable
+    private sealed class BoundaryTransport(HttpPipelineTransport inner, Binding binding, Limits limits,
+        Action requireOpenWindow) : HttpPipelineTransport, IDisposable
     {
         private readonly HashSet<string> visited = new(StringComparer.Ordinal);
         private readonly HashSet<string> identities = new(StringComparer.OrdinalIgnoreCase);
@@ -490,7 +499,12 @@ internal sealed class VaultAdministrationCollector
             response = null;
             Valid = false;
             message.BufferResponse = false;
-            try { await inner.ProcessAsync(message).ConfigureAwait(false); }
+            try
+            {
+                message.CancellationToken.ThrowIfCancellationRequested();
+                requireOpenWindow();
+                await inner.ProcessAsync(message).ConfigureAwait(false);
+            }
             finally { if (message.HasResponse) response = message.Response; }
             Require(response is not null);
             Status = response.Status;

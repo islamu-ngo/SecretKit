@@ -1,16 +1,19 @@
+using System.Text.Json;
 using Azure.ResourceManager;
 using SecretKit.Core;
 
 namespace SecretKit.AzureKeyVault.Management;
 
 /// <summary>In-memory SDK status handle, not a serialized URL or idempotency token.</summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification = "The private semaphore is async-only and never exposes AvailableWaitHandle, so no unmanaged handle is allocated; disposing it would race ongoing status checks without an owned resource lifecycle to close.")]
-public sealed class ManagementOperation
+public sealed class ManagementOperation : IDisposable
 {
     private readonly Func<bool> _hasCompleted;
     private readonly Func<CancellationToken, ValueTask<Azure.Response>> _update;
     private readonly ControlledTransport _transport;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Lock _lifetime = new();
+    private int _admittedChecks;
+    private bool _closed;
     private readonly Func<bool>? _validateValue;
     private readonly TimeSpan _timeout;
     private readonly TimeProvider _time;
@@ -49,15 +52,45 @@ public sealed class ManagementOperation
         get => (NativeProvisioningState)Volatile.Read(ref _state);
         private set => Volatile.Write(ref _state, (int)value);
     }
-    /// <summary>Always false: provisioning completion does not establish intended-identity secret delivery.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "The absence of runtime-delivery proof belongs to each operation's evidence contract.")]
-    public bool RuntimeDeliveryProven => false;
+
+    /// <summary>Closes this handle to new checks without waiting for active or queued checks.
+    /// Admitted checks retain their deadlines and cancellation. The host transport is not disposed.</summary>
+    public void Dispose()
+    {
+        lock (_lifetime)
+        {
+            if (_closed) return;
+            _closed = true;
+            if (_admittedChecks == 0) _gate.Dispose();
+        }
+    }
 
     /// <summary>One explicit SDK status update, at most two reads including a final resource fetch. No waiting loop.</summary>
     /// <param name="cancellationToken">Cancels this local check, not the underlying administrative operation.</param>
     /// <returns>Success, Pending or a bounded failure. Deadline expiry is Unavailable; receipt evidence is not rewritten.</returns>
     /// <exception cref="OperationCanceledException">Caller cancellation was observed.</exception>
+    /// <exception cref="ObjectDisposedException">This handle was closed before the check was admitted.</exception>
     public async ValueTask<SecretStatus> CheckStatusAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_lifetime)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            _admittedChecks++;
+        }
+        try
+        {
+            return await CheckAdmittedAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_lifetime)
+            {
+                if (--_admittedChecks == 0 && _closed) _gate.Dispose();
+            }
+        }
+    }
+
+    private async ValueTask<SecretStatus> CheckAdmittedAsync(CancellationToken cancellationToken)
     {
         using var observation = new AzureManagementDiagnostics.Observation(AzureDiagnosticOperation.StatusCheck, _time, cancellationToken);
         using var deadline = new CancellationTokenSource(_timeout, _time);
@@ -108,7 +141,7 @@ public sealed class ManagementOperation
             _validatedSuccess = true;
             return observation.Record(SecretStatus.Success);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException exception) when (!ContainsFatal(exception))
         {
             observation.Cancel(deadline.IsCancellationRequested);
             if (statusCheck?.OperationState is NativeProvisioningState.Failed or NativeProvisioningState.Canceled or NativeProvisioningState.Pending)
@@ -119,7 +152,8 @@ public sealed class ManagementOperation
             cancellationToken.ThrowIfCancellationRequested();
             return observation.Record(SecretStatus.Unavailable);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is (Azure.RequestFailedException or HttpRequestException or
+            IOException or JsonException or ArgumentException or FormatException) && !ContainsFatal(exception))
         {
             if (deadline.IsCancellationRequested) observation.Cancel(true);
             cancellationToken.ThrowIfCancellationRequested();
@@ -142,6 +176,14 @@ public sealed class ManagementOperation
             }
         }
     }
+
+    private static bool ContainsFatal(Exception error) => error switch
+    {
+        OutOfMemoryException or StackOverflowException or AccessViolationException => true,
+        AggregateException aggregate => aggregate.InnerExceptions.Any(ContainsFatal),
+        { InnerException: { } inner } => ContainsFatal(inner),
+        _ => false
+    };
 
     /// <summary>Returns only provisioning state, without status URLs or resource coordinates.</summary>
     public override string ToString() => $"[ManagementOperation:{State}]";

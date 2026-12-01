@@ -273,6 +273,27 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     }
 
     [Test]
+    public async Task HostedWebhookAcceptsSignedChunkedDeliveryWithoutDeclaredLength()
+    {
+        await using var f = await NotificationCaptureScope.Create(notifications: ["owned-notification"]);
+        using var certificate = WebhookCertificate();
+        using var signing = RSA.Create(2048);
+        await using var host = await StartWebhook(f, certificate, DeliveryTrust(signing, f.Clock));
+        host.Arm(WebhookBinding(f), ["transfer-encoding"]);
+        host.AttachCapture(await Trigger(f));
+        using var client = WebhookHttp(certificate);
+        using var packet = HostedPacket(f, host, signing);
+        packet.Headers.TransferEncodingChunked = true;
+
+        using var response = await client.SendAsync(packet);
+        var measured = await host.CloseAsync(default).WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(measured.Available).IsTrue();
+        await Assert.That(measured.Deliveries.Single().Headers.Single().Value).IsEqualTo("chunked");
+    }
+
+    [Test]
     public async Task HostedWebhookBoundsChunkedBodyAndPreservesCollectorError()
     {
         await using var f = await NotificationCaptureScope.Create(notifications: ["owned-notification"]);

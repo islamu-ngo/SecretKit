@@ -378,7 +378,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             response.Headers.Add("Location", "https://management.azure.com" + statusPath + "?api-version=2026-02-01");
             return response;
         }));
-        var client = new VaultAdministration(new Credential("selected-arm"), new HttpClientTransport(http));
+        using var credential = SelectedAudienceCredential.ForArm(new("selected-arm", DateTimeOffset.MaxValue,
+            SelectedAudienceCredential.ArmEnrollmentAudience));
+        var client = new VaultAdministration(credential, new HttpClientTransport(http));
         var scope = fixture.Source.Scope(plan);
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteVault);
         var started = await client.DeleteVaultAsync(scope, receipt);

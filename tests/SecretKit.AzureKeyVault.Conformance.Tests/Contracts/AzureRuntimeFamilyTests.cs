@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Azure.Security.KeyVault.Secrets;
 using SecretKit.Core;
 using SecretKit.TestFixtures;
 
@@ -6,6 +7,36 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 
 public sealed class AzureRuntimeFamilyTests
 {
+    [Test]
+    [Arguments("missing-baseline", false)]
+    [Arguments("target-only", true)]
+    [Arguments("no-op", false)]
+    [Arguments("latest-cleared", false)]
+    [Arguments("omitted", true)]
+    [Arguments("foreign-vault", false)]
+    [Arguments("foreign-name", false)]
+    [Arguments("foreign-version", false)]
+    public async Task TagClearWitnessRequiresAnObservedBaselineAndPreservesUnselectedTags(string scenario, bool expected)
+    {
+        using OwnedAzureEnvironment environment = EnvironmentWith("{}", trustedOrigin: true);
+        AzureKeyVaultClient client = environment.CreateClient(NativeIdentityRole.Runtime);
+        const string version = "11111111111111111111111111111111";
+        var target = new SecretReference(client.Authority, new AzureSecretAddress("owned-name", version));
+        var before = new SecretProperties(new Uri("https://owned.vault.azure.net/secrets/owned-name/" + version));
+        var after = new SecretProperties(scenario switch
+        {
+            "foreign-vault" => new Uri("https://foreign.vault.azure.net/secrets/owned-name/" + version),
+            "foreign-name" => new Uri("https://owned.vault.azure.net/secrets/foreign-name/" + version),
+            "foreign-version" => new Uri("https://owned.vault.azure.net/secrets/owned-name/22222222222222222222222222222222"),
+            _ => before.Id
+        });
+        if (scenario != "missing-baseline") before.Tags.Add("baseline", "observed");
+        if (scenario is "no-op" or "omitted") after.Tags.Add("baseline", "observed");
+        AzureUpdatePropertiesRequest? patch = scenario is "latest-cleared" or "omitted"
+            ? null : new(target, tags: new Dictionary<string, string>());
+        await Assert.That(AzureNativeLifecycleEffects.Matches(after, before, patch)).IsEqualTo(expected);
+    }
+
     [Test]
     [Arguments(SecretStatus.Denied, DispatchEvidence.Rejected, true)]
     [Arguments(SecretStatus.Unknown, DispatchEvidence.PossiblyDispatched, true)]
@@ -31,9 +62,9 @@ public sealed class AzureRuntimeFamilyTests
     public async Task InventoryRequiresUniqueCoordinatesAndCompleteSetEquality(
         bool complete, bool duplicate, bool duplicatedObserver, bool expected)
     {
-        (string Name, string Version)[] observed = duplicatedObserver ?
+        (string Name, string? Version)[] observed = duplicatedObserver ?
             [("owned-a", "v1"), ("owned-a", "v1")] : [("owned-a", "v1"), ("owned-b", "v2")];
-        (string Name, string Version)[] actual = duplicate ?
+        (string Name, string? Version)[] actual = duplicate ?
             [("owned-a", "v1"), ("owned-a", "v1")] : complete ? observed : [("owned-a", "v1")];
         await Assert.That(AzureKeyVaultClientEffects.InventoryMatches(actual, observed, complete)).IsEqualTo(expected);
     }

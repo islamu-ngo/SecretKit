@@ -102,6 +102,38 @@ public sealed class AzureAuditEffectValidationTests
         ], Trigger)).Throws<NativeCaseFailureException>();
     }
 
+    [Test]
+    [Arguments("exact")]
+    [Arguments("unrelated-trigger")]
+    [Arguments("other-vault")]
+    [Arguments("other-workspace")]
+    [Arguments("end-exclusive")]
+    public async Task DeadlineRequiresSelectedTriggerInExactQueryWindow(string observation)
+    {
+        AuditQuery query = Query("deadline", workspace: true);
+        AuditQueryResult result = await ParseAsync(query, "deadline", []);
+        var selected = Measured(query, AuditOperation.SecretGet, Trigger);
+        selected = observation switch
+        {
+            "unrelated-trigger" => selected with { TriggerId = "unrelated" },
+            "other-vault" => selected with { VaultResourceId = selected.VaultResourceId + "-other" },
+            "other-workspace" => selected with { WorkspaceId = null },
+            "end-exclusive" => selected with { Timestamp = query.End },
+            _ => selected
+        };
+        AuditDiagnosticsEffects.MeasuredEvent[] observed =
+            [selected, Measured(query, AuditOperation.SecretGet, "unrelated")];
+
+        if (observation == "exact")
+            AuditDiagnosticsEffects.MatchEvents(result, query, observed, Trigger);
+        else
+        {
+            var rejection = await Assert.That(() => AuditDiagnosticsEffects.MatchEvents(result, query, observed, Trigger))
+                .Throws<NativeCaseFailureException>();
+            await Assert.That(rejection!.Message).IsEqualTo("observer-unavailable");
+        }
+    }
+
     private static AuditQuery Query(string mode, bool workspace) =>
         new(new(new(new(Guid.Parse("11111111-1111-1111-1111-111111111111")), "owned-group"), "owned-vault"),
             Start, Start.AddHours(1), mode == "row-limit" ? 2 : 10,
@@ -122,21 +154,40 @@ public sealed class AzureAuditEffectValidationTests
             ? ""","error":{"code":"PartialError","message":"withheld","details":[{"code":"LimitsExceeded","message":"withheld"}]}"""
             : "";
         string body = $$$"""{"tables":[{"name":"PrimaryResult","columns":[{"name":"TimeGenerated","type":"datetime"},{"name":"OperationName","type":"string"},{"name":"ResultType","type":"string"},{"name":"_ResourceId","type":"string"},{"name":"Category","type":"string"}],"rows":{{{rows}}}}]{{{error}}}}""";
-        using var backend = new Backend(body);
+        var clock = mode == "deadline" ? new DeadlineClock() : null;
+        using var backend = new Backend(body, clock);
         using var http = new HttpClient(backend);
         using var credential = new SelectedAudienceCredential(new("offline-monitoring", DateTimeOffset.MaxValue,
             AuditDiagnosticsEffects.PublicMonitoringScope));
-        AuditQueryResult result = await new AuditDiagnostics(credential, new HttpClientTransport(http)).QueryAsync(query);
+        AuditQueryResult result = await new AuditDiagnostics(credential, new HttpClientTransport(http),
+            timeProvider: clock).QueryAsync(query);
         AuditDiagnosticsEffects.ValidateResult(result, "result." + mode);
         return result;
     }
 
-    private sealed class Backend(string body) : HttpMessageHandler
+    private sealed class Backend(string body, DeadlineClock? clock) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            clock?.Expire();
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json")
             });
+        }
+    }
+
+    private sealed class DeadlineClock : TimeProvider
+    {
+        private Action? expire;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            expire = () => callback(state);
+            return System.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+
+        internal void Expire() => (expire ?? throw new InvalidOperationException("No query deadline was armed"))();
     }
 }

@@ -243,9 +243,10 @@ internal sealed class NotificationWebhookDeliveryCollector : IAsyncDisposable
             var content = request.Content;
             Require(request.Method == HttpMethod.Post && content is not null);
             var headers = Headers(request, entry);
+            long? declaredLength = content.Headers.ContentLength;
             Require(content.Headers.ContentType?.MediaType?.Equals("application/json", StringComparison.OrdinalIgnoreCase) == true &&
-                content.Headers.ContentEncoding.Count == 0 && content.Headers.ContentLength is null or >= 0 &&
-                (content.Headers.ContentLength is null || content.Headers.ContentLength <= limits.MaximumBodyBytes));
+                content.Headers.ContentEncoding.Count == 0 &&
+                (declaredLength is null || declaredLength >= 0 && declaredLength <= limits.MaximumBodyBytes));
             string kind = Single(request, "aeg-event-type");
             Require(Single(request, "aeg-subscription-name").Equals(entry.Binding.NotificationName, StringComparison.OrdinalIgnoreCase) &&
                 kind is "Notification" or "SubscriptionValidation");
@@ -259,6 +260,7 @@ internal sealed class NotificationWebhookDeliveryCollector : IAsyncDisposable
                 count += read;
                 Require(count <= limits.MaximumBodyBytes);
             }
+            Require(declaredLength is null || count == declaredLength);
             using var document = JsonDocument.Parse(bytes[..count], new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = limits.MaximumDepth });
             int nodes = 0;
             Unique(document.RootElement, ref nodes);
@@ -314,17 +316,20 @@ internal sealed class NotificationWebhookDeliveryCollector : IAsyncDisposable
             lock (gate)
             {
                 Require(!disposed && !entry.Closing);
+                var known = entry.Candidates.ToDictionary(c => c.Id, StringComparer.Ordinal);
+                var accepted = new List<Candidate>(candidates.Count);
                 foreach (var candidate in candidates)
                 {
-                    var previous = entry.Candidates.SingleOrDefault(c => c.Id == candidate.Id);
-                    if (previous is not null)
+                    if (known.TryGetValue(candidate.Id, out var previous))
                     {
                         Require(previous.Digest == candidate.Digest && previous.Headers.SequenceEqual(candidate.Headers));
                         continue;
                     }
-                    Require(entry.Candidates.Count < limits.MaximumEvents);
-                    entry.Candidates.Add(candidate);
+                    Require(known.Count < limits.MaximumEvents);
+                    known.Add(candidate.Id, candidate);
+                    accepted.Add(candidate);
                 }
+                entry.Candidates.AddRange(accepted);
                 if (entry.Candidates.Any(c => Linked(entry, c))) entry.Linked.TrySetResult();
             }
             // Shared admission options omit read-only anonymous properties.
@@ -396,7 +401,7 @@ internal sealed class NotificationWebhookDeliveryCollector : IAsyncDisposable
         candidate.Kind == VaultNotificationEvent.SecretNewVersionCreated &&
         candidate.SecretName.Equals(entry.Binding.Trigger.RuntimeSecretName, StringComparison.OrdinalIgnoreCase) &&
         candidate.Version == capture.Measurement.Version && candidate.EventTime >= capture.Measurement.StartedAt &&
-        candidate.ReceivedAt >= entry.ArmedAt;
+        candidate.ReceivedAt >= capture.Measurement.StartedAt;
 
     private bool Authenticate(HttpRequestMessage request)
     {

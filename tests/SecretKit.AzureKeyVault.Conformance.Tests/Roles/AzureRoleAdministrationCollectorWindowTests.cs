@@ -124,26 +124,71 @@ public sealed partial class AzureRoleAdministrationCollectorTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task InjectedDeadlineIsBoundedWithoutSleepingOrPropagationPolling(bool expiredWindow)
+    [Arguments(0, 11, false, 1, "first-arm")]
+    [Arguments(11, 0, false, 0, "first-arm")]
+    [Arguments(10, 0, false, 0, "first-arm")]
+    [Arguments(8, 3, false, 1, "first-arm")]
+    [Arguments(8, 1, true, 2, "first-arm")]
+    [Arguments(8, 2, false, 1, "delayed-definition")]
+    [Arguments(8, 2, false, 1, "delayed-continuation")]
+    [Arguments(8, 2, false, 2, "delayed-challenge")]
+    [Arguments(8, 2, false, 2, "delayed-final-read")]
+    public async Task InjectedDeadlineIsBoundedWithoutSleepingOrPropagationPolling(
+        int secondsBeforeCollection, int secondsDuringCollection, bool complete, int armRequests, string boundary)
     {
         using var fixture = new Fixture();
-        var clock = new ManualClock();
+        var clock = new ManualClock { DeferTimers = boundary.StartsWith("delayed-", StringComparison.Ordinal) };
         var collector = fixture.Collector(time: clock);
         var binding = Binding();
+        if (boundary == "delayed-challenge")
+        {
+            // Use an isolated authority so another case cannot prepopulate its challenge.
+            var vault = new VaultScope(binding.Vault.ResourceGroup, $"role-deadline-{Guid.NewGuid():N}"[..24]);
+            binding = binding with { Vault = vault, Target = new(vault, AssignmentId) };
+        }
         var window = collector.Arm(binding);
         var normal = fixture.Arm.Respond;
         fixture.Arm.Respond = (request, token) =>
         {
-            clock.Advance(TimeSpan.FromSeconds(11));
+            if (fixture.Arm.Requests.Count == 1 && boundary is "first-arm" or "delayed-definition" or "delayed-continuation")
+            {
+                clock.Advance(TimeSpan.FromSeconds(secondsDuringCollection));
+                if (boundary == "delayed-continuation")
+                    return Task.FromResult(Json(200, Page(Assignment(AssignmentId), Next(false))));
+            }
+            if (boundary == "delayed-challenge" && fixture.Arm.Requests.Count == 1)
+                return Task.FromResult(Json(200, Page(Assignment(AssignmentId, binding.Vault.ExportResourceId()))));
             return normal(request, token);
         };
-        if (expiredWindow) clock.Advance(TimeSpan.FromSeconds(11));
+        var intended = fixture.Intended.Respond;
+        fixture.Intended.Respond = (request, token) =>
+        {
+            if (boundary == "delayed-challenge" && request.Headers.Authorization is null)
+                clock.Advance(TimeSpan.FromSeconds(secondsDuringCollection));
+            return intended(request, token);
+        };
+        var observer = fixture.Observer.Respond;
+        fixture.Observer.Respond = (request, token) =>
+        {
+            if (boundary == "delayed-final-read" && request.Headers.Authorization is not null)
+                clock.Advance(TimeSpan.FromSeconds(secondsDuringCollection));
+            return observer(request, token);
+        };
+        clock.Advance(TimeSpan.FromSeconds(secondsBeforeCollection));
         var result = await collector.CollectAsync(window, binding, RoleAdministrationCollector.Phase.After);
-        await Assert.That(result.Failure).IsEqualTo(RoleAdministrationCollector.Failure.Deadline);
-        await Assert.That(result.TargetPresent).IsNull();
-        await Assert.That(fixture.Arm.Requests.Count).IsEqualTo(expiredWindow ? 0 : 1);
+        await Assert.That(result.Failure).IsEqualTo(complete
+            ? RoleAdministrationCollector.Failure.None : RoleAdministrationCollector.Failure.Deadline);
+        await Assert.That(result.Complete).IsEqualTo(complete);
+        if (!complete)
+            await Assert.That(result.TargetPresent).IsNull();
+        await Assert.That(fixture.Arm.Requests.Count).IsEqualTo(armRequests);
+        if (boundary == "delayed-challenge")
+        {
+            await Assert.That(fixture.Intended.Requests.Count).IsEqualTo(1);
+            await Assert.That(fixture.Denied.Requests.Count).IsEqualTo(0);
+        }
+        if (boundary == "delayed-final-read")
+            await Assert.That(fixture.Observer.Requests.Count(request => request.Token is not null)).IsEqualTo(1);
     }
 
     [Test]
@@ -230,6 +275,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
 
     private sealed class ManualClock : TimeProvider
     {
+        internal bool DeferTimers { get; init; }
         private long ticks;
         private readonly List<ManualTimer> timers = [];
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
@@ -238,6 +284,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         internal void Advance(TimeSpan duration)
         {
             ticks += duration.Ticks;
+            if (DeferTimers) return;
             foreach (var timer in timers.ToArray()) timer.Fire(ticks);
         }
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)

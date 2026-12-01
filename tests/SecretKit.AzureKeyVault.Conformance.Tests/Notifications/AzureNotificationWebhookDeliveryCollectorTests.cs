@@ -13,7 +13,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     private static Webhook Receiver(NotificationCaptureScope f) => new(f.Fixture.Journal, Owner,
         WebhookEndpoint, new(4096, 16, 16, 128, 8, 16, 4096, TimeSpan.FromSeconds(10)), f.Clock);
     private static Webhook.Binding WebhookBinding(NotificationCaptureScope f) => new(f.Binding, "owned-notification", "selected-correlation");
-    private static HttpRequestMessage Packet(NotificationCaptureScope f, string fault = "")
+    private static HttpRequestMessage Packet(NotificationCaptureScope f, string fault = "", DateTimeOffset? eventTime = null)
     {
         string vault = $"/subscriptions/{Subscription:D}/resourceGroups/fixture-group/providers/Microsoft.KeyVault/vaults/{f.Binding.VaultName}";
         string version = fault == "version" ? Version : NotificationCaptureScope.FreshVersion;
@@ -23,7 +23,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             ["topic"] = fault == "topic" ? vault + "-foreign" : vault,
             ["subject"] = "canary",
             ["eventType"] = "Microsoft.KeyVault.SecretNewVersionCreated",
-            ["eventTime"] = f.Clock.GetUtcNow().ToString("O"),
+            ["eventTime"] = (eventTime ?? f.Clock.GetUtcNow()).ToString("O"),
             ["dataVersion"] = "1",
             ["metadataVersion"] = "1",
             ["data"] = new JsonObject
@@ -97,6 +97,30 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     }
 
     [Test]
+    public async Task WebhookDoesNotLinkReceiptAdmittedBeforeOriginalTriggerStarts()
+    {
+        await using var f = await NotificationCaptureScope.Create(notifications: ["owned-notification"]);
+        await using var receiver = Receiver(f);
+        var binding = WebhookBinding(f);
+        var window = receiver.Arm(binding, []);
+        var linked = receiver.WaitForLinkedDeliveryAsync(window, default);
+        var untilTrigger = TimeSpan.FromTicks(1);
+        using var request = Packet(f, eventTime: f.Clock.GetUtcNow() + untilTrigger);
+        using var response = await receiver.ReceiveAsync(window, request, default);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+        f.Clock.Elapsed += untilTrigger;
+        receiver.AttachCapture(window, f.Source, await Trigger(f));
+
+        await Assert.That(linked.IsCompleted).IsFalse();
+        var measured = await receiver.CloseAsync(window, binding, default);
+        await Assert.That(measured.Failure).IsEqualTo(Webhook.Failure.None);
+        await Assert.That(measured.Deliveries.Count).IsEqualTo(0);
+        await Assert.That(measured.NativeTriggerRequestIds.Count).IsEqualTo(0);
+        await Assert.That(measured.UnlinkedEvents).IsEqualTo(1);
+    }
+
+    [Test]
     [Arguments("endpoint", HttpStatusCode.Unauthorized)]
     [Arguments("subscription", HttpStatusCode.BadRequest)]
     [Arguments("topic", HttpStatusCode.BadRequest)]
@@ -117,6 +141,71 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(measured.Deliveries.Count).IsEqualTo(0);
         await Assert.That(measured.NativeFilterExclusionEstablished || measured.NativeWindowClosureEstablished).IsFalse();
         await Assert.That(measured.UnlinkedEvents).IsEqualTo(fault == "version" ? 1 : 0);
+    }
+
+    [Test]
+    public async Task RejectedWebhookBatchDoesNotPublishItsValidPrefix()
+    {
+        await using var f = await NotificationCaptureScope.Create(notifications: ["owned-notification"]);
+        await using var receiver = Receiver(f);
+        var binding = WebhookBinding(f);
+        var window = receiver.Arm(binding, []);
+        receiver.AttachCapture(window, f.Source, await Trigger(f));
+        using var request = Packet(f);
+        var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync())!.AsArray();
+        var conflicting = body[0]!.DeepClone();
+        conflicting["eventType"] = "Microsoft.KeyVault.SecretNearExpiry";
+        body.Add(conflicting);
+        request.Content.Dispose();
+        request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+
+        using var response = await receiver.ReceiveAsync(window, request, default);
+        var measured = await receiver.CloseAsync(window, binding, default);
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(measured.Failure).IsEqualTo(Webhook.Failure.Protocol);
+        await Assert.That(measured.Deliveries.Count).IsEqualTo(0);
+        await Assert.That(measured.NativeTriggerRequestIds.Count).IsEqualTo(0);
+        await Assert.That(measured.UnlinkedEvents).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task WebhookAppliesCumulativeEventLimitWithoutPublishingAnOverflowingBatch(bool overflow)
+    {
+        await using var f = await NotificationCaptureScope.Create(notifications: ["owned-notification"]);
+        await using var receiver = new Webhook(f.Fixture.Journal, Owner, WebhookEndpoint,
+            new(4096, 16, 2, 128, 8, 16, 4096, TimeSpan.FromSeconds(10)), f.Clock);
+        var binding = WebhookBinding(f);
+        var window = receiver.Arm(binding, []);
+        receiver.AttachCapture(window, f.Source, await Trigger(f));
+        using var prior = Packet(f, "version");
+        using var admitted = await receiver.ReceiveAsync(window, prior, default);
+        await Assert.That(admitted.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var linked = receiver.WaitForLinkedDeliveryAsync(window, default);
+        using var request = Packet(f);
+        var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync())!.AsArray();
+        body[0]!["id"] = "next-event-id";
+        if (overflow)
+        {
+            var extra = body[0]!.DeepClone();
+            extra["id"] = "overflow-event-id";
+            body.Add(extra);
+        }
+        request.Content.Dispose();
+        request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+
+        using var response = await receiver.ReceiveAsync(window, request, default);
+
+        await Assert.That(response.StatusCode).IsEqualTo(overflow ? HttpStatusCode.BadRequest : HttpStatusCode.OK);
+        if (overflow) await Assert.That(linked.IsCompleted).IsFalse();
+        else await linked.WaitAsync(TimeSpan.FromSeconds(10));
+        var measured = await receiver.CloseAsync(window, binding, default);
+        await Assert.That(measured.Failure).IsEqualTo(overflow ? Webhook.Failure.Protocol : Webhook.Failure.None);
+        await Assert.That(measured.UnlinkedEvents).IsEqualTo(1);
+        await Assert.That(measured.Deliveries.Count).IsEqualTo(overflow ? 0 : 1);
+        if (!overflow) await Assert.That(measured.Deliveries.Single().EventId).IsEqualTo("next-event-id");
     }
 
     [Test]

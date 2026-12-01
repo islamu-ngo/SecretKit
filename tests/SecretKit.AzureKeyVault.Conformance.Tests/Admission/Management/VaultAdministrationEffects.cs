@@ -37,8 +37,8 @@ internal static class VaultAdministrationEffects
         Member("ListDeletedVaultsAsync", Type + "SubscriptionScope" + Limits, ["collection.bounded"]),
         Member("ListPrivateConnectionsAsync", Type + "VaultScope" + Limits, ["collection.bounded"]),
         Member("ListPrivateLinkResourcesAsync", Type + "VaultScope" + Limits, ["collection.bounded"]),
-        Member("ListVaultsAsync", Type + "ResourceGroupScope" + Limits, ["collection.bounded"], id: "ListVaultsAsync.ResourceGroup"),
-        Member("ListVaultsAsync", Type + "SubscriptionScope" + Limits, ["collection.bounded"], id: "ListVaultsAsync.Subscription"),
+        Member("ListVaultsByResourceGroupAsync", Type + "ResourceGroupScope" + Limits, ["collection.bounded"], id: "ListVaultsAsync.ResourceGroup"),
+        Member("ListVaultsBySubscriptionAsync", Type + "SubscriptionScope" + Limits, ["collection.bounded"], id: "ListVaultsAsync.Subscription"),
         Member("PurgeDeletedVaultAsync", Type + "DeletedVaultScope" + Receipt, ["input.scope"], true),
         Member("RecoverVaultAsync", Type + "VaultScope," + Type + "VaultConfiguration" + Receipt, ConfigurationVariants, true),
         Member("UpdatePrivateConnectionAsync", Type + "PrivateConnectionScope," + Type + "PrivateConnectionState" + Receipt,
@@ -113,6 +113,11 @@ internal static class VaultAdministrationEffects
         [property: JsonRequired] bool? PurgeProtected)
     {
         public override string ToString() => "[DeletedVaultRow]";
+        internal bool Matches(DeletedVaultObservation observation) =>
+            observation.Scope.Subscription.SubscriptionId == SubscriptionId &&
+            observation.Scope.Location == Location && observation.Scope.VaultName == Name &&
+            observation.DeletedOn == DeletedOn && observation.ScheduledPurgeOn == ScheduledPurgeOn &&
+            observation.PurgeProtected == PurgeProtected;
     }
     internal sealed record ConnectionRow(
         [property: JsonRequired] string Name,
@@ -160,6 +165,7 @@ internal static class VaultAdministrationEffects
         PrivateConnectionUpdateSelectedInvocation? privateConnectionUpdateSelectedInvocation = null,
         PrivateConnectionDeleteSelectedInvocation? privateConnectionDeleteSelectedInvocation = null)
     {
+        SubscriptionInventoryEffects.Register(registry, env, expected);
         // The retained read source additionally exercises actual response loss.
         // Do not label GetVault a mutation or broaden shared family admission.
         bool LostRead(NativeCaseDefinition d) => readSelectedInvocation is not null &&
@@ -324,6 +330,7 @@ internal static class VaultAdministrationEffects
         using var service = createObserver is null ? new OwnedManagementObserver(input.Observer) : createObserver(input.Observer);
         FixtureSelector selector = FixtureSelector.For(definition);
         LeaseFacts? known = null;
+        Result? result = null;
         try
         {
             Lease lease = await service.PostAsync<Prepare, Lease>("vault/prepare",
@@ -342,7 +349,6 @@ internal static class VaultAdministrationEffects
                 token, hostTransport: selectedTransport);
             ObservationSubscription subscription = await service.SubscribeAsync("vault", lease.Facts, token).ConfigureAwait(false);
             ManagementReceipt? receipt = null;
-            Result? result = null;
             bool canceled = false;
             DateTimeOffset? baselineObservedAt = null;
             PrivateConnectionScope? connection = (operation.Contains("PrivateConnection", StringComparison.Ordinal) ||
@@ -623,6 +629,7 @@ internal static class VaultAdministrationEffects
         }
         finally
         {
+            result?.Operation?.Dispose();
             await VaultFixtureRelease.ReleaseAsync(service, selector, known, probe, env, definition).ConfigureAwait(false);
         }
     }
@@ -800,7 +807,7 @@ internal static class VaultAdministrationEffects
             case "ListVaultsAsync.ResourceGroup":
                 {
                     var o = readSelectedInvocation is null
-                        ? await client.ListVaultsAsync(vault.ResourceGroup, limits, token).ConfigureAwait(false)
+                        ? await client.ListVaultsByResourceGroupAsync(vault.ResourceGroup, limits, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunListVaultsResourceGroupAsync(selector, client,
                             vault.ResourceGroup, limits, token).ConfigureAwait(false);
                     return new(o.Status, Vaults: o);
@@ -808,7 +815,7 @@ internal static class VaultAdministrationEffects
             case "ListVaultsAsync.Subscription":
                 {
                     var o = readSelectedInvocation is null
-                        ? await client.ListVaultsAsync(vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false)
+                        ? await client.ListVaultsBySubscriptionAsync(vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunListVaultsSubscriptionAsync(selector, client,
                             vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false);
                     return new(o.Status, Vaults: o);
@@ -866,7 +873,9 @@ internal static class VaultAdministrationEffects
                 v.RetentionDays == c.RetentionDays, NativeFailure.ContractMismatch);
         if (r.DeletedVault is { } d)
             ManagementAdmission.Require(d.Scope.VaultName == vault.VaultName && m.DeletedVaultStatus == SecretStatus.Success &&
-                d.DeletedOn is not null && d.ScheduledPurgeOn > d.DeletedOn, NativeFailure.ContractMismatch);
+                d.Scope.Subscription.SubscriptionId == vault.ResourceGroup.Subscription.SubscriptionId &&
+                d.DeletedOn is not null && d.ScheduledPurgeOn > d.DeletedOn &&
+                m.DeletedVaults is [var row] && row.Matches(d), NativeFailure.ContractMismatch);
         if (r.Connection is { } connection)
             ManagementAdmission.Require(connection.State == m.ConnectionState &&
                 connection.Scope.ConnectionName == m.NetworkEffect?.ConnectionName, NativeFailure.ContractMismatch);

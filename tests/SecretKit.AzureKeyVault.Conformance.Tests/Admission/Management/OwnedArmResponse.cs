@@ -81,18 +81,23 @@ internal sealed class OwnedArmResponse : Response
         private readonly byte[] bytes;
         private readonly bool requireRebuffer;
         private readonly bool requireDownstreamRead;
+        private readonly bool statusRejection;
         private readonly Envelope envelope;
         private readonly AccountingStream initial;
         private AccountingStream? downstream;
         private bool invalid;
+        private bool statusObserved;
+        private bool responseDiscarded;
 
         private ParserCustody(HttpMessage message, OwnedArmResponse response,
-            ReadOnlyMemory<byte> capturedBytes, Storage storage, bool requireRebuffer, bool requireDownstreamRead)
+            ReadOnlyMemory<byte> capturedBytes, Storage storage, bool requireRebuffer, bool requireDownstreamRead,
+            bool statusRejection = false)
         {
             this.message = message;
             this.storage = storage;
             this.requireRebuffer = requireRebuffer;
             this.requireDownstreamRead = requireDownstreamRead;
+            this.statusRejection = statusRejection;
             bytes = capturedBytes.ToArray();
             Require(bytes.Length > 0);
             storage.Own(bytes);
@@ -110,14 +115,27 @@ internal sealed class OwnedArmResponse : Response
             return custody;
         }
 
+        // The transport classifies the status and discards the original response
+        // before the SDK can cache a failed operation. It does not parse the body.
+        internal static ParserCustody InstallStatusRejection(HttpMessage message, Body body, Storage storage)
+        {
+            Require(ReferenceEquals(message.Response, body.Response) && body.Response.Status is 401 or 403);
+            var custody = new ParserCustody(message, body.Response, body.Bytes, storage,
+                requireRebuffer: false, requireDownstreamRead: false, statusRejection: true);
+            message.Response = custody.envelope;
+            return custody;
+        }
+
         private void Check()
         {
             if (message.HasResponse && !ReferenceEquals(message.Response, envelope)) invalid = true;
         }
         internal bool Invalid { get { Check(); return invalid; } }
-        internal bool Complete => !Invalid && initial.Complete &&
-            (downstream is null ? !requireRebuffer : !requireDownstreamRead || downstream.Complete);
-        internal bool Owns(Response response) => ReferenceEquals(response, envelope) && Complete;
+        internal bool Complete => !Invalid && (statusRejection
+            ? statusObserved && responseDiscarded
+            : initial.Complete && (downstream is null ? !requireRebuffer : !requireDownstreamRead || downstream.Complete));
+        // A rejected status has no SDK parser result to own.
+        internal bool Owns(Response response) => !statusRejection && ReferenceEquals(response, envelope) && Complete;
 
         private void Rebuffer(Stream? value)
         {
@@ -125,7 +143,7 @@ internal sealed class OwnedArmResponse : Response
             // Both ControlledTransport and native RequestFailedException buffer
             // a fully consumed stream. Neither may substitute different bytes.
             // The native error reader can buffer the adapter's buffer again.
-            if (downstream is { Complete: false } || !initial.Complete ||
+            if (statusRejection || downstream is { Complete: false } || !initial.Complete ||
                 value is not MemoryStream buffer || !buffer.CanRead || !buffer.CanSeek)
             {
                 invalid = true;
@@ -167,7 +185,15 @@ internal sealed class OwnedArmResponse : Response
                     finally { stream.Position = position; }
                 }
             }
-            public override int Status { get { custody.Check(); return response.Status; } }
+            public override int Status
+            {
+                get
+                {
+                    custody.Check();
+                    if (custody.statusRejection && custody.message.HasResponse) custody.statusObserved = true;
+                    return response.Status;
+                }
+            }
             public override string ReasonPhrase { get { custody.Check(); return response.ReasonPhrase; } }
             public override string ClientRequestId
             {
@@ -179,7 +205,12 @@ internal sealed class OwnedArmResponse : Response
                 get { custody.Check(); return custody.downstream ?? custody.initial; }
                 set => custody.Rebuffer(value);
             }
-            public override void Dispose() => custody.Check();
+            public override void Dispose()
+            {
+                custody.Check();
+                if (custody.statusRejection && custody.statusObserved && custody.message.HasResponse)
+                    custody.responseDiscarded = true;
+            }
             protected override bool ContainsHeader(string name)
             { custody.Check(); return response.Headers.Contains(name); }
             protected override IEnumerable<HttpHeader> EnumerateHeaders()

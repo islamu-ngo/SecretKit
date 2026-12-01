@@ -174,9 +174,12 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             row["tags"] = nulls ? null : new JsonObject { ["controlled"] = "owned" };
             row["systemData"] = nulls ? null : new JsonObject
             {
-                ["createdBy"] = "owned-creator", ["createdByType"] = "Application",
-                ["createdAt"] = "2026-10-17T00:00:00Z", ["lastModifiedBy"] = "owned-editor",
-                ["lastModifiedByType"] = "Application", ["lastModifiedAt"] = "2026-10-18T00:00:00Z"
+                ["createdBy"] = "owned-creator",
+                ["createdByType"] = "Application",
+                ["createdAt"] = "2026-10-17T00:00:00Z",
+                ["lastModifiedBy"] = "owned-editor",
+                ["lastModifiedByType"] = "Application",
+                ["lastModifiedAt"] = "2026-10-18T00:00:00Z"
             };
             var state = row["properties"]!["privateLinkServiceConnectionState"]!;
             state["description"] = nulls ? null : "owned-approval";

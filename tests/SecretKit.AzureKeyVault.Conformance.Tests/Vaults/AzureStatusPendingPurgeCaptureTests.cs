@@ -98,7 +98,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         if (fault == "denied") f.Backend.StatusStatus = 403;
         if (fault == "malformed") f.Backend.StatusBody = "{";
         if (fault == "lost") f.Backend.LoseStatus = true;
-        await f.Source.CheckStatusPendingPurgeCleanupAsync(f.Window, f.Binding.Selector, f.Handle!, default, t => cleanup = t);
+        if (fault is "pending" or "denied")
+            await Assert.That(async () => await f.Source.CheckStatusPendingPurgeCleanupAsync(
+                f.Window, f.Binding.Selector, f.Handle!, default, t => cleanup = t)).Throws<InvalidOperationException>();
+        else
+            await Assert.That(await f.Source.CheckStatusPendingPurgeCleanupAsync(
+                f.Window, f.Binding.Selector, f.Handle!, default, t => cleanup = t))
+                .IsEqualTo(fault == "lost" ? SecretStatus.Unavailable : SecretStatus.Unknown);
+        await Assert.That(cleanup is { IsCompleted: true }).IsTrue();
         await Assert.That(f.Source.TryGetStatusPendingPurgeCleanup(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, cleanup!, out _)).IsFalse();
         int sends = f.Backend.Requests.Count;
@@ -206,8 +213,12 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
                 f.Source.RevokeStatusPendingPurgeSelected(f.Window);
                 f.Backend.StatusBody = "{\"status\":\"Succeeded\"}";
                 substitution.Bytes = System.Text.Encoding.UTF8.GetBytes(f.Backend.StatusBody);
-                await f.Source.CheckStatusPendingPurgeCleanupAsync(f.Window, f.Binding.Selector,
-                    f.Handle!, default, t => cleanup = t);
+                if (stage == 3)
+                    await Assert.That(async () => await f.Source.CheckStatusPendingPurgeCleanupAsync(f.Window,
+                        f.Binding.Selector, f.Handle!, default, t => cleanup = t)).Throws<InvalidOperationException>();
+                else
+                    await f.Source.CheckStatusPendingPurgeCleanupAsync(f.Window, f.Binding.Selector,
+                        f.Handle!, default, t => cleanup = t);
                 await Assert.That(f.Source.TryGetStatusPendingPurgeCleanup(f.Window, f.Binding, f.Client,
                     (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, cleanup!, out _)).IsFalse();
             }

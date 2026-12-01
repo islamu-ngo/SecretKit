@@ -17,7 +17,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await f.Observe(lease);
         await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
             .IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(started.Value!.State).IsEqualTo(NativeProvisioningState.Unknown);
+        await Assert.That(started.Value!.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.OriginalReceipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         var selected = f.Native.Read().Resources.Single(r => r.SelectedAttempted);
         await Assert.That(selected.ActiveDispatch != Guid.Empty && selected.InvocationTerminated).IsTrue();
@@ -36,7 +36,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(f.UnknownTerminalReads).IsEqualTo(1);
         await Assert.That(f.Native.Read().Released).IsTrue();
         await Assert.That(result.Passed).IsTrue();
-        await Assert.That(tap.Start!.Result.Value.State).IsEqualTo(NativeProvisioningState.Unknown);
+        await Assert.That(tap.Start!.Result.Value.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(tap.Checks.Count).IsEqualTo(1);
         await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Unknown);
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -83,7 +83,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task StatusUnknownNotificationUpdateHistoricalWitnessCannotBeSubstituted(string fault)
     {
         await using var f = new PurgeServiceFixture("selected-contract", ManagementMutation.UpdateNotification,
-            statusUnknownNotificationUpdate: true) { Fault = fault };
+            statusUnknownNotificationUpdate: true)
+        { Fault = fault };
         await Assert.That((await f.RunOriginal()).Passed).IsFalse();
         await Assert.That(f.Native.Read().Released).IsFalse();
         await Assert.That(f.Native.Read().Resources.Any(r => r.ActiveDispatch != Guid.Empty)).IsTrue();

@@ -521,7 +521,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             TrackDeniedVaultRecover(session, linked.Token);
             var result = await capture.CheckStatusDeniedVaultRecoverAsync(session.Capture!, session.Selector, handle, linked.Token,
                 task => session.StatusTask = task, originalCallerToken: caller).ConfigureAwait(false);
-            Require(result == SecretStatus.Denied && handle.State == NativeProvisioningState.Failed && session.Receipt!.Evidence == DispatchEvidence.Pending);
+            Require(result == SecretStatus.Denied && handle.State == NativeProvisioningState.Pending && session.Receipt!.Evidence == DispatchEvidence.Pending);
             Require(capture.TryGetStatusDeniedVaultRecoverDenied(session.Capture!, session.Binding!, session.Client!, session.ActualVaultScope!,
                 session.Receipt, session.StartTask!, handle, session.StatusTask!, out var proof) && ReferenceEquals(proof.Start, run.Start));
             RequireDeniedVaultRecoverImage(session, run.Read!);
@@ -1171,7 +1171,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             TrackDeniedVaultUpdate(session, linked.Token);
             var result = await capture.CheckStatusDeniedVaultUpdateAsync(session.Capture!, session.Selector, handle, linked.Token,
                 task => session.StatusTask = task, originalCallerToken: caller).ConfigureAwait(false);
-            Require(result == SecretStatus.Denied && handle.State == NativeProvisioningState.Failed && session.Receipt!.Evidence == DispatchEvidence.Pending);
+            Require(result == SecretStatus.Denied && handle.State == NativeProvisioningState.Pending && session.Receipt!.Evidence == DispatchEvidence.Pending);
             Require(capture.TryGetStatusDeniedVaultUpdateDenied(session.Capture!, session.Binding!, session.Client!, session.ActualVaultScope!,
                 session.Receipt, session.StartTask!, handle, session.StatusTask!, out var proof) && ReferenceEquals(proof.Start, run.Start));
             RequireDeniedVaultUpdateImage(session, run.Read!);
@@ -1794,7 +1794,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             TrackDeniedPrivateDelete(session, linked.Token);
             var result = await capture.CheckStatusDeniedPrivateConnectionDeleteAsync(session.Capture!, session.Selector, handle,
                 linked.Token, task => session.StatusTask = task).ConfigureAwait(false);
-            Require(result == SecretStatus.Denied && handle.State == NativeProvisioningState.Failed &&
+            Require(result == SecretStatus.Denied && handle.State == NativeProvisioningState.Pending &&
                 session.Receipt!.Evidence == DispatchEvidence.Pending);
             Require(capture.TryGetStatusDeniedPrivateConnectionDeleteDenied(session.Capture!, session.Binding!, session.Client!,
                     session.ActualPrivateScope!, session.Receipt, session.StartTask!, handle, session.StatusTask!, out var proof) &&
@@ -1807,7 +1807,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             provisioner.ExitPrivateConnection(session.Plan!); entered = false;
             IssueDeniedPrivateDelete(session, new StatusDeniedPrivateConnectionDeleteObservation(this), 4, run.Read!);
             // This single publication is the only path clearing d. The local
-            // Failed state and the independent 404 cannot publish separately.
+            // denial observation and the independent 404 cannot publish separately.
             PersistDeniedPrivateDelete(session);
             session.StatusSucceeded = true;
             return result;
@@ -16594,7 +16594,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                     !ReferenceEquals(retained.Canceled, canceled) ||
                     !ReferenceEquals(canceled.CanceledTask, session.UnknownNotificationUpdateCancellationCanceledTask) ||
                     ReferenceEquals(session.StatusTask, session.UnknownNotificationUpdateCancellationCanceledTask) ||
-                    session.Handle is not { State: NativeProvisioningState.Unknown } ||
+                    session.Handle is not { State: NativeProvisioningState.Pending } ||
                     !RoleFixtureJournal.SameStatusUnknownNotificationUpdateCancellationSnapshot(observed with
                     { Closing = true, Revision = observed.Revision + 1 }, snapshot) ||
                     !capture.TryGetStatusUnknownNotificationUpdateCancellationCompletion(session.Capture!, session.Binding!, session.Client!,
@@ -16766,7 +16766,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                     session.UnknownNotificationUpdateIndependentNativeCompletion is not { } retained ||
                     session.StartTask is not { IsCompletedSuccessfully: true } ||
                     session.StatusTask is not { IsCompletedSuccessfully: true } ||
-                    session.Handle is not { State: NativeProvisioningState.Unknown } ||
+                    session.Handle is not { State: NativeProvisioningState.Pending } ||
                     !RoleFixtureJournal.SameStatusUnknownNotificationUpdateIndependentSnapshot(observed with
                     { Closing = true, Revision = observed.Revision + 1 }, snapshot) ||
                     !capture.TryGetStatusUnknownNotificationUpdateIndependentCompletion(session.Capture!, session.Binding!, session.Client!,
@@ -16939,7 +16939,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                     session.UnknownNotificationUpdateNativeCompletion is not { } retained ||
                     session.StartTask is not { IsCompletedSuccessfully: true } ||
                     session.StatusTask is not { IsCompletedSuccessfully: true } ||
-                    session.Handle is not { State: NativeProvisioningState.Unknown } ||
+                    session.Handle is not { State: NativeProvisioningState.Pending } ||
                     !RoleFixtureJournal.SameStatusUnknownNotificationUpdateSnapshot(observed with
                     { Closing = true, Revision = observed.Revision + 1 }, snapshot) ||
                     !capture.TryGetStatusUnknownNotificationUpdateCompletion(session.Capture!, session.Binding!, session.Client!,

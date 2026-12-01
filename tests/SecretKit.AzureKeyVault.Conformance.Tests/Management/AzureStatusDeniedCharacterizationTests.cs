@@ -64,7 +64,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(await f.Check(retained: task => check = task)).IsEqualTo(SecretStatus.Denied);
         await Assert.That(start!.IsCompletedSuccessfully && check!.IsCompletedSuccessfully).IsTrue();
         await Assert.That(ReferenceEquals(handle, f.Handle)).IsTrue();
-        await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Failed);
+        await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         var captured = await f.Source.SealAsync(f.Window);
         await Assert.That(ReferenceEquals(captured.Start!.SdkTask, start)).IsTrue();
@@ -77,9 +77,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Backend.Requests[1].Method).IsEqualTo("GET");
         await Assert.That(f.Backend.Authorizations.Distinct().Count()).IsEqualTo(1);
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsFalse();
-        // A denied read does not establish remote failure or grant another read:
-        // the installed wrapper subsequently reports its cached local state.
-        await Assert.That(await handle.CheckStatusAsync()).IsEqualTo(SecretStatus.Unknown);
+        // Denial did not cache a terminal failure. An explicit second check
+        // reaches the capture transport, which refuses unowned invocations.
+        await Assert.That(async () => await handle.CheckStatusAsync()).Throws<InvalidOperationException>();
+        await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(2);
     }
 
