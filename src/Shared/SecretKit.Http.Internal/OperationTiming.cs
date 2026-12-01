@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using SecretKit.Core;
+using SecretKit.Telemetry.Internal;
 
 namespace SecretKit.Internal;
 
@@ -32,11 +33,13 @@ internal static class OperationTiming
             return new(time.GetUtcNow().UtcDateTime, time.GetTimestamp(),
                 new(context.TraceId, context.SpanId, context.TraceFlags));
         }
-        catch (Exception) { return null; }
+        catch (Exception error) when (FatalException.Find(error) is null) { return null; }
     }
 
-    internal static OperationDiagnosticInterval? Complete(OperationDiagnosticStart? start, TimeProvider time)
+    internal static OperationDiagnosticInterval? Complete(OperationDiagnosticStart? start, TimeProvider time,
+        out Exception? fatal)
     {
+        fatal = null;
         if (start is not { } captured) return null;
         try
         {
@@ -45,6 +48,15 @@ internal static class OperationTiming
             // Apply that floor once, before callbacks, to both span and histogram.
             return new(captured.Utc, elapsed < TimeSpan.FromTicks(1) ? TimeSpan.FromTicks(1) : elapsed, captured.Parent);
         }
-        catch (Exception) { return null; }
+        catch (Exception error)
+        {
+            fatal = FatalException.Find(error);
+            if (fatal is not null) FatalException.RecordDiagnosticFailure();
+            return null;
+        }
     }
+
+    // Non-owning export can report the fatal but cannot replace the result on unwind.
+    internal static OperationDiagnosticInterval? Complete(OperationDiagnosticStart? start, TimeProvider time) =>
+        Complete(start, time, out _);
 }

@@ -3,6 +3,23 @@ using System.Diagnostics.Metrics;
 
 namespace SecretKit.Telemetry.Internal;
 
+internal static class FatalException
+{
+    private static long _diagnosticFailures;
+    internal static long DiagnosticFailures => Interlocked.Read(ref _diagnosticFailures);
+    internal static void RecordDiagnosticFailure() => Interlocked.Increment(ref _diagnosticFailures);
+
+    internal static Exception? Find(Exception error)
+    {
+        if (error is OutOfMemoryException or AccessViolationException or StackOverflowException) return error;
+        if (error is AggregateException aggregate)
+            foreach (var cause in aggregate.InnerExceptions)
+                if (Find(cause) is { } fatal) return fatal;
+        if (error.InnerException is { } inner) return Find(inner);
+        return null;
+    }
+}
+
 // Each domain retains its source and closed tag vocabulary. Only completed,
 // material-free metadata crosses this observer boundary.
 internal sealed class SecretKitTelemetry(string sourceName, string activityName, string counterName, string durationName)
@@ -12,9 +29,9 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
     private sealed record Instruments(Meter Meter, Counter<long> Operations, Histogram<double> Duration);
     private readonly AsyncLocal<bool> _emitting = new();
     private readonly AsyncLocal<Scope?> _deferred = new();
-    private readonly record struct Record(TagList Tags, DateTime StartUtc, TimeSpan Duration, ActivityContext Parent);
+    internal readonly record struct Record(TagList Tags, DateTime StartUtc, TimeSpan Duration, ActivityContext Parent);
 
-    internal IDisposable Defer()
+    internal Scope Defer()
     {
         var scope = new Scope(this, _deferred.Value);
         _deferred.Value = scope;
@@ -23,36 +40,41 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
 
     // Detach before invoking observers. Children carrying a closed lexical
     // scope forward to its parent, including when that parent has also closed.
-    private sealed class Scope(SecretKitTelemetry owner, Scope? parent) : IDisposable
+    internal sealed class Scope(SecretKitTelemetry owner, Scope? parent) : IDisposable
     {
         private readonly Lock _gate = new();
         private List<Record>? _records = [];
 
-        internal void Submit(Record record)
+        internal Exception? Submit(Record record)
         {
             lock (_gate)
             {
                 if (_records is not null)
                 {
                     _records.Add(record);
-                    return;
+                    return null;
                 }
             }
-            if (parent is not null) parent.Submit(record);
-            else owner.Export(record);
+            return parent is not null ? parent.Submit(record) : owner.Export(record);
         }
 
-        public void Dispose()
+        // A lexical Dispose has no custody of the result or exception in flight.
+        // Only an owner still holding its unpublished result may propagate this fault.
+        public void Dispose() => Finish();
+
+        internal Exception? Finish()
         {
-            owner._deferred.Value = parent;
             List<Record>? records;
             lock (_gate) { records = _records; _records = null; }
-            if (records is null) return;
+            if (records is null) return null;
+            owner._deferred.Value = parent;
+            Exception? first = null;
             foreach (Record record in records)
             {
-                if (parent is not null) parent.Submit(record);
-                else owner.Export(record);
+                var failure = parent is not null ? parent.Submit(record) : owner.Export(record);
+                first ??= failure;
             }
+            return first;
         }
     }
 
@@ -64,9 +86,20 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
         else Export(record);
     }
 
-    private void Export(Record record)
+    private Exception? Export(Record record)
     {
-        if (_emitting.Value) return;
+        if (_emitting.Value) return null;
+        try { RunExport(record); }
+        catch (Exception error) when (FatalException.Find(error) is { } fatal)
+        {
+            FatalException.RecordDiagnosticFailure();
+            return fatal;
+        }
+        return null;
+    }
+
+    private void RunExport(Record record)
+    {
         // Restoring Activity.Current via its setter cannot restore a parent
         // stopped by host code. Run callbacks in a copied ExecutionContext so
         // AsyncLocal changes (including reentrant operations) cannot escape.
@@ -108,17 +141,26 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
                 ActivityContext parent = record.Parent;
                 if (parent.TraceId == default)
                     parent = new(ActivityTraceId.CreateRandom(), default, ActivityTraceFlags.None);
-                using Activity? activity = source.CreateActivity(activityName, ActivityKind.Internal,
+                Activity? activity = source.CreateActivity(activityName, ActivityKind.Internal,
                     parent, tags, idFormat: ActivityIdFormat.W3C);
                 if (activity is not null)
                 {
-                    activity.SetStartTime(record.StartUtc);
-                    activity.SetEndTime(record.StartUtc + record.Duration);
-                    Activity.Current = null;
-                    activity.Start();
+                    try
+                    {
+                        activity.SetStartTime(record.StartUtc);
+                        activity.SetEndTime(record.StartUtc + record.Duration);
+                        Activity.Current = null;
+                        activity.Start();
+                    }
+                    catch (Exception error)
+                    {
+                        DisposeAfterFailure(activity, error);
+                        throw;
+                    }
+                    activity.Dispose();
                 }
             }
-            catch (Exception) { }
+            catch (Exception error) when (FatalException.Find(error) is null) { }
             Instruments? instruments = Volatile.Read(ref _instruments);
             try
             {
@@ -130,25 +172,27 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
                     {
                         var created = new Instruments(meter, meter.CreateCounter<long>(counterName),
                             meter.CreateHistogram<double>(durationName, "s"));
+                        meter.CreateObservableCounter(counterName + ".diagnostic_failures",
+                            static () => FatalException.DiagnosticFailures);
                         instruments = Interlocked.CompareExchange(ref _instruments, created, null) ?? created;
                         if (!ReferenceEquals(instruments, created)) meter.Dispose();
                     }
-                    catch { meter.Dispose(); throw; }
+                    catch (Exception error) { DisposeAfterFailure(meter, error); throw; }
                 }
             }
-            catch (Exception) { }
+            catch (Exception error) when (FatalException.Find(error) is null) { }
             try
             {
                 Activity.Current = null;
                 instruments?.Operations.Add(1, tags);
             }
-            catch (Exception) { }
+            catch (Exception error) when (FatalException.Find(error) is null) { }
             try
             {
                 Activity.Current = null;
                 instruments?.Duration.Record(record.Duration.TotalSeconds, tags);
             }
-            catch (Exception) { }
+            catch (Exception error) when (FatalException.Find(error) is null) { }
         }
         finally
         {
@@ -156,6 +200,16 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
             // Activity.Current here would invoke untrusted change observers
             // outside the guarded export boundaries.
             _emitting.Value = false;
+        }
+    }
+
+    // Disposing an activity or meter can invoke another host observer.
+    private static void DisposeAfterFailure(IDisposable resource, Exception primary)
+    {
+        try { resource.Dispose(); }
+        catch (Exception secondary) when (FatalException.Find(primary) is not null)
+        {
+            if (FatalException.Find(secondary) is not null) FatalException.RecordDiagnosticFailure();
         }
     }
 }

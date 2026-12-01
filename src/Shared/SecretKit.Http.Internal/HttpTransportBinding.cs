@@ -23,7 +23,6 @@ internal class HttpTransportBinding : IDisposable
     internal HttpClient Client { get; }
     internal HttpClient Requests { get; }
     private readonly bool _ownsClient;
-    private readonly X509Certificate2[] _roots;
     private readonly Uri _origin;
 
     internal static void ValidateOrigin(Uri origin, HttpTransportSettings network)
@@ -44,7 +43,6 @@ internal class HttpTransportBinding : IDisposable
     {
         ValidateOrigin(origin, network);
         _origin = origin;
-        _roots = network.CopyRoots();
         if (testHandler is not null)
         {
             Client = new HttpClient(testHandler, ownsTestHandler) { Timeout = Timeout.InfiniteTimeSpan };
@@ -63,20 +61,7 @@ internal class HttpTransportBinding : IDisposable
             }
             else
             {
-                var safe = SecretKitSocketsHandlerFactory.Create(network.Proxy);
-                if (_roots.Length != 0)
-                {
-                    var policy = new X509ChainPolicy
-                    {
-                        TrustMode = X509ChainTrustMode.CustomRootTrust,
-                        // Match SocketsHttpHandler's default revocation policy.
-                        // Issuer, validity, usage and hostname checks still apply.
-                        RevocationMode = X509RevocationMode.NoCheck
-                    };
-                    policy.CustomTrustStore.AddRange(_roots);
-                    safe.SslOptions.CertificateChainPolicy = policy;
-                }
-                handler = safe;
+                handler = CreateSafePrimary(origin, network);
                 ownsHandler = true;
             }
             Client = new HttpClient(handler, ownsHandler) { Timeout = Timeout.InfiniteTimeSpan };
@@ -87,6 +72,43 @@ internal class HttpTransportBinding : IDisposable
             BaseAddress = origin,
             Timeout = Timeout.InfiniteTimeSpan
         };
+    }
+
+    internal static HttpMessageHandler CreateSafePrimary(Uri origin, HttpTransportSettings network)
+    {
+        ValidateOrigin(origin, network);
+        if (network.IsHostControlled)
+            throw new InvalidOperationException("A host-controlled transport cannot select an SDK primary.");
+        var safe = SecretKitSocketsHandlerFactory.Create(network.Proxy);
+        X509Certificate2[] roots = [];
+        try
+        {
+            roots = network.CopyRoots();
+            if (roots.Length == 0) return safe;
+            var policy = new X509ChainPolicy
+            {
+                TrustMode = X509ChainTrustMode.CustomRootTrust,
+                RevocationMode = X509RevocationMode.NoCheck
+            };
+            policy.CustomTrustStore.AddRange(roots);
+            safe.SslOptions.CertificateChainPolicy = policy;
+            return new RootOwner(safe, roots);
+        }
+        catch
+        {
+            safe.Dispose();
+            foreach (var root in roots) root.Dispose();
+            throw;
+        }
+    }
+
+    private sealed class RootOwner(HttpMessageHandler primary, X509Certificate2[] roots) : DelegatingHandler(primary)
+    {
+        protected override void Dispose(bool disposing)
+        {
+            try { base.Dispose(disposing); }
+            finally { if (disposing) foreach (var root in roots) root.Dispose(); }
+        }
     }
 
     internal void BindRequest(HttpRequestMessage request)
@@ -104,7 +126,6 @@ internal class HttpTransportBinding : IDisposable
     {
         Requests.Dispose();
         if (_ownsClient) Client.Dispose();
-        foreach (X509Certificate2 root in _roots) root.Dispose();
     }
 
     private sealed class RequestBuilderOnlyHandler : HttpMessageHandler

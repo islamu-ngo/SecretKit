@@ -2,7 +2,7 @@ namespace SecretKit.Internal;
 
 internal sealed class ResponseBudgetExceededException() : IOException("Provider response exceeded its configured budget.");
 
-internal sealed class BoundedResponseStream(Stream inner, int maximumBytes) : Stream
+internal sealed class BoundedResponseStream(Stream inner, int maximumBytes, Func<int, bool>? onChunkRead = null) : Stream
 {
     private int _read;
     private int _disposed;
@@ -47,6 +47,11 @@ internal sealed class BoundedResponseStream(Stream inner, int maximumBytes) : St
 
     private void Observe(int count)
     {
+        if (count > 0 && onChunkRead is not null && !onChunkRead(count))
+        {
+            _exceeded = true;
+            throw new ResponseBudgetExceededException();
+        }
         if (count > maximumBytes - _read)
         {
             _exceeded = true;
