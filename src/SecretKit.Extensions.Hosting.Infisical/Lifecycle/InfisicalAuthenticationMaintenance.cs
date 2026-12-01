@@ -3,7 +3,7 @@ using Microsoft.Extensions.Hosting;
 using SecretKit.Core;
 using SecretKit.Infisical;
 
-namespace SecretKit.Extensions.Hosting;
+namespace SecretKit.Extensions.Hosting.Infisical;
 
 /// <summary>Material-free scheduling and session evidence, not application readiness or delivery.</summary>
 public enum AuthenticationMaintenanceState
@@ -178,7 +178,8 @@ public sealed class InfisicalAuthenticationMaintenance : IHostedService, IHealth
             }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested ||
-            _session.State == InfisicalTokenSessionState.Stopped) { }
+            _session.State == InfisicalTokenSessionState.Stopped)
+        { }
         catch (ObjectDisposedException) when (_session.State == InfisicalTokenSessionState.Stopped) { }
         return new(SecretStatus.Unknown, SecretFailureReason.None,
             HostingTermination.ShutdownCanceled, HostingLifecycleState.Stopped);

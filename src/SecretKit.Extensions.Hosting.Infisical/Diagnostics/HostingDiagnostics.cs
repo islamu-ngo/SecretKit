@@ -2,7 +2,7 @@ using System.Diagnostics;
 using SecretKit.Core;
 using SecretKit.Telemetry.Internal;
 
-namespace SecretKit.Extensions.Hosting;
+namespace SecretKit.Extensions.Hosting.Infisical;
 
 internal enum HostingOperation { Admission, AdmissionStop, MaintenanceStart, Maintenance, MaintenanceStop }
 internal enum HostingTermination { Completed, CallerCanceled, ShutdownCanceled, DeadlineExceeded, DependencyCanceled, Faulted }

@@ -1,0 +1,22 @@
+#nullable enable
+Microsoft.Extensions.DependencyInjection.AzureKeyVaultServiceCollectionExtensions
+override SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.ToString() -> string!
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.AzureKeyVaultHostingOptions() -> void
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.Credential.get -> Azure.Core.TokenCredential?
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.Credential.set -> void
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.MaximumResponseBytes.get -> int
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.MaximumResponseBytes.set -> void
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.OperationTimeout.get -> System.TimeSpan?
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.OperationTimeout.set -> void
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.TimeProvider.get -> System.TimeProvider?
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.TimeProvider.set -> void
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.Transport.get -> Azure.Core.Pipeline.HttpPipelineTransport?
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.Transport.set -> void
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.VaultUri.get -> System.Uri?
+SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions.VaultUri.set -> void
+SecretKit.Extensions.Hosting.AzureKeyVault.ISecretKitAzureKeyVaultBuilder
+SecretKit.Extensions.Hosting.AzureKeyVault.ISecretKitAzureKeyVaultBuilder.Services.get -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+SecretKit.Extensions.Hosting.AzureKeyVault.ISecretKitAzureKeyVaultBuilder.WithHealthChecks() -> SecretKit.Extensions.Hosting.AzureKeyVault.ISecretKitAzureKeyVaultBuilder!
+static Microsoft.Extensions.DependencyInjection.AzureKeyVaultServiceCollectionExtensions.AddKeyedSecretKitAzureKeyVault(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, object! serviceKey, System.Action<SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions!>! configureOptions) -> SecretKit.Extensions.Hosting.AzureKeyVault.ISecretKitAzureKeyVaultBuilder!
+static Microsoft.Extensions.DependencyInjection.AzureKeyVaultServiceCollectionExtensions.AddSecretKitAzureKeyVault(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<SecretKit.Extensions.Hosting.AzureKeyVault.AzureKeyVaultHostingOptions!>! configureOptions) -> SecretKit.Extensions.Hosting.AzureKeyVault.ISecretKitAzureKeyVaultBuilder!

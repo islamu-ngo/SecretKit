@@ -1,0 +1,37 @@
+#nullable enable
+Microsoft.Extensions.DependencyInjection.InfisicalServiceCollectionExtensions
+override SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions.ToString() -> string!
+SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState
+SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState.Expired = 4 -> SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState
+SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState.NotStarted = 0 -> SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState
+SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState.Ready = 1 -> SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState
+SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState.RecoveryRequired = 5 -> SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState
+SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState.RenewalDue = 2 -> SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState
+SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState.Renewing = 3 -> SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState
+SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState.Stopped = 6 -> SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState
+SecretKit.Extensions.Hosting.Infisical.InfisicalAuthenticationMaintenance
+SecretKit.Extensions.Hosting.Infisical.InfisicalAuthenticationMaintenance.CheckHealthAsync(Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult>!
+SecretKit.Extensions.Hosting.Infisical.InfisicalAuthenticationMaintenance.DisposeAsync() -> System.Threading.Tasks.ValueTask
+SecretKit.Extensions.Hosting.Infisical.InfisicalAuthenticationMaintenance.InfisicalAuthenticationMaintenance(SecretKit.Infisical.InfisicalPeriodicTokenSession! session, System.TimeSpan shutdownTimeout) -> void
+SecretKit.Extensions.Hosting.Infisical.InfisicalAuthenticationMaintenance.StartAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+SecretKit.Extensions.Hosting.Infisical.InfisicalAuthenticationMaintenance.State.get -> SecretKit.Extensions.Hosting.Infisical.AuthenticationMaintenanceState
+SecretKit.Extensions.Hosting.Infisical.InfisicalAuthenticationMaintenance.StopAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions
+SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions.ClientSecret.get -> System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<SecretKit.Core.SecretMaterial!>>?
+SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions.ClientSecret.set -> void
+SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions.InfisicalHostingOptions() -> void
+SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions.RetryReads.get -> bool
+SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions.RetryReads.set -> void
+SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions.Runtime.get -> SecretKit.Infisical.InfisicalRuntimeOptions?
+SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions.Runtime.set -> void
+SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions.UseHttpClientFactory.get -> bool
+SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions.UseHttpClientFactory.set -> void
+SecretKit.Extensions.Hosting.Infisical.ISecretKitInfisicalBuilder
+SecretKit.Extensions.Hosting.Infisical.ISecretKitInfisicalBuilder.Services.get -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+SecretKit.Extensions.Hosting.Infisical.ISecretKitInfisicalBuilder.WithDefaultScope(string! projectId, string! environment, string! folder = "/") -> SecretKit.Extensions.Hosting.Infisical.ISecretKitInfisicalBuilder!
+SecretKit.Extensions.Hosting.Infisical.ISecretKitInfisicalBuilder.WithHealthChecks() -> SecretKit.Extensions.Hosting.Infisical.ISecretKitInfisicalBuilder!
+SecretKit.Extensions.Hosting.Infisical.ISecretKitInfisicalBuilder.WithStartupAdmission() -> SecretKit.Extensions.Hosting.Infisical.ISecretKitInfisicalBuilder!
+static Microsoft.Extensions.DependencyInjection.InfisicalServiceCollectionExtensions.AddInfisicalAuthenticationMaintenance(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, SecretKit.Infisical.InfisicalRuntimeSession! runtime, System.TimeSpan shutdownTimeout) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.InfisicalServiceCollectionExtensions.AddInfisicalRuntime(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, SecretKit.Infisical.InfisicalRuntimeSession! runtime) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.InfisicalServiceCollectionExtensions.AddKeyedSecretKitInfisical(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, object! serviceKey, System.Action<SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions!>! configureOptions) -> SecretKit.Extensions.Hosting.Infisical.ISecretKitInfisicalBuilder!
+static Microsoft.Extensions.DependencyInjection.InfisicalServiceCollectionExtensions.AddSecretKitInfisical(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<SecretKit.Extensions.Hosting.Infisical.InfisicalHostingOptions!>! configureOptions) -> SecretKit.Extensions.Hosting.Infisical.ISecretKitInfisicalBuilder!

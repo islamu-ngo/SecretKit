@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using SecretKit.Core;
-using SecretKit.Extensions.Hosting;
+using SecretKit.Extensions.Hosting.Infisical;
 using SecretKit.Infisical;
 
 namespace SecretKit.Hosting.Tests;
@@ -52,11 +52,14 @@ public sealed class HostingDiagnosticsTests
         ActivityTraceId trace = parent.TraceId;
         ActivitySpanId parentSpan = parent.SpanId;
         using var capture = new Capture();
-        using var host = Builder(wire, clock, keyed).Build();
-        DateTime before = DateTime.UtcNow;
+        var builder = Builder(wire, clock, keyed);
+        var diagnosticClock = keyed ? new Clock() : clock;
+        if (keyed) builder.Services.AddSingleton<TimeProvider>(diagnosticClock);
+        using var host = builder.Build();
+        DateTime before = diagnosticClock.GetUtcNow().UtcDateTime;
         var starting = host.StartAsync();
         await wire.Entered.Task.WaitAsync(Bound);
-        DateTime entered = DateTime.UtcNow;
+        diagnosticClock.Advance(TimeSpan.FromSeconds(2));
         await Assert.That(capture.Spans.IsEmpty).IsTrue();
         using var replacement = new Activity("replacement-canary").Start();
         parent.Dispose();
@@ -65,8 +68,8 @@ public sealed class HostingDiagnosticsTests
         await starting.WaitAsync(Bound);
 
         var admission = capture.Spans.Single(item => item.Operation == "Admission");
-        await Assert.That(admission.Start >= before && admission.Start <= entered).IsTrue();
-        await Assert.That(admission.Start + admission.Duration >= entered).IsTrue();
+        await Assert.That(admission.Start).IsEqualTo(before);
+        await Assert.That(admission.Duration).IsEqualTo(TimeSpan.FromSeconds(2));
         await Assert.That(admission.Duration.TotalSeconds)
             .IsEqualTo(capture.Measurements.Single(item => item.Operation == "Admission").Duration);
         await Assert.That(admission.Trace).IsEqualTo(trace);

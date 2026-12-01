@@ -1,6 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 
-namespace SecretKit.Extensions.Hosting;
+namespace SecretKit.Extensions.Hosting.Infisical;
 
 /// <summary>Explicit host integration choices for one unkeyed or keyed runtime.</summary>
 public interface ISecretKitInfisicalBuilder

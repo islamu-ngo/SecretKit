@@ -2,17 +2,31 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using SecretKit.Core;
 using SecretKit.Infisical;
+using SecretKit.Telemetry.Internal;
 
-namespace SecretKit.Extensions.Hosting;
+namespace SecretKit.Extensions.Hosting.Infisical;
 
-internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession runtime,
-    ILogger<InfisicalStartupAdmissionService> logger) : IHostedLifecycleService
+internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession runtime, TimeProvider time,
+    ILogger<InfisicalStartupAdmissionService> logger) : IHostedLifecycleService, IAsyncDisposable
 {
     private int _stopping;
 
     public async Task StartingAsync(CancellationToken cancellationToken)
     {
-        var started = HostingDiagnosticStart.Capture(TimeProvider.System);
+        try { await AdmitAsync(cancellationToken).ConfigureAwait(false); }
+        catch (Exception admission)
+        {
+            // A failed start is not followed by the host's stopped phase. Keep the first
+            // failure unless retirement is the only fatal one; its result stays on StopAsync.
+            try { await RetireAsync().ConfigureAwait(false); }
+            catch (Exception cleanup) when (FatalException.Find(admission) is not null || FatalException.Find(cleanup) is null) { }
+            throw;
+        }
+    }
+
+    private async Task AdmitAsync(CancellationToken cancellationToken)
+    {
+        var started = HostingDiagnosticStart.Capture(time);
         HostingDiagnosticInterval? interval = null;
         var completed = new HostingCompletion(SecretStatus.Unknown, SecretFailureReason.None,
             HostingTermination.Faulted, HostingLifecycleState.Unknown);
@@ -23,7 +37,7 @@ internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession r
                 outcome.Reason == SecretFailureReason.DeadlineExceeded
                     ? HostingTermination.DeadlineExceeded : HostingTermination.Completed,
                 outcome.IsSuccess ? HostingLifecycleState.Authenticated : HostingLifecycleState.Unknown);
-            interval = started?.Complete(TimeProvider.System);
+            interval = started?.Complete(time);
             try
             {
                 InfisicalHostingLog.Authentication(logger, outcome.Status, outcome.Reason,
@@ -44,7 +58,7 @@ internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession r
         }
         finally
         {
-            interval ??= started?.Complete(TimeProvider.System);
+            interval ??= started?.Complete(time);
             HostingDiagnostics.Emit(HostingOperation.Admission, completed, interval);
         }
     }
@@ -52,23 +66,31 @@ internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession r
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public async Task StopAsync(CancellationToken cancellationToken)
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppedAsync(CancellationToken cancellationToken) => RetireAsync().WaitAsync(cancellationToken);
+    public ValueTask DisposeAsync() => new(RetireAsync());
+
+    private async Task RetireAsync()
     {
-        var started = HostingDiagnosticStart.Capture(TimeProvider.System);
+        // The runtime owns the latched deadline and result. Only the first caller emits its interval.
+        if (Interlocked.Exchange(ref _stopping, 1) != 0)
+        {
+            await runtime.StopAsync().ConfigureAwait(false);
+            return;
+        }
+        var started = HostingDiagnosticStart.Capture(time);
         var completed = new HostingCompletion(SecretStatus.Unknown, SecretFailureReason.None,
             HostingTermination.Faulted, HostingLifecycleState.Stopped);
-        Interlocked.Exchange(ref _stopping, 1);
         try
         {
-            await runtime.StopAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+            await runtime.StopAsync().ConfigureAwait(false);
             completed = completed with { Outcome = SecretStatus.Success, Termination = HostingTermination.Completed };
         }
         catch (OperationCanceledException)
         {
             completed = completed with
             {
-                Termination = cancellationToken.IsCancellationRequested
-                    ? HostingTermination.CallerCanceled : HostingTermination.DependencyCanceled
+                Termination = HostingTermination.DependencyCanceled
             };
             throw;
         }
@@ -84,8 +106,7 @@ internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession r
         }
         finally
         {
-            HostingDiagnostics.Emit(HostingOperation.AdmissionStop, completed, started?.Complete(TimeProvider.System));
+            HostingDiagnostics.Emit(HostingOperation.AdmissionStop, completed, started?.Complete(time));
         }
     }
-    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Logging;
 using SecretKit.Core;
 
-namespace SecretKit.Extensions.Hosting;
+namespace SecretKit.Extensions.Hosting.Infisical;
 
 internal static partial class InfisicalHostingLog
 {

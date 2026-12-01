@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SecretKit.Core;
-using SecretKit.Extensions.Hosting;
+using SecretKit.Extensions.Hosting.Infisical;
 using SecretKit.Infisical;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -15,7 +15,7 @@ public static class InfisicalServiceCollectionExtensions
 {
     /// <summary>Registers one owned, deferred runtime using explicit host options; registration performs no I/O.</summary>
     /// <remarks>The host owns and disposes the runtime. Authentication is lazy on first read or explicit admission.
-    /// Configuration is frozen when the runtime is resolved; options reload never replaces a principal.</remarks>
+    /// Configuration is frozen at registration; options reload never replaces a principal.</remarks>
     public static ISecretKitInfisicalBuilder AddSecretKitInfisical(this IServiceCollection services,
         Action<InfisicalHostingOptions> configureOptions) => AddRuntime(services, null, configureOptions);
 
@@ -31,40 +31,73 @@ public static class InfisicalServiceCollectionExtensions
         return AddRuntime(services, serviceKey, configureOptions);
     }
 
+    private const string RegistrationName = "secretkit-infisical";
+
+    private static bool SharedContract(Type type) => type == typeof(ISecretReader) || type == typeof(ISecretInventory);
+
     private static RuntimeBuilder AddRuntime(IServiceCollection services, object? key,
         Action<InfisicalHostingOptions> configureOptions)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configureOptions);
-        Type[] contracts = [typeof(InfisicalRuntimeSession), typeof(IInfisicalSecretReader), typeof(ISecretReader),
-            typeof(ISecretInventory), typeof(InfisicalClient), typeof(InfisicalSecretScope)];
-        if (services.Any(descriptor => contracts.Contains(descriptor.ServiceType) && Equals(descriptor.ServiceKey, key)))
+        Type[] contracts = [typeof(InfisicalRuntimeSession), typeof(InfisicalConnection), typeof(ISecretReader),
+            typeof(ISecretInventory), typeof(InfisicalSecretClient), typeof(InfisicalInventoryClient),
+            typeof(InfisicalImportClient), typeof(InfisicalPolicyClient), typeof(InfisicalSecretScope)];
+        if (services.Any(descriptor => contracts.Contains(descriptor.ServiceType) && Equals(descriptor.ServiceKey, key) &&
+            (key is not null || !SharedContract(descriptor.ServiceType))))
             throw new InvalidOperationException("An Infisical runtime contract is already registered for this key.");
-        string name = key is null ? Microsoft.Extensions.Options.Options.DefaultName : Guid.NewGuid().ToString("N");
+        var configured = new InfisicalHostingOptions();
+        configureOptions(configured);
+        var selected = configured.Runtime;
+        var bootstrap = configured.ClientSecret;
+        bool retry = configured.RetryReads;
+        bool factory = configured.UseHttpClientFactory || retry;
+        if (selected?.Network is { Transport.IsHostControlled: true } network && (factory || network.Proxy is not null))
+            throw new InvalidOperationException("Host-controlled transport cannot select SDK proxy or read resilience.");
+        string name = key is null ? RegistrationName : FormattableString.Invariant(
+            $"{RegistrationName}-{1 + services.Count(d => d.IsKeyedService && d.ServiceType == typeof(InfisicalRuntimeSession))}");
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<InfisicalHostingOptions>, InfisicalHostingOptionsValidator>());
-        services.AddOptions<InfisicalHostingOptions>(name).Configure(configureOptions).ValidateOnStart();
+        services.AddOptions<InfisicalHostingOptions>(name).Configure(options =>
+        {
+            options.Runtime = selected;
+            options.ClientSecret = bootstrap;
+            options.RetryReads = retry;
+            options.UseHttpClientFactory = factory;
+        }).ValidateOnStart();
         InfisicalRuntimeSession Create(IServiceProvider provider)
         {
             var options = provider.GetRequiredService<IOptionsMonitor<InfisicalHostingOptions>>().Get(name);
-            return InfisicalRuntimeSession.CreateDeferred(options.Runtime!, options.ClientSecret!);
+            if (!ReferenceEquals(options.Runtime, selected) || !ReferenceEquals(options.ClientSecret, bootstrap) ||
+                options.RetryReads != retry || options.UseHttpClientFactory != factory)
+                throw new InvalidOperationException("The registered runtime and transport selection cannot be replaced.");
+            if (!factory) return InfisicalRuntimeSession.CreateDeferred(selected!, bootstrap!);
+            var pipeline = new InfisicalHttpPipeline(name, selected!, retry);
+            try { return InfisicalRuntimeSession.CreateDeferred(pipeline.Bind(), bootstrap!, pipeline); }
+            catch { pipeline.Dispose(); throw; }
         }
         if (key is null)
         {
             services.AddSingleton(Create);
-            services.AddSingleton(provider => provider.GetRequiredService<InfisicalRuntimeSession>().Client);
-            services.AddSingleton<IInfisicalSecretReader>(provider => provider.GetRequiredService<InfisicalRuntimeSession>().Client);
-            services.AddSingleton<ISecretReader>(provider => provider.GetRequiredService<InfisicalRuntimeSession>().Client);
-            services.AddSingleton<ISecretInventory>(provider => provider.GetRequiredService<InfisicalRuntimeSession>().Client);
+            services.AddSingleton(provider => provider.GetRequiredService<InfisicalRuntimeSession>().Connection);
+            services.AddSingleton(provider => new InfisicalSecretClient(provider.GetRequiredService<InfisicalConnection>()));
+            services.AddSingleton(provider => new InfisicalInventoryClient(provider.GetRequiredService<InfisicalConnection>()));
+            services.AddSingleton(provider => new InfisicalImportClient(provider.GetRequiredService<InfisicalConnection>()));
+            services.AddSingleton(provider => new InfisicalPolicyClient(provider.GetRequiredService<InfisicalConnection>()));
+            services.AddSingleton<ISecretReader>(provider => provider.GetRequiredService<InfisicalSecretClient>());
+            services.AddSingleton<ISecretInventory>(provider => provider.GetRequiredService<InfisicalInventoryClient>());
         }
         else
         {
             services.AddKeyedSingleton<InfisicalRuntimeSession>(key, (provider, _) => Create(provider));
-            services.AddKeyedSingleton<InfisicalClient>(key, (provider, _) => provider.GetRequiredKeyedService<InfisicalRuntimeSession>(key).Client);
-            services.AddKeyedSingleton<IInfisicalSecretReader>(key, (provider, _) => provider.GetRequiredKeyedService<InfisicalRuntimeSession>(key).Client);
-            services.AddKeyedSingleton<ISecretReader>(key, (provider, _) => provider.GetRequiredKeyedService<InfisicalRuntimeSession>(key).Client);
-            services.AddKeyedSingleton<ISecretInventory>(key, (provider, _) => provider.GetRequiredKeyedService<InfisicalRuntimeSession>(key).Client);
+            services.AddKeyedSingleton<InfisicalConnection>(key, (provider, _) => provider.GetRequiredKeyedService<InfisicalRuntimeSession>(key).Connection);
+            services.AddKeyedSingleton<InfisicalSecretClient>(key, (provider, _) => new(provider.GetRequiredKeyedService<InfisicalConnection>(key)));
+            services.AddKeyedSingleton<InfisicalInventoryClient>(key, (provider, _) => new(provider.GetRequiredKeyedService<InfisicalConnection>(key)));
+            services.AddKeyedSingleton<InfisicalImportClient>(key, (provider, _) => new(provider.GetRequiredKeyedService<InfisicalConnection>(key)));
+            services.AddKeyedSingleton<InfisicalPolicyClient>(key, (provider, _) => new(provider.GetRequiredKeyedService<InfisicalConnection>(key)));
+            services.AddKeyedSingleton<ISecretReader>(key, (provider, _) => provider.GetRequiredKeyedService<InfisicalSecretClient>(key));
+            services.AddKeyedSingleton<ISecretInventory>(key, (provider, _) => provider.GetRequiredKeyedService<InfisicalInventoryClient>(key));
         }
-        return new RuntimeBuilder(services, key, name);
+        return new RuntimeBuilder(services, key, name, selected?.TimeProvider ?? TimeProvider.System);
     }
 
     /// <summary>Borrows the runtime and its narrow contracts without transferring disposal ownership.</summary>
@@ -77,24 +110,40 @@ public static class InfisicalServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(runtime);
+        var secrets = View(static connection => new InfisicalSecretClient(connection), static view => view.Connection);
+        var inventory = View(static connection => new InfisicalInventoryClient(connection), static view => view.Connection);
+        var imports = View(static connection => new InfisicalImportClient(connection), static view => view.Connection);
+        var policy = View(static connection => new InfisicalPolicyClient(connection), static view => view.Connection);
         (Type Contract, object Instance)[] aliases =
         [
             (typeof(InfisicalRuntimeSession), runtime),
-            (typeof(InfisicalClient), runtime.Client),
-            (typeof(IInfisicalSecretReader), runtime.Client),
-            (typeof(ISecretReader), runtime.Client),
-            (typeof(ISecretInventory), runtime.Client),
+            (typeof(InfisicalConnection), runtime.Connection),
+            (typeof(InfisicalSecretClient), secrets),
+            (typeof(InfisicalInventoryClient), inventory),
+            (typeof(InfisicalImportClient), imports),
+            (typeof(InfisicalPolicyClient), policy),
+            (typeof(ISecretReader), secrets),
+            (typeof(ISecretInventory), inventory),
             (typeof(InfisicalPeriodicTokenSession), runtime.TokenSession),
             (typeof(IInfisicalTokenSource), runtime.TokenSession)
         ];
         foreach (var alias in aliases)
-            if (services.Any(descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == alias.Contract &&
+            if (!SharedContract(alias.Contract) && services.Any(descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == alias.Contract &&
                 !ReferenceEquals(descriptor.ImplementationInstance, alias.Instance)))
                 throw new InvalidOperationException("A different Infisical runtime contract is already registered.");
         foreach (var alias in aliases)
-            if (!services.Any(descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == alias.Contract))
+            if (!services.Any(descriptor => !descriptor.IsKeyedService && descriptor.ServiceType == alias.Contract &&
+                ReferenceEquals(descriptor.ImplementationInstance, alias.Instance)))
                 services.Add(ServiceDescriptor.Singleton(alias.Contract, alias.Instance));
         return services;
+
+        T View<T>(Func<InfisicalConnection, T> create, Func<T, InfisicalConnection> owner) where T : class
+        {
+            var registered = services.LastOrDefault(descriptor =>
+                !descriptor.IsKeyedService && descriptor.ServiceType == typeof(T));
+            return registered?.ImplementationInstance is T view && ReferenceEquals(owner(view), runtime.Connection)
+                ? view : create(runtime.Connection);
+        }
     }
 
     /// <summary>Explicitly opts into one host-started maintenance helper for the borrowed runtime.</summary>
@@ -127,14 +176,15 @@ public static class InfisicalServiceCollectionExtensions
         services.AddSingleton(_ => new InfisicalAuthenticationMaintenance(runtime.TokenSession, shutdownTimeout));
         services.AddSingleton<IHostedService>(provider =>
             provider.GetRequiredService<InfisicalAuthenticationMaintenance>());
-        services.AddSingleton<IHealthCheck>(provider =>
-            provider.GetRequiredService<InfisicalAuthenticationMaintenance>());
+        services.AddHealthChecks().Add(new HealthCheckRegistration(RegistrationName,
+            provider => provider.GetRequiredService<InfisicalAuthenticationMaintenance>(), null, null));
         return services;
     }
 
     private sealed record MaintenanceSelection(InfisicalRuntimeSession Runtime, TimeSpan ShutdownTimeout);
 
-    private sealed class RuntimeBuilder(IServiceCollection services, object? key, string optionsName) : ISecretKitInfisicalBuilder
+    private sealed class RuntimeBuilder(IServiceCollection services, object? key, string optionsName, TimeProvider runtimeClock)
+        : ISecretKitInfisicalBuilder
     {
         private bool _scope;
         private bool _admission;
@@ -150,10 +200,10 @@ public static class InfisicalServiceCollectionExtensions
             if (_scope) throw new InvalidOperationException("A default scope is already selected.");
             _scope = true;
             if (key is null)
-                services.AddSingleton(provider => Runtime(provider).Client.CreateScope(projectId, environment, folder));
+                services.AddSingleton(provider => Runtime(provider).Connection.CreateScope(projectId, environment, folder));
             else
                 services.AddKeyedSingleton<InfisicalSecretScope>(key,
-                    (provider, _) => Runtime(provider).Client.CreateScope(projectId, environment, folder));
+                    (provider, _) => Runtime(provider).Connection.CreateScope(projectId, environment, folder));
             return this;
         }
 
@@ -162,6 +212,7 @@ public static class InfisicalServiceCollectionExtensions
             if (_admission) return this;
             _admission = true;
             services.AddSingleton<IHostedService>(provider => new InfisicalStartupAdmissionService(Runtime(provider),
+                provider.GetService<TimeProvider>() ?? runtimeClock,
                 provider.GetService<ILogger<InfisicalStartupAdmissionService>>() ?? NullLogger<InfisicalStartupAdmissionService>.Instance));
             return this;
         }
@@ -170,8 +221,8 @@ public static class InfisicalServiceCollectionExtensions
         {
             if (_health) return this;
             _health = true;
-            services.AddHealthChecks().Add(new HealthCheckRegistration("secretkit-infisical" +
-                (key is null ? string.Empty : "-" + optionsName), provider => new RuntimeHealthCheck(Runtime(provider)), null, null));
+            services.AddHealthChecks().Add(new HealthCheckRegistration(optionsName,
+                provider => new RuntimeHealthCheck(Runtime(provider)), null, null));
             return this;
         }
     }

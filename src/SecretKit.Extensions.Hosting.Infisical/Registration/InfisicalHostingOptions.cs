@@ -3,13 +3,19 @@ using Microsoft.Extensions.Options;
 using SecretKit.Core;
 using SecretKit.Infisical;
 
-namespace SecretKit.Extensions.Hosting;
+namespace SecretKit.Extensions.Hosting.Infisical;
 
 /// <summary>Host composition of an explicit immutable runtime selection and one bootstrap material factory.</summary>
 /// <remarks>The factory transfers freshly owned material and is invoked at most once per runtime.
 /// Registration and options validation perform no credential acquisition or network I/O.</remarks>
 public sealed class InfisicalHostingOptions
 {
+    /// <summary>Opts into one sequential transient read retry using the selected SDK-safe transport.</summary>
+    public bool RetryReads { get; set; }
+
+    /// <summary>Uses an isolated SDK-primary factory even without retry. Read retry implies this selection.</summary>
+    public bool UseHttpClientFactory { get; set; }
+
     /// <summary>Explicit identity, origin, network and independently established lifetime policy.</summary>
     [JsonIgnore]
     public InfisicalRuntimeOptions? Runtime { get; set; }

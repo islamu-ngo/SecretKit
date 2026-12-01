@@ -5,7 +5,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using SecretKit.Core;
-using SecretKit.Extensions.Hosting;
+using SecretKit.Extensions.Hosting.Infisical;
 using SecretKit.Infisical;
 
 namespace SecretKit.Hosting.Tests;
@@ -248,6 +248,7 @@ public sealed class TokenMaintenanceTests
         {
             await Assert.That(request.Method).IsEqualTo(HttpMethod.Post);
             await Assert.That(request.RequestUri!.AbsolutePath).IsEqualTo("/api/v1/auth/token/renew");
+            await Assert.That(request.Options.TryGetValue(SecretKitRequestOptions.NonIdempotentKey, out bool effect) && effect).IsTrue();
             await Assert.That(request.Headers.Authorization).IsNull();
             using var body = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(token));
             supplied = body.RootElement.GetProperty("accessToken").GetString();
@@ -443,7 +444,9 @@ public sealed class TokenMaintenanceTests
     }
 
     [Test]
-    public async Task ExplicitHostStopCancelsInFlightRenewal()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ExplicitStopCancelsInFlightRenewal(bool externalStop)
     {
         var time = new ManualTime(Epoch);
         var entered = Signal();
@@ -464,6 +467,7 @@ public sealed class TokenMaintenanceTests
         time.Advance(TimeSpan.FromSeconds(50));
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
+        if (externalStop) await session.StopAsync();
         await helper.StopAsync(CancellationToken.None);
 
         await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -800,6 +804,8 @@ public sealed class TokenMaintenanceTests
         private readonly List<Timer> _timers = [];
         private readonly Dictionary<DateTimeOffset, TaskCompletionSource> _watches = [];
         private DateTimeOffset _now = initial;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => GetUtcNow().Ticks;
         public override DateTimeOffset GetUtcNow() { lock (_gate) return _now; }
 
         public Task WatchTimer(DateTimeOffset due)

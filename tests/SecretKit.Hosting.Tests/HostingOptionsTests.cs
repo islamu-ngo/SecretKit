@@ -6,7 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SecretKit.Core;
-using SecretKit.Extensions.Hosting;
+using SecretKit.Extensions.Hosting.Infisical;
 using SecretKit.Infisical;
 
 namespace SecretKit.Hosting.Tests;
@@ -269,7 +269,12 @@ public sealed class HostingOptionsTests
         using var host = builder.Build();
         await host.StartAsync();
         var runtime = host.Services.GetRequiredService<InfisicalRuntimeSession>();
-        await Assert.That(host.Services.GetRequiredService<IInfisicalSecretReader>()).IsSameReferenceAs(runtime.Client);
+        var secrets = host.Services.GetRequiredService<InfisicalSecretClient>();
+        var inventory = host.Services.GetRequiredService<InfisicalInventoryClient>();
+        await Assert.That(host.Services.GetRequiredService<ISecretReader>()).IsSameReferenceAs(secrets);
+        await Assert.That(host.Services.GetRequiredService<ISecretInventory>()).IsSameReferenceAs(inventory);
+        await Assert.That(secrets.Connection).IsSameReferenceAs(runtime.Connection);
+        await Assert.That(inventory.Connection).IsSameReferenceAs(runtime.Connection);
         await Assert.That(host.Services.GetRequiredService<InfisicalSecretScope>()).IsNotNull();
         await Assert.That(acquisitions).IsEqualTo(0);
         await Assert.That(wire.Requests).IsEqualTo(0);
@@ -305,7 +310,7 @@ public sealed class HostingOptionsTests
         using var host = builder.Build();
         await Assert.That(async () => await host.StartAsync()).Throws<SecretUnavailableException>();
         var runtime = host.Services.GetRequiredService<InfisicalRuntimeSession>();
-        await Assert.That((await runtime.EnsureAuthenticatedAsync()).IsSuccess).IsFalse();
+        await Assert.That(async () => await runtime.EnsureAuthenticatedAsync()).Throws<ObjectDisposedException>();
         await Assert.That(wire.Requests).IsEqualTo(1);
         foreach (string canary in new[] { "canary-origin", "canary-client", "canary-secret", "canary-project" })
             await Assert.That(string.Join("\n", logs.Entries).Contains(canary, StringComparison.Ordinal)).IsFalse();
@@ -386,6 +391,13 @@ public sealed class HostingOptionsTests
                 return ValueTask.FromResult(SecretMaterial.FromText("unrequested-bootstrap"));
             };
         }
+        if (selection == "host-proxy")
+        {
+            await Assert.That(() => builder.Services.AddSecretKitInfisical(ConfigurePolicy)).Throws<InvalidOperationException>();
+            await Assert.That(acquired).IsFalse();
+            await Assert.That(wire.Requests).IsEqualTo(0);
+            return;
+        }
         if (keyed) builder.Services.AddKeyedSecretKitInfisical("selected", ConfigurePolicy);
         else builder.Services.AddSecretKitInfisical(ConfigurePolicy);
         using var host = builder.Build();
@@ -396,7 +408,7 @@ public sealed class HostingOptionsTests
         await host.StopAsync();
     }
 
-    private static void Configure(InfisicalHostingOptions options, Wire wire, bool insecureOrigin = false,
+    internal static void Configure(InfisicalHostingOptions options, Wire wire, bool insecureOrigin = false,
         TimeProvider? clock = null, bool safeTransport = false)
     {
         options.Runtime = new()
@@ -422,7 +434,7 @@ public sealed class HostingOptionsTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    private sealed class Wire(HttpStatusCode status) : HttpMessageHandler
+    internal sealed class Wire(HttpStatusCode status) : HttpMessageHandler
     {
         internal Func<CancellationToken, Task>? BeforeResponse { get; init; }
         internal int Requests { get; private set; }
@@ -431,6 +443,7 @@ public sealed class HostingOptionsTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             Requests++;
+            await Assert.That(request.Options.TryGetValue(SecretKitRequestOptions.NonIdempotentKey, out bool effect) && effect).IsTrue();
             if (BeforeResponse is not null) await BeforeResponse(cancellationToken);
             return new HttpResponseMessage(status)
             {
