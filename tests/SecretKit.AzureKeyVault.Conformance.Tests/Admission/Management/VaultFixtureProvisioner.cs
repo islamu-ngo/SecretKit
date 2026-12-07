@@ -1572,10 +1572,10 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         internal string? Version { get; private set; }
         internal bool Prepared { get; private set; }
         private readonly object gate = new();
-        private readonly char[]? set;
+        private readonly SecretMaterial? set;
         private byte[]? backup;
         private bool disposed;
-        private PolicyChild(string name, Preparation? desired, bool retainBackup, char[]? set, string? digest)
+        private PolicyChild(string name, Preparation? desired, bool retainBackup, SecretMaterial? set, string? digest)
         {
             Name = name;
             Desired = desired;
@@ -1587,13 +1587,15 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
         {
             Require(specification is not null && PolicyName(specification.Name) &&
                 !Same(specification.Name, Canary) && Enum.IsDefined(specification.Preparation) && specification.OwnedSet is not null);
-            char[] copy = specification.OwnedSet.ExportCharacters();
+            SecretMaterial copy = specification.OwnedSet.Copy();
             try
             {
-                Require(copy.Length is > 0 and <= 4096 && Encoding.UTF8.GetByteCount(copy) <= maximum);
-                return new(specification.Name, specification.Preparation, specification.RetainBackup, copy, Hash(new string(copy)));
+                string? digest = copy.UseUtf8(maximum, static (utf8, limit) =>
+                    utf8.Length is > 0 && utf8.Length <= limit ? Convert.ToHexString(SHA256.HashData(utf8)) : null);
+                Require(digest is not null && copy.Use(static chars => chars.Length is > 0 and <= 4096));
+                return new(specification.Name, specification.Preparation, specification.RetainBackup, copy, digest);
             }
-            catch { Array.Clear(copy); throw; }
+            catch { copy.Dispose(); throw; }
         }
         internal static PolicyChild Reconstructed(string name) => new(name, null, false, null, null);
         internal SecretMaterial CopySet()
@@ -1602,7 +1604,7 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
                 Require(set is not null);
-                return SecretMaterial.FromText(new string(set));
+                return set!.Copy();
             }
         }
         internal AzureSecretBackup? CopyBackup()
@@ -1626,7 +1628,7 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
             {
                 disposed = true;
                 Prepared = false;
-                if (set is not null) Array.Clear(set);
+                set?.Dispose();
                 if (backup is not null) CryptographicOperations.ZeroMemory(backup);
             }
         }
@@ -10164,18 +10166,15 @@ internal sealed class VaultFixtureProvisioner : IAsyncDisposable
                 canonical = new();
                 storage.Add(canonical);
                 using var material = child.CopySet();
-                char[] characters = material.ExportCharacters();
-                try
+                using (var writer = new Utf8JsonWriter(canonical))
                 {
-                    using var writer = new Utf8JsonWriter(canonical);
                     writer.WriteStartObject();
-                    writer.WriteString("value", characters);
+                    material.Use(writer, static (value, w) => w.WriteString("value", value));
                     writer.WriteStartObject("attributes");
                     writer.WriteBoolean("enabled", true);
                     writer.WriteEndObject();
                     writer.WriteEndObject();
                 }
-                finally { Array.Clear(characters); }
                 Require(canonical.Length <= maximum);
                 if (message.Request.Content is { } original)
                 {

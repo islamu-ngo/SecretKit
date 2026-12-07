@@ -26,9 +26,70 @@ public sealed class AzureRestoreInventoryTests
         await Assert.That(result.ReasonCode).IsEqualTo(expected ? "observed" : "effect-mismatch");
         await Assert.That(result.Passed).IsEqualTo(expected);
         await Assert.That(result.EffectObserved).IsEqualTo(expected);
-        await Assert.That(result.CleanupIncomplete).IsFalse();
         await Assert.That(fixture.DestinationRestores).IsEqualTo(1);
-        await Assert.That(fixture.DestinationDeletes).IsEqualTo(1);
+        await Assert.That(fixture.DestinationDeletes).IsEqualTo(expected ? 1 : 0);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!expected);
+        await Assert.That(fixture.SourceDeletes).IsEqualTo(inventory.StartsWith("source-read-", StringComparison.Ordinal) ? 0 : 1);
+        if (expected) await Assert.That(fixture.SourceInventoryCompletedBeforeDelete).IsTrue();
+    }
+
+    [Test]
+    [Arguments("destination-substituted", false, "effect-mismatch")]
+    [Arguments("destination-read-error", false, "unexpected-failure")]
+    [Arguments("late-destination-substitution", true, "cleanup-incomplete")]
+    [Arguments("late-inventory-change", true, "cleanup-incomplete")]
+    [Arguments("late-source-change", true, "cleanup-incomplete")]
+    public async Task AppliedRestoreDoesNotDeleteAnUnverifiedDestination(string fault, bool effectObserved, string reason)
+    {
+        using var fixture = new RestoreWire(fault);
+        NativeCaseResult result = await RunRestoreAsync(fixture, "precondition.None");
+
+        await Assert.That(fixture.DestinationRestores).IsEqualTo(1);
+        await Assert.That(fixture.DestinationDeletes).IsEqualTo(0);
+        await Assert.That(fixture.SourceDeletes).IsEqualTo(fault == "late-source-change" ? 0 : 1);
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsEqualTo(effectObserved);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+    }
+
+    [Test]
+    public async Task RestoreCleansUpSourceWhenOnlyFirstSeedSucceeds()
+    {
+        using var fixture = new RestoreWire("second-seed-error");
+        NativeCaseResult result = await RunRestoreAsync(fixture, "precondition.None");
+
+        await Assert.That(result.ReasonCode).IsEqualTo("unexpected-failure");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(fixture.DestinationRestores).IsEqualTo(0);
+        await Assert.That(fixture.DestinationDeletes).IsEqualTo(0);
+        await Assert.That(fixture.SourceDeletes).IsEqualTo(1);
+        await Assert.That(fixture.SourceInventoryCompletedBeforeDelete).IsTrue();
+    }
+
+    [Test]
+    [Arguments("first-seed-rejected", 1, false)]
+    [Arguments("second-seed-lost", 2, false)]
+    [Arguments("second-seed-unknown", 2, false)]
+    [Arguments("late-source-change", 2, true)]
+    [Arguments("source-inventory-missing", 2, true)]
+    [Arguments("source-inventory-duplicate", 2, true)]
+    [Arguments("source-inventory-extra", 2, true)]
+    [Arguments("source-inventory-error", 2, true)]
+    public async Task RestoreDoesNotDeleteSourceWithoutExactAcknowledgedSeedInventory(string fault, int writes, bool effect)
+    {
+        using var fixture = new RestoreWire(fault);
+        NativeCaseResult result = await RunRestoreAsync(fixture, "precondition.None");
+
+        await Assert.That(fixture.SourceDeletes).IsEqualTo(0);
+        await Assert.That(fixture.SourceRetained).IsTrue();
+        await Assert.That(fixture.SourceWrites).IsEqualTo(writes);
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsEqualTo(effect);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo(effect ? "cleanup-incomplete" : "unexpected-failure");
     }
 
     [Test]
@@ -162,13 +223,18 @@ public sealed class AzureRestoreInventoryTests
         private const string Source = "source.vault.azure.net";
         private const string Destination = "destination.vault.azure.net";
         private static readonly string[] Versions = ["11111111111111111111111111111111", "22222222222222222222222222222222"];
+        private static readonly string[] ReplacementVersions = ["33333333333333333333333333333333", "44444444444444444444444444444444"];
         private readonly List<string> values = [];
         private readonly HashSet<string> removed = [];
         private string? name;
         private bool restored;
+        private bool effectInventoryRead;
         public int DestinationRestores { get; private set; }
         public int DestinationDeletes { get; private set; }
         public int SourceDeletes { get; private set; }
+        public int SourceWrites { get; private set; }
+        public bool SourceRetained => values.Count > 0 && !removed.Contains(Source);
+        public bool SourceInventoryCompletedBeforeDelete { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -191,8 +257,20 @@ public sealed class AzureRestoreInventoryTests
                 name ??= path["/secrets/".Length..];
                 if (path == $"/secrets/{name}" && values.Count < Versions.Length)
                 {
+                    SourceWrites++;
+                    if (inventory == "first-seed-rejected")
+                    {
+                        values.Add("synthetic-foreign-source");
+                        return Json(HttpStatusCode.Forbidden, """{"error":{"code":"Forbidden","message":"Synthetic denial"}}""");
+                    }
+                    if (inventory == "second-seed-error" && values.Count == 1)
+                        return Json(HttpStatusCode.Forbidden, """{"error":{"code":"Forbidden","message":"Synthetic denial"}}""");
+                    if (inventory == "second-seed-unknown" && values.Count == 1)
+                        return Json(HttpStatusCode.InternalServerError, """{"error":{"code":"InternalError","message":"Synthetic ambiguity"}}""");
                     using JsonDocument body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
                     values.Add(body.RootElement.GetProperty("value").GetString()!);
+                    if (inventory == "second-seed-lost" && values.Count == 2)
+                        throw new HttpRequestException("Synthetic source seed response loss");
                     return Bundle(Source, values.Count - 1);
                 }
             }
@@ -240,9 +318,15 @@ public sealed class AzureRestoreInventoryTests
                 }
                 if (!removed.Contains(host) && (host == Source || restored))
                 {
-                    for (int index = 0; index < Versions.Length; index++)
+                    for (int index = 0; index < values.Count; index++)
                         if (path == $"{secretPath}/{Versions[index]}")
-                            return Bundle(host, index, substituteSourceRead: host == Source && index == 0);
+                        {
+                            if (host == Destination && inventory == "destination-read-error")
+                                return Json(HttpStatusCode.Forbidden, """{"error":{"code":"Forbidden","message":"Synthetic denial"}}""");
+                            return Bundle(host, index, exactRead: true);
+                        }
+                    if (host == Source && path == secretPath + "/versions")
+                        return SourceInventory(secretPath, uri.Query);
                     if (host == Destination && path == secretPath + "/versions")
                     {
                         if (uri.Query == "?fixturePage=2")
@@ -256,6 +340,24 @@ public sealed class AzureRestoreInventoryTests
             throw new InvalidOperationException("Unexpected fixture request");
         }
 
+        private HttpResponseMessage SourceInventory(string path, string query)
+        {
+            string Item(string version) => $$"""{"id":"https://{{Source}}{{path}}/{{version}}"}""";
+            if (query != "?sourcePage=2" && values.Count == 2)
+                return Json(HttpStatusCode.OK, $$"""{"value":[{{Item(Versions[0])}}],"nextLink":"https://{{Source}}{{path}}/versions?sourcePage=2"}""");
+            if (inventory == "source-inventory-error")
+                return Json(HttpStatusCode.Forbidden, """{"error":{"code":"Forbidden","message":"Synthetic denial"}}""");
+            SourceInventoryCompletedBeforeDelete = true;
+            string tail = inventory switch
+            {
+                "source-inventory-missing" => "",
+                "source-inventory-duplicate" => Item(Versions[0]),
+                "source-inventory-extra" => Item(Versions[1]) + "," + Item(ReplacementVersions[0]),
+                _ => Item(Versions[values.Count - 1])
+            };
+            return Json(HttpStatusCode.OK, $$"""{"value":[{{tail}}]}""");
+        }
+
         private HttpResponseMessage InventoryTail(string secretPath)
         {
             if (inventory == "missing") return Json(HttpStatusCode.OK, """{"value":[]}""");
@@ -263,18 +365,26 @@ public sealed class AzureRestoreInventoryTests
                 return Json(HttpStatusCode.OK, $$"""{"value":[{"id":"https://{{Destination}}{{secretPath}}/{{Versions[1]}}"}],"nextLink":"https://{{Destination}}{{secretPath}}/versions?fixturePage=3"}""");
             string host = inventory == "wrong-vault" ? Source : Destination;
             string path = inventory == "wrong-name" ? "/secrets/other" : secretPath;
-            string version = inventory == "duplicate" ? Versions[0] : Versions[1];
+            string version = inventory == "duplicate" ? Versions[0] :
+                effectInventoryRead && inventory == "late-inventory-change" ? ReplacementVersions[1] : Versions[1];
+            effectInventoryRead = true;
             return Json(HttpStatusCode.OK, $$"""{"value":[{"id":"https://{{host}}{{path}}/{{version}}"}]}""");
         }
 
-        private HttpResponseMessage Bundle(string host, int index, bool substituteSourceRead = false)
+        private HttpResponseMessage Bundle(string host, int index, bool exactRead = false)
         {
+            bool substituteSourceRead = exactRead && host == Source && index == 0;
             string responseHost = substituteSourceRead && inventory == "source-read-wrong-vault" ? Destination : host;
             string? responseName = substituteSourceRead && inventory == "source-read-wrong-name" ? "other" : name;
             string version = substituteSourceRead && inventory == "source-read-wrong-version" ? Versions[1] : Versions[index];
+            bool replacedDestination = exactRead && host == Destination && (inventory == "destination-substituted" ||
+                effectInventoryRead && inventory == "late-destination-substitution");
+            if (replacedDestination) version = ReplacementVersions[index];
+            string value = replacedDestination || host == Source && effectInventoryRead && inventory == "late-source-change"
+                ? "synthetic-replacement-" + index : values[index];
             int tag = substituteSourceRead && inventory == "source-read-wrong-tags" ? 1 : index;
             return Json(HttpStatusCode.OK, $$"""
-                {"id":"https://{{responseHost}}/secrets/{{responseName}}/{{version}}","value":"{{values[index]}}","contentType":"backup-{{index}}","attributes":{"enabled":true},"tags":{"version":"{{tag}}"} }
+                {"id":"https://{{responseHost}}/secrets/{{responseName}}/{{version}}","value":"{{value}}","contentType":"backup-{{index}}","attributes":{"enabled":true},"tags":{"version":"{{tag}}"} }
                 """);
         }
 

@@ -95,6 +95,39 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     }
 
     [Test]
+    [Arguments("exact")]
+    [Arguments("state-mismatch")]
+    [Arguments("missing")]
+    [Arguments("foreign")]
+    [Arguments("ambiguous")]
+    public async Task OriginalGetVaultRequiresUnambiguousIndependentProvisioningState(string observation)
+    {
+        await using var f = new ReadServiceFixture();
+        var result = await f.RunOriginal(measured =>
+        {
+            var row = measured.Vaults.Single();
+            return measured with
+            {
+                Vaults = observation switch
+                {
+                    "state-mismatch" => [row with { ProvisioningState = NativeProvisioningState.Failed }],
+                    "missing" => [],
+                    "foreign" => [row with { ResourceId = row.ResourceId + "-foreign" }],
+                    "ambiguous" => [row, row with { ProvisioningState = NativeProvisioningState.Failed }],
+                    _ => measured.Vaults
+                }
+            };
+        });
+        bool matches = observation == "exact";
+        await Assert.That(f.SelectedGets).IsEqualTo(1);
+        await Assert.That(f.Native.Read().Released).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo(matches ? "observed" : "contract-mismatch");
+        await Assert.That(result.Passed).IsEqualTo(matches);
+        await Assert.That(result.EffectObserved).IsEqualTo(matches);
+    }
+
+    [Test]
     [Arguments("selected-malformed")]
     [Arguments("selected-oversized")]
     [Arguments("metadata-malformed")]
@@ -297,7 +330,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 new(subscription!.LeaseId, subscription.Nonce, "post-operation", subscription.SubscriptionId), default);
         internal ValueTask<RoleFixtureRelease.Measurement> Release() =>
             Observer.PostAsync<FixtureSelector, RoleFixtureRelease.Measurement>("vault/release", Native.Selector, default);
-        internal async Task<NativeCaseResult> RunOriginal()
+        internal async Task<NativeCaseResult> RunOriginal(Func<Effects.Measurement, Effects.Measurement>? transform = null)
         {
             object Runtime(string role) => new { token = role, expiresAt = "2099-01-01T00:00:00Z" };
             AudienceToken Arm(string role) => new(role, DateTimeOffset.MaxValue, "https://management.azure.com/.default");
@@ -328,7 +361,18 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     if (request.RequestUri!.AbsolutePath == "/vault/prepare")
                         Native.Selector = JsonSerializer.Deserialize<Effects.Prepare>(
                             await request.Content!.ReadAsByteArrayAsync(token), ManagementAdmission.Json)!.Selection;
-                    return await Source.DispatchAsync(request, token);
+                    var response = await Source.DispatchAsync(request, token);
+                    if (transform is null || request.RequestUri.AbsolutePath != "/vault/observe" || !response.IsSuccessStatusCode)
+                        return response;
+                    var input = JsonSerializer.Deserialize<ObserveLease>(
+                        await request.Content!.ReadAsByteArrayAsync(token), ManagementAdmission.Json)!;
+                    if (input.Phase != "post-operation") return response;
+                    using (response)
+                    {
+                        var measured = JsonSerializer.Deserialize<Effects.Measurement>(
+                            await response.Content.ReadAsByteArrayAsync(token), ManagementAdmission.Json)!;
+                        return Reply(200, JsonSerializer.Serialize(transform(measured), ManagementAdmission.Json));
+                    }
                 })), selectedTransport: Source.SelectedTransport, readSelectedInvocation: Source);
             return (await NativeCaseRunner.RunAsync(registry, [definition], default)).Single();
         }

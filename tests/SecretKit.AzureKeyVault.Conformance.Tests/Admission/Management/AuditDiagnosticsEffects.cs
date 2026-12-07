@@ -179,7 +179,6 @@ internal static class AuditDiagnosticsEffects
                 AzureSetSecretResult set = ManagementAdmission.Value(native);
                 ManagementAdmission.Require(receipt.Evidence == DispatchEvidence.Applied, NativeFailure.EffectMismatch);
                 selectedVersion = ((AzureSecretAddress)set.Reference.Address).Version;
-                ManagementAdmission.Confirm(env, definition, "selected-runtime-identity");
             }
             TriggerReceipt trigger = await service.PostAsync<Trigger, TriggerReceipt>("audit/trigger",
                 new(lease.Facts.LeaseId, selection.Nonce, lease.TriggerId, kind, selectedVersion), token).ConfigureAwait(false);
@@ -188,8 +187,7 @@ internal static class AuditDiagnosticsEffects
             Measurement measured = await witness.ConfigureAwait(false);
             ManagementAdmission.Require(measured.LeaseId == lease.Facts.LeaseId && measured.Nonce == selection.Nonce &&
                 measured.ObserverIdentity == lease.Facts.ObserverIdentity && measured.ObservedAt >= lease.Facts.PreparedAt &&
-                measured.TriggerStatus == SecretStatus.Success && measured.Events.Length > 0 &&
-                measured.Events.Any(e => e.TriggerId == lease.TriggerId && e.Operation == operation),
+                measured.TriggerStatus == SecretStatus.Success,
                 NativeFailure.ObserverUnavailable);
 
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
@@ -226,7 +224,6 @@ internal static class AuditDiagnosticsEffects
                     ManagementAdmission.Require(progress.Results[0] is { Status: SecretStatus.Success } &&
                         progress.Results[1] is null, NativeFailure.ContractMismatch);
                     ValidateResult(progress.Results[0]!, "result.complete");
-                    MatchEvents(progress.Results[0]!, queries[0], measured.Events, lease.TriggerId);
                 }
             }
             else if (definition.Key.Case == "denied-authority")
@@ -238,9 +235,10 @@ internal static class AuditDiagnosticsEffects
                 {
                     AuditQueryResult result = results[index] ?? throw new NativeCaseFailureException("contract-mismatch");
                     ValidateResult(result, definition.Key.Variant);
-                    MatchEvents(result, queries[index], measured.Events, lease.TriggerId);
                 }
             }
+            for (int index = 0; index < queries.Length; index++)
+                MatchEvents(results[index], queries[index], measured.Events, lease.TriggerId, operation);
             probe.Contract(true, NativeFailure.ContractMismatch);
             // Denial/cancellation/deadline observe the independently triggered event,
             // not an invented complete query. Complete is never inferred from a partial.
@@ -248,8 +246,8 @@ internal static class AuditDiagnosticsEffects
             ManagementAdmission.ConfirmInfrastructure(env, definition, lease.Facts);
             if (definition.Key.Case != "denied-authority" && faultCase != "cancellation-boundary" &&
                 results.All(r => r is { Status: SecretStatus.Success }))
-                ManagementAdmission.Confirm(env, definition, "separate-monitoring-identity",
-                    "azure-diagnostics-routing", "log-analytics-query-rights", "audit-ingestion-observer");
+                ManagementAdmission.Confirm(env, definition, "azure-diagnostics-routing",
+                    "log-analytics-query-rights", "audit-ingestion-observer");
         }
         finally
         {
@@ -277,16 +275,20 @@ internal static class AuditDiagnosticsEffects
         ManagementAdmission.Require(valid, NativeFailure.ContractMismatch);
     }
 
-    internal static void MatchEvents(AuditQueryResult result, AuditQuery query, MeasuredEvent[] observed, string trigger)
+    internal static void MatchEvents(AuditQueryResult? result, AuditQuery query, MeasuredEvent[] observed,
+        string trigger, AuditOperation operation)
     {
         MeasuredEvent[] expected = observed.Where(e =>
-            e.VaultResourceId.Equals(query.Vault.ExportResourceId(), StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(e.VaultResourceId, query.Vault.ExportResourceId(), StringComparison.OrdinalIgnoreCase) &&
             e.WorkspaceId == query.WorkspaceId && e.Timestamp >= query.Start && e.Timestamp < query.End).ToArray();
-        ManagementAdmission.Require(expected.Any(e => e.TriggerId == trigger), NativeFailure.ObserverUnavailable);
+        bool IsTrigger(MeasuredEvent e) => e.TriggerId == trigger && e.Operation == operation;
+        ManagementAdmission.Require(expected.Any(IsTrigger), NativeFailure.ObserverUnavailable);
+        if (result is null || result.Status == SecretStatus.Denied)
+            return; // The witness is independent; these queries did not produce rows.
         if (result.Error != AuditError.Deadline)
         {
             ManagementAdmission.Require(result.Events.Count > 0 &&
-                result.Events.Any(e => expected.Any(w => w.TriggerId == trigger &&
+                result.Events.Any(e => expected.Any(w => IsTrigger(w) &&
                     w.Timestamp == e.Timestamp && w.Operation == e.Operation && w.Result == e.Result)),
                 NativeFailure.EffectMismatch);
             var remaining = expected.ToList();

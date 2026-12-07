@@ -22,7 +22,12 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task OriginalPurgeStatusHandlerJoinsIndependentStateAndExactOwnedAbsence(string boundary)
     {
         await using var f = new PurgeServiceFixture(boundary);
-        var result = await f.RunOriginal();
+        NativePrerequisiteResult[] prerequisites = [];
+        var result = await f.RunOriginal(observeReport: environment => prerequisites = environment.PrerequisiteResults(
+            [new("AzureKeyVault", "controlled", "selected-administrative-identity"),
+             new("AzureKeyVault", "controlled", "scoped-administrative-rights"),
+             new("AzureKeyVault", "controlled", "azure-arm-public-cloud-rights"),
+             new("AzureKeyVault", "controlled", "approved-sandbox-cleanup")]));
         await Assert.That(result.Passed).IsTrue();
         await Assert.That(f.SelectedPurges).IsEqualTo(1);
         await Assert.That(f.IndependentStatusReads).IsEqualTo(1);
@@ -32,6 +37,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(f.Native.Read().Released).IsTrue();
         await Assert.That(f.SetupPurges).IsEqualTo(0);
         await Assert.That(f.Prejournaled).IsTrue();
+        await Assert.That(prerequisites.Where(row => row.Confirmed).Select(row => row.Prerequisite))
+            .IsEquivalentTo(["approved-sandbox-cleanup"]);
     }
 
     [Test]
@@ -1273,7 +1280,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         }
         internal ValueTask<RoleFixtureRelease.Measurement> Release() => Observer.PostAsync<FixtureSelector, RoleFixtureRelease.Measurement>(
             "operation/release", Native.Selector, default);
-        internal async Task<NativeCaseResult> RunOriginal(Op.SelectedInvocation? selectedInvocation = null)
+        internal async Task<NativeCaseResult> RunOriginal(Op.SelectedInvocation? selectedInvocation = null,
+            Action<OwnedAzureEnvironment>? observeReport = null)
         {
             object Runtime(string role) => new { token = role, expiresAt = "2099-01-01T00:00:00Z" };
             using var json = JsonDocument.Parse(JsonSerializer.Serialize(new
@@ -1326,7 +1334,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     { Content = new StringContent("{", Encoding.UTF8, "application/json") };
                 })), Source.SelectedTransport, selectedInvocation ?? Source);
-            return (await NativeCaseRunner.RunAsync(registry, [definition], default)).Single();
+            var result = (await NativeCaseRunner.RunAsync(registry, [definition], default)).Single();
+            observeReport?.Invoke(environment);
+            return result;
         }
         private async Task<HttpResponseMessage> Send(HttpRequestMessage request, string role, CancellationToken token)
         {

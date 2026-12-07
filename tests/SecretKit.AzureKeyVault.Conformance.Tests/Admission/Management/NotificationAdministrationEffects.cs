@@ -130,7 +130,7 @@ internal static class NotificationAdministrationEffects
 
     internal static void RegisterControlled(NativeCaseRegistry registry, OwnedAzureEnvironment env,
         IReadOnlyList<NativeCaseDefinition> expected, Func<ObserverEndpoint, OwnedManagementObserver> createObserver,
-        HttpPipelineTransport? selectedTransport = null, HttpPipelineTransport? runtimeTransport = null,
+        HttpPipelineTransport selectedTransport, HttpPipelineTransport runtimeTransport,
         RuntimeInvocation? runtimeInvocation = null) =>
         ManagementAdmission.Register(registry, env, expected, Members,
             (d, p, t) => ExecuteAsync(env, d, p, t, createObserver, selectedTransport, runtimeTransport, runtimeInvocation));
@@ -143,7 +143,7 @@ internal static class NotificationAdministrationEffects
 
     private static async ValueTask ExecuteAsync(OwnedAzureEnvironment env, NativeCaseDefinition definition,
         NativeCaseProbe probe, CancellationToken token, Func<ObserverEndpoint, OwnedManagementObserver> createObserver,
-        HttpPipelineTransport? selectedTransport, HttpPipelineTransport? runtimeTransport, RuntimeInvocation? runtimeInvocation)
+        HttpPipelineTransport selectedTransport, HttpPipelineTransport runtimeTransport, RuntimeInvocation? runtimeInvocation)
     {
         Input input = ManagementAdmission.Input<Input>(env, "NotificationAdministration");
         Configuration selected = Select(input, definition.Key.Variant);
@@ -177,7 +177,8 @@ internal static class NotificationAdministrationEffects
             ObservationSubscription subscription = await service.SubscribeAsync("notification", lease.Facts, token).ConfigureAwait(false);
             SubscriptionState? baseline = null;
             DateTimeOffset? baselineObservedAt = null;
-            if (receipt is not null)
+            bool unchanged = definition.Key.Case == "denied-authority";
+            if (member.Mutation || unchanged)
             {
                 Measurement before = await service.PostAsync<ObserveLease, Measurement>("notification/observe",
                     new(lease.Facts.LeaseId, selector.Nonce, "baseline-before-dispatch", subscription.SubscriptionId),
@@ -187,7 +188,8 @@ internal static class NotificationAdministrationEffects
                 ManagementAdmission.Require(before.Subscriptions.Count(s => s.Name.Equals(scope.SubscriptionName,
                     StringComparison.OrdinalIgnoreCase)) == 1, NativeFailure.ObserverUnavailable);
                 baseline = before.Subscriptions.Single(s => s.Name.Equals(scope.SubscriptionName, StringComparison.OrdinalIgnoreCase));
-                RequireMutationBaseline(operation, selected, baseline);
+                if (member.Mutation)
+                    RequireMutationBaseline(operation, selected, baseline);
                 if (baseline.Configuration is { } configuration)
                     lease = lease with { Baseline = configuration, BaselineDestination = baseline.Destination };
             }
@@ -203,7 +205,6 @@ internal static class NotificationAdministrationEffects
             {
                 canceled = true;
             }
-            bool unchanged = definition.Key.Case == "denied-authority";
             Configuration effectConfiguration = member.Mutation && !unchanged && operation != "DeleteNotificationAsync"
                 ? selected : lease.Baseline;
             ManagementAdmission.Require(!effectConfiguration.Events.Contains(input.WrongEvent));
@@ -227,11 +228,10 @@ internal static class NotificationAdministrationEffects
                 string digest;
                 try { digest = Convert.ToHexString(SHA256.HashData(bytes)); }
                 finally { CryptographicOperations.ZeroMemory(bytes); }
-                await RoleAdministrationEffects.CheckReadAsync(new(uri, env.Credential(NativeIdentityRole.Observer)),
-                    lease.RuntimeSecretName, digest, SecretStatus.Success, token).ConfigureAwait(false);
-                await RoleAdministrationEffects.CheckReadAsync(new(uri, env.Credential(NativeIdentityRole.Denied)),
-                    lease.RuntimeSecretName, digest, SecretStatus.Denied, token).ConfigureAwait(false);
-                ManagementAdmission.Confirm(env, definition, "selected-runtime-identity");
+                await RoleAdministrationEffects.CheckReadAsync(new(uri, env.Credential(NativeIdentityRole.Observer), runtimeTransport),
+                    lease.RuntimeSecretName, digest, SecretStatus.Success, token, selectedVersion).ConfigureAwait(false);
+                await RoleAdministrationEffects.CheckReadAsync(new(uri, env.Credential(NativeIdentityRole.Denied), runtimeTransport),
+                    lease.RuntimeSecretName, digest, SecretStatus.Denied, token, selectedVersion).ConfigureAwait(false);
             }
             TriggerReceipt triggered = await service.PostAsync<Trigger, TriggerReceipt>("notification/trigger",
                 new(lease.Facts.LeaseId, selector.Nonce, subscription.SubscriptionId,
@@ -303,9 +303,6 @@ internal static class NotificationAdministrationEffects
             probe.Contract(true, NativeFailure.ContractMismatch);
             probe.Effect(NativeObservation.Matched);
             ManagementAdmission.ConfirmInfrastructure(env, definition, lease.Facts);
-            if (result?.Status == SecretStatus.Success && !unchanged)
-                ManagementAdmission.Confirm(env, definition, "selected-administrative-identity",
-                    "scoped-administrative-rights", "azure-arm-public-cloud-rights", "event-grid-registration-rights");
         }
         finally
         {
@@ -450,25 +447,31 @@ internal static class NotificationAdministrationEffects
         DateTimeOffset armedAt, DateTimeOffset? baselineObservedAt, bool deleted)
     {
         Delivery[] deliveries = measured.Deliveries.Where(d => d.Correlation == lease.EventCorrelation).ToArray();
+        string vaultId = vault.ExportResourceId();
+        var exclusions = measured.Exclusions.Where(ValidExclusion).ToArray();
+        ManagementAdmission.Require(exclusions.GroupBy(e => e.EventId, StringComparer.Ordinal)
+            .All(rows => rows.Select(e => (e.Correlation, e.EventType, e.NativeTriggerRequestId, e.Kind))
+                .Distinct().Count() == 1), NativeFailure.EffectMismatch);
         ManagementAdmission.Require(measured.RejectedCorrelations.Contains(lease.WrongEventCorrelation, StringComparer.Ordinal) &&
             !measured.Deliveries.Any(d => d.Correlation == lease.WrongEventCorrelation) &&
-            measured.Exclusions.Any(e => ValidExclusion(e) &&
+            exclusions.Any(e =>
                 e.Correlation == lease.WrongEventCorrelation && e.Kind == ExclusionKind.FilterNotMatched &&
                 !configuration.Events.Contains(e.EventType)), NativeFailure.EffectMismatch);
         if (deleted)
         {
             ManagementAdmission.Require(deliveries.Length == 0 &&
                 measured.RejectedCorrelations.Contains(lease.EventCorrelation, StringComparer.Ordinal) &&
-                configuration.Events.All(expected => measured.Exclusions.Any(e => ValidExclusion(e) &&
+                configuration.Events.All(expected => exclusions.Any(e =>
                     e.Correlation == lease.EventCorrelation && e.Kind == ExclusionKind.SubscriptionRemoved &&
                     e.EventType == expected)),
                     NativeFailure.EffectMismatch);
             return;
         }
-        string vaultId = vault.ExportResourceId();
         var scoped = deliveries.Where(d => d.SubscriptionName == lease.NotificationName &&
             d.VaultResourceId.Equals(vaultId, StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrWhiteSpace(d.EventId) && InWindow(d.ReceivedAt)).ToArray();
+        var excludedIds = exclusions.Select(e => e.EventId).ToHashSet(StringComparer.Ordinal);
+        ManagementAdmission.Require(!scoped.Any(d => excludedIds.Contains(d.EventId)), NativeFailure.EffectMismatch);
         ManagementAdmission.Require(scoped.GroupBy(d => d.EventId, StringComparer.Ordinal)
             .All(rows => rows.Select(d => d.EventType).Distinct().Count() == 1), NativeFailure.EffectMismatch);
         foreach (VaultNotificationEvent expected in configuration.Events)
@@ -489,7 +492,7 @@ internal static class NotificationAdministrationEffects
 
         bool ValidExclusion(ExcludedDelivery e) =>
             !string.IsNullOrWhiteSpace(e.EventId) && e.SubscriptionName == lease.NotificationName &&
-            e.VaultResourceId.Equals(vault.ExportResourceId(), StringComparison.OrdinalIgnoreCase) &&
+            e.VaultResourceId.Equals(vaultId, StringComparison.OrdinalIgnoreCase) &&
             InWindow(e.ObservedAt) &&
             attemptsById.TryGetValue(e.NativeTriggerRequestId, out var attempt) &&
             attempt.Correlation == e.Correlation && attempt.EventType == e.EventType;

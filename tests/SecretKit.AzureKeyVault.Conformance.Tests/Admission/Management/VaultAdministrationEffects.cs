@@ -597,6 +597,10 @@ internal static class VaultAdministrationEffects
                             NativeFailure.ContractMismatch);
                 }
                 MatchResult(result, measured, vault, input.MaximumItems);
+                if (operation == "GetVaultAsync")
+                    ManagementAdmission.Require(result.Vault is { } read && measured.Vaults is [var exact] &&
+                        string.Equals(exact.ResourceId, vault.ExportResourceId(), StringComparison.OrdinalIgnoreCase) &&
+                        read.ProvisioningState == exact.ProvisioningState, NativeFailure.ContractMismatch);
             }
             if (receipt is not null && !rejected) ManagementAdmission.Receipt(receipt, definition.Key.Case);
             bool unchanged = rejected || definition.Key.Case == "denied-authority";
@@ -612,16 +616,12 @@ internal static class VaultAdministrationEffects
                     lease.RuntimeSecretName, lease.RuntimeSecretSha256, runtimeWitness.IntendedStatus, token).ConfigureAwait(false);
                 await RoleAdministrationEffects.CheckReadAsync(new(uri, env.Credential(NativeIdentityRole.Denied), runtimeTransport),
                     lease.RuntimeSecretName, lease.RuntimeSecretSha256, SecretStatus.Denied, token).ConfigureAwait(false);
-                ManagementAdmission.Confirm(env, definition, "selected-runtime-identity");
             }
             // Private-network calls are measured by the separately owned observer;
             // a workstation read is not substituted for that network boundary.
             probe.Contract(true, NativeFailure.ContractMismatch);
             probe.Effect(NativeObservation.Matched);
             ManagementAdmission.ConfirmInfrastructure(env, definition, lease.Facts);
-            if (result?.Status == SecretStatus.Success && definition.Key.Case != "denied-authority")
-                ManagementAdmission.Confirm(env, definition, "selected-administrative-identity",
-                    "scoped-administrative-rights", "azure-arm-public-cloud-rights");
             if (measured.PolicyEffects.Length > 0 && operation == "ChangeAccessPoliciesAsync" && !unchanged)
                 ManagementAdmission.Confirm(env, definition, "intended-principal-permission-observer");
             if (measured.NetworkEffect is not null && connection is not null)

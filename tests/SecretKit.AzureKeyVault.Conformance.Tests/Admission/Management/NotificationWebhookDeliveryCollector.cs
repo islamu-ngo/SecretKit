@@ -127,13 +127,15 @@ internal sealed class NotificationWebhookDeliveryCollector : IAsyncDisposable
     private readonly Limits limits;
     private readonly TimeProvider time;
     private readonly NotificationDeliveryAuthentication? authentication;
+    private readonly Action? beforePublication;
     private readonly Dictionary<Window, Entry> windows = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<Guid> nonces = [];
     private TaskCompletionSource? disposal;
     private bool disposed;
 
     internal NotificationWebhookDeliveryCollector(RoleFixtureJournal journal, string owner,
-        Uri endpoint, Limits limits, TimeProvider? time = null, NotificationDeliveryAuthentication? authentication = null)
+        Uri endpoint, Limits limits, TimeProvider? time = null, NotificationDeliveryAuthentication? authentication = null,
+        Action? beforePublication = null)
     {
         Require(journal is not null && Text(owner, 128) && endpoint is
         { IsAbsoluteUri: true, Scheme: "https", UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 } &&
@@ -150,6 +152,7 @@ internal sealed class NotificationWebhookDeliveryCollector : IAsyncDisposable
         this.limits = limits;
         this.time = time ?? TimeProvider.System;
         this.authentication = authentication;
+        this.beforePublication = beforePublication;
     }
 
     internal Window Arm(Binding binding, string[] headerNames)
@@ -313,6 +316,8 @@ internal sealed class NotificationWebhookDeliveryCollector : IAsyncDisposable
                 candidates.Add(new(String(value, "id", 256), version, name, eventType, eventTime,
                     admittedAt, digest, headers));
             }
+            // The synthetic boundary runs outside the collector lock.
+            beforePublication?.Invoke();
             lock (gate)
             {
                 Require(!disposed && !entry.Closing);
@@ -329,6 +334,7 @@ internal sealed class NotificationWebhookDeliveryCollector : IAsyncDisposable
                     known.Add(candidate.Id, candidate);
                     accepted.Add(candidate);
                 }
+                linked.Token.ThrowIfCancellationRequested();
                 entry.Candidates.AddRange(accepted);
                 if (entry.Candidates.Any(c => Linked(entry, c))) entry.Linked.TrySetResult();
             }

@@ -170,13 +170,68 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     }
 
     [Test]
+    [Arguments("denied-authority", "exact")]
+    [Arguments("denied-authority", "outside")]
+    [Arguments("denied-authority", "foreign-vault")]
+    [Arguments("denied-authority", "foreign-workspace")]
+    [Arguments("denied-authority", "split")]
+    [Arguments("cancellation-boundary", "exact")]
+    [Arguments("cancellation-boundary", "outside")]
+    [Arguments("cancellation-boundary", "foreign-vault")]
+    [Arguments("cancellation-boundary", "split")]
+    [Arguments("batch-progress", "exact")]
+    [Arguments("batch-progress", "foreign-vault")]
+    public async Task AuditNonReturningQueriesRequireExactIndependentTrigger(string scenario, string observation)
+    {
+        bool batch = scenario == "batch-progress";
+        string variant = batch ? "batch.caller-cancellation-progress" : "query.workspace";
+        await using var fixture = new AuditServiceFixture(variant);
+        var result = await fixture.RunOriginal(member: AuditDiagnosticsEffects.Members[batch ? 1 : 0],
+            variant: variant, requiredCase: batch ? "cancellation-boundary" : scenario,
+            transformObservation: measurement =>
+            {
+                var target = measurement.Events.Last(e => e.TriggerId.Length > 0);
+                var rows = measurement.Events.Where(e => e.VaultResourceId != target.VaultResourceId).ToArray();
+                return measurement with
+                {
+                    Events = observation switch
+                    {
+                        "outside" => [.. rows, target with { Timestamp = DateTimeOffset.MaxValue }],
+                        "foreign-vault" => [.. rows, target with { VaultResourceId = target.VaultResourceId + "-foreign" }],
+                        "foreign-workspace" => [.. rows, target with { WorkspaceId = null }],
+                        "split" => [.. rows, target with { Operation = AuditOperation.SecretGet },
+                            target with { TriggerId = "unrelated" }, target with { Timestamp = DateTimeOffset.MaxValue }],
+                        _ => measurement.Events
+                    }
+                };
+            });
+        bool matched = observation == "exact";
+        await Assert.That(result.Passed).IsEqualTo(matched);
+        await Assert.That(result.EffectObserved).IsEqualTo(matched);
+        await Assert.That(result.ReasonCode).IsEqualTo(matched ? "observed" : "observer-unavailable");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(fixture.Natives.All(n => n.Read().Released)).IsTrue();
+        await Assert.That(fixture.DiagnosticJournals.All(j => j.Read("owner", fixture.Selector).Released)).IsTrue();
+    }
+
+    [Test]
     public async Task AuditOriginalHandlerUsesSourceOwnedOriginalSetAndStrictRelease()
     {
         await using var fixture = new AuditServiceFixture();
-        var result = await fixture.RunOriginal();
+        NativePrerequisiteResult[] prerequisites = [];
+        var result = await fixture.RunOriginal(observeReport: environment => prerequisites = environment.PrerequisiteResults(
+            [new("AzureKeyVault", "owned-source", "selected-runtime-identity"),
+             new("AzureKeyVault", "owned-source", "separate-monitoring-identity"),
+             new("AzureKeyVault", "owned-source", "azure-diagnostics-routing"),
+             new("AzureKeyVault", "owned-source", "log-analytics-query-rights"),
+             new("AzureKeyVault", "owned-source", "audit-ingestion-observer"),
+             new("AzureKeyVault", "owned-source", "approved-sandbox-cleanup")]));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(fixture.Wires[0].Events.Any(e => e.Operation == "SecretSet")).IsTrue();
         await Assert.That(fixture.Natives.All(n => n.Read().Released)).IsTrue();
+        await Assert.That(prerequisites.Where(row => row.Confirmed).Select(row => row.Prerequisite))
+            .IsEquivalentTo(["azure-diagnostics-routing", "log-analytics-query-rights",
+                "audit-ingestion-observer", "approved-sandbox-cleanup"]);
     }
 
     [Test]
@@ -576,7 +631,9 @@ public sealed partial class AzureRoleFixtureProvisionerTests
 
         internal bool ObserverCreated { get; private set; }
         internal async Task<NativeCaseResult> RunOriginal(string? fault = null, ManagementMember? member = null,
-            string variant = "query.resource", string requiredCase = "selected-contract")
+            string variant = "query.resource", string requiredCase = "selected-contract",
+            Action<OwnedAzureEnvironment>? observeReport = null,
+            Func<AuditDiagnosticsEffects.Measurement, AuditDiagnosticsEffects.Measurement>? transformObservation = null)
         {
             using var settings = JsonDocument.Parse(JsonSerializer.Serialize(new
             {
@@ -615,6 +672,16 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                         foreach (var native in Natives) native.Selector = Selector;
                     }
                     var response = await Service.DispatchAsync(request, token);
+                    if (transformObservation is not null && request.RequestUri.AbsolutePath == "/audit/observe" &&
+                        response.IsSuccessStatusCode)
+                    {
+                        using (response)
+                        {
+                            var measurement = JsonSerializer.Deserialize<AuditDiagnosticsEffects.Measurement>(
+                                await response.Content.ReadAsByteArrayAsync(token), ManagementAdmission.Json)!;
+                            return Json(200, JsonSerializer.Serialize(transformObservation(measurement), ManagementAdmission.Json));
+                        }
+                    }
                     if (!prepare || fault is null) return response;
                     response.Dispose();
                     if (fault == "lost") throw new IOException("controlled-lost-reply");
@@ -624,7 +691,9 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                                 "2026-02-01", DateTimeOffset.UtcNow, []), [], "foreign"), ManagementAdmission.Json));
                 }));
             }, Service.RuntimeTransport, selectedMonitoring, Service);
-            return (await NativeCaseRunner.RunAsync(registry, [definition], default)).Single();
+            var result = (await NativeCaseRunner.RunAsync(registry, [definition], default)).Single();
+            observeReport?.Invoke(environment);
+            return result;
         }
         public async ValueTask DisposeAsync()
         {

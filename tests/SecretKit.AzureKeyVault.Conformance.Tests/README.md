@@ -49,6 +49,10 @@ or ambiguous authorization and excessive headers return 401 before the body is
 read. Without a policy, capability-path collection remains only candidate
 evidence; it is not a provider-authenticated endpoint.
 
+If the caller or request deadline cancels before the batch is committed, the
+collector records no candidates from that batch and sends no linked-delivery
+signal for it.
+
 The collector still cannot establish native event emission, exact wrong-event
 exclusion or remote retry-queue closure. Neither successful JWT validation nor
 local receiver shutdown changes those evidence flags.

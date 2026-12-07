@@ -225,16 +225,29 @@ internal static class AzureNativeLifecycleEffects
         var destinationSetup = new SecretClient(destination.VaultUri, destination.Credential(NativeIdentityRole.Setup), options);
         var destinationObserver = new SecretClient(destination.VaultUri, destination.Credential(NativeIdentityRole.Observer), options);
         MutationReceipt? destinationReceipt = null;
+        var seeded = new List<SecretProperties>();
+        bool sourceSeedUnsettled = false;
+        bool restoreObserved = false;
         try
         {
-            var seeded = new List<SecretProperties>();
             for (int index = 0; index < material.Length; index++)
             {
                 var secret = new KeyVaultSecret(name, material[index]);
                 secret.Properties.Enabled = true;
                 secret.Properties.ContentType = "backup-" + index;
                 secret.Properties.Tags.Add("version", index.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                seeded.Add((await sourceSetup.SetSecretAsync(secret, token)).Value.Properties);
+                sourceSeedUnsettled = true;
+                try
+                {
+                    seeded.Add((await sourceSetup.SetSecretAsync(secret, token)).Value.Properties);
+                    sourceSeedUnsettled = false;
+                }
+                catch (RequestFailedException error) when (error.Status == 403)
+                {
+                    // An explicit denial is not an acknowledgement; any other failure stays uncertain.
+                    sourceSeedUnsettled = false;
+                    throw;
+                }
             }
             // Neither an active nor retained deleted destination may be overwritten.
             try { await destinationObserver.GetSecretAsync(name, cancellationToken: token); probe.Contract(false, NativeFailure.MissingPrerequisite); }
@@ -293,23 +306,11 @@ internal static class AzureNativeLifecycleEffects
                         NativeFailure.MissingPrerequisite);
                 }
                 bool expectedRestored = !rejected && !denied && (restore || acquired is not null);
-                for (int index = 0; index < seeded.Count; index++)
-                {
-                    KeyVaultSecret original = (await sourceObserver.GetSecretAsync(name, seeded[index].Version, token)).Value;
-                    probe.Contract(original.Value == material[index] &&
-                        HasSecretCoordinate(original.Properties, sourceObserver.VaultUri, name, seeded[index].Version) &&
-                        MatchesMetadata(original.Properties, seeded[index], null), NativeFailure.EffectMismatch);
-                    if (expectedRestored)
-                    {
-                        KeyVaultSecret restored = (await destinationObserver.GetSecretAsync(name, seeded[index].Version, token)).Value;
-                        probe.Contract(restored.Value == material[index] &&
-                            MatchesRestoredVersion(restored.Properties, seeded[index], destinationObserver.VaultUri),
-                            NativeFailure.EffectMismatch);
-                    }
-                }
+                await RequireSeededVersionsAsync(sourceObserver, token);
                 if (expectedRestored)
                 {
-                    _ = await ObserveVersionPairAsync(destinationObserver, name, seeded[0].Version, seeded[1].Version, token);
+                    await RequireRestoredPairAsync(token);
+                    restoreObserved = true;
                 }
                 else
                 {
@@ -349,23 +350,73 @@ internal static class AzureNativeLifecycleEffects
         }
         finally
         {
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             DispatchEvidence destinationEvidence = destinationReceipt?.Evidence ?? DispatchEvidence.NotDispatched;
-            // Initial absence does not give this trial ownership of a later object.
-            bool clean = destinationEvidence is DispatchEvidence.NotDispatched or DispatchEvidence.Rejected or DispatchEvidence.Applied;
-            foreach ((SecretClient setup, SecretClient observer) in destinationEvidence == DispatchEvidence.Applied ?
-                new[] { (sourceSetup, sourceObserver), (destinationSetup, destinationObserver) } :
-                new[] { (sourceSetup, sourceObserver) })
+            if (destinationEvidence == DispatchEvidence.Applied && restoreObserved)
             {
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 try
                 {
-                    try { await setup.StartDeleteSecretAsync(name, cleanup.Token); }
-                    catch (RequestFailedException error) when (error.Status is 404 or 409) { }
-                    await RequireSecretAbsent(observer, name, cleanup.Token);
+                    // Recheck before releasing the source. This does not make the name-based delete atomic.
+                    await RequireSeededVersionsAsync(sourceObserver, cleanup.Token);
+                    await RequireRestoredPairAsync(cleanup.Token);
+                    await DeleteAndRequireAbsenceAsync(destinationSetup, destinationObserver, cleanup.Token);
                 }
-                catch (Exception) { clean = false; }
+                catch (Exception) { probe.MarkCleanupIncomplete(); }
             }
-            probe.Contract(clean, NativeFailure.CleanupIncomplete);
+            else if (destinationEvidence is not (DispatchEvidence.NotDispatched or DispatchEvidence.Rejected))
+                probe.MarkCleanupIncomplete();
+
+            using var sourceCleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try
+            {
+                if (sourceSeedUnsettled || seeded.Count == 0)
+                {
+                    probe.MarkCleanupIncomplete();
+                }
+                else
+                {
+                    await RequireSeededVersionsAsync(sourceObserver, sourceCleanup.Token);
+                    var remaining = seeded.Select(s => s.Version).ToHashSet(StringComparer.Ordinal);
+                    if (remaining.Count != seeded.Count)
+                        throw new NativeCaseFailureException("cleanup-incomplete");
+                    await foreach (SecretProperties version in sourceObserver.GetPropertiesOfSecretVersionsAsync(name, sourceCleanup.Token))
+                        if (!HasSecretCoordinate(version, sourceObserver.VaultUri, name, version.Version) ||
+                            !remaining.Remove(version.Version))
+                            throw new NativeCaseFailureException("cleanup-incomplete");
+                    if (remaining.Count != 0)
+                        throw new NativeCaseFailureException("cleanup-incomplete");
+                    await DeleteAndRequireAbsenceAsync(sourceSetup, sourceObserver, sourceCleanup.Token);
+                }
+            }
+            catch (Exception) { probe.MarkCleanupIncomplete(); }
+        }
+
+        async Task RequireSeededVersionsAsync(SecretClient observer, CancellationToken observationToken)
+        {
+            for (int index = 0; index < seeded.Count; index++)
+            {
+                SecretProperties expected = seeded[index];
+                if (!HasSecretCoordinate(expected, sourceSetup.VaultUri, name, expected.Version))
+                    throw new NativeCaseFailureException("effect-mismatch");
+                KeyVaultSecret actual = (await observer.GetSecretAsync(name, expected.Version, observationToken)).Value;
+                if (actual.Value != material[index] ||
+                    !HasSecretCoordinate(actual.Properties, observer.VaultUri, name, expected.Version) ||
+                    !MatchesMetadata(actual.Properties, expected, null))
+                    throw new NativeCaseFailureException("effect-mismatch");
+            }
+        }
+
+        async Task RequireRestoredPairAsync(CancellationToken observationToken)
+        {
+            await RequireSeededVersionsAsync(destinationObserver, observationToken);
+            _ = await ObserveVersionPairAsync(destinationObserver, name, seeded[0].Version, seeded[1].Version, observationToken);
+        }
+
+        async Task DeleteAndRequireAbsenceAsync(SecretClient setup, SecretClient observer, CancellationToken cleanupToken)
+        {
+            try { await setup.StartDeleteSecretAsync(name, cleanupToken); }
+            catch (RequestFailedException error) when (error.Status is 404 or 409) { }
+            await RequireSecretAbsent(observer, name, cleanupToken);
         }
     }
 

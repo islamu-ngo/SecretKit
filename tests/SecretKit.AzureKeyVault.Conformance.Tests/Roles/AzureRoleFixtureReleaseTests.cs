@@ -178,6 +178,72 @@ public sealed class AzureRoleFixtureReleaseTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Test]
+    [Arguments("lost", "unexpected-failure")]
+    [Arguments("malformed", "observer-unavailable")]
+    [Arguments("foreign-lease", "missing-prerequisite")]
+    public async Task FailedReleaseDoesNotMaskPrimaryRolePrepareFailure(string fault, string expectedReason)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "secretkit-role-release-mask-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var journal = new RoleFixtureJournal(directory);
+            FixtureSelector? requested = null;
+            using JsonDocument settings = JsonDocument.Parse(JsonSerializer.Serialize(new
+            {
+                vaultUri = "https://owned-vault.vault.azure.net",
+                setup = Credential("setup"),
+                runtime = Credential("runtime"),
+                denied = Credential("denied"),
+                administrative = Credential("administrative"),
+                observer = Credential("observer"),
+                families = new Dictionary<string, object>
+                {
+                    ["RoleAdministration"] = new RoleAdministrationEffects.Input(
+                        new(new("https://fixture.invalid/"), "offline", TimeSpan.FromSeconds(5)),
+                        new(ArmToken("setup"), ArmToken("administrative"), ArmToken("denied"), ArmToken("observer")),
+                        Guid.NewGuid(), "owned", "eastus", Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+                        10, 100, TimeSpan.FromSeconds(5))
+                }
+            }, new JsonSerializerOptions(ManagementAdmission.Json) { IgnoreReadOnlyProperties = false }));
+            using OwnedAzureEnvironment env = OwnedAzureEnvironment.Create(settings.RootElement);
+            var member = RoleAdministrationEffects.Members.Single(m => m.Operation.EndsWith(".GetRoleDefinitionAsync", StringComparison.Ordinal));
+            var definition = new NativeCaseDefinition(
+                new("AzureKeyVault", member.Operation, "selector.exact", "offline", "selected-contract"), member.Member);
+            var registry = new NativeCaseRegistry();
+            RoleAdministrationEffects.Register(registry, env, [definition], endpoint =>
+                new(endpoint, new Backend(async (request, token) =>
+                {
+                    using JsonDocument body = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(token));
+                    if (request.RequestUri!.AbsolutePath == "/role/prepare")
+                    {
+                        requested = body.RootElement.GetProperty("selection").Deserialize<FixtureSelector>(ManagementAdmission.Json)!;
+                        journal.Prepare("authenticated-owner", requested, [new(Owned, false)]);
+                        if (fault == "lost") throw new HttpRequestException("offline-response-withheld");
+                        if (fault == "malformed") return Json("{}");
+                        var facts = new LeaseFacts(Guid.NewGuid(), Guid.NewGuid(), "observer", "https://management.azure.com",
+                            "2022-04-01", DateTimeOffset.UtcNow, [Owned]);
+                        return Json(JsonSerializer.Serialize(new RoleAdministrationEffects.Lease(facts, "owned",
+                            Guid.NewGuid(), "canary", new string('1', 32), new string('0', 64),
+                            SecretKit.Core.SecretStatus.Success), ManagementAdmission.Json));
+                    }
+                    FixtureSelector release = body.RootElement.Deserialize<FixtureSelector>(ManagementAdmission.Json)!;
+                    journal.Close("authenticated-owner", release);
+                    return Json(JsonSerializer.Serialize(
+                        Complete(release) with { AbsentResourceIds = [], RemainingResourceIds = [Owned] },
+                        ManagementAdmission.Json));
+                })));
+            NativeCaseResult result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
+            await Assert.That(result.Passed).IsFalse();
+            await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(env.PrerequisiteResults([new("AzureKeyVault", "offline", "approved-sandbox-cleanup")])
+                .Single().Confirmed).IsFalse();
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     private static object Credential(string role) => new { token = role + "-offline", expiresAt = "2099-01-01T00:00:00Z" };
     private static AudienceToken ArmToken(string role) => new(role + "-arm-offline",
         new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero), "https://management.azure.com/.default");

@@ -13,7 +13,7 @@ public static class NativeObservationReport
         "observed", "missing-registration", "missing-contract", "missing-effect", "contract-mismatch",
         "missing-input", "missing-prerequisite", "observer-unavailable", "effect-mismatch",
         "unexpected-cancellation", "deadline-exceeded", "cleanup-incomplete", "unexpected-failure",
-        "incomplete-execution"
+        "incomplete-execution", "legacy-privilege-id-cleanup-unavailable"
     };
 
     public static MachineReport Create(NativeRunRequest request, NativeReportContext context,
@@ -66,7 +66,9 @@ public static class NativeObservationReport
             NativeCaseResult? measured = measuredCases.GetValueOrDefault(definition.Key);
             string reason = substituted ? "substituted-result" : measured is null ? "incomplete-execution" :
                 !Reasons.Contains(measured.ReasonCode) ? "unexpected-failure" : measured.ReasonCode;
-            bool passed = measured is { Passed: true, EffectObserved: true, ReasonCode: "observed" } && !substituted;
+            if (reason == "observed" && measured is { CleanupIncomplete: true })
+                reason = "cleanup-incomplete";
+            bool passed = reason == "observed" && measured is { Passed: true, EffectObserved: true };
             if (passed && (processExitCode != 0 || processFailure is not null))
             {
                 passed = false;

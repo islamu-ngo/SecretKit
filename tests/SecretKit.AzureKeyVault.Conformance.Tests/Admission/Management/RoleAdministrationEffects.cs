@@ -242,7 +242,7 @@ internal static class RoleAdministrationEffects
             ValidateMeasurement(observed, lease, armed, selector, vault, scope, input.RoleDefinitionId,
                 RoleAdministrationCollector.Phase.After, baseline?.Sequence ?? 0);
             if (baseline is not null)
-                ManagementAdmission.Require(observed.ObservedAt >= baseline.ObservedAt, NativeFailure.ObserverUnavailable);
+                ManagementAdmission.Require(observed.StartedAt >= baseline.ObservedAt, NativeFailure.ObserverUnavailable);
             if (definition.Key.Case == "cancellation-boundary")
                 ManagementAdmission.Require(canceled && boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
             else if (definition.Key.Case == "lost-response-no-replay")
@@ -264,7 +264,6 @@ internal static class RoleAdministrationEffects
             if (receipt is not null) ManagementAdmission.Receipt(receipt, definition.Key.Case);
             bool denied = definition.Key.Case == "denied-authority";
             bool deletion = operation == "DeleteRoleAssignmentAsync" && !denied;
-            bool creation = operation == "CreateRoleAssignmentAsync" && !denied;
             if (receipt is not null)
             {
                 ValidateTargetMeasurement(observed, scope);
@@ -288,12 +287,7 @@ internal static class RoleAdministrationEffects
             probe.Contract(true, NativeFailure.ContractMismatch);
             probe.Effect(NativeObservation.Matched);
             ManagementAdmission.ConfirmInfrastructure(env, definition, lease.Facts);
-            ManagementAdmission.Confirm(env, definition, "selected-runtime-identity", "intended-principal-permission-observer");
-            if (result?.Status == SecretStatus.Success && !denied)
-                ManagementAdmission.Confirm(env, definition, "selected-administrative-identity",
-                    "scoped-administrative-rights", "azure-arm-public-cloud-rights");
-            if (creation || deletion)
-                ManagementAdmission.Confirm(env, definition, "azure-role-assignment-rights");
+            ManagementAdmission.Confirm(env, definition, "intended-principal-permission-observer");
         }
         finally
         {

@@ -209,6 +209,57 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     }
 
     [Test]
+    [Arguments("none")]
+    [Arguments("caller")]
+    [Arguments("deadline")]
+    public async Task WebhookDoesNotPublishBatchCanceledBeforeCommit(string cancellation)
+    {
+        await using var f = await NotificationCaptureScope.Create(notifications: ["owned-notification"]);
+        using var caller = new CancellationTokenSource();
+        var clock = new AzureNotificationFixtureProvisionerTests.ManualTime();
+        clock.Advance(f.Clock.GetUtcNow() - clock.GetUtcNow());
+        var timeout = TimeSpan.FromSeconds(10);
+        bool reached = false;
+        await using var receiver = new Webhook(f.Fixture.Journal, Owner, WebhookEndpoint,
+            new(4096, 16, 16, 128, 8, 16, 4096, timeout), clock, beforePublication: () =>
+            {
+                reached = true;
+                if (cancellation == "caller") caller.Cancel();
+                if (cancellation == "deadline") clock.Advance(timeout);
+            });
+        var binding = WebhookBinding(f);
+        var window = receiver.Arm(binding, []);
+        receiver.AttachCapture(window, f.Source, await Trigger(f));
+        var linked = receiver.WaitForLinkedDeliveryAsync(window, default);
+        using var request = Packet(f);
+
+        async Task<HttpStatusCode> Receive()
+        {
+            using var response = await receiver.ReceiveAsync(window, request, caller.Token);
+            return response.StatusCode;
+        }
+        bool published = cancellation == "none";
+        if (cancellation == "caller")
+            await Assert.That(async () => { _ = await Receive(); }).Throws<OperationCanceledException>();
+        else
+            await Assert.That(await Receive()).IsEqualTo(published ? HttpStatusCode.OK : HttpStatusCode.BadRequest);
+
+        await Assert.That(reached).IsTrue();
+        await Assert.That(linked.IsCompletedSuccessfully).IsEqualTo(published);
+        var measured = await receiver.CloseAsync(window, binding, default).WaitAsync(timeout);
+        if (published) await linked.WaitAsync(timeout);
+        else await Assert.That(async () => await linked.WaitAsync(timeout)).Throws<InvalidOperationException>();
+        await Assert.That(measured.TaskDrained).IsTrue();
+        await Assert.That(measured.Failure).IsEqualTo(published ? Webhook.Failure.None : Webhook.Failure.Protocol);
+        await Assert.That(measured.Deliveries.Count).IsEqualTo(published ? 1 : 0);
+        await Assert.That(measured.NativeTriggerRequestIds.Count).IsEqualTo(published ? 1 : 0);
+        await Assert.That(measured.UnlinkedEvents).IsEqualTo(0);
+        using var closed = Packet(f);
+        using var refused = await receiver.ReceiveAsync(window, closed, default);
+        await Assert.That(refused.StatusCode).IsEqualTo(HttpStatusCode.Gone);
+    }
+
+    [Test]
     public async Task WebhookRequiresOriginalDeclaredNotificationAndPreparedVault()
     {
         await using var f = await NotificationCaptureScope.Create();

@@ -892,7 +892,7 @@ public sealed class AzureNotificationFixtureProvisionerTests
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
     }
-    private sealed class ManualTime : TimeProvider
+    internal sealed class ManualTime : TimeProvider
     {
         private DateTimeOffset now = new(2026, 10, 15, 0, 0, 0, TimeSpan.Zero);
         private readonly List<ManualTimer> timers = [];

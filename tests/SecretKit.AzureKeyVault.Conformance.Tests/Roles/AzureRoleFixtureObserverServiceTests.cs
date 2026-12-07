@@ -246,7 +246,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         internal readonly RoleAdministrationEffects.Prepare Input;
         private readonly Uri origin;
         internal ServiceFixture(Uri? origin = null, bool borrowed = false,
-            string operation = "GetRoleDefinitionAsync", bool configureSelected = true)
+            string operation = "GetRoleDefinitionAsync", bool configureSelected = true, bool advanceClock = false)
         {
             this.origin = origin ?? new("https://fixture.invalid/");
             var member = RoleAdministrationEffects.Members.Single(m => m.Operation.EndsWith("." + operation, StringComparison.Ordinal));
@@ -258,7 +258,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             Credentials = Backends.Select(b => new Credential(b.Role)).ToArray();
             clients = Backends.Select(b => new HttpClient(b)).ToArray();
             var transports = clients.Select(c => new HttpClientTransport(c)).ToArray();
-            var clock = new ServiceClock();
+            var clock = new ServiceClock(advanceClock);
             var collector = new RoleAdministrationCollector(new("arm", Credentials[0], transports[0]),
                 new("intended", Credentials[1], transports[1]), new("denied", Credentials[2], transports[2]),
                 new("observer", Credentials[3], transports[3]), new(10, 100, 64 * 1024, TimeSpan.FromSeconds(10)),
@@ -322,9 +322,10 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             Native.Dispose();
         }
     }
-    private sealed class ServiceClock : TimeProvider
+    private sealed class ServiceClock(bool advance = false) : TimeProvider
     {
         private readonly DateTimeOffset epoch = DateTimeOffset.UtcNow;
-        public override DateTimeOffset GetUtcNow() => epoch;
+        private long ticks;
+        public override DateTimeOffset GetUtcNow() => advance ? epoch.AddTicks(Interlocked.Increment(ref ticks)) : epoch;
     }
 }

@@ -36,10 +36,12 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await using var f = new PurgeServiceFixture("denied-authority",
             statusDeniedPurge: true, statusDeniedVariant: variant);
         var tap = new CancellationStatusTap(f.Source);
-        await Assert.That((await f.RunOriginal(tap)).Passed).IsTrue();
+        var result = await f.RunOriginal(tap);
+        bool matches = variant == NativeProvisioningState.Succeeded;
         await Assert.That(f.Native.Selector.Variant).IsEqualTo("status." + variant);
         await Assert.That(tap.Checks.Count).IsEqualTo(1);
         await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(ReferenceEquals(tap.Start!.Result.Value, tap.Checks[0].Handle)).IsTrue();
         await Assert.That(tap.Checks[0].Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.SelectedPurges).IsEqualTo(1);
@@ -47,6 +49,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(f.IndependentStatusReads).IsEqualTo(1);
         await Assert.That(f.SetupPurges).IsEqualTo(0);
         await Assert.That(f.Native.Read().Released && f.Native.Read().Idle).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(result.Passed).IsEqualTo(matches);
+        await Assert.That(result.EffectObserved).IsEqualTo(matches);
+        await Assert.That(result.ReasonCode).IsEqualTo(matches ? "observed" : "contract-mismatch");
     }
 
     [Test]

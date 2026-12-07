@@ -26,7 +26,7 @@ internal static class NativeProgram
             {
                 if (provider == "Infisical")
                 {
-                    using NativeEnvironment environment = NativeEnvironment.Create(envelope.FixtureSettings);
+                    using NativeEnvironment environment = NativeEnvironment.Create(envelope.FixtureSettings, declaredScopes: request.Scopes);
                     InfisicalNativeCases.Register(registry, environment, request.Expected);
                     cases = (await NativeCaseRunner.RunAsync(registry, request.Expected, deadline.Token)).ToArray();
                     prerequisites = environment.PrerequisiteResults(request.Prerequisites);

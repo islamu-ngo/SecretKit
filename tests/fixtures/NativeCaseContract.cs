@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace SecretKit.TestFixtures;
 
 public readonly record struct NativeCaseKey(string Provider, string Operation, string Variant, string Scope, string Case)
@@ -64,7 +66,8 @@ public enum NativeFailure
     UnexpectedCancellation,
     DeadlineExceeded,
     CleanupIncomplete,
-    UnexpectedFailure
+    UnexpectedFailure,
+    LegacyPrivilegeIdCleanupUnavailable
 }
 
 public sealed class NativeCaseProbe
@@ -121,11 +124,17 @@ public sealed class NativeCaseProbe
         throw new NativeCaseFailureException(code);
     }
 
+    public void MarkCleanupIncomplete()
+    {
+        lock (gate) cleanupIncomplete = true;
+    }
+
     public NativeCaseResult Result(NativeCaseKey key, string? executionFailure = null)
     {
         lock (gate)
         {
             string code = failure ?? executionFailure ?? (!contract ? "missing-contract" : !effect ? "missing-effect" : "observed");
+            if (code == "observed" && cleanupIncomplete) code = "cleanup-incomplete";
             return new(key.Provider, key.Operation, key.Variant, key.Scope, key.Case,
                 code == "observed", effect, code, cleanupIncomplete);
         }
@@ -141,6 +150,7 @@ public sealed class NativeCaseProbe
         NativeFailure.UnexpectedCancellation => "unexpected-cancellation",
         NativeFailure.DeadlineExceeded => "deadline-exceeded",
         NativeFailure.CleanupIncomplete => "cleanup-incomplete",
+        NativeFailure.LegacyPrivilegeIdCleanupUnavailable => "legacy-privilege-id-cleanup-unavailable",
         _ => "unexpected-failure"
     };
 }
@@ -148,7 +158,7 @@ public sealed class NativeCaseProbe
 public sealed class NativeCaseFailureException(string reasonCode) : Exception(reasonCode);
 
 public sealed record NativeCaseResult(string Provider, string Operation, string Variant, string Scope,
-    string Case, bool Passed, bool EffectObserved, string ReasonCode, bool CleanupIncomplete = false);
+    string Case, bool Passed, bool EffectObserved, string ReasonCode, [property: JsonRequired] bool CleanupIncomplete = false);
 
 public static class NativeCaseRunner
 {

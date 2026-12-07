@@ -31,7 +31,7 @@ public sealed class AzureAuditEffectValidationTests
         if (mode != "complete")
             observed = [.. observed, Measured(query, AuditOperation.SecretSet, "independent-set")];
 
-        await Assert.That(() => AuditDiagnosticsEffects.MatchEvents(result, query, observed, Trigger))
+        await Assert.That(() => AuditDiagnosticsEffects.MatchEvents(result, query, observed, Trigger, AuditOperation.SecretGet))
             .Throws<NativeCaseFailureException>();
     }
 
@@ -55,7 +55,7 @@ public sealed class AzureAuditEffectValidationTests
             observed = [.. observed, Measured(query, AuditOperation.SecretSet, "independent-set")];
 
         await Assert.That(result.Events.Count).IsEqualTo(2);
-        AuditDiagnosticsEffects.MatchEvents(result, query, observed, Trigger);
+        AuditDiagnosticsEffects.MatchEvents(result, query, observed, Trigger, AuditOperation.SecretGet);
     }
 
     [Test]
@@ -72,7 +72,7 @@ public sealed class AzureAuditEffectValidationTests
             Measured(query, AuditOperation.SecretGet, Trigger),
             Measured(query, AuditOperation.SecretList, "independent-list"),
             Measured(query, AuditOperation.SecretSet, "independent-set")
-        ], Trigger);
+        ], Trigger, AuditOperation.SecretGet);
     }
 
     [Test]
@@ -87,7 +87,7 @@ public sealed class AzureAuditEffectValidationTests
             Measured(query, AuditOperation.SecretGet, Trigger),
             Measured(query, AuditOperation.SecretList, "independent-list"),
             Measured(query, AuditOperation.SecretSet, "independent-set")
-        ], Trigger)).Throws<NativeCaseFailureException>();
+        ], Trigger, AuditOperation.SecretGet)).Throws<NativeCaseFailureException>();
     }
 
     [Test]
@@ -99,7 +99,7 @@ public sealed class AzureAuditEffectValidationTests
         [
             Measured(query, AuditOperation.SecretGet, Trigger),
             Measured(query, AuditOperation.SecretGet, "independent-get")
-        ], Trigger)).Throws<NativeCaseFailureException>();
+        ], Trigger, AuditOperation.SecretGet)).Throws<NativeCaseFailureException>();
     }
 
     [Test]
@@ -125,10 +125,10 @@ public sealed class AzureAuditEffectValidationTests
             [selected, Measured(query, AuditOperation.SecretGet, "unrelated")];
 
         if (observation == "exact")
-            AuditDiagnosticsEffects.MatchEvents(result, query, observed, Trigger);
+            AuditDiagnosticsEffects.MatchEvents(result, query, observed, Trigger, AuditOperation.SecretGet);
         else
         {
-            var rejection = await Assert.That(() => AuditDiagnosticsEffects.MatchEvents(result, query, observed, Trigger))
+            var rejection = await Assert.That(() => AuditDiagnosticsEffects.MatchEvents(result, query, observed, Trigger, AuditOperation.SecretGet))
                 .Throws<NativeCaseFailureException>();
             await Assert.That(rejection!.Message).IsEqualTo("observer-unavailable");
         }

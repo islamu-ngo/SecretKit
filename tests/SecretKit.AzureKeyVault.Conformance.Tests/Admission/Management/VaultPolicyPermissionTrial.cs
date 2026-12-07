@@ -107,11 +107,11 @@ internal sealed class VaultPolicyPermissionTrial : IAsyncDisposable
     {
         // The record contains no material after snapshotting.
         internal PreparedFixture Fixture { get; } = fixture with { OwnedSet = null, Backup = null };
-        internal char[]? Set;
+        internal SecretMaterial? Set;
         internal byte[]? Backup;
         public void Dispose()
         {
-            if (Set is not null) Array.Clear(Set);
+            Set?.Dispose();
             if (Backup is not null) CryptographicOperations.ZeroMemory(Backup);
         }
     }
@@ -185,15 +185,11 @@ internal sealed class VaultPolicyPermissionTrial : IAsyncDisposable
                     owned.Add(copy);
                     if (fixture.OwnedSet is not null)
                     {
-                        copy.Set = fixture.OwnedSet.ExportCharacters();
-                        Require(copy.Set.Length is > 0 && copy.Set.Length <= limits.MaximumMaterialBytes);
-                        byte[] utf8 = new UTF8Encoding(false, true).GetBytes(copy.Set);
-                        try
-                        {
-                            Require(utf8.Length <= limits.MaximumMaterialBytes &&
-                                Convert.ToHexString(SHA256.HashData(utf8)) == fixture.Sha256);
-                        }
-                        finally { CryptographicOperations.ZeroMemory(utf8); }
+                        copy.Set = fixture.OwnedSet.Copy();
+                        bool valid = copy.Set.UseUtf8((limits.MaximumMaterialBytes, fixture.Sha256), static (utf8, state) =>
+                            utf8.Length is > 0 && utf8.Length <= state.MaximumMaterialBytes &&
+                            Convert.ToHexString(SHA256.HashData(utf8)) == state.Sha256);
+                        Require(valid);
                     }
                     if (fixture.Backup is not null)
                     {
@@ -457,7 +453,7 @@ internal sealed class VaultPolicyPermissionTrial : IAsyncDisposable
                 }
                 break;
             case SecretPermission.Set:
-                var secret = new KeyVaultSecret(f.Name, new string(owned.Set!));
+                var secret = new KeyVaultSecret(f.Name, owned.Set!.Reveal());
                 secret.Properties.Enabled = true;
                 var set = await client.SetSecretAsync(secret, token).ConfigureAwait(false);
                 ValidateProperties(set.Value.Properties, binding, f, exactVersion: false);
@@ -616,7 +612,7 @@ internal sealed class VaultPolicyPermissionTrial : IAsyncDisposable
                     writer.WriteStartObject();
                     if (owned.Fixture.Permission == SecretPermission.Set)
                     {
-                        writer.WriteString("value", owned.Set.AsSpan());
+                        owned.Set!.Use(writer, static (value, w) => w.WriteString("value", value));
                         writer.WriteStartObject("attributes");
                         writer.WriteBoolean("enabled", true);
                         writer.WriteEndObject();

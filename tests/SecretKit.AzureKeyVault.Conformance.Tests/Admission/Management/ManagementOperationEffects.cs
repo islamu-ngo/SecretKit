@@ -174,16 +174,17 @@ internal static class ManagementOperationEffects
             ValueTask<SecretStatus> CheckStatusAsync(CancellationToken cancellation) => selectedInvocation is null
                 ? handle.CheckStatusAsync(cancellation)
                 : selectedInvocation.RunCheckStatusAsync(selector, handle, cancellation);
+            NativeProvisioningState expectedState = definition.Key.Variant.StartsWith("status.", StringComparison.Ordinal)
+                ? Enum.Parse<NativeProvisioningState>(definition.Key.Variant["status.".Length..]) : lease.ExpectedState;
             if (definition.Key.Case == "denied-authority")
             {
-                ManagementAdmission.Require(status == SecretStatus.Denied, NativeFailure.ContractMismatch);
+                ManagementAdmission.Require(status == SecretStatus.Denied && measured.OperationState == expectedState,
+                    NativeFailure.ContractMismatch);
                 probe.Contract(true, NativeFailure.ContractMismatch);
                 probe.Effect(NativeObservation.Matched);
                 ManagementAdmission.ConfirmInfrastructure(env, definition, lease.Facts);
                 return;
             }
-            NativeProvisioningState expectedState = definition.Key.Variant.StartsWith("status.", StringComparison.Ordinal)
-                ? Enum.Parse<NativeProvisioningState>(definition.Key.Variant["status.".Length..]) : lease.ExpectedState;
             // An unrecognized notification state does not replace the handle's last known Pending state.
             var expectedHandleState = expectedState == NativeProvisioningState.Unknown &&
                 operation == ManagementMutation.UpdateNotification &&
@@ -208,8 +209,6 @@ internal static class ManagementOperationEffects
             probe.Contract(true, NativeFailure.ContractMismatch);
             probe.Effect(NativeObservation.Matched);
             ManagementAdmission.ConfirmInfrastructure(env, definition, lease.Facts);
-            ManagementAdmission.Confirm(env, definition, "selected-administrative-identity",
-                "scoped-administrative-rights", "azure-arm-public-cloud-rights");
         }
         finally
         {

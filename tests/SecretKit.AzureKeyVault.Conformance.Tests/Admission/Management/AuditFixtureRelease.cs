@@ -19,7 +19,7 @@ internal static class AuditFixtureRelease
         catch (Exception)
         {
             env.ConfirmPrerequisite(definition.Key.Scope, "approved-sandbox-cleanup", NativeObservation.Mismatched);
-            probe.Contract(false, NativeFailure.CleanupIncomplete);
+            probe.MarkCleanupIncomplete();
         }
     }
 }

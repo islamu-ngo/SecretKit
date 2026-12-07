@@ -335,13 +335,24 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task OriginalPolicyHandlerUsesNativeServiceWitnessAndOriginalCleanup(string boundary)
     {
         await using var f = new VaultServiceFixture(boundary);
-        var result = await f.RunOriginal();
+        NativePrerequisiteResult[] prerequisites = [];
+        var result = await f.RunOriginal(environment => prerequisites = environment.PrerequisiteResults(
+            [new("AzureKeyVault", "controlled", "selected-runtime-identity"),
+             new("AzureKeyVault", "controlled", "selected-administrative-identity"),
+             new("AzureKeyVault", "controlled", "scoped-administrative-rights"),
+             new("AzureKeyVault", "controlled", "azure-arm-public-cloud-rights"),
+             new("AzureKeyVault", "controlled", "intended-principal-permission-observer"),
+             new("AzureKeyVault", "controlled", "approved-sandbox-cleanup")]));
         await Assert.That(result.Passed).IsTrue();
         await Assert.That(f.PolicyWrites).IsEqualTo(boundary == "denied-authority" ? 0 : 1);
         await Assert.That(f.SelectedSends).IsEqualTo(1);
         await Assert.That(f.Native.Read().Released).IsTrue();
         await Assert.That(f.Native.Read().Resources.Length).IsEqualTo(14);
         await Assert.That(f.Native.Wire.Active || f.Native.Wire.Deleted).IsFalse();
+        string[] expected = boundary == "denied-authority" ? ["approved-sandbox-cleanup"] :
+            ["intended-principal-permission-observer", "approved-sandbox-cleanup"];
+        await Assert.That(prerequisites.Where(row => row.Confirmed).Select(row => row.Prerequisite))
+            .IsEquivalentTo(expected);
     }
 
     [Test]
@@ -740,7 +751,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             return result;
         }
 
-        internal async Task<NativeCaseResult> RunOriginal()
+        internal async Task<NativeCaseResult> RunOriginal(Action<OwnedAzureEnvironment>? observeReport = null)
         {
             object RuntimeCredential(string value) => new { token = value, expiresAt = "2099-01-01T00:00:00Z" };
             AudienceToken Arm(string value) => new(value, DateTimeOffset.MaxValue, "https://management.azure.com/.default");
@@ -781,7 +792,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                             Encoding.UTF8, "application/json")
                     };
                 })), Source.SelectedTransport, runtime, Source);
-            return (await NativeCaseRunner.RunAsync(registry, [definition], default)).Single();
+            var result = (await NativeCaseRunner.RunAsync(registry, [definition], default)).Single();
+            observeReport?.Invoke(environment);
+            return result;
         }
 
         internal async Task<HttpResponseMessage> Send(HttpRequestMessage request, string role, CancellationToken token)

@@ -48,9 +48,51 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
     }
 
-    private static async Task<NativeCaseResult> OriginalService(string operation, string variant, string boundary, bool noOp = false)
+    [Test]
+    [Arguments(-1)]
+    [Arguments(0)]
+    public async Task OriginalRoleMutationRequiresNonOverlappingObservations(int startOffsetTicks)
     {
-        await using var fixture = new ServiceFixture(borrowed: true);
+        string operation = RoleAdministrationEffects.Members.Single(m =>
+            m.Operation.EndsWith(".CreateRoleAssignmentAsync", StringComparison.Ordinal)).Operation;
+        var result = await OriginalService(operation, "scope.vault", "independent-effect",
+            afterStartOffsetTicks: startOffsetTicks);
+        bool matches = startOffsetTicks == 0;
+        await Assert.That(result.ReasonCode).IsEqualTo(matches ? "observed" : "observer-unavailable");
+        await Assert.That(result.Passed).IsEqualTo(matches);
+        await Assert.That(result.EffectObserved).IsEqualTo(matches);
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+    }
+
+    [Test]
+    [Arguments("CreateRoleAssignmentAsync", "independent-effect")]
+    [Arguments("DeleteRoleAssignmentAsync", "lost-response-no-replay")]
+    [Arguments("CreateRoleAssignmentAsync", "denied-authority")]
+    public async Task OriginalRoleMutationReportsPermissionObservationWithoutPrincipalAuthority(string method, string boundary)
+    {
+        string operation = RoleAdministrationEffects.Members.Single(m =>
+            m.Operation.EndsWith("." + method, StringComparison.Ordinal)).Operation;
+        NativePrerequisiteResult[] prerequisites = [];
+        var result = await OriginalService(operation, "scope.vault", boundary, observeReport: environment =>
+            prerequisites = environment.PrerequisiteResults(
+                [new("AzureKeyVault", "owned-source", "selected-runtime-identity"),
+                 new("AzureKeyVault", "owned-source", "selected-administrative-identity"),
+                 new("AzureKeyVault", "owned-source", "scoped-administrative-rights"),
+                 new("AzureKeyVault", "owned-source", "azure-arm-public-cloud-rights"),
+                 new("AzureKeyVault", "owned-source", "azure-role-assignment-rights"),
+                 new("AzureKeyVault", "owned-source", "intended-principal-permission-observer"),
+                 new("AzureKeyVault", "owned-source", "approved-sandbox-cleanup")]));
+        await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
+        await Assert.That(prerequisites.Where(row => row.Confirmed).Select(row => row.Prerequisite))
+            .IsEquivalentTo(["intended-principal-permission-observer", "approved-sandbox-cleanup"]);
+    }
+
+    private static async Task<NativeCaseResult> OriginalService(string operation, string variant, string boundary,
+        bool noOp = false, Action<OwnedAzureEnvironment>? observeReport = null, int? afterStartOffsetTicks = null)
+    {
+        await using var fixture = new ServiceFixture(borrowed: true, advanceClock: afterStartOffsetTicks is not null);
+        DateTimeOffset? baselineEnd = null;
+        bool forwardedAfter = false;
         fixture.Native.State.SelectedAssignmentNoOp = noOp;
         using var settings = JsonDocument.Parse(JsonSerializer.Serialize(new
         {
@@ -83,13 +125,37 @@ public sealed partial class AzureRoleFixtureProvisionerTests
                         await request.Content!.ReadAsByteArrayAsync(token), ManagementAdmission.Json)!;
                     fixture.Native.Selector = input.Selection;
                 }
-                return await fixture.Service.DispatchAsync(request, token);
+                var response = await fixture.Service.DispatchAsync(request, token);
+                if (afterStartOffsetTicks is not int offset || request.RequestUri.AbsolutePath != "/role/observe" ||
+                    !response.IsSuccessStatusCode)
+                    return response;
+                var measurement = await fixture.Read<RoleAdministrationEffects.Measurement>(response);
+                if (measurement.Phase == RoleAdministrationCollector.Phase.Baseline)
+                {
+                    baselineEnd = measurement.ObservedAt;
+                    return response;
+                }
+                using (response)
+                {
+                    var end = baselineEnd ?? throw new InvalidOperationException("missing controlled baseline");
+                    forwardedAfter = true;
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = fixture.Content(measurement with { StartedAt = end.AddTicks(offset) })
+                    };
+                }
             })), fixture.SelectedTransport, new HttpClientTransport(secretHttp));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
         await Assert.That(fixture.Native.Read().Released).IsTrue();
+        if (afterStartOffsetTicks is not null)
+        {
+            await Assert.That(forwardedAfter).IsTrue();
+            await Assert.That(fixture.SelectedBackend.Requests).IsEqualTo(1);
+        }
         await Assert.That(fixture.Native.State.VaultExists || fixture.Native.State.DeletedVaultExists).IsFalse();
         await Assert.That(fixture.Native.Credentials.All(c => !c.Disposed)).IsTrue();
+        observeReport?.Invoke(environment);
         return result;
     }
 
