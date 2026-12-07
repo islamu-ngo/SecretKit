@@ -83,19 +83,50 @@ public sealed class VerificationTests
     [Arguments("/*/*/InfisicalAuthenticationFieldTransitionTests/UpdatedMetadataWithoutAuthenticationTransitionCannotAdmit")]
     [Arguments("/*/*/InfisicalAuthenticationFieldTransitionTests/IssuedTokenPolicyMustFollowTheObservedConfiguration")]
     [Arguments("/*/*/InfisicalIdentityAuthenticationFamilyTests/ConfigurationBoundariesObserveFreshResourcesAndNeverReplay")]
+    [Arguments("/*/*/LdapDeclarationTests/NativeLdapRequiresDeclaredManagementScopeBeforeOpen")]
     [Arguments("/*/*/InfisicalPermissionFamilyTests/OrganizationRoleAccessDoesNotEstablishRuntimePrincipal")]
     [Arguments("/*/*/InfisicalMemberPermissionEffectTests/EachOrganizationReadNeedsItsOwnIngressRequest")]
     [Arguments("/*/*/InfisicalGroupPermissionEffectTests/DeniedOrganizationGroupCreatesCannotReuseAnIngressRequest")]
     [Arguments("/*/*/InfisicalRolePermissionEffectTests/DeniedOrganizationRoleCreatesCannotReuseAnIngressRequest")]
+    [Arguments("/*/*/InfisicalRolePermissionEffectTests/RoleCleanupRejectsUnmatchedTerminalActionEvidence")]
+    [Arguments("/*/*/InfisicalGroupPermissionEffectTests/GroupCleanupRejectsUnmatchedTerminalActionEvidence")]
+    [Arguments("/*/*/InfisicalMemberPermissionEffectTests/MemberCleanupRejectsUnmatchedTerminalActionEvidence")]
     [Arguments("/*/*/InfisicalRolePermissionEffectTests/FullPersistedRoleCannotBeReplacedByMetadataEcho")]
     [Arguments("/*/*/InfisicalGatewayPatchEffectTests/DirectInjectedEvidenceIsValidatedByHost")]
+    [Arguments("/*/*/InfisicalGatewayPatchEffectTests/GatewaySeedAcknowledgementMustMatchOriginalSettlement")]
+    [Arguments("/*/*/InfisicalGatewayPatchEffectTests/RejectedIdentitySeedCannotAuthorizeGatewayRemoval")]
+    [Arguments("/*/*/GatewayPatchDeclarationTests/NativeGatewayPatchRequiresDeclaredManagementScopeBeforeOpen")]
     [Arguments("/*/*/InfisicalProxyPatchEffectTests/OriginalProxyCleanupRequiresSettlementDeleteAcknowledgmentAndTerminalInventory")]
+    [Arguments("/*/*/InfisicalProxyPatchEffectTests/ConfiguredDeliveryCannotProveWrongFieldRejection")]
+    [Arguments("/*/*/ProxyPatchDeclarationTests/NativeProxyPatchRequiresDeclaredManagementScopeBeforeProjectBootstrap")]
     [Arguments("/*/*/InfisicalSqlRotationPatchTests/UnsettledWorkOrBorrowedDamageCannotBeForceCleaned")]
+    [Arguments("/*/*/InfisicalSqlRotationPatchTests/UnmatchedSeedCannotSelectAnObservationOrPatch")]
+    [Arguments("/*/*/InfisicalSqlRotationPatchSourceTests/*")]
+    [Arguments("/*/*/InfisicalDatabaseFamilyTests/*")]
     [Arguments("/*/*/InfisicalSqlRotationPatchCalibrationTests/PublicManagementSeamCalibratesSeparatePersistenceMaterialBackendAndJobJournals")]
     [Arguments("/*/*/InfisicalAuditPermissionEffectTests/UnclaimedSignedReadIngressCannotCertifyAuditPermission")]
     [Arguments("/*/*/InfisicalAuditPermissionEffectTests/SignedAccessSnapshotsMustPreservePriorDecisions")]
+    [Arguments("/*/*/InfisicalAuditPermissionEffectTests/PublishedSeedRequiresUnambiguousCredentialIssuance")]
     [Arguments("/*/*/InfisicalAuditPermissionEffectTests/LostOriginalReceiptRemainsImmutableWithoutReplay")]
+    [Arguments("/*/*/InfisicalAuditPermissionOriginalTests/OriginalSeedCensusMustAuthorizeReleaseBeforeAnyRemoval")]
+    [Arguments("/*/*/InfisicalAuditPermissionSourceTests/CancelledSeedSettlesAtItsOwnDispatchBoundary")]
+    [Arguments("/*/*/InfisicalAuditPermissionOriginalTests/OriginalPolicyAndActivationRequireTerminalCustodyBeforeRelease")]
+    [Arguments("/*/*/InfisicalAuditPermissionSourceTests/LostPolicyWriteBeforeReturnedReceiptStillNeedsOriginalCensus")]
+    [Arguments("/*/*/InfisicalAuditPermissionSourceTests/LostTemplateActivationUsesRecoveredMembershipBindings")]
     [Arguments("/*/*/InfisicalGovernanceFamilyTests/LostShareCreateCannotSettleCleanupWithoutItsOriginalId")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/OriginalCreationFenceSettlesLostOrRejectedCreate")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/UnprovenOriginalCreationNeverSelectsAnotherShare")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/PendingShareOriginalBlocksRecipientAndCleanup")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/SettledShareOriginalAllowsOnlyTheRemainingWork")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/RecipientLookupAloneCannotArmSelectedShareMutation")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/ObservedShareOperationDoesNotAttestAdministrativeRights")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/OnlyMeasuredPrerequisitesAreConfirmed")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/NativeOrganizationGroupExpiryRequiresDeclaredManagementScopeBeforeSetup")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/NativeProjectMembershipExpiryRequiresDeclaredManagementScopeBeforeSetup")]
+    [Arguments("/*/*/InfisicalPermissionFamilyTests/NativeTemporaryPrivilegeRequiresDeclaredManagementScopeBeforeSetup")]
+    [Arguments("/*/*/InfisicalPermissionFamilyTests/OriginalProjectPrivilegeCleanupRequiresAcknowledgedId")]
+    [Arguments("/*/*/InfisicalPermissionFamilyTests/OriginalLegacyPrivilegeRequiresIdBoundCleanupBeforeSetup")]
+    [Arguments("/*/*/InfisicalPermissionFamilyTests/NegativePolicyAndReadbacksNeverConfirmUnknownPrimaryShapes")]
     [Arguments("/*/*/InfisicalShareObserverTests/FiniteShareRejectsMissingOrFalseExhaustion")]
     [Arguments("/*/*/InfisicalShareObserverTests/ShareDeliveryPreservesExplicitFiniteOrUnlimitedMeasurements")]
     [Arguments("/*/*/InfisicalGovernanceFamilyTests/FiniteShareDeliveryRespectsCapWithInjectedObserver")]
@@ -113,14 +144,56 @@ public sealed class VerificationTests
     [Arguments("/*/*/InfisicalGovernanceFamilyTests/CleanupNeverDeletesASubstitutedResourceId")]
     [Arguments("/*/*/InfisicalGovernanceFamilyTests/ShareCleanupRequiresConfirmedOrganization")]
     [Arguments("/*/*/InfisicalGovernanceFamilyTests/RenamedAcknowledgedShareCannotBeCertifiedAsCleaned")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/CorroboratedShareDeletionAllowsAbsentResponseName")]
     [Arguments("/*/*/InfisicalSqlInputEffectTests/SqlSeedWithoutTerminalSettlementRetainsDefinitionAndFolder")]
     [Arguments("/*/*/InfisicalSqlInputEffectTests/SqlUpdateWithoutTerminalSettlementRetainsDefinitionLeaseAndFolder")]
     [Arguments("/*/*/InfisicalSqlInputEffectTests/SqlCleanupRequiresIndependentDefinitionAndLeaseAgreement")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/SqlCleanupLeavesReplacementDefinitionAndItsLeaseUntouched")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/SqlAppliedButAbsentFenceCannotAuthorizeCleanup")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/SqlCleanupRefusesAnInventoryContainingAnUnownedLease")]
     [Arguments("/*/*/InfisicalSqlInputEffectTests/SqlCleanupRetainsDefinitionWhenLeaseRevocationIsUnconfirmed")]
     [Arguments("/*/*/InfisicalNonSqlInputEffectTests/UpdateWithoutTerminalSettlementRetainsOwnedDefinition")]
     [Arguments("/*/*/InfisicalNonSqlInputEffectTests/SeedWithoutTerminalSettlementRetainsOwnedDefinitionAndFolder")]
     [Arguments("/*/*/InfisicalNonSqlInputEffectTests/CleanupDoesNotDeleteAReplacementDefinitionAtAnOwnedName")]
+    [Arguments("/*/*/InfisicalNonSqlInputEffectTests/EitherNonemptyLeaseInventoryRetainsDefinitionAndFolder")]
+    [Arguments("/*/*/InfisicalNonSqlInputEffectTests/LostOpenAndIncompleteClosePreserveBothFailureSignals")]
+    [Arguments("/*/*/InfisicalNonSqlInputEffectTests/NativeNonSqlDefinitionChecksScopeBeforeSendingProfiles")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/RejectedSqlCloseDoesNotMaskLostOpen")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/NativeSqlDefinitionChecksScopeBeforeSendingProfiles")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/OmittedSqlInputsRequireTheOriginalCommittedUpdate")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/RejectedRotationCloseDoesNotMaskLostOpen")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/LateOriginalDeliveryCannotAuthorizeRotationRemoval")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/RejectedRecoveryCannotMaskLostSettlementOrRemoveRotation")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/OriginalReceiptAndRecoveryCensusMustAgreeBeforeRelease")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/RecoveryCannotRewriteAnAcceptedRotationSettlement")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/OriginalRotationEvidencePinsCanonicalOwnershipBeforeRecovery")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/IneligibleRecoveryDoesNotIssueDestructiveAuthority")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/ChangedIngressAfterRecoveryInvalidatesReleaseAtRemoval")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/LostSettlementRejectsWrappedOriginalGeneration")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/LostSettleCannotReleaseAnIdentityOmittedFromRecovery")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/LostSettleCanReleaseAfterJournaledIdentityAndResourceRetirement")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/FormerDestructiveCloseCannotReleaseAnOpenedRoot")]
+    [Arguments("/*/*/InfisicalRotationMaterialTests/RejectedMaterialCloseDoesNotMaskLostOpen")]
+    [Arguments("/*/*/RotationDeclarationTests/NativeRotationRequiresDeclaredScopeBeforeOpen")]
+    [Arguments("/*/*/InfisicalAuthenticationFamilyTests/RejectedExpiryCloseDoesNotMaskLostArm")]
+    [Arguments("/*/*/InfisicalAuthenticationFamilyTests/NativeExpiryArmRequiresSelectedDeploymentRelease")]
+    [Arguments("/*/*/InfisicalAuthenticationExpiryObserverTests/NativeExpiryArmAcceptsOnlyTheAdmittedRuntimeRelease")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/LostRenewalOpenRetainsDiagnosisAcrossCloseOutcomes")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/NativeRenewalChecksScopeBeforeCredentialBearingOpen")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/ForeignIngressAfterCommittedRenewalCannotAuthorizeRemoval")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/PreSnapshotFailureRetainsDiagnosisAndOriginalRenewalPostAcrossRejectedRecovery")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/OriginalRenewalReceiptAndRecoveryCensusMustAgreeBeforeRelease")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/RecoveryCannotRewriteAnAcceptedRenewalSettlement")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/RecoveryCannotOmitOwnedCaptureOrAcceptUnqualifiedLifetime")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/SettlementRejectsBorrowedRowInReplacementAndSameCredentialMismatches")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/QualifiedRenewalLifetimeRejectsOverflowAndMalformedBaselines")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/ReceiptCommitCountAndExpectationContradictionsRejectRelease")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/DirectRecoveryAndReleaseHttpBoundariesEnforceSingleUseAndExactCensus")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/IneligibleRenewalRecoveryDoesNotIssueDestructiveAuthority")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/ChangedIngressAfterRecoveryInvalidatesRenewalReleaseAtRemoval")]
+    [Arguments("/*/*/InfisicalPeriodicRenewalTests/FormerDestructivePeriodicCloseCannotReleaseAnOpenedRoot")]
     [Arguments("/*/*/InfisicalRotationMutationTests/ScheduledSettlementRejectsContradictoryGenerationAccounting")]
+    [Arguments("/*/*/InfisicalRotationMutationTests/PartialSettlementCannotClaimMoreQueuedRotationsThanGenerations")]
     [Arguments("/*/*/InfisicalRotationMutationTests/OriginalReceiptDistinguishesBeforeSendCancellationFromPossibleCommit")]
     [Arguments("/*/*/InfisicalRotationMutationTests/DeferredOriginalBackendWorkSettlesWithoutRedispatch")]
     [Arguments("/*/*/InfisicalRotationMutationTests/UnknownReceiptRemainsUnknownAcrossOriginalTerminalOutcomes")]
@@ -139,20 +212,35 @@ public sealed class VerificationTests
     [Arguments("/*/*/AzureVaultFixtureProvisionerTests/NotificationRawProofSurvivesOuterSdkCancellationButNotBeforeDrain")]
     [Arguments("/*/*/AzureVaultFixtureProvisionerTests/NotificationDisposalJoinsEveryOriginalBorrower")]
     [Arguments("/*/*/AzureVaultFixtureProvisionerTests/RejectedWebhookBatchDoesNotPublishItsValidPrefix")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/WebhookDoesNotPublishBatchCanceledBeforeCommit")]
     [Arguments("/*/*/AzureVaultFixtureProvisionerTests/WebhookAppliesCumulativeEventLimitWithoutPublishingAnOverflowingBatch")]
     [Arguments("/*/*/AzureNotificationFixtureReleaseTests/NotificationObservationRequiresExactUnorderedTriggerMembership")]
+    [Arguments("/*/*/AzureNotificationFixtureReleaseTests/OriginalVersionTriggerRequiresReadContrastWithoutConfirmingIdentity")]
     [Arguments("/*/*/AzureNotificationFixtureReleaseTests/InstalledNotificationRegistrationRefusesPopulatedFixtureSettings")]
+    [Arguments("/*/*/AzureNotificationFixtureReleaseTests/DeniedNotificationReadRequiresBoundUnchangedState")]
     [Arguments("/*/*/AzureVaultFixtureProvisionerTests/SignedDeliveryRequiresBodyToMatchDeclaredLength")]
     [Arguments("/*/*/AzureManagementOperationNativeCaptureTests/NotificationWebhookAuthenticationNativePairRoundtrips")]
     [Arguments("/*/*/AzureManagementOperationNativeCaptureTests/NotificationWebhookAuthenticationNativeReadDoesNotSupplyMissingAuthority")]
     [Arguments("/*/*/AzureManagementOperationNativeCaptureTests/NotificationWebhookAuthenticationNativeReadReturnsActualFieldsNotRequestedPair")]
     [Arguments("/*/*/AzureNotificationFixtureReleaseTests/NotificationObservationRejectsEvidenceOutsideTheArmedWindow")]
     [Arguments("/*/*/AzureNotificationFixtureReleaseTests/MutationObservationRequiresEvidenceStrictlyAfterItsBaseline")]
+    [Arguments("/*/*/AzureNotificationFixtureReleaseTests/NotificationDeleteRequiresConsistentScopedExclusionIdentity")]
+    [Arguments("/*/*/AzureNotificationFixtureReleaseTests/NotificationReadRequiresDisjointScopedDeliveryAndExclusionIdentity")]
+    [Arguments("/*/*/AzureRoleFixtureReleaseTests/FailedReleaseDoesNotMaskPrimaryRolePrepareFailure")]
+    [Arguments("/*/*/AzureNotificationFixtureReleaseTests/OriginalPreparationFailureReleasesOnlyOriginalSelector")]
+    [Arguments("/*/*/AzureNotificationFixtureReleaseTests/OriginalHandlerRequiresClosedDrainedExactOwnedAbsence")]
     [Arguments("/*/*/AzureManagementFamilyTests/RemovedSubscriptionRequiresAnExclusionForEveryConfiguredEvent")]
     [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusUnknownNotificationUpdateHistoricalFlushRetryClosesBeforeReleaseMeasurement")]
     [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusUnknownNotificationUpdateIndependentHistoricalFlushRetryClosesBeforeReleaseMeasurement")]
     [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusUnknownNotificationUpdateCancellationHistoricalFlushRetryClosesBeforeReleaseMeasurement")]
     [Arguments("/*/*/InfisicalIdentityFamilyTests/TemplateUnlinkRemovesAuthMethodFromExactIdentityReadback")]
+    [Arguments("/*/*/InfisicalIdentityFamilyTests/CleanupRequiresAcknowledgedIdentityAndCompleteScopedAbsence")]
+    [Arguments("/*/*/InfisicalIdentityFamilyTests/IdentityListRequiresMatchingObserverInventoryAfterSelection")]
+    [Arguments("/*/*/InfisicalIdentityFamilyTests/EveryExecutableVariantAndCaseUsesOwnedStateThroughPublicSdk")]
+    [Arguments("/*/*/InfisicalIdentitySearchEffectTests/LdapLastLoginSelectedPageMatchesIndependentEnd")]
+    [Arguments("/*/*/InfisicalIdentityTemplateEffectTests/OriginalTemplateCleanupRequiresValidatedCreateOwnership")]
+    [Arguments("/*/*/InfisicalIdentityTemplateEffectTests/OriginalLdapTemplateRequiresAcknowledgementBeforeAttachOrLogin")]
+    [Arguments("/*/*/InfisicalIdentityTemplateEffectTests/OriginalSelectedTemplateDeleteRequiresPresentUnusedTarget")]
     [Arguments("/*/*/AzurePropertyCleanupTests/RecoveryWitnessRequiresBothExactVersionsOrNeither")]
     [Arguments("/*/*/AzurePropertyCleanupTests/TagClearReportsEffectOnlyWithBothExactValues")]
     [Arguments("/*/*/AzurePropertyCleanupTests/LifecycleStatusCleanupRequiresCompleteActiveAbsence")]
@@ -160,6 +248,9 @@ public sealed class VerificationTests
     [Arguments("/*/*/AzureRecoveryPreflightTests/SelectedRecoveryRequiresAnExactDeletedSeed")]
     [Arguments("/*/*/AzureBackupRestoreWitnessTests/RestoredVersionMatchesOnlyTheSelectedVaultAndSeededMetadata")]
     [Arguments("/*/*/AzureRestoreInventoryTests/RestoreRequiresCompleteInventoryOfTheExactDestinationSecret")]
+    [Arguments("/*/*/AzureRestoreInventoryTests/AppliedRestoreDoesNotDeleteAnUnverifiedDestination")]
+    [Arguments("/*/*/AzureRestoreInventoryTests/RestoreCleansUpSourceWhenOnlyFirstSeedSucceeds")]
+    [Arguments("/*/*/AzureRestoreInventoryTests/RestoreDoesNotDeleteSourceWithoutExactAcknowledgedSeedInventory")]
     [Arguments("/*/*/AzureRestoreInventoryTests/RestoreRejectedBeforeDispatchDoesNotDeleteDestination")]
     [Arguments("/*/*/AzureRestoreInventoryTests/RestoreWithoutAnAcknowledgedResponseDoesNotDeleteDestination")]
     [Arguments("/*/*/AzureRestoreInventoryTests/RestoreDeniedByProviderDoesNotDeleteDestination")]
@@ -169,8 +260,17 @@ public sealed class VerificationTests
     [Arguments("/*/*/AzureClientObserverCoordinatesTests/ExactReadRequiresIndependentObserverCoordinates")]
     [Arguments("/*/*/AzureClientObserverCoordinatesTests/InvalidSeedMustNotReturnSelectedMaterial")]
     [Arguments("/*/*/AzureClientObserverCoordinatesTests/VaultInventoryRequiresExactIndependentBaseIdentifiers")]
+    [Arguments("/*/*/AzureClientObserverCoordinatesTests/CleanupDeletesOnlyIndependentlyVerifiedFixtureNames")]
     [Arguments("/*/*/AzureAuditEffectValidationTests/DeadlineRequiresSelectedTriggerInExactQueryWindow")]
+    [Arguments("/*/*/AzureRoleFixtureProvisionerTests/AuditNonReturningQueriesRequireExactIndependentTrigger")]
     [Arguments("/*/*/AzureVaultFixtureProvisionerTests/OriginalPurgeStatusRejectsObservationsBeforeTheBaseline")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/OriginalPurgeStatusHandlerJoinsIndependentStateAndExactOwnedAbsence")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/StatusDeniedPurgeStatusRowsRunOriginalDeniedHandler")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/OriginalGetVaultRequiresUnambiguousIndependentProvisioningState")]
+    [Arguments("/*/*/AzureRoleFixtureProvisionerTests/AuditOriginalHandlerUsesSourceOwnedOriginalSetAndStrictRelease")]
+    [Arguments("/*/*/AzureRoleFixtureProvisionerTests/OriginalRoleMutationReportsPermissionObservationWithoutPrincipalAuthority")]
+    [Arguments("/*/*/AzureRoleFixtureProvisionerTests/OriginalRoleMutationRequiresNonOverlappingObservations")]
+    [Arguments("/*/*/AzureVaultFixtureProvisionerTests/OriginalPolicyHandlerUsesNativeServiceWitnessAndOriginalCleanup")]
     [Arguments("/*/*/AzureVaultNotificationEffectValidationTests/SingleDeletedVaultRequiresExactIndependentMetadata")]
     [Arguments("/*/*/AzureManagementFamilyTests/WebhookEvidenceCannotReuseAnEventIdForDifferentTypes")]
     [Arguments("/*/*/AzureRoleEffectValidationTests/SuccessfulMutationPreservesUnrelatedAssignmentInventory")]
@@ -179,7 +279,12 @@ public sealed class VerificationTests
     [Arguments("/*/*/AzureManagementOperationStatusCollectorTests/CredentialAcquisitionCannotExtendTheArmedStatusWindow")]
     [Arguments("/*/*/InfisicalStaticFamilyTests/AppliedUpdateRequiresChangedValueAndIndependentVersionAdvance")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/FolderDeletionRequiresOriginalIdAndNameToBeAbsent")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/TagCleanupRequiresAcknowledgedAndIndependentlyVerifiedIdentity")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/EveryOrganizationVariantAndCaseUsesItsTypedBranch")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/EnvironmentCleanupRequiresAcknowledgedAndCorroboratedIdentity")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/EnvironmentObservationRequiresExactConcealmentAndDeletedMetadata")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ImportDeletionRequiresExactAbsenceAndEmptyOwnedDestination")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ImportedGroupOrderDistinguishesEnvironmentsSharingAPath")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/DestinationContractGapStaysUnavailableAfterActualSdkObservation")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/SuccessfulImportDoesNotCertifyPrincipalsOrDeployedApiRevision")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ImportEffectObservationRequiresExactIndependentSeedInventory")]
@@ -187,17 +292,138 @@ public sealed class VerificationTests
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/UnacknowledgedImportRemovalRequiresConfirmedDestinationCleanup")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/SelectedImportObservationRejectsContradictoryConfiguration")]
     [Arguments("/*/*/InfisicalStaticFamilyTests/BulkDeletionPreservesUnselectedSeed")]
+    [Arguments("/*/*/InfisicalStaticFamilyTests/BulkCreatePersonalInterruptionRequiresAReachableSendBoundary")]
+    [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/IneligibleBulkRecoveryCannotAuthorizeStorageRemovalOrDropRegistration")]
+    [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/RejectedBulkRecoveryRetainsPrimaryDiagnosisAndOwnedStorage")]
+    [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/NativeBulkAuxiliaryChecksScopeBeforeProtectedBaselineOpen")]
+    [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/ChangedBulkStateAfterRecoveryInvalidatesReleaseAtRemoval")]
+    [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/BulkRecoveryCannotRewriteSettledFactsOrContradictReceipt")]
+    [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/FormerDestructiveBulkCloseCannotRemoveOwnedStorage")]
+    [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/DirectBulkRecoveryAndReleaseHttpBoundariesEnforceSingleUse")]
+    [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/IndependentStoragePermissionAndTerminalFaultsCannotPass")]
+    [Arguments("/*/*/InfisicalBulkAuxiliaryEffectTests/HostRejectsUnboundDirectInjectedSourceEvidence")]
+    [Arguments("/*/*/InfisicalStaticFamilyTests/StaticFolderCleanupRequiresVerifiedIdentityAndConfirmedDescendantAbsence")]
+    [Arguments("/*/*/InfisicalStaticFamilyTests/ImportedReadRetainsSourceUntilDestinationRemovalIsConfirmed")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ValidationDeletionRejectsASameNameReplacement")]
+    [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ValidationCleanupRequiresUnambiguousExactOwnedIdentity")]
     [Arguments("/*/*/InfisicalImportPolicyFamilyTests/ExactEventBarriersRetainReceiptsAndNeverReplay")]
     [Arguments("/*/*/InfisicalStaticFamilyTests/PortableInventoryRequiresExpectedVersionsInBothLists")]
     [Arguments("/*/*/InfisicalLifecycleFamilyTests/DynamicDeletionRequiresOriginalIdToBeAbsentFromInventory")]
+    [Arguments("/*/*/InfisicalLifecycleFamilyTests/DynamicCleanupRequiresAcknowledgedDefinitionIdentity")]
+    [Arguments("/*/*/InfisicalLifecycleFamilyTests/LifecycleFolderCleanupPreservesPendingDiagnosis")]
+    [Arguments("/*/*/InfisicalLifecycleFamilyTests/LifecycleFolderCleanupRequiresVerifiedIdentityAndExactAbsence")]
+    [Arguments("/*/*/InfisicalLifecycleFamilyTests/DefaultDatabaseRotationFixtureRejectsIndependentMismatchAndFailedCleanup")]
+    [Arguments("/*/*/InfisicalLifecycleFamilyTests/DefaultDatabaseRotationFixtureUsesTypedManagementAndRemovesOwnedConfiguration")]
+    [Arguments("/*/*/InfisicalLifecycleFamilyTests/RegisteredDefaultRotationPreservesDiagnosisOnBackendCleanup")]
+    [Arguments("/*/*/InfisicalLifecycleFamilyTests/LegacyGetTokenCancellationRequiresTheDeclaredSessionState")]
+    [Arguments("/*/*/InfisicalAuthenticationIssuanceOriginalTests/DeniedProofPacketMustMatchBeforeFixtureSetup")]
+    [Arguments("/*/*/InfisicalAuthenticationIssuanceOriginalTests/PendingRecoveryCannotAuthorizeIssuanceRemoval")]
+    [Arguments("/*/*/InfisicalAuthenticationIssuanceOriginalTests/RejectedIssuanceRecoveryRetainsPrimaryDiagnosisAndOriginalLogin")]
+    [Arguments("/*/*/InfisicalAuthenticationIssuanceOriginalTests/NativeAuthenticationIssuanceChecksScopeBeforeCapabilityBearingReserve")]
+    [Arguments("/*/*/InfisicalAuthenticationIssuanceTests/IneligibleIssuanceRecoveryDoesNotIssueDestructiveAuthority")]
+    [Arguments("/*/*/InfisicalAuthenticationIssuanceTests/ChangedIssuanceStateAfterRecoveryInvalidatesReleaseAtRemoval")]
+    [Arguments("/*/*/InfisicalAuthenticationIssuanceTests/IssuanceRecoveryCannotRewriteSettledFactsOrContradictReceipt")]
+    [Arguments("/*/*/InfisicalAuthenticationIssuanceTests/FormerDestructiveIssuanceCloseCannotReleaseAnOpenedRoot")]
+    [Arguments("/*/*/InfisicalAuthenticationIssuanceTests/DirectIssuanceRecoveryAndReleaseHttpBoundariesEnforceSingleUse")]
+    [Arguments("/*/*/InfisicalAuthenticationIssuanceCalibrationTests/PrivateSourceRejectsRebindingOrReplayBeforeProviderDispatch")]
     [Arguments("/*/*/InfisicalAuthenticationFamilyTests/CanceledRevocationCannotPassFromAnUnfencedSnapshot")]
+    [Arguments("/*/*/InfisicalAuthenticationFamilyTests/RevocationRequiresExactlyOneIssuedInventoryRow")]
+    [Arguments("/*/*/InfisicalAuthenticationFamilyTests/UniversalLoginAdmitsCoordinatesBeforeFixtureSetup")]
+    [Arguments("/*/*/InfisicalIdentityAuthenticationFamilyTests/CloudAttachInterruptionRequiresConstructibleRequest")]
+    [Arguments("/*/*/InfisicalIdentityAuthenticationFamilyTests/SpiffeAttachInterruptionRequiresConstructibleRequest")]
+    [Arguments("/*/*/InfisicalSpiffeRefreshGateTests/RejectedSpiffeRecoveryRetainsPrimaryDiagnosisAndOwnedResources")]
+    [Arguments("/*/*/InfisicalSpiffeRefreshGateTests/ForeignSpiffeIngressCannotAuthorizeCacheRemovalOrDropRegistration")]
+    [Arguments("/*/*/InfisicalSpiffeRefreshGateTests/NativeSpiffeRefreshChecksScopeBeforeCapabilityBearingOpen")]
+    [Arguments("/*/*/InfisicalSpiffeRefreshGateTests/ChangedSpiffeStateAfterRecoveryInvalidatesReleaseAtRemoval")]
+    [Arguments("/*/*/InfisicalSpiffeRefreshGateTests/SpiffeRecoveryCannotRewriteSettledFactsOrContradictReceipt")]
+    [Arguments("/*/*/InfisicalSpiffeRefreshSourceTests/FenceRejectsLateSameIdentityIngressAndCannotHideItInCleanup")]
+    [Arguments("/*/*/InfisicalSpiffeRefreshSourceTests/FormerDestructiveSpiffeCloseCannotRemoveOwnedCacheOrTokens")]
+    [Arguments("/*/*/InfisicalSpiffeRefreshSourceTests/DirectSpiffeRecoveryAndReleaseHttpBoundariesEnforceSingleUse")]
+    [Arguments("/*/*/InfisicalSpiffeRefreshSourceTests/LostSourceReplyStillClosesRootWithoutReplay")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/CleanupRejectsAProjectIdSubstitutedUnderTheOwnedSlug")]
+    [Arguments("/*/*/InfisicalWorkloadTransitionEffectTests/IneligibleWorkloadRecoveryCannotAuthorizeResourceRemovalOrDropRegistration")]
+    [Arguments("/*/*/InfisicalWorkloadTransitionEffectTests/RejectedWorkloadRecoveryRetainsPrimaryDiagnosisAndOwnedResources")]
+    [Arguments("/*/*/InfisicalWorkloadTransitionEffectTests/NativeWorkloadTransitionChecksScopeBeforeCapabilityBearingReserve")]
+    [Arguments("/*/*/InfisicalWorkloadTransitionEffectTests/ChangedWorkloadStateAfterRecoveryInvalidatesReleaseAtRemoval")]
+    [Arguments("/*/*/InfisicalWorkloadTransitionEffectTests/WorkloadRecoveryCannotRewriteSettledFactsOrContradictReceipt")]
+    [Arguments("/*/*/InfisicalWorkloadTransitionSourceTests/FormerDestructiveWorkloadCloseCannotRemoveOwnedResources")]
+    [Arguments("/*/*/InfisicalWorkloadTransitionSourceTests/DirectWorkloadRecoveryAndReleaseHttpBoundariesEnforceSingleUse")]
+    [Arguments("/*/*/InfisicalWorkloadTransitionSourceTests/CollisionRecoveryCannotCloseAnotherOwnedRoot")]
+    [Arguments("/*/*/InfisicalWorkloadTransitionSourceTests/OriginalRootCloseDrainsPreenrolledIssuerWithoutOpenReply")]
+    [Arguments("/*/*/InfisicalWorkloadTransitionGateTests/OriginalRoutesRejectIndependentCausalFaults")]
+    [Arguments("/*/*/InfisicalAuthTemplatePermissionEffectTests/IneligibleAuthTemplateRecoveryCannotAuthorizeResourceRemovalOrDropRegistration")]
+    [Arguments("/*/*/InfisicalAuthTemplatePermissionEffectTests/RejectedAuthTemplateRecoveryRetainsPrimaryDiagnosisAndOwnedResources")]
+    [Arguments("/*/*/InfisicalAuthTemplatePermissionEffectTests/NativeAuthTemplatePermissionChecksScopeBeforeCapabilityBearingReserve")]
+    [Arguments("/*/*/InfisicalAuthTemplatePermissionEffectTests/ChangedAuthTemplateStateAfterRecoveryInvalidatesReleaseAtRemoval")]
+    [Arguments("/*/*/InfisicalAuthTemplatePermissionEffectTests/AuthTemplateRecoveryCannotContradictLiveOriginalReceipt")]
+    [Arguments("/*/*/InfisicalAuthTemplatePermissionEffectTests/PersistedStateNotMutationResponseDeterminesSuccess")]
+    [Arguments("/*/*/InfisicalAuthTemplatePermissionSourceTests/FormerDestructiveAuthTemplateCloseCannotRemoveOwnedResources")]
+    [Arguments("/*/*/InfisicalAuthTemplatePermissionSourceTests/DirectAuthTemplateRecoveryAndReleaseHttpBoundariesEnforceSingleUse")]
+    [Arguments("/*/*/InfisicalAuthTemplatePermissionSourceTests/OriginalRootRecoversCanonicalResourcesWithoutAnyOpenResponse")]
+    [Arguments("/*/*/InfisicalAuthTemplatePermissionSourceTests/CleanupFencesAndDrainsIssuerAdmittedBeforeLostOpen")]
+    [Arguments("/*/*/InfisicalAuthTemplatePermissionOriginalTests/LostOriginalOutcomeReconcilesWithoutMutationReplay")]
+    [Arguments("/*/*/InfisicalAuthenticationFamilyTests/IneligibleExpiryRecoveryCannotDestroyKeyOrDropRegistration")]
+    [Arguments("/*/*/InfisicalAuthenticationFamilyTests/RejectedExpiryRecoveryAfterObserveFailureRetainsPrimaryDiagnosisAndRegistration")]
+    [Arguments("/*/*/InfisicalAuthenticationExpiryObserverTests/FormerDestructiveExpiryCloseCannotDestroyKeyOrDropRegistration")]
+    [Arguments("/*/*/InfisicalAuthenticationExpiryObserverTests/DirectExpiryRecoveryAndReleaseHttpBoundariesEnforceSingleUse")]
+    [Arguments("/*/*/InfisicalAuthenticationExpiryObserverTests/ChangedExpiryStateAfterRecoveryInvalidatesReleaseAtRemoval")]
+    [Arguments("/*/*/InfisicalAuthenticationExpiryObserverTests/CloseWindowFailureDoesNotMaskPrimaryCallbackException")]
+    [Arguments("/*/*/InfisicalAuthenticationExpiryObserverTests/ExpiryRecoveryCannotContradictLiveLoginReceipt")]
+    [Arguments("/*/*/InfisicalRotationMaterialTests/IneligibleMaterialRecoveryCannotRemoveOwnedResourcesOrDropRegistration")]
+    [Arguments("/*/*/InfisicalRotationMaterialTests/RejectedMaterialRecoveryAfterReadFailureRetainsPrimaryDiagnosisAndResources")]
+    [Arguments("/*/*/InfisicalRotationMaterialTests/FormerDestructiveMaterialCloseCannotRemoveOwnedResources")]
+    [Arguments("/*/*/InfisicalRotationMaterialTests/DirectMaterialRecoveryAndReleaseHttpBoundariesEnforceSingleUse")]
+    [Arguments("/*/*/InfisicalRotationMaterialTests/ChangedMaterialStateAfterRecoveryInvalidatesReleaseAtRemoval")]
+    [Arguments("/*/*/InfisicalRotationMaterialTests/MaterialRecoveryCannotContradictObservedReadStatus")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/IneligibleSqlRecoveryCannotRemoveRootOrDropRegistration")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/RejectedSqlRecoveryAfterObserveFailureRetainsPrimaryDiagnosisAndRoot")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/FormerDestructiveSqlCloseCannotRemoveOwnedRoot")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/DirectSqlRecoveryAndReleaseHttpBoundariesEnforceSingleUse")]
+    [Arguments("/*/*/InfisicalSqlInputEffectTests/ChangedSqlStateAfterRecoveryInvalidatesReleaseAtRemoval")]
+    [Arguments("/*/*/InfisicalSqlInputObserverTests/SqlRecoveryCannotContradictLiveMutationReceipt")]
+    [Arguments("/*/*/InfisicalNonSqlInputEffectTests/IneligibleNonSqlRecoveryCannotRemoveRootOrDropRegistration")]
+    [Arguments("/*/*/InfisicalNonSqlInputEffectTests/RejectedNonSqlRecoveryAfterObserveFailureRetainsPrimaryDiagnosisAndRoot")]
+    [Arguments("/*/*/InfisicalNonSqlInputEffectTests/FormerDestructiveNonSqlCloseCannotRemoveOwnedRoot")]
+    [Arguments("/*/*/InfisicalNonSqlInputEffectTests/DirectNonSqlRecoveryAndReleaseHttpBoundariesEnforceSingleUse")]
+    [Arguments("/*/*/InfisicalNonSqlInputEffectTests/ChangedNonSqlStateAfterRecoveryInvalidatesReleaseAtRemoval")]
+    [Arguments("/*/*/InfisicalNonSqlInputObserverTests/NonSqlRecoveryCannotContradictLiveMutationReceipt")]
     [Arguments("/*/*/InfisicalGatewayInvocationTests/NativeHeartbeatMustWitnessThisInvocation")]
     [Arguments("/*/*/InfisicalGovernanceFamilyTests/LostGatewayCreationDoesNotAuthenticateAnUnboundGateway")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/GatewayCleanupRequiresAcknowledgedIdentity")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/AuditCleanupRequiresAcknowledgedScope")]
+    [Arguments("/*/*/InfisicalAuditObserverTests/(AuditChannelBindsOwnedScopeEventAndCleanupWithoutRetainingSelectedTokens|SubstitutedAuditEventOrCleanupCannotBecomeMeasurement|AuditCleanupRejectsUnsupportedContractBeforeSetupToken)")]
     [Arguments("/*/*/(MetadataPermissionLifecycleTests|PermissionFixtureOwnerCleanupTests)/*")]
     [Arguments("/*/*/NativeInfrastructureTests/ExactInventoryRegistersEveryAzureCase")]
     [Arguments("/*/*/NativeInfrastructureTests/ExactInventoryRegistersEveryInfisicalCase")]
-    public async Task EverySafeConformanceSelectionIsRequired(string filter)
+    [Arguments("/*/*/InfisicalProjectFamilyTests/OriginalProjectInviteObservesExactExplicitViewer")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/OriginalProjectGroupSeedRequiresAcknowledgedOwnership")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/OriginalProjectIdentityListsRequireAcknowledgedSeed")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/ProjectCreationEnrolsObserverFromCreatorAndCleansWithoutReplay")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/OriginalTemplateProjectCreatesRequireCorroboratedOwnership")]
+    [Arguments("/*/*/InfisicalProjectFamilyTests/OriginalTemporalMembershipRequiresCorroboratedControlProject")]
+    [Arguments("/*/*/InfisicalPermissionFamilyTests/OriginalTemporalPrivilegeRequiresCorroboratedControlProject")]
+    [Arguments("/*/*/InfisicalScopedAccessEffectTests/OriginalScopedGroupProjectsRequireCorroboratedOwnership")]
+    [Arguments("/*/*/InfisicalScopedAccessEffectTests/OriginalScopedGroupsRequireCorroboratedOwnership")]
+    [Arguments("/*/*/InfisicalScopedAccessEffectTests/OriginalScopedContrastIdentitiesRequireAcknowledgedOwnership")]
+    [Arguments("/*/*/InfisicalScopedAccessEffectTests/OriginalScopedReadRoleRequiresOwnedSeedAndGroupAbsence")]
+    [Arguments("/*/*/InfisicalPermissionFamilyTests/OriginalOrganizationRoleRequiresCorroboratedGroupSeed")]
+    [Arguments("/*/*/InfisicalIdentityAuthenticationFamilyTests/OriginalIdentityAuthenticationRequiresCorroboratedDeniedProject")]
+    [Arguments("/*/*/InfisicalIdentityAuthenticationFamilyTests/OriginalWorkloadRequiresAcknowledgedIdentityOwnership")]
+    [Arguments("/*/*/InfisicalGovernanceFamilyTests/OriginalProxyRequiresAcknowledgedFixtureOwnership")]
+    [Arguments("/*/*/InfisicalPermissionFamilyTests/OriginalRoleRequiresCorroboratedCreateOwnership")]
+    [Arguments("/*/*/InfisicalIdentityAuthenticationFamilyTests/OriginalOrganizationIdentityMembershipRequiresOwnedOrder")]
+    [Arguments("/*/*/InfisicalIdentityAuthenticationFamilyTests/OriginalAuthenticationCanaryRequiresOwnedProjectRole")]
+    [Arguments("/*/*/InfisicalIdentityAuthenticationFamilyTests/OriginalOrganizationUserListRequiresUniqueMembershipIds")]
+    [Arguments("/*/*/InfisicalDatabaseFamilyTests/OriginalPostgresDeleteRequiresProjectWideIdAbsence")]
+    public Task EverySafeConformanceSelectionIsRequired(string filter) =>
+        AssertRequiredSafeConformanceSelectionAsync(filter);
+
+    [Test]
+    public Task OfflineProjectConnectionSelectionRequiresExactMethodAndFloor() =>
+        AssertRequiredSafeConformanceSelectionAsync(
+            "/*/*/InfisicalDatabaseFamilyTests/OriginalProjectConnectionListsRejectValidUnexpectedRows");
+
+    private static async Task AssertRequiredSafeConformanceSelectionAsync(string filter)
     {
         using var fixture = new Repository();
         await Assert.That(Verification.Hosts.Count(host => host.Lane == "offline-conformance" &&
@@ -205,6 +431,187 @@ public sealed class VerificationTests
         VerificationHost[] omitted = Verification.Hosts.Where(host => host.Filter != filter).ToArray();
 
         await Assert.That(() => Verification.ValidateCoverage(fixture.Root, omitted)).Throws<ReleaseException>();
+        int? floor = filter switch
+        {
+            "/*/*/InfisicalRotationMutationTests/LateOriginalDeliveryCannotAuthorizeRotationRemoval" => 1,
+            "/*/*/InfisicalRotationMutationTests/RejectedRecoveryCannotMaskLostSettlementOrRemoveRotation" => 1,
+            "/*/*/InfisicalRotationMutationTests/OriginalReceiptAndRecoveryCensusMustAgreeBeforeRelease" => 7,
+            "/*/*/InfisicalRotationMutationTests/RecoveryCannotRewriteAnAcceptedRotationSettlement" => 7,
+            "/*/*/InfisicalRotationMutationTests/OriginalRotationEvidencePinsCanonicalOwnershipBeforeRecovery" => 2,
+            "/*/*/InfisicalRotationMutationTests/IneligibleRecoveryDoesNotIssueDestructiveAuthority" => 2,
+            "/*/*/InfisicalRotationMutationTests/ChangedIngressAfterRecoveryInvalidatesReleaseAtRemoval" => 1,
+            "/*/*/InfisicalRotationMutationTests/LostSettlementRejectsWrappedOriginalGeneration" => 2,
+            "/*/*/InfisicalRotationMutationTests/LostSettleCannotReleaseAnIdentityOmittedFromRecovery" => 3,
+            "/*/*/InfisicalRotationMutationTests/LostSettleCanReleaseAfterJournaledIdentityAndResourceRetirement" => 1,
+            "/*/*/InfisicalRotationMutationTests/FormerDestructiveCloseCannotReleaseAnOpenedRoot" => 1,
+            "/*/*/InfisicalPeriodicRenewalTests/ForeignIngressAfterCommittedRenewalCannotAuthorizeRemoval" => 1,
+            "/*/*/InfisicalPeriodicRenewalTests/PreSnapshotFailureRetainsDiagnosisAndOriginalRenewalPostAcrossRejectedRecovery" => 2,
+            "/*/*/InfisicalPeriodicRenewalTests/OriginalRenewalReceiptAndRecoveryCensusMustAgreeBeforeRelease" => 12,
+            "/*/*/InfisicalPeriodicRenewalTests/RecoveryCannotRewriteAnAcceptedRenewalSettlement" => 9,
+            "/*/*/InfisicalPeriodicRenewalTests/RecoveryCannotOmitOwnedCaptureOrAcceptUnqualifiedLifetime" => 12,
+            "/*/*/InfisicalPeriodicRenewalTests/SettlementRejectsBorrowedRowInReplacementAndSameCredentialMismatches" => 3,
+            "/*/*/InfisicalPeriodicRenewalTests/QualifiedRenewalLifetimeRejectsOverflowAndMalformedBaselines" => 1,
+            "/*/*/InfisicalPeriodicRenewalTests/ReceiptCommitCountAndExpectationContradictionsRejectRelease" => 5,
+            "/*/*/InfisicalPeriodicRenewalTests/DirectRecoveryAndReleaseHttpBoundariesEnforceSingleUseAndExactCensus" => 1,
+            "/*/*/InfisicalPeriodicRenewalTests/IneligibleRenewalRecoveryDoesNotIssueDestructiveAuthority" => 3,
+            "/*/*/InfisicalPeriodicRenewalTests/ChangedIngressAfterRecoveryInvalidatesRenewalReleaseAtRemoval" => 2,
+            "/*/*/InfisicalPeriodicRenewalTests/FormerDestructivePeriodicCloseCannotReleaseAnOpenedRoot" => 1,
+            "/*/*/InfisicalGovernanceFamilyTests/OriginalCreationFenceSettlesLostOrRejectedCreate" => 8,
+            "/*/*/InfisicalGovernanceFamilyTests/UnprovenOriginalCreationNeverSelectsAnotherShare" => 8,
+            "/*/*/InfisicalGovernanceFamilyTests/PendingShareOriginalBlocksRecipientAndCleanup" => 3,
+            "/*/*/InfisicalGovernanceFamilyTests/SettledShareOriginalAllowsOnlyTheRemainingWork" => 6,
+            "/*/*/InfisicalGovernanceFamilyTests/RecipientLookupAloneCannotArmSelectedShareMutation" => 2,
+            "/*/*/InfisicalAuditPermissionOriginalTests/OriginalSeedCensusMustAuthorizeReleaseBeforeAnyRemoval" => 5,
+            "/*/*/InfisicalAuditPermissionSourceTests/CancelledSeedSettlesAtItsOwnDispatchBoundary" => 2,
+            "/*/*/InfisicalAuditPermissionOriginalTests/OriginalPolicyAndActivationRequireTerminalCustodyBeforeRelease" => 8,
+            "/*/*/InfisicalAuditPermissionSourceTests/LostPolicyWriteBeforeReturnedReceiptStillNeedsOriginalCensus" => 5,
+            "/*/*/InfisicalAuditPermissionSourceTests/LostTemplateActivationUsesRecoveredMembershipBindings" => 1,
+            "/*/*/InfisicalSqlRotationPatchTests/UnsettledWorkOrBorrowedDamageCannotBeForceCleaned" => 6,
+            "/*/*/InfisicalSqlRotationPatchTests/UnmatchedSeedCannotSelectAnObservationOrPatch" => 9,
+            "/*/*/InfisicalSqlRotationPatchSourceTests/*" => 44,
+            "/*/*/InfisicalDatabaseFamilyTests/*" => 40,
+            "/*/*/InfisicalGatewayPatchEffectTests/GatewaySeedAcknowledgementMustMatchOriginalSettlement" => 1,
+            "/*/*/InfisicalRolePermissionEffectTests/RoleCleanupRejectsUnmatchedTerminalActionEvidence" => 5,
+            "/*/*/InfisicalGroupPermissionEffectTests/GroupCleanupRejectsUnmatchedTerminalActionEvidence" => 5,
+            "/*/*/InfisicalMemberPermissionEffectTests/MemberCleanupRejectsUnmatchedTerminalActionEvidence" => 5,
+            "/*/*/InfisicalPermissionFamilyTests/OriginalProjectPrivilegeCleanupRequiresAcknowledgedId" => 12,
+            "/*/*/InfisicalPermissionFamilyTests/OriginalLegacyPrivilegeRequiresIdBoundCleanupBeforeSetup" => 4,
+            "/*/*/InfisicalIdentityFamilyTests/CleanupRequiresAcknowledgedIdentityAndCompleteScopedAbsence" => 18,
+            "/*/*/InfisicalIdentityFamilyTests/IdentityListRequiresMatchingObserverInventoryAfterSelection" => 7,
+            "/*/*/InfisicalIdentityFamilyTests/EveryExecutableVariantAndCaseUsesOwnedStateThroughPublicSdk" => 1,
+            "/*/*/InfisicalIdentitySearchEffectTests/LdapLastLoginSelectedPageMatchesIndependentEnd" => 3,
+            "/*/*/InfisicalIdentityTemplateEffectTests/OriginalTemplateCleanupRequiresValidatedCreateOwnership" => 11,
+            "/*/*/InfisicalIdentityTemplateEffectTests/OriginalLdapTemplateRequiresAcknowledgementBeforeAttachOrLogin" => 4,
+            "/*/*/InfisicalIdentityTemplateEffectTests/OriginalSelectedTemplateDeleteRequiresPresentUnusedTarget" => 9,
+            "/*/*/InfisicalProjectFamilyTests/OriginalProjectInviteObservesExactExplicitViewer" => 5,
+            "/*/*/InfisicalProjectFamilyTests/OriginalProjectGroupSeedRequiresAcknowledgedOwnership" => 10,
+            "/*/*/InfisicalProjectFamilyTests/OriginalProjectIdentityListsRequireAcknowledgedSeed" => 6,
+            "/*/*/InfisicalProjectFamilyTests/ProjectCreationEnrolsObserverFromCreatorAndCleansWithoutReplay" => 11,
+            "/*/*/InfisicalProjectFamilyTests/OriginalTemplateProjectCreatesRequireCorroboratedOwnership" => 7,
+            "/*/*/InfisicalProjectFamilyTests/OriginalTemporalMembershipRequiresCorroboratedControlProject" => 3,
+            "/*/*/InfisicalPermissionFamilyTests/OriginalTemporalPrivilegeRequiresCorroboratedControlProject" => 3,
+            "/*/*/InfisicalScopedAccessEffectTests/OriginalScopedGroupProjectsRequireCorroboratedOwnership" => 6,
+            "/*/*/InfisicalScopedAccessEffectTests/OriginalScopedGroupsRequireCorroboratedOwnership" => 12,
+            "/*/*/InfisicalScopedAccessEffectTests/OriginalScopedContrastIdentitiesRequireAcknowledgedOwnership" => 8,
+            "/*/*/InfisicalScopedAccessEffectTests/OriginalScopedReadRoleRequiresOwnedSeedAndGroupAbsence" => 13,
+            "/*/*/InfisicalPermissionFamilyTests/OriginalOrganizationRoleRequiresCorroboratedGroupSeed" => 3,
+            "/*/*/InfisicalIdentityAuthenticationFamilyTests/OriginalIdentityAuthenticationRequiresCorroboratedDeniedProject" => 3,
+            "/*/*/InfisicalIdentityAuthenticationFamilyTests/OriginalWorkloadRequiresAcknowledgedIdentityOwnership" => 7,
+            "/*/*/InfisicalGovernanceFamilyTests/OriginalProxyRequiresAcknowledgedFixtureOwnership" => 12,
+            "/*/*/InfisicalPermissionFamilyTests/OriginalRoleRequiresCorroboratedCreateOwnership" => 11,
+            "/*/*/InfisicalIdentityAuthenticationFamilyTests/OriginalOrganizationIdentityMembershipRequiresOwnedOrder" => 13,
+            "/*/*/InfisicalIdentityAuthenticationFamilyTests/OriginalAuthenticationCanaryRequiresOwnedProjectRole" => 13,
+            "/*/*/InfisicalIdentityAuthenticationFamilyTests/OriginalOrganizationUserListRequiresUniqueMembershipIds" => 4,
+            "/*/*/InfisicalDatabaseFamilyTests/OriginalPostgresDeleteRequiresProjectWideIdAbsence" => 3,
+            "/*/*/InfisicalDatabaseFamilyTests/OriginalProjectConnectionListsRejectValidUnexpectedRows" => 4,
+            "/*/*/InfisicalGovernanceFamilyTests/GatewayCleanupRequiresAcknowledgedIdentity" => 9,
+            "/*/*/InfisicalGovernanceFamilyTests/AuditCleanupRequiresAcknowledgedScope" => 6,
+            "/*/*/InfisicalAuditObserverTests/(AuditChannelBindsOwnedScopeEventAndCleanupWithoutRetainingSelectedTokens|SubstitutedAuditEventOrCleanupCannotBecomeMeasurement|AuditCleanupRejectsUnsupportedContractBeforeSetupToken)" => 13,
+            "/*/*/AzureRestoreInventoryTests/RestoreDoesNotDeleteSourceWithoutExactAcknowledgedSeedInventory" => 8,
+            "/*/*/AzureRoleFixtureReleaseTests/FailedReleaseDoesNotMaskPrimaryRolePrepareFailure" => 3,
+            "/*/*/AzureNotificationFixtureReleaseTests/OriginalPreparationFailureReleasesOnlyOriginalSelector" => 10,
+            "/*/*/AzureNotificationFixtureReleaseTests/OriginalHandlerRequiresClosedDrainedExactOwnedAbsence" => 16,
+            "/*/*/InfisicalImportPolicyFamilyTests/ImportedGroupOrderDistinguishesEnvironmentsSharingAPath" => 2,
+            "/*/*/InfisicalStaticFamilyTests/BulkCreatePersonalInterruptionRequiresAReachableSendBoundary" => 8,
+            "/*/*/InfisicalBulkAuxiliaryEffectTests/IneligibleBulkRecoveryCannotAuthorizeStorageRemovalOrDropRegistration" => 3,
+            "/*/*/InfisicalBulkAuxiliaryEffectTests/RejectedBulkRecoveryRetainsPrimaryDiagnosisAndOwnedStorage" => 3,
+            "/*/*/InfisicalBulkAuxiliaryEffectTests/NativeBulkAuxiliaryChecksScopeBeforeProtectedBaselineOpen" => 5,
+            "/*/*/InfisicalBulkAuxiliaryEffectTests/ChangedBulkStateAfterRecoveryInvalidatesReleaseAtRemoval" => 2,
+            "/*/*/InfisicalBulkAuxiliaryEffectTests/BulkRecoveryCannotRewriteSettledFactsOrContradictReceipt" => 6,
+            "/*/*/InfisicalBulkAuxiliaryEffectTests/FormerDestructiveBulkCloseCannotRemoveOwnedStorage" => 1,
+            "/*/*/InfisicalBulkAuxiliaryEffectTests/DirectBulkRecoveryAndReleaseHttpBoundariesEnforceSingleUse" => 1,
+            "/*/*/InfisicalBulkAuxiliaryEffectTests/IndependentStoragePermissionAndTerminalFaultsCannotPass" => 18,
+            "/*/*/InfisicalBulkAuxiliaryEffectTests/HostRejectsUnboundDirectInjectedSourceEvidence" => 10,
+            "/*/*/InfisicalStaticFamilyTests/ImportedReadRetainsSourceUntilDestinationRemovalIsConfirmed" => 5,
+            "/*/*/InfisicalLifecycleFamilyTests/DynamicCleanupRequiresAcknowledgedDefinitionIdentity" => 4,
+            "/*/*/InfisicalLifecycleFamilyTests/LifecycleFolderCleanupPreservesPendingDiagnosis" => 4,
+            "/*/*/InfisicalLifecycleFamilyTests/LifecycleFolderCleanupRequiresVerifiedIdentityAndExactAbsence" => 6,
+            "/*/*/InfisicalLifecycleFamilyTests/DefaultDatabaseRotationFixtureRejectsIndependentMismatchAndFailedCleanup" => 14,
+            "/*/*/InfisicalLifecycleFamilyTests/DefaultDatabaseRotationFixtureUsesTypedManagementAndRemovesOwnedConfiguration" => 3,
+            "/*/*/InfisicalLifecycleFamilyTests/RegisteredDefaultRotationPreservesDiagnosisOnBackendCleanup" => 4,
+            "/*/*/InfisicalLifecycleFamilyTests/LegacyGetTokenCancellationRequiresTheDeclaredSessionState" => 12,
+            "/*/*/InfisicalAuthenticationIssuanceOriginalTests/DeniedProofPacketMustMatchBeforeFixtureSetup" => 2,
+            "/*/*/InfisicalAuthenticationIssuanceOriginalTests/PendingRecoveryCannotAuthorizeIssuanceRemoval" => 2,
+            "/*/*/InfisicalAuthenticationIssuanceOriginalTests/RejectedIssuanceRecoveryRetainsPrimaryDiagnosisAndOriginalLogin" => 3,
+            "/*/*/InfisicalAuthenticationIssuanceOriginalTests/NativeAuthenticationIssuanceChecksScopeBeforeCapabilityBearingReserve" => 5,
+            "/*/*/InfisicalAuthenticationIssuanceTests/IneligibleIssuanceRecoveryDoesNotIssueDestructiveAuthority" => 7,
+            "/*/*/InfisicalAuthenticationIssuanceTests/ChangedIssuanceStateAfterRecoveryInvalidatesReleaseAtRemoval" => 2,
+            "/*/*/InfisicalAuthenticationIssuanceTests/IssuanceRecoveryCannotRewriteSettledFactsOrContradictReceipt" => 7,
+            "/*/*/InfisicalAuthenticationIssuanceTests/FormerDestructiveIssuanceCloseCannotReleaseAnOpenedRoot" => 1,
+            "/*/*/InfisicalAuthenticationIssuanceTests/DirectIssuanceRecoveryAndReleaseHttpBoundariesEnforceSingleUse" => 1,
+            "/*/*/InfisicalAuthenticationIssuanceCalibrationTests/PrivateSourceRejectsRebindingOrReplayBeforeProviderDispatch" => 6,
+            "/*/*/InfisicalAuthenticationFamilyTests/RevocationRequiresExactlyOneIssuedInventoryRow" => 2,
+            "/*/*/InfisicalAuthenticationFamilyTests/UniversalLoginAdmitsCoordinatesBeforeFixtureSetup" => 11,
+            "/*/*/InfisicalIdentityAuthenticationFamilyTests/CloudAttachInterruptionRequiresConstructibleRequest" => 11,
+            "/*/*/InfisicalIdentityAuthenticationFamilyTests/SpiffeAttachInterruptionRequiresConstructibleRequest" => 14,
+            "/*/*/InfisicalSpiffeRefreshGateTests/RejectedSpiffeRecoveryRetainsPrimaryDiagnosisAndOwnedResources" => 4,
+            "/*/*/InfisicalSpiffeRefreshGateTests/ForeignSpiffeIngressCannotAuthorizeCacheRemovalOrDropRegistration" => 1,
+            "/*/*/InfisicalSpiffeRefreshGateTests/NativeSpiffeRefreshChecksScopeBeforeCapabilityBearingOpen" => 5,
+            "/*/*/InfisicalSpiffeRefreshGateTests/ChangedSpiffeStateAfterRecoveryInvalidatesReleaseAtRemoval" => 2,
+            "/*/*/InfisicalSpiffeRefreshGateTests/SpiffeRecoveryCannotRewriteSettledFactsOrContradictReceipt" => 5,
+            "/*/*/InfisicalSpiffeRefreshSourceTests/FenceRejectsLateSameIdentityIngressAndCannotHideItInCleanup" => 1,
+            "/*/*/InfisicalSpiffeRefreshSourceTests/FormerDestructiveSpiffeCloseCannotRemoveOwnedCacheOrTokens" => 1,
+            "/*/*/InfisicalSpiffeRefreshSourceTests/DirectSpiffeRecoveryAndReleaseHttpBoundariesEnforceSingleUse" => 1,
+            "/*/*/InfisicalSpiffeRefreshSourceTests/LostSourceReplyStillClosesRootWithoutReplay" => 2,
+            "/*/*/InfisicalProjectFamilyTests/CleanupRejectsAProjectIdSubstitutedUnderTheOwnedSlug" => 1,
+            "/*/*/InfisicalWorkloadTransitionEffectTests/IneligibleWorkloadRecoveryCannotAuthorizeResourceRemovalOrDropRegistration" => 5,
+            "/*/*/InfisicalWorkloadTransitionEffectTests/RejectedWorkloadRecoveryRetainsPrimaryDiagnosisAndOwnedResources" => 2,
+            "/*/*/InfisicalWorkloadTransitionEffectTests/NativeWorkloadTransitionChecksScopeBeforeCapabilityBearingReserve" => 5,
+            "/*/*/InfisicalWorkloadTransitionEffectTests/ChangedWorkloadStateAfterRecoveryInvalidatesReleaseAtRemoval" => 2,
+            "/*/*/InfisicalWorkloadTransitionEffectTests/WorkloadRecoveryCannotRewriteSettledFactsOrContradictReceipt" => 5,
+            "/*/*/InfisicalWorkloadTransitionSourceTests/FormerDestructiveWorkloadCloseCannotRemoveOwnedResources" => 1,
+            "/*/*/InfisicalWorkloadTransitionSourceTests/DirectWorkloadRecoveryAndReleaseHttpBoundariesEnforceSingleUse" => 1,
+            "/*/*/InfisicalWorkloadTransitionSourceTests/CollisionRecoveryCannotCloseAnotherOwnedRoot" => 1,
+            "/*/*/InfisicalWorkloadTransitionSourceTests/OriginalRootCloseDrainsPreenrolledIssuerWithoutOpenReply" => 1,
+            "/*/*/InfisicalWorkloadTransitionGateTests/OriginalRoutesRejectIndependentCausalFaults" => 8,
+            "/*/*/InfisicalImportPolicyFamilyTests/ValidationCleanupRequiresUnambiguousExactOwnedIdentity" => 7,
+            "/*/*/InfisicalAuthTemplatePermissionEffectTests/IneligibleAuthTemplateRecoveryCannotAuthorizeResourceRemovalOrDropRegistration" => 2,
+            "/*/*/InfisicalAuthTemplatePermissionEffectTests/RejectedAuthTemplateRecoveryRetainsPrimaryDiagnosisAndOwnedResources" => 2,
+            "/*/*/InfisicalAuthTemplatePermissionEffectTests/NativeAuthTemplatePermissionChecksScopeBeforeCapabilityBearingReserve" => 5,
+            "/*/*/InfisicalAuthTemplatePermissionEffectTests/ChangedAuthTemplateStateAfterRecoveryInvalidatesReleaseAtRemoval" => 2,
+            "/*/*/InfisicalAuthTemplatePermissionEffectTests/AuthTemplateRecoveryCannotContradictLiveOriginalReceipt" => 1,
+            "/*/*/InfisicalAuthTemplatePermissionEffectTests/PersistedStateNotMutationResponseDeterminesSuccess" => 12,
+            "/*/*/InfisicalAuthTemplatePermissionSourceTests/FormerDestructiveAuthTemplateCloseCannotRemoveOwnedResources" => 1,
+            "/*/*/InfisicalAuthTemplatePermissionSourceTests/DirectAuthTemplateRecoveryAndReleaseHttpBoundariesEnforceSingleUse" => 1,
+            "/*/*/InfisicalAuthTemplatePermissionSourceTests/OriginalRootRecoversCanonicalResourcesWithoutAnyOpenResponse" => 2,
+            "/*/*/InfisicalAuthTemplatePermissionSourceTests/CleanupFencesAndDrainsIssuerAdmittedBeforeLostOpen" => 1,
+            "/*/*/InfisicalAuthTemplatePermissionOriginalTests/LostOriginalOutcomeReconcilesWithoutMutationReplay" => 4,
+            "/*/*/InfisicalAuthenticationFamilyTests/IneligibleExpiryRecoveryCannotDestroyKeyOrDropRegistration" => 2,
+            "/*/*/InfisicalAuthenticationFamilyTests/RejectedExpiryRecoveryAfterObserveFailureRetainsPrimaryDiagnosisAndRegistration" => 2,
+            "/*/*/InfisicalAuthenticationExpiryObserverTests/FormerDestructiveExpiryCloseCannotDestroyKeyOrDropRegistration" => 1,
+            "/*/*/InfisicalAuthenticationExpiryObserverTests/DirectExpiryRecoveryAndReleaseHttpBoundariesEnforceSingleUse" => 1,
+            "/*/*/InfisicalAuthenticationExpiryObserverTests/ChangedExpiryStateAfterRecoveryInvalidatesReleaseAtRemoval" => 2,
+            "/*/*/InfisicalAuthenticationExpiryObserverTests/CloseWindowFailureDoesNotMaskPrimaryCallbackException" => 1,
+            "/*/*/InfisicalAuthenticationExpiryObserverTests/ExpiryRecoveryCannotContradictLiveLoginReceipt" => 1,
+            "/*/*/InfisicalRotationMaterialTests/IneligibleMaterialRecoveryCannotRemoveOwnedResourcesOrDropRegistration" => 4,
+            "/*/*/InfisicalRotationMaterialTests/RejectedMaterialRecoveryAfterReadFailureRetainsPrimaryDiagnosisAndResources" => 2,
+            "/*/*/InfisicalRotationMaterialTests/FormerDestructiveMaterialCloseCannotRemoveOwnedResources" => 1,
+            "/*/*/InfisicalRotationMaterialTests/DirectMaterialRecoveryAndReleaseHttpBoundariesEnforceSingleUse" => 1,
+            "/*/*/InfisicalRotationMaterialTests/ChangedMaterialStateAfterRecoveryInvalidatesReleaseAtRemoval" => 3,
+            "/*/*/InfisicalRotationMaterialTests/MaterialRecoveryCannotContradictObservedReadStatus" => 1,
+            "/*/*/InfisicalSqlInputEffectTests/IneligibleSqlRecoveryCannotRemoveRootOrDropRegistration" => 4,
+            "/*/*/InfisicalSqlInputEffectTests/RejectedSqlRecoveryAfterObserveFailureRetainsPrimaryDiagnosisAndRoot" => 2,
+            "/*/*/InfisicalSqlInputEffectTests/FormerDestructiveSqlCloseCannotRemoveOwnedRoot" => 1,
+            "/*/*/InfisicalSqlInputEffectTests/DirectSqlRecoveryAndReleaseHttpBoundariesEnforceSingleUse" => 1,
+            "/*/*/InfisicalSqlInputEffectTests/ChangedSqlStateAfterRecoveryInvalidatesReleaseAtRemoval" => 2,
+            "/*/*/InfisicalSqlInputObserverTests/SqlRecoveryCannotContradictLiveMutationReceipt" => 1,
+            "/*/*/InfisicalNonSqlInputEffectTests/IneligibleNonSqlRecoveryCannotRemoveRootOrDropRegistration" => 4,
+            "/*/*/InfisicalNonSqlInputEffectTests/RejectedNonSqlRecoveryAfterObserveFailureRetainsPrimaryDiagnosisAndRoot" => 2,
+            "/*/*/InfisicalNonSqlInputEffectTests/FormerDestructiveNonSqlCloseCannotRemoveOwnedRoot" => 1,
+            "/*/*/InfisicalNonSqlInputEffectTests/DirectNonSqlRecoveryAndReleaseHttpBoundariesEnforceSingleUse" => 1,
+            "/*/*/InfisicalNonSqlInputEffectTests/ChangedNonSqlStateAfterRecoveryInvalidatesReleaseAtRemoval" => 2,
+            "/*/*/InfisicalNonSqlInputObserverTests/NonSqlRecoveryCannotContradictLiveMutationReceipt" => 1,
+            _ => null
+        };
+        if (floor is { } minimum)
+        {
+            VerificationHost exact = Verification.Hosts.Single(host => host.Filter == filter);
+            await Assert.That(exact.Minimum).IsEqualTo(minimum);
+            VerificationHost[] weakened = Verification.Hosts.Select(host => host == exact
+                ? host with { Minimum = minimum - 1 }
+                : host).ToArray();
+            await Assert.That(() => Verification.ValidateCoverage(fixture.Root, weakened)).Throws<ReleaseException>();
+        }
     }
 
     [Test]
@@ -250,6 +657,7 @@ public sealed class VerificationTests
     [Arguments("GroupMembershipScenariosUseIndependentGroupAndPrincipalState", 11)]
     [Arguments("UserMembershipBindsSelectedPrincipalAndDownstreamRead", 5)]
     [Arguments("MixedPrincipalsMeasureBothMembershipsAndFreshAccess", 10)]
+    [Arguments("OriginalProjectInviteObservesExactExplicitViewer", 5)]
     [Arguments("DuplicateProjectMembershipsCannotCertifyInventory", 1)]
     public async Task OfflineProjectMembershipSelectionRequiresExactMethodAndFloor(string method, int minimum)
     {
@@ -303,15 +711,24 @@ public sealed class VerificationTests
         fixture.CopyHost("SecretKit.Infisical.Conformance.Tests", "SecretKit.Core.Tests");
         fixture.CopyHost("SecretKit.AzureKeyVault.Conformance.Tests", "SecretKit.Core.Tests");
 
-        (int exit, string output) = await fixture.Run("offline-conformance");
+        // This negative control starts a fresh test host for each manifest selector.
+        // The deadline bounds the entire lane, not an individual zero-discovery result.
+        (int exit, string output) = await fixture.Run(TimeSpan.FromMinutes(5), "offline-conformance");
 
         await Assert.That(exit).IsEqualTo(1);
-        await Assert.That(output.Split('\n').Count(line =>
-            line.StartsWith("verification-result:", StringComparison.Ordinal))).IsEqualTo(142);
-        await Assert.That(output.Contains("verification-result:SecretKit.Infisical.Conformance.Tests:0",
-            StringComparison.Ordinal)).IsFalse();
-        await Assert.That(output.Contains("verification-result:SecretKit.AzureKeyVault.Conformance.Tests:0",
-            StringComparison.Ordinal)).IsFalse();
+        var expected = Verification.Hosts.Where(host => host.Lane == "offline-conformance").ToArray();
+        var results = output.Split('\n', StringSplitOptions.TrimEntries)
+            .Where(line => line.StartsWith("total:", StringComparison.Ordinal) ||
+                line.StartsWith("verification-result:", StringComparison.Ordinal)).ToArray();
+        await Assert.That(expected.Length > 0).IsTrue();
+        await Assert.That(results.Length).IsEqualTo(2 * expected.Length);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            await Assert.That(results[2 * i]).IsEqualTo("total: 0");
+            // MTP exit 9 is the minimum-expected-tests violation, not a launch error.
+            await Assert.That(results[2 * i + 1])
+                .IsEqualTo($"verification-result:{expected[i].Name}:9:{expected[i].Filter}");
+        }
     }
 
     [Test]
@@ -381,7 +798,10 @@ public sealed class VerificationTests
                 Path.Combine(intermediate, "project.assets.json"));
         }
 
-        internal async Task<(int Exit, string Output)> Run(params string[] arguments)
+        internal Task<(int Exit, string Output)> Run(params string[] arguments) =>
+            Run(TimeSpan.FromMinutes(2), arguments);
+
+        internal async Task<(int Exit, string Output)> Run(TimeSpan budget, params string[] arguments)
         {
             string assembly = typeof(VerificationTests).Assembly.Location;
             var start = new ProcessStartInfo("dotnet")
@@ -401,7 +821,7 @@ public sealed class VerificationTests
                 start.Environment.Remove(key);
             // Ordinary execution must neither need nor consume a candidate.
             start.Environment["SECRETKIT_CANDIDATE_DIRECTORY"] = "unselected";
-            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            using var deadline = new CancellationTokenSource(budget);
             using Process process = Process.Start(start)!;
             Task<string> stdout = process.StandardOutput.ReadToEndAsync(deadline.Token);
             Task<string> stderr = process.StandardError.ReadToEndAsync(deadline.Token);

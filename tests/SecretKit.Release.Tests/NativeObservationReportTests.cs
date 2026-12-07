@@ -184,6 +184,23 @@ public sealed class NativeObservationReportTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task NativeChildWireRequiresExplicitCleanupStatus(bool incomplete)
+    {
+        var source = Fixture().Result;
+        var result = source with { Cases = [source.Cases.Single() with { CleanupIncomplete = incomplete }] };
+        var wire = JsonSerializer.SerializeToNode(result, NativeRunProtocol.JsonOptions)!.AsObject();
+        var row = wire["cases"]!.AsArray().Single()!.AsObject();
+        await Assert.That(row["cleanupIncomplete"]!.GetValue<bool>()).IsEqualTo(incomplete);
+        var decoded = NativeRunProtocol.Parse<NativeRunResult>(JsonSerializer.SerializeToUtf8Bytes(wire));
+        await Assert.That(decoded.Cases.Single().CleanupIncomplete).IsEqualTo(incomplete);
+        await Assert.That(row.Remove("cleanupIncomplete")).IsTrue();
+        byte[] missing = JsonSerializer.SerializeToUtf8Bytes(wire);
+        await Assert.That(() => NativeRunProtocol.Parse<NativeRunResult>(missing)).Throws<JsonException>();
+    }
+
+    [Test]
     [Arguments("provider")]
     [Arguments("variant")]
     [Arguments("scope")]
@@ -269,6 +286,8 @@ public sealed class NativeObservationReportTests
     [Test]
     [Arguments("effect")]
     [Arguments("cleanup")]
+    [Arguments("cleanup-flag")]
+    [Arguments("prior-failure-and-cleanup")]
     [Arguments("reason")]
     [Arguments("gap")]
     [Arguments("installation")]
@@ -280,6 +299,9 @@ public sealed class NativeObservationReportTests
             "effect" => f.Result with { Cases = [f.Result.Cases[0] with { EffectObserved = false }] },
             "cleanup" => f.Result with
             { Cases = [f.Result.Cases[0] with { Passed = false, ReasonCode = "cleanup-incomplete" }] },
+            "cleanup-flag" => f.Result with { Cases = [f.Result.Cases[0] with { CleanupIncomplete = true }] },
+            "prior-failure-and-cleanup" => f.Result with
+            { Cases = [f.Result.Cases[0] with { Passed = false, ReasonCode = "observer-unavailable", CleanupIncomplete = true }] },
             "reason" => f.Result with { Cases = [f.Result.Cases[0] with { ReasonCode = "protected-raw-input" }] },
             _ => f.Result
         };
@@ -288,8 +310,15 @@ public sealed class NativeObservationReportTests
             change == "installation" ? f.Installation with { ProjectReferences = 1 } : f.Installation,
             Started, Completed, 0);
         await Assert.That(report.Failed).IsEqualTo(1);
-        if (change == "cleanup")
+        if (change == "prior-failure-and-cleanup")
+            await Assert.That(report.NativeCases.Single().ReasonCode).IsEqualTo("observer-unavailable");
+        if (change is "cleanup" or "cleanup-flag")
+        {
             await Assert.That(report.NativeCases.Single().ReasonCode).IsEqualTo("cleanup-incomplete");
+            await Assert.That(report.NativeCases.Single().EffectObserved).IsTrue();
+            await Assert.That(report.Checks.Single().Passed).IsFalse();
+            await Assert.That(report.ExitCode).IsNotEqualTo(0);
+        }
         await Assert.That(JsonSerializer.Serialize(report).Contains("protected-raw-input", StringComparison.Ordinal)).IsFalse();
     }
 

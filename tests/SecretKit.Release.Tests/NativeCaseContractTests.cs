@@ -102,7 +102,9 @@ public sealed class NativeCaseContractTests
     }
 
     [Test]
-    public async Task CleanupFailureInvalidatesObservedEffect()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CleanupFailureInvalidatesObservedEffect(bool markWithoutThrowing)
     {
         var registry = new NativeCaseRegistry();
         bool cleaned = false;
@@ -112,11 +114,13 @@ public sealed class NativeCaseContractTests
             finally
             {
                 cleaned = true;
-                probe.Contract(false, NativeFailure.CleanupIncomplete);
+                if (markWithoutThrowing) probe.MarkCleanupIncomplete();
+                else probe.Contract(false, NativeFailure.CleanupIncomplete);
             }
         }));
         NativeCaseResult result = (await NativeCaseRunner.RunAsync(registry, [Definition()], CancellationToken.None))[0];
         await Assert.That(cleaned).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.EffectObserved).IsTrue();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");

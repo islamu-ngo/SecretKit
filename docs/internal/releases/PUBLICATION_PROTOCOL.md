@@ -209,6 +209,16 @@ settings file. Development requests have zero run, attempt and job IDs and may
 filter operations; their reports cannot qualify as release evidence. Both modes
 create the material-free report at `SECRETKIT_NATIVE_REPORT`.
 
+Every case in the installed child's JSON result must include the boolean
+`cleanupIncomplete`. If any case omits it, the parent rejects the child
+result; it does not interpret omission as `false`. A result that does not
+match the request contributes no effect observations. For a valid,
+non-substituted result, the parent retains an observed effect but fails
+the case if `cleanupIncomplete` is `true`. A child reason of `observed`
+then becomes `cleanup-incomplete`; an earlier recognized failure remains
+the diagnosis. An explicit `false` on a refused case does not mean that
+native cleanup ran.
+
 The Azure runtime family inputs use `C08-AR-AzureKeyVaultClient` and
 `C08-AR-AzureNativeLifecycle`. Each requires an owned `namespace` (3-40 ASCII
 letters, digits or hyphens); inventory cases also require `inventory.maximumPages`
@@ -225,6 +235,17 @@ object with a distinct vault and five explicitly selected destination credential
 The destination must permit compatible native restoration and independent
 all-version material/metadata reads. A backup acknowledgement alone cannot pass.
 An interrupted acquisition without a caller-held backup remains unavailable.
+Destination cleanup requires an applied restore and independent confirmation of
+both seeded versions (exact coordinates, material and metadata) in both vaults
+and complete destination version inventory. The harness rechecks this evidence
+before deleting the destination, while the source fixture is still present.
+If evidence fails or changes, it leaves the destination untouched, marks cleanup
+incomplete separately from effect observation, and evaluates source cleanup
+independently. Source deletion requires at least one acknowledged seed, no
+unsettled seed write, fresh exact readback, and a complete version inventory
+matching the acknowledged set. A name match alone never authorizes deletion.
+The checks and name-based delete are not atomic; native cleanup still requires
+durable ownership and exclusive control of the fixture names.
 These inputs enable local harness execution; neither configuration nor offline
 tests certify tenant identity, principal separation or live provider effects.
 
@@ -263,6 +284,22 @@ A0; only a later overwrite A2 rejects A0, while B1 remains valid. These are
 different credential-history assertions. Offline tests characterize the
 two-cycle store; they do not establish native overwritten-history certification.
 Observed generations are nonnegative and scoped to the owned rotation.
+
+SQL rotation fixtures retain their containing project until original-root
+recovery, fixture cleanup, zero-residual observation, observer closure and
+disposal succeed. Failed fixture creation also retains the project when the
+caller cannot establish cleanup. Other cleanup callbacks still run; neither
+an unsettled original attempt nor borrowed-state damage permits project
+deletion.
+
+SQL PATCH trials arm the original seed before CREATE. Their targetless
+`database/patch/complete-seed` observation must identify exactly one terminal
+commit, exclude late application and match the Applied SDK acknowledgement
+before any rotation read, negative control or PATCH. Recovery uses the original
+root and requires explicit seed settlement, late-application exclusion and
+matching terminal attempt counts, including for a seed that never dispatched.
+Clean PATCH counters alone cannot authorize fixture or project cleanup.
+Absent or nonterminal seed evidence leaves native qualification open.
 
 Runtime manual/automatic rotation mutation-cancellation cases require a bound
 server-completion witness before ownership. Without one, native execution reports
@@ -346,17 +383,31 @@ Organization folder and tag inventory scenarios require complete, unique-ID
 results containing the exact owned resource. A matching item inside a truncated
 or duplicate inventory cannot qualify the scenario.
 
-Project cleanup retains acknowledged IDs with owned slugs, including renamed
-selectors. A cleanup lookup returning another ID fails before clearing protection
-or deleting anything. Genuinely unacknowledged creations still use their fresh
-owned selector for recovery. Project membership inventory requires unique IDs
-and exactly one matching owned membership. Non-secret project-type list rows
-remain unavailable until an owned matching-type witness can be provisioned.
+Selected project creation and shared project setup require a validated create
+acknowledgement ID before observer enrollment, clearing delete protection, or
+removal. Without that ID, only a receipt showing rejection or no dispatch can
+qualify for read-only absence credit, with a concealed exact lookup and complete
+scoped inventory that omits the slug. These are separate observations, not an
+atomic provider check or a server-side write precondition. Direct auxiliary
+creates for template, temporal, scoped-access, and authentication project
+fixtures likewise use receipt-backed ownership and creator-side corroboration.
+Rename cleanup binds the new slug only to the already known project ID; no
+slug lookup can adopt a project for cleanup. Cleanup dependency fences still
+apply. Project membership inventory
+requires unique IDs and exactly one matching owned membership. Non-secret
+project-type list rows remain unavailable until an owned matching-type witness
+can be provisioned.
 
 Template configuration updates seed and independently instantiate a distinct
 baseline policy before PATCH, then observe the changed policy through a fresh
 project and runtime canaries. Denial and pre-dispatch cancellation must preserve
-that baseline. Organization group ordering scenarios seed two owned groups with
+that baseline. Template witness projects and the post-removal create probe
+require an acknowledged project ID corroborated by the creator's slug lookup
+before any further project mutation. The rejection proof still requires
+definitive rejection, independent exact absence and complete scoped inventory;
+an unexpected, corroborated create can be cleaned up but does not prove rejection.
+These separate reads establish neither remote atomicity nor a write precondition.
+Organization group ordering scenarios seed two owned groups with
 distinct ASCII sort values and inspect their relative order through both selected
 administrative and observer requests. These remain offline harness behavior,
 not primary-contract or live-provider certification.
@@ -405,6 +456,11 @@ independent username membership reads and fresh access checks for both credentia
 sources, while the denied principal remains denied. Cancellation/denial preserve
 the baseline; lost responses are reconciled without repeating the mutation.
 Partial batches and organization-user provisioning remain unavailable.
+For fresh project invites that explicitly request only `viewer`, each selected
+user's independent membership read must show exactly one non-temporary `viewer`
+assignment. Canary access alone does not establish that assignment set. Omitted
+`roleSlugs` leaves provider defaults unconstrained; this check does not attest
+effective permissions or organization roles.
 
 Organization group membership scenarios require a scope-level `groupOwner`
 object with `organizationId`, `setupIdentityId`, `observerIdentityId`, protected
@@ -436,6 +492,16 @@ principals must be distinct UUIDs. Native case budget covers lead +90s within
 the 1–900s limit; observer timeout is at least 60s. Controlled fixtures require
 explicit source injection and never count as native qualification.
 
+Native `temporal.deploymentId` is required. Before constructing the observer or
+allocating owner credentials, the host requires an Infisical packet declaration
+matching the selected case scope label, that deployment, and `apiVersion`
+`v0.167.14`, the `x-secretkit-source.release` in the
+[management wire specification](../../../eng/openapi/infisical-wire-management.openapi.json).
+A missing or mismatched declaration reports `missing-input` before any provider
+write. The deployment is bound to the original ARM and CLOSE attempt, including
+after a lost ARM reply. Controlled fixtures do not require a native declaration.
+The declaration does not prove the deployed release or grant provider authority.
+
 Prearmed evidence attests authenticated owner/target contexts independently of
 request coordinates. Terminal completion binds actual actor, target membership
 and temporary assignment IDs. Before/active/expired windows bracket actual SDK
@@ -449,14 +515,31 @@ is still settled before cleanup; the mutation is never replayed. Interrupted
 pre-send cancellation uses only a local NotDispatched fence. Provider scope,
 clock, retention/reversion and entitlement remain unverified until native runs.
 
+Ordinary and relative-time project-group membership trials link the runtime
+identity only after a group seed acknowledgement matches the organization, name
+and slug. Group cleanup requires that acknowledged ID and agreement between the
+exact observer read and complete scoped inventory before deleting it. Cleanup
+requires exact concealment and complete omission by ID, name and slug. Without
+an acknowledgement, only definitive rejection or non-dispatch plus complete
+inventory omission by both name and slug earns read-only no-create credit.
+
 Project relative-time membership trials use separately selected family-root
 `observer` settings for `C08-IM-Memberships` or `C08-IM-ProjectMemberships`.
 Their scope supplies `temporal.nativeDuration: "1m"`, positive
-`activationLeadSeconds`, `sourceProfile: "NativeProvider"`, and explicit
+`activationLeadSeconds`, `sourceProfile: "NativeProvider"`, `deploymentId` and explicit
 `caseTimeoutSeconds` within 1–900. The budget must cover lead +60s duration +30s
 operation margin; 120s fits a 5s lead. The service timeout must cover the longest
 phase wait (at least 60s). Controlled authority is an injected offline test seam,
 never an admissible native service profile.
+
+Before observer construction or setup, the native path requires a declared
+Infisical packet scope matching the selected case label, `temporal.deploymentId`,
+and `apiVersion` equal to `v0.167.14`, the release in the
+[management wire specification](../../../eng/openapi/infisical-wire-management.openapi.json).
+A missing or mismatched declaration reports `missing-input` before any provider
+write. ARM and CLOSE bind the same original attempt and deployment/release, even
+after a lost ARM reply. Controlled fixtures do not require a packet declaration.
+The declaration does not prove the deployed release or grant provider authority.
 
 The source chooses the UTC start under a named clock authority/epoch and arms
 before the SDK request. Add truly creates a membership; Update retains a permanent
@@ -486,7 +569,7 @@ Organization relative roles use the organization-specific protocol above.
 Temporary identity privilege trials in `C08-IM-IdentityPrivilegeChanges` use a
 separate `privilege-expiry` observer protocol. V1 temporary creation and update,
 V2 creation and update, and V2 by-slug relative inspection bind the operation,
-version, selected project/identity/membership, owned privilege ID/slug, full
+API route (`LegacyV1` or `ProjectV2`), selected project/identity/membership, owned privilege ID/slug, full
 range, schedule and provider completion fence. V1 updates place lifetime fields
 in `privilegeDetails`; V2 uses `type`. SDK timestamps preserve the supplied instant
 and serialize as UTC `Z`, including fractional ticks.
@@ -499,6 +582,16 @@ are authored under explicit injected `ControlledFixture` time without shortening
 their 3,600/86,400-second modeled intervals. Native hour/day qualification needs
 a separate long-lived observation design; neither the current deadline nor a
 partial active-access observation proves their full lifetime.
+
+Native `temporal.deploymentId` is required. Before constructing the observer or
+writing any provider resources, the host requires an Infisical packet scope
+matching the case label, that deployment, and `apiVersion` equal to `v0.167.14`,
+the release in the
+[management wire specification](../../../eng/openapi/infisical-wire-management.openapi.json).
+A missing or mismatched declaration reports `missing-input`. ARM and CLOSE bind
+the route, deployment and release to the same original attempt. Controlled
+fixtures do not need a packet declaration; a declaration is not deployment
+qualification.
 
 Before/active/expired windows bracket actual SDK metadata and permission reads,
 retaining permanent `no-access` membership and an unaffected control project under
@@ -542,17 +635,28 @@ Universal/Proof successful issued-token cases may select scope
 family-root `authentication-expiry` observer. Source is explicitly NativeProvider
 or injected ControlledFixture; budget is an integer1–900 seconds. Native budget
 covers the expected whole lifetime +20s margin, without shortening policy or
-credential lifetimes. Missing profile preserves the existing unavailable
+credential lifetimes. For native expiry, the selected Infisical packet scope
+must identify that same deployment and declare the release pinned in the
+runtime OpenAPI provenance as its `apiVersion`. A missing or mismatched
+scope cannot arm capture. Agreement with the packet is not evidence that
+the deployment is actually running that release. Missing profile preserves the existing unavailable
 characterization; an explicitly injected source requires the profile. Denied,
 cancelled, inaccessible lost-response and periodic-session paths remain separate.
 
-Prearm sends a fresh32-byte private correlation key over the protected channel,
+Prearm sends a fresh 32-byte private correlation key over the protected channel,
 never through evidence DTOs. Qualified independent capture must join the exact
 native issuance to its metadata ID. Host verifies domain-bound HMAC in constant
-time against caller-owned SDK material; singleton rows and guessed JWT claims
-cannot establish that join. Caller key/exports/encoding/hash buffers are cleared,
-and source cleanup attests key disposal. HMAC is equality evidence, not source
-authentication or native certification.
+time against caller-owned SDK material (`UseUtf8`, zero `char[]` secret copies);
+singleton rows and guessed JWT claims cannot establish that join. Cleanup uses
+two-phase `authentication-expiry/recover` -> `authentication-expiry/release`
+custody (legacy `authentication-expiry/close` returns HTTP `410 Gone`): non-destructive
+recovery reconciles the live login receipt, monotonic sequence/timestamp, closed
+window, complete inventory, and zero pending deliveries before single-use
+census-hashed release (HTTP `409 Conflict` on drift, replay, or tampering).
+Failed `close-window` or rejected recovery never masks a primary failure and
+records `EffectObserved = false` + `CleanupIncomplete = true`. Caller key/encoding/hash
+buffers are zeroed, and source release attests key disposal. HMAC is equality
+evidence, not source authentication or native certification.
 
 Active/Expired windows bracket actual HTTP-backed SDK reads using the same issued
 material without the local ExpiresAt hint. The allowed canary succeeds before
@@ -563,13 +667,33 @@ row, and source facts exclude renewal, IP/policy mutation, revocation or use-lim
 exhaustion. Response expiresIn/maxTTL are compared with captured issuance, not
 assumed equal to configured policy TTL/period under deployment caps.
 
-Identity lifecycle cleanup binds both original and renamed selectors to the
-acknowledged identity ID before clearing protection or deleting. A genuinely
-unacknowledged creation retains fresh-name recovery. Protection-clear updates
+Identity lifecycle cleanup binds the original name and any intended rename to
+one validated create acknowledgement. Clearing protection and deleting target
+only that ID after the scoped observer's complete unfiltered inventory and
+exact read agree on the row and its allowed name. Cleanup requires exact
+concealment and complete unfiltered omission by ID and all allowed names. A
+possibly dispatched create without a valid acknowledgement grants neither
+mutation authority nor cleanup credit. Definitive rejection or non-dispatch
+can establish no-create by complete alias omission without mutation. Parent
+project cleanup runs independently and cannot settle an unresolved identity.
+Protection-clear updates
 start from independently observed protection enabled; omitted protection preserves
 that non-default baseline. Lifecycle lists require unique IDs and both matching
 owned fixtures. Project search also requires exclusion of an owned nonmatching
 identity and verifies the predicate against all returned names.
+
+Original permanent project-privilege cleanup requires a validated V2 create
+acknowledgement for each fixture, including inventory peers. A complete
+project/identity inventory and exact observer read must agree on ID and slug
+before an ID-addressed delete. Exact concealment and complete omission by both
+ID and slug are required for absence. A lost acknowledgement permits observing
+an effect but not claiming ownership, deleting a row or confirming cleanup.
+Definitive rejection or non-dispatch may establish no-create by complete slug
+omission. Parent project cleanup runs independently and does not settle a
+privilege. The original V1 routes fail before setup with
+`legacy-privilege-id-cleanup-unavailable`: their slug-addressed delete does not
+provide an ID-bound removal contract. No cross-version fallback is authorized;
+specialized and temporal routes retain their own contracts and admission rows.
 
 Identity search/count derives its oracle from complete organization and project
 membership inventories and exact native reads, not another search response.
@@ -586,7 +710,22 @@ LastLogin ordering requires an owned LDAP witness profile and distinct successfu
 logins observed by the provider application clock. Without that profile/source,
 the existing unavailable gate remains.
 
-Identity-template cleanup binds acknowledged IDs to original and renamed names.
+Organization identity membership ordering compares the relative sequence of
+acknowledged, independently read owned identities in both the selected and
+observer pages. The controlled loopback case uses contrasting ASCII names and
+synthetic role labels so name and role order cannot substitute for one another.
+Native credit remains unavailable without safe distinct role witnesses and a
+provider comparison contract; the harness does not assign elevated roles or
+infer provider collation from the controlled case.
+
+Identity-template ownership requires a validated create acknowledgement for the
+original name and method. Discovery and settlement can inform observation but
+cannot authorize attachment, login or deletion. Without an acknowledgement,
+only definitive rejection or non-dispatch and complete alias omission establish
+no creation. Before deletion, complete scoped inventory and an exact observer
+read must agree on the acknowledged ID, method and allowed name, and usage on
+that ID must be observed successfully, completely, and empty. After deletion,
+exact concealment and complete omission by ID and all allowed names are required.
 Configuration updates require contrasting projected fields and preserve unchanged
 ones through independent template and fresh-consumer reads. Required-field
 contrasts use explicit `baselineOidcDiscoveryUrl`, `baselineBoundIssuer`,
@@ -603,8 +742,16 @@ an omitted reviewer field cannot pass from its stored marker alone.
 
 The LDAP bridge uses the selected family's private `observer` settings and
 `ldapWitness: { deploymentId, sourceProfile, caseTimeoutSeconds }` (1–900 seconds).
-Native inputs cannot select a controlled source. Offline source adapters and
-fixtures do not qualify a deployment, its directory, entitlements or clock.
+For LastLogin identity search and selected LDAP template creates and updates,
+the native witness requires a declared Infisical packet scope with the case
+label, the witness `deploymentId` and `apiVersion` equal to `v0.167.14`, the
+`x-secretkit-source.release` in the
+[management wire specification](../../../eng/openapi/infisical-wire-management.openapi.json).
+A missing or mismatched declaration reports `missing-input` before credential
+packet allocation, OPEN or any provider write. Controlled sources still require
+explicit test injection; omitting the witness leaves the existing fallback
+unchanged. Declarations and offline fixtures do not qualify the deployed release,
+directory, entitlements or clock.
 Each owned root has `ldapRootNonce`, `ldapUrl`, `bindDn`, `searchBase` and
 `ldapSearchFilter`. Private original/new/wrong service credentials are
 `originalBindPassword`, `bindPassword` and `wrongBindPassword`; independent user
@@ -644,7 +791,8 @@ membership-ID ascending order; nulls are last in both directions. Project rows
 must match organization fallback timestamps. Source timestamp writes alone do
 not prove token issuance or canary access. No host-clock sorting, backdating or
 polling establishes a native witness. Cleanup removes owned SDK resources before
-closing the original directory attempt and requires zero residual registrations
+closing the original directory attempt, even if the OPEN reply was lost, and
+requires zero residual registrations
 or deliveries, credential destruction and unrelated-root preservation.
 
 Identity-authentication field-update scenarios require a distinct baseline rather
@@ -666,7 +814,7 @@ ID differs from the acknowledged creation ID before issuing deletion.
 
 The `C08-IM-Governance` family can select the same explicit `observer` settings for
 audit scenarios. Its private routes are `audit/provision`, `audit/trigger`,
-`audit/observe` and `audit/cleanup`. Requests bind a fresh owned name, exact
+`audit/observe` and the cleanup routes below. Requests bind a fresh owned name, exact
 organization/project, selected event class and correlation. The service receives
 only the explicitly selected role token copies needed by that operation.
 `audit/trigger` must subscribe to the actual producer event before triggering it
@@ -676,9 +824,17 @@ persisted event IDs and enabled classes. Enabled settings require exactly one
 persisted occurrence of the produced event, not membership in a duplicated list.
 Read scenarios also issue a complementary selector and an outside-window query
 that must exclude that event, under both selected administrative and observer
-identities when the administrative read succeeds. Cleanup must report zero owned
-organizations and projects for that exact name. This adapter does not provision
-the fixture service or establish principal separation from an identity label.
+identities when the administrative read succeeds. Cleanup requires a validated
+provision acknowledgement. The `audit/cleanup-capability` request carries no
+setup token. The request and response bind the owned name, organization ID and project ID
+(explicit null for organization scope). Only a matching
+`contract: atomic-audit-scope-v1` permits `audit/cleanup-by-scope` with setup
+authority. The host must enforce those coordinates atomically at removal, not
+delete by name and echo the requested scope afterward. Its receipt must identify
+the exact scope and explicitly report zero remaining organizations and projects.
+An unacknowledged scope or unsupported contract fails closed; there is no
+fallback to `audit/cleanup`. This adapter does not provision the fixture service
+or establish that a remote implementation enforces the atomic contract.
 
 `C08-IM-ProxiedServiceAdministration` also accepts explicit family-root observer
 settings. Its routes are `proxy/prepare`, `proxy/send` and `proxy/cleanup`.
@@ -688,20 +844,37 @@ binds the selected service, challenge, identity, credential role and substitutio
 surface. Measurements must report actual backend requests and substituted
 material, not a success acknowledgement. Returned material is owned and disposed
 by the scenario. Cleanup binds the same project/name and requires zero remaining
-fixture resources. Share and proxy cleanup reject a name lookup whose ID differs
-from the acknowledged owned ID before issuing deletion. A genuinely lost creation
-acknowledgement still permits recovery through its fresh owned name.
+fixture resources. The original proxy scenario requires a validated create ID
+and a matching scoped name observation before backend probes or service deletion.
+Without that ID, only a receipt showing rejection or no dispatch can qualify for
+cleanup credit, with concealed lookup and complete scoped inventory omission.
+Unresolved service state retains the dependent private fixture and project.
+These separate checks are not a server-side write precondition. Share cleanup
+retains its separate ownership rules.
 The adapter does not provision the external service.
 
 `C08-IM-GatewayAdministration` selects its own family-root observer. Routes are
 `gateway/find`, `gateway/authenticate`, `gateway/enroll`, `gateway/enrollment`
-and `gateway/cleanup`. Lookup binds the owned organization/name to an ID, then
+and the cleanup routes below. Lookup binds the owned organization/name to an ID, then
 the adapter obtains metadata through the typed SDK `Get` operation. The service
 must subscribe before starting its owned agent. Authentication/enrollment must
 measure the matching native identity, authentication method and fresh heartbeat;
 enrollment replies also bind the SHA-256 fingerprint of the selected UTF-8 token.
-Cleanup requires explicit zero counts for gateways, agents and enrollment tokens,
-followed by an independent absence lookup. Missing measurement fields fail closed;
+Cleanup first corroborates the acknowledged create ID against the allowed names
+(including an authorized rename) and a typed exact read. Unacknowledged or
+conflicting ownership does not authorize removal. A non-destructive
+`gateway/cleanup-capability` request carries the organization/name and must return
+those coordinates and `contract: atomic-id-and-name-v1`. Only then does
+`gateway/cleanup-by-id` receive the organization/name, `expectedGatewayId`, and
+the selected setup token. The host must enforce the ID/name condition atomically
+at the destructive boundary for the gateway and its agent/enrollment resources;
+a prior name lookup or a returned ID is not a substitute. There is no fallback
+to `gateway/cleanup`. The response must bind the same coordinates and gateway ID
+and report explicit zero counts for gateways, agents and enrollment tokens.
+The adapter then requires an independent typed exact-ID read and absence by all
+allowed candidate names. A host without the atomic capability cannot dispatch
+cleanup; offline tests do not establish that a remote implementation enforces it.
+Missing measurement fields fail closed;
 an identity label or successful metadata read does not prove principal separation.
 Independent SDK reads bracket authentication and enrollment. An explicit-null
 heartbeat must become present, or the existing heartbeat must strictly advance
@@ -726,6 +899,26 @@ For the owned `AccessShare` fixture, keep other consumers away from the share
 from the baseline `share/views` read through `share/deliver`. The delivery's
 `viewsBefore` must equal the count read after the selected access attempt.
 A mismatch leaves the effect unproven.
+Every share creation, including setup seeds, requires a pre-dispatch original
+creation journal. Arm binds case, nonce, organization, owned name, creation
+role and request input digest, with a complete baseline of existing IDs.
+The host retains the live SDK receipt. The terminal census must account for
+requests and commits, bind a new canonical ID to that original write and
+exclude late work before any dependent read, delivery, selected mutation or
+cleanup deletion. A returned acknowledgement must agree with that committed
+ID. Reply loss can recover the independently committed owned ID for cleanup;
+it cannot authorize CREATE replay or turn a failed primary call into success.
+Selected `AccessShare` and `DeleteShare` additionally require an independent
+original-request journal. It arms the exact case, nonce, organization, owned
+share ID and name before dispatch. The host retains the live SDK receipt;
+the journal must account for its ingress, terminal disposition and applied
+count and exclude all late work before recipient delivery or cleanup DELETE.
+An applied DELETE followed by a still-visible share cannot authorize another
+DELETE. Ownership, inventory, absence and view counts do not establish this
+original-request fence.
+The current native recipient observer supplies neither journal, so share
+trials are rejected before creation. Controlled creation and selected-mutation
+journals and their regressions do not qualify a native deployment.
 Any reported finite maximum requires `viewLimit` in the delivery facts, even if
 the request omitted a limit: `maximumViews`, `viewsBeforeExhaustedAccess`, `viewsAfterExhaustedAccess`,
 `exhaustedObservationTime`, `exhaustedStatus` and `materialReturned`. A successful
@@ -1138,6 +1331,12 @@ and selected SDK work inside original-selector cleanup protection. Its
 notification/release protocol accepts only closed, drained, exact owned-resource
 absence, even when Prepare has no usable reply. Validated lease facts enrich
 the expected set; they never grant cleanup authority over returned coordinates.
+Within the selected vault, subscription and observation window, trigger-bound
+exclusions with the same event ID must agree on trigger request, correlation,
+event type and exclusion reason. Consistent retries are allowed; contradictory
+rows cannot establish deletion or filter exclusion.
+Within that same scope and window, an event ID cannot count as both a selected
+delivery and a trigger-bound exclusion.
 Local original-handler protocol tests do not establish durable source deployment
 or real webhook, delivery and exclusion qualification.
 
@@ -1748,8 +1947,15 @@ remains `profile`. Native configuration cannot select `controlled-fixture`; that
 source requires explicit test injection. Cases without this profile retain their
 previous protected-input gates.
 
+Before native `sql-input/open` can send either SQL profile, the case scope
+must declare the witness deployment and the admitted runtime release in
+`apiVersion`. A mismatch sends no observer request and creates no provider
+folder. Matching declarations do not establish which server is running
+or who controls its database credentials.
+
 The separately qualified private service uses `sql-input/open`, `arm`, `complete`,
-`observe` and `close` over the existing versioned observer envelope. Open receives
+`observe`, `recover` and `release` over the existing versioned observer envelope
+(the former single-step `sql-input/close` is retired with HTTP `410 Gone`). Open receives
 clearable private copies of both configurations and selected options. Its evidence
 must establish owned administrative principals, independent committed-storage
 access, actual administrative-session capture, applicable TLS/gateway capability
@@ -1777,10 +1983,16 @@ authentication by a generated lease.
 
 Cleanup reconciles caller-owned names and every lease without forced record
 removal, proves rejection of all retained pairs on their original targets, removes
-the owned folder, then closes the source. Close must prove original attempts
-settled, owned principals/definitions/leases absent, borrowed state preserved,
-private copies destroyed and no pending registrations or deliveries. Unsettled
-cleanup remains failure. All six SQL aliases and original admission keys remain;
+the owned folder, then runs two-phase `sql-input/recover` and `sql-input/release`.
+`recover` non-destructively reports live ownership, definitions, leases, principals,
+folders, matched mutation requests/commits, settlement, late-creation fencing,
+remaining registrations and pending deliveries; the host admits a single-use
+SHA-256 `SqlInputRelease` only when recovery is releasable and consistent with
+live SDK mutation receipts. `release` consumes that single-use grant, atomically
+re-measures live state under lock (returning HTTP `409 Conflict` on CWE-367 drift,
+tampering or replay), and only then removes the owned root, zeroes private copies
+and drops registrations. Failed recovery/release marks cleanup incomplete without
+masking any primary failure. All six SQL aliases and original admission keys remain;
 offline controlled evidence does not qualify native drivers, TLS, routing,
 statement privileges, source completeness or deployment entitlement.
 
@@ -1792,6 +2004,11 @@ or `baselineAlternative` with `baselineAlternativeVariant`. Selected inputs stil
 use the existing typed profile, alternative and nested-option selectors.
 Controlled sources require explicit test injection; native settings cannot
 select them. These contract requirements do not qualify a native deployment.
+
+Before `nonsql-input/open` can send either private profile, the selected
+Infisical packet scope must match the case label, witness deployment and
+admitted runtime release (`apiVersion`). A mismatch sends no observer
+request and creates no provider folder.
 
 The private source must distinguish `AdministrativeConnection` from
 `LocalValidation`. The pinned TOTP and SSH save validators are local; they require
@@ -1816,12 +2033,27 @@ mint tokens; OAuth additionally attempts test-token revocation. Rejected,
 cancelled or noncommitted definitions do not prove those effects absent. An
 original-attempt terminal result excludes late application without replay; read
 requests have no mutation receipt and must never count as committed writes.
-Close must independently prove all owned upstream resources absent and all owned
-material disposed or naturally expired, with borrowed state preserved and zero
-pending actions, registrations or deliveries. Expiry still pending is
-cleanup-incomplete. Native lifetimes cannot be shortened for the trial.
+Cleanup uses two-phase `nonsql-input/recover` and `nonsql-input/release` (the
+former single-step `nonsql-input/close` is retired with HTTP `410 Gone`). `recover`
+non-destructively measures owned definitions, folders, upstream resources,
+upstream material (after natural expiry delivery only, never forced disposal or
+shortened lifetimes), pending upstream actions, matched mutation requests/commits,
+borrowed state, settlement, late-creation fencing, remaining registrations and
+pending deliveries; the host admits a single-use SHA-256 `NonSqlInputRelease`
+only when recovery is releasable and consistent with live SDK mutation receipts.
+`release` consumes that single-use grant, atomically re-measures live state under
+lock (returning HTTP `409 Conflict` on CWE-367 drift, tampering or replay), and
+only then removes the owned root, zeroes private copies and drops registrations.
+Expiry still pending or failed recovery/release remains cleanup-incomplete without
+masking any primary failure. Native lifetimes cannot be shortened for the trial.
 Non-SQL material acquisition remains unexposed; no public lease or credential
 operation is invented to qualify these definition effects.
+
+Applied SQL rotation Delete requires concealed lookup at the original address
+and complete project inventory omitting both that address (environment, path,
+and name) and the acknowledged rotation ID. Move proves absence at the source
+address while preserving the ID at the destination; rejected Create has no
+acknowledged ID to check.
 
 The optional SQL rotation PATCH witness covers the three typed SQL rotation Update
 endpoints. Supply `sqlRotationPatch` in the selected database family scope with
@@ -1847,17 +2079,27 @@ The optional proxy Update witness supplies `proxyPatchWitness` with `deploymentI
 `sourceProfile`, `rootNonce` and `caseTimeoutSeconds` (1-900) in the selected proxy
 scope. It uses the existing proxy fixture/backend observer plus the private
 `proxy-patch/open`, `arm`, `complete`, `observe` and `close` source channel.
-Controlled-fixture sources require explicit test injection. Open qualifies
-independent committed storage, reference validation, actual runtime delivery and
-distinct contrasting references. The host seeds two rows, then supplies one
+Both original proxy Update and generic execution of its factory require a native
+declaration matching the selected Infisical scope label, witness `deploymentId`
+and `apiVersion` equal to `v0.167.14`, the `x-secretkit-source.release` in the
+[management wire specification](../../../eng/openapi/infisical-wire-management.openapi.json).
+A missing or mismatched declaration reports `missing-input` before any provider
+write or observer request. This is not a measurement of the deployed release.
+Controlled-fixture sources require explicit test injection and do not need a
+declaration. Without `proxyPatchWitness`, the legacy path is unchanged.
+
+The host creates the project and environment before OPEN, which carries the
+new project ID. OPEN qualifies independent committed storage, reference
+validation, actual runtime delivery and distinct contrasting references. The host seeds two rows, then supplies one
 changed row or omits the array. A supplied nonempty array replaces all rows;
 omitted row optionals do not inherit. An omitted array retains both original rows.
 An empty supplied array is rejected by the public SDK.
 
 The exact original arm and SDK receipt fence reference validation and commitment
 before observation. Runtime substitution, wrong-value rejection and denied zero
-delivery must agree with independently stored rows. Source close follows native
-service/reference/project cleanup and proves all original attempts settled, no
+delivery must agree with independently stored rows. Source CLOSE follows native
+service/reference/project cleanup and uses the original OPEN root, even if the
+OPEN reply was lost. CLOSE proves all original attempts settled, no
 late creation, zero registrations/deliveries, destroyed private copies and intact
 borrowed state. Neither PATCH protocol nor controlled calibration qualifies a
 native deployment, source completeness, principal separation or backend authority.
@@ -1871,6 +2113,17 @@ endpoints are `gateway-patch/open`, `arm`, `complete`, `observe` and `close`.
 The existing gateway agent observer remains required for owned lookup/removal.
 There is no new SDK gateway list/delete operation. Native settings cannot select
 a controlled-fixture source without explicit test injection.
+
+For both the original Gateway Update and generic execution of its factory,
+the native witness requires a declared Infisical packet scope with the selected
+case label, the witness `deploymentId` and `apiVersion` equal to `v0.167.14`,
+the `x-secretkit-source.release` in the
+[management wire specification](../../../eng/openapi/infisical-wire-management.openapi.json).
+A missing or mismatched declaration reports `missing-input` before OPEN and
+does not send either private profile. The declaration is not a measurement of
+the deployed release or a grant of provider authority. Explicitly injected
+controlled fixtures do not need this declaration. Without `gatewayPatchWitness`,
+the existing non-witness path and its limits are unchanged.
 
 Open must qualify independent protected storage, actual effective authentication,
 destination validation, contrasting inputs and borrowed attachment preservation.
@@ -1887,7 +2140,8 @@ fences retain both outcomes after a lost or rejected response and exclude late
 application without replay. Independently committed configuration, actual
 authentication/TokenReview, wrong-authority rejection and SDK name readback must
 agree. Unsettled work prevents owned deletion. Close follows native gateway and
-project cleanup and proves no owned gateways, agents or tokens, zero pending
+project cleanup and uses the original OPEN root, even if the OPEN reply was lost.
+It proves no owned gateways, agents or tokens, zero pending
 deliveries/registrations, destroyed private copies and preserved borrowed
 attachments. This authoring protocol does not certify a native source, deployment,
 clock, TokenReview authority or attachment routing.
@@ -1902,8 +2156,20 @@ and protected baseline `value`. These values and the setup capability never
 enter reports or diagnostics. Native source identity must match the family's
 existing `observer.identity`; controlled sources require explicit test injection.
 
-The private source uses `rotation-material/open`, `arm`, `authenticate`, `complete`
-and `close`. The original local root and cleanup owner exist before Open. Setup
+For both rotation material and mutation witnesses, the selected Infisical
+packet scope must match the case label, witness deployment and admitted
+runtime release (`apiVersion`). A mismatch stops the trial before `open`
+sends the baseline material or setup capability. Matching declarations do
+not attest the deployed release or authorize backend access.
+
+The private source uses `rotation-material/open`, `arm`, `authenticate`, `complete`,
+non-destructive `recover`, and single-use census-hashed `release` (legacy
+`rotation-material/close` returns HTTP `410 Gone`; drift, replay, or tampering
+returns HTTP `409 Conflict` without removing owned setup, secrets, or backend
+resources). The original local root and cleanup owner exist before Open;
+recovery reconciles the live observed read status, monotonic sequence/timestamp,
+complete inventory, borrowed preservation, and zero pending work/deliveries before
+authorizing destructive release, and never masks a primary failure. Setup
 must be independently qualified, owned, terminal and never automatically enabled,
 with exact configuration/mapping/material, a complete backend inventory and
 accepted/wrong/rechecked administrative controls. This source capability does not
@@ -1934,10 +2200,11 @@ Runtime rotation mutations can instead select `rotationMutationWitness` in the
 same operation/variant/case row. Required fields are `material` (the full private
 rotation material input above), `enabled`, and `maximumOriginalDeliveries`
 (1-4096). The distinct private source endpoints are `rotation-mutation/open`,
-`arm`, `settle`, `authenticate`, and `close`. Source identity must match
+`arm`, `settle`, `authenticate`, `recover`, and `release`. Source identity must match
 `observer.identity`; controlled clocks/sources require explicit test injection.
 
-The original local cleanup root and attempt ID exist before Open. Arm precedes
+The original local cleanup root and attempt ID exist before Open. The trial
+retains the live caller-held receipt before Arm and SDK dispatch. Arm precedes
 the only public SDK mutation. CAS/idempotency rejection stays NotDispatched;
 denial stays Rejected; response loss/cancellation stays ResponseUnknown even
 when independently settled Applied, NonApplied or Partial. These source outcomes
@@ -1951,8 +2218,22 @@ queued work before a qualified opportunity without change; false is not a drain
 operation. Native day-scale opportunities must not be shortened, backdated or
 replaced by manual triggers to fit the 1-900-second observation budget. Source
 generations are ordinals within the bound epoch, with separate original/queued
-delivery counts. Close proves all captured sets retired, complete owned-resource
-absence, borrowed preservation and zero pending work, deliveries or registrations.
+delivery counts. Recover closes ingress and drains admitted original work without
+removing mappings, setup, identities, resources or registrations. The host checks
+the retained receipt against the original request and delivery journals, terminal
+state, late-work exclusion, complete owned inventory and any accepted settlement
+before admitting Release. Rejected recovery retains owned resources and reports
+incomplete cleanup separately from the primary operation failure. Open and Settle
+retain canonical ownership by generation. A dropped identity or resource requires
+retirement evidence bound to its original attempt, delivery generation, credential
+generation and canonical ID. Release carries the fingerprint of the entire
+host-admitted census. The source compares that census with its grant and fresh
+measurement under the removal lock before consuming the grant. A fingerprint binds
+the packet; independent journal authority still has to establish its facts.
+Release proves
+all captured sets retired, complete owned-resource absence, borrowed preservation
+and zero pending work, deliveries or registrations. The former destructive
+`rotation-mutation/close` route is not supported.
 Native source/image/authority/clock/history qualification remains a separate gate.
 
 DynamicSecrets single-action witnesses select scoped `dynamicPermission` in
@@ -2209,7 +2490,15 @@ project-role admission is not expanded. Supply `Observer`, `Capability`, `Profil
 deployment/epoch/revision, `Action`, `TimeoutSeconds` (1-300), organization and
 five distinct authority IDs. Eight independent P-256 pins bind Ownership, Issuer,
 Storage, Policy, Membership, Ingress, Access and Collection writer/channel/schema/
-SPKI. The closed source route is `auth-template-permission/step`.
+SPKI. Native execution verifies declared `C08-IM-RoleChanges` scope and the
+admitted management release before sending any capability-bearing `Reserve`
+request. The closed source routes are `auth-template-permission/step`
+(`Reserve`, `Open`, `Before`, `ObserveBefore`, `Arm`, `Settle`, `After`,
+`ObserveAfter`, non-destructive `Recover`) and `auth-template-permission/release`
+(single-use destructive removal authorized only by the verified `Recover` head,
+census fingerprint, live original receipt, and atomic server-side re-measurement
+returning HTTP `409 Conflict` on drift, replay, or tampering; legacy `Close`
+returns HTTP `410 Gone`).
 
 The typed search exercises `list-templates`; auth-method-filtered available
 listing exercises `attach-templates`. List-only actors must fail available
@@ -2224,8 +2513,12 @@ and unchanged peer state, separate observer readback and distinct actor,
 organization, kind and credential controls. Complete cumulative signed histories
 bind raw inputs to canonical allocation, request-position policy/membership,
 authorization, storage changes and collections. Cleanup is retained before
-Reserve/Open and requires terminal count/head seals, fencing, drained work,
-complete owned retirement and borrowed preservation.
+Reserve/Open and requires two-phase `Recover` -> `Release` custody: non-destructive
+fencing, drained work, terminal count/head seals, live original receipt agreement,
+unchanged borrowed inventory, and atomic server-side re-measurement before
+complete owned retirement. Rejected recovery preserves the primary diagnosis,
+marks `CleanupIncomplete`, and quarantines owned resources without destructive
+removal.
 
 All 12 pairs/60 native plus60 configured generic cases remain. Five actions/
 10 pairs/50 plus50 cases have local witnesses. `unlink-templates` remains gated
@@ -2310,8 +2603,16 @@ fences/seals and exact storage inventories must agree. Typed bounded
 metadata cannot prove causality. No observer-only trigger or timestamp
 correlation substitutes for independent publication evidence.
 
-Recovery retained before Reserve/Open closes by the original root, drains
-producer/publication/issuer/dispatch work and removes mutable owned resources.
+Recovery retained before Reserve/Open stays bound to the original root.
+The host retains live seed, policy and activation receipts before dispatch,
+including when their replies cannot be decoded or returned. Non-destructive
+Recover fences and drains producer/publication/issuer/dispatch work, then the
+host reconciles every attempted write and complete owned inventory before
+requesting Release. The former destructive Close wire value is rejected.
+Missing or contradictory terminal evidence retains mutable resources and
+reports incomplete cleanup without replay. Membership recovery checks every
+row, using recovered canonical bindings and only attributable assignments;
+an unexplained non-target change prevents Release.
 Audit rows remain bounded, sealed historical residue under explicit retention
 authority; no audit-row DELETE is invented. Borrowed history is preserved.
 Original receipts stay immutable, and only owned buffers are claimed cleared.
@@ -2368,8 +2669,12 @@ Immutable root-bound creation intents precede canonical IDs, which are bound
 only at commit through independent issuance/storage journals. Recovery retained
 before Reserve/Open reconciles unreturned bindings after lost/partial Open.
 Close fences and drains work, checks complete owned inventories and borrowed
-preservation, and clears owned credentials. No exercising-actor secret-read
-grant or response replay is permitted.
+preservation, and clears owned credentials. Ingress, access decisions, policy
+commits, and storage changes belong to the steps that reconcile their requests.
+Their arrays must be empty at Close. This does not remove terminal inventories
+or historical identity bindings. Unexpected records withhold cleanup credit
+without discarding the earlier observed effect.
+No exercising-actor secret-read grant or response replay is permitted.
 
 All eight factories retain 32 pairs/160 native cases and 160 configured-action
 generic cases. Project and organization scopes each support read/create/edit/
@@ -2458,7 +2763,9 @@ exclude borrowed IDs. Reserve contains no canonical bindings. Recovery retains
 the original root before Reserve/Open and can reconcile unreturned bindings
 after lost/partial Open; no singleton/name-only GET or response replay establishes
 ownership. Close fences and drains issuer/dispatch work before reconciliation
-and terminal inventories.
+and terminal inventories. Close carries empty ingress, access, policy-commit,
+and storage-change arrays. Unexpected records from earlier observation steps
+withhold cleanup credit without discarding the earlier observed effect.
 
 Actual typed project group membership read/add/remove/role operations and
 organization group CRUD/user/identity membership operations provide independent
@@ -2510,7 +2817,11 @@ Root recovery precedes Reserve/Open; resources and issuer work are enrolled
 before creation. Original receipts remain unchanged through causal settlement;
 incomplete policy application is not treated as a full effective-policy pass.
 Close fences and drains work, checks complete owned inventories and borrowed
-preservation, and clears owned credential buffers. Native user issuance,
+preservation, and clears owned credential buffers. Close carries empty
+ingress, access, policy-commit, and storage-change arrays. These records are
+reconciled before Close.
+Unexpected Close records withhold cleanup credit without discarding the
+earlier observed effect. Native user issuance,
 writer independence/completeness, provider enforcement, entitlement and cleanup
 remain unqualified. Immutable strings/framework/socket copies are not claimed
 erased.
@@ -2521,33 +2832,46 @@ Supply `Observer` endpoint/token/identity/timeout, `Capability`,
 `ObserverIdentity`, and `Profile` deployment/epoch/revision with seven distinct
 host-pinned P-256 writers for Ownership, Ingress, Issuer, Delivery, Metadata,
 Capture and Access. Each pin binds writer, channel, schema and SPKI public key.
-The closed routes are `authentication-issuance/step` and private
-`authentication-issuance/capture`; capture material never enters ordinary reports.
+Native runs check `DeclaresScope(scope, deployment, AdmittedRuntimeRelease)`
+before any capability-bearing `Reserve`. The closed routes are
+`authentication-issuance/step` and private `authentication-issuance/capture`;
+capture material never enters ordinary reports.
 
-Recovery is retained before Reserve/Open and fixture bootstrap. The original
-caller-held login receipt is armed before dispatch and stays PossiblyDispatched
-after interruption. Applied requires sealed issuer commitment, exact
-credential/identity/method/metadata/state joins and fresh SDK allowed/denied
-reads with privately captured material. NonApplied requires sealed absence of
-commitment and a terminal no-late-commit fence. Missing capture is unavailable,
-wrong joins fail, and Partial remains gated because the public login contract
-does not establish an independently observable incomplete issuer transition.
-No login replay, token-row inference or fallback credential is permitted.
+Recovery is retained before Reserve/Open and fixture bootstrap, and owns
+identity cleanup exclusively so normal fixture teardown never bypasses custody.
+The original caller-held login receipt is armed before dispatch and stays
+PossiblyDispatched after interruption. Applied requires sealed issuer
+commitment, exact credential/identity/method/metadata/state joins and fresh SDK
+allowed/denied reads with privately captured material. NonApplied requires
+sealed absence of commitment and a terminal no-late-commit fence. Missing
+capture is unavailable, wrong joins fail, and Partial remains gated because the
+public login contract does not establish an independently observable incomplete
+issuer transition. No login replay, token-row inference or fallback credential
+is permitted.
 
-Close drains issuer/capture/delivery work, revokes owned credentials, checks
-complete inventories and borrowed preservation, and releases owned material
-and keys before normal fixture teardown. Immutable strings/framework/socket
-copies are not claimed erased. The controlled unit exercises all21 retained
-pairs across42 interruption cases, including host-mTLS with actual TLS peer
-presentation and Applied/NonApplied controls. Its denied-certificate control
-must leave no issued credential. The host-only fixture pins its ephemeral
-server in the proof handler; setup/observer resources use an explicit separate
-loopback control origin on the same owned backend. Native JSON cannot select
-that fixture seam, and ordinary native server trust is unchanged.
-All21 pairs/105 cases remain in admission; the other63
-boundaries retain existing expiry/denial paths. Native writer independence,
-completeness, issuer instrumentation, capture deployment, proof validity and
-cleanup remain unqualified.
+Cleanup uses two-phase non-destructive `Recover` followed by exact-census
+`Release`; former destructive `Close` is retired (`410 Gone`). `Recover` drains
+issuer/capture/delivery work, emits the signed recovery census across all seven
+journals, and grants single-use release authority only when releasable. The host
+verifies every pin/seal, the live caller-held receipt, reservation ownership,
+borrowed inventory preservation, and any accepted settlement facts before
+calling `Release` with `(recoverEvent, censusHash)`. `Release` consumes its
+single-use grant and re-measures live server/borrowed state atomically under
+lock (rejecting drift, replay, or ineligible state with `409 Conflict` and zero
+destructive cleanup entries) before revoking owned credentials, checking final
+inventories, and erasing owned keys/buffers. Failed recovery or release marks
+cleanup incomplete and `approved-sandbox-cleanup` mismatched without masking the
+primary failure diagnosis. Immutable strings/framework/socket copies are not
+claimed erased. The controlled unit exercises all 21 retained pairs across 42
+interruption cases, including host-mTLS with actual TLS peer presentation and
+Applied/NonApplied controls. Its denied-certificate control must leave no issued
+credential. The host-only fixture pins its ephemeral server in the proof
+handler; setup/observer resources use an explicit separate loopback control
+origin on the same owned backend. Native JSON cannot select that fixture seam,
+and ordinary native server trust is unchanged. All 21 pairs/105 cases remain in
+admission; the other 63 boundaries retain existing expiry/denial paths. Native
+writer independence, completeness, issuer instrumentation, capture deployment,
+proof validity and cleanup remain unqualified.
 
 Principal-bearing templates select scoped `templatePrincipal` in
 `C08-IM-ProjectTemplates`. Supply coordinator endpoint/token/identity, issuance
@@ -2623,9 +2947,11 @@ These flags do not substitute for independent causal measurements. Organization
 and five identity IDs remain alongside the profile; outer `caseTimeoutSeconds`
 (1-900) covers the complete case.
 
-`workload-transition/{reserve,open,begin,observe,arm,settle,close}` binds the
-preexisting recovery root and nonce to independently recorded original ingress,
-configuration revision, reviewer authentication, proof issuance and access.
+`workload-transition/{reserve,open,begin,observe,arm,settle,recover,release}`
+binds the preexisting recovery root and nonce to independently recorded original
+ingress, configuration revision, reviewer authentication, proof issuance and
+access. Native providers require declared management scope and
+`AdmittedManagementRelease` agreement before sending capability-bearing Reserve.
 Complete original intent fingerprints come from received SDK mutations, not
 invented SDK request IDs. Parent event edges establish causality; timestamps and
 latest GET do not. Terminal fences classify Applied/NonApplied/Partial while
@@ -2637,11 +2963,19 @@ All 12 factories/256 label pairs/1,266 cases remain. This optional slice execute
 22 pairs/110 cases. Empty-static acceptance remains gated for 2 pairs/10 cases,
 and the existing rejected-clear pair retains its five cases. Generic factory
 labels remain intact and choose an owned transition only with the scoped profile.
-Cleanup recovers original-root partial/lost bootstrap, fences enrolled issuer
-work and dispatch, inventories every captured token/resource and preserves
-borrowed state. Controlled source evidence requires explicit injection.
-Native journal writers, coordinator, semantics, revisions, clocks and cleanup
-remain unqualified; null/clear/default behavior is not certified by local tests.
+Cleanup is two-phase: `workload-transition/recover` seals creation and dispatch,
+drains enrolled issuer work and captured buffers non-destructively, and returns
+a census reconciled against original registration, live receipt, accepted fence,
+enrolled resources, captured tokens and borrowed state; `workload-transition/release`
+enforces a single-use exact SHA-256 census grant re-measured atomically before
+removing resources (returning HTTP `409 Conflict` on drift, tampering or replay,
+while former `workload-transition/close` returns HTTP `410 Gone`). Ineligible
+recovery, contradictory settlement/recovery counts or residual resources retain
+session registration and primary diagnoses without masking, and `Effect(Matched)`
+is recorded only after verified release. Controlled source evidence requires
+explicit injection. Native journal writers, coordinator, semantics, revisions,
+clocks and cleanup remain unqualified; null/clear/default behavior is not
+certified by local tests.
 
 Owned project-type inventory witnesses select scoped `projectType` in
 `C08-IM-Projects`. Supply `observer` endpoint/token/identity, `capability`,
@@ -2702,18 +3036,27 @@ Bulk auxiliary persistence can select `auxiliaryWitness` in the existing
 protected `baseline`/`expected` full rows, `providerRevision`, `deploymentId`,
 `sourceProfile`, `rootNonce` and `timeoutSeconds` (1-300). The authenticated
 family `bulkAuxiliaryObserver` supplies the private service; controlled evidence
-requires explicit injection. `bulk-auxiliary/open`, `complete`, `observe` and
-`close` bind the original origin/scope/identity/method/batch shape and cleanup
-owner before Open, check initial namespace absence, then independently fence
-the original request before storage readback.
+requires explicit injection. Native providers require declared runtime scope
+and `AdmittedRuntimeRelease` agreement before opening protected baseline state.
+`bulk-auxiliary/open`, `complete`, `observe`, `recover` and `release` bind the
+original origin/scope/identity/method/batch shape and cleanup owner before Open,
+check initial namespace absence, then independently fence the original request
+before storage readback.
 
 The source proves full plaintext bytes/field sets and separately measured
 encrypted representation/authenticated decryption, including comment, metadata,
 tags, restricted creation annotations, multiline behavior, nullable reminders,
 versions and material. Actual SDK material/inventory and denied controls remain
 separate. Omit, empty, clear, rename and batch modes are not interchangeable.
-Cleanup requires complete owned absence, borrowed preservation, no pending/late
-work/replay and released private copies. All 58 variants/290 cases remain:
+Cleanup is two-phase: `bulk-auxiliary/recover` returns a non-destructive
+census bound to the original root, live receipt, fence and observed keys, and
+`bulk-auxiliary/release` enforces a single-use exact SHA-256 census grant
+re-measured atomically before removing storage (returning HTTP `409 Conflict`
+on drift, tampering or replay, while former `bulk-auxiliary/close` returns HTTP
+`410 Gone`). Ineligible recovery or failed release retains owned storage,
+session registration and the primary failure diagnosis (`CleanupIncomplete` is
+marked without masking), and `approved-sandbox-cleanup` / `Effect(Matched)` are
+confirmed only after verified release. All 58 variants/290 cases remain:
 50/250 locally supported, 8/40 personal/approval/unobserved-result branches
 explicitly unavailable. Native persistence/defaults/encryption/source provenance
 and annotation semantics remain unqualified.
@@ -2723,20 +3066,31 @@ optional `families.ExternalIdentityAuthentication.spiffeRefresh`. It supplies
 observer settings, deployment, exclusive capability, source kind,
 `providerRevision`, trusted HTTPS `bundleEndpoint`, protected `caCertificate`,
 `trustDomain`, `spiffeId`, `audience`, and distinct old/new/wrong-key/wrong-domain/
-wrong-audience JWTs. Controlled sources require explicit injection. Static refresh
-and immediate old-key retirement are not established; this witness uses an
-explicitly selected old/new overlap distribution.
+wrong-audience JWTs. Controlled sources require explicit injection. Native
+providers require declared management scope and `AdmittedManagementRelease`
+agreement before creating an identity or opening capability-bearing state.
+Static refresh and immediate old-key retirement are not established; this
+witness uses an explicitly selected old/new overlap distribution.
 
-Private endpoints `spiffe-refresh/open`, `arm`, `settle`, `proof` and `close`
-bind the original root/nonce/scope/case/revision and cleanup owner before Open.
-Arm independently qualifies the issuer/cache, exclusive original window and
-autonomous-refresh exclusion. Original request/fetch/cache commits, no foreign/
-pending/late work or replay, actual old/new issuer proof exchanges, issued policy,
-intended canaries and complete owned cleanup are required. Unchanged cache
-timestamps and configuration acknowledgements cannot qualify refresh. Native
-source, ingress fencing, rights/entitlements, HTTPS trust and window/clock
-qualification remain separate; private inputs never authorize native clock
-shortening/backdating or replay.
+Private endpoints `spiffe-refresh/open`, `arm`, `settle`, `proof`, `recover`
+and `release` bind the original root/nonce/scope/case/revision and cleanup
+owner before Open. Arm independently qualifies the issuer/cache, exclusive
+original window and autonomous-refresh exclusion. Original request/fetch/cache
+commits, no foreign/pending/late work or replay, actual old/new issuer proof
+exchanges, issued policy and intended canaries are required. Cleanup is
+two-phase: `spiffe-refresh/recover` drains and returns a non-destructive census
+bound to the original root, binding, arm, live receipt and accepted settlement,
+and `spiffe-refresh/release` enforces a single-use exact SHA-256 census grant
+re-measured atomically before clearing cache/keys/tokens (returning HTTP `409
+Conflict` on drift, tampering or replay, while former `spiffe-refresh/close`
+returns HTTP `410 Gone`). Ineligible recovery or failed release retains owned
+resources, session registration and the primary failure diagnosis (management
+`ProjectFamilyContext.CleanupAsync` marks `CleanupIncomplete` without throwing
+over primary diagnoses), and `Effect(Matched)` is recorded only after verified
+release. Unchanged cache timestamps and configuration acknowledgements cannot
+qualify refresh. Native source, ingress fencing, rights/entitlements, HTTPS
+trust and window/clock qualification remain separate; private inputs never
+authorize native clock shortening/backdating or replay.
 
 Management TLS certificate authentication uses the selected external-auth scope's
 `issuers.tls-cert`. `configuration` carries protected PEM `caCertificate`,
@@ -2762,8 +3116,12 @@ Periodic token sessions can select `periodicRenewalWitness` alongside the existi
 session input. It requires `deployment`, `sourceIdentity`, `epoch`, `source`,
 `identityId`, `tokenRow`, `capability`, `allowedKey` and `deniedKey`. Native source
 identity must match the family observer identity; controlled sources require
-explicit injection. Private endpoints are `periodic-renewal/open`, `expire`,
-`arm`, `boundary`, `settle`, `delivery` and `close`.
+explicit injection. Before retrieving the borrowed token or sending `open`,
+native renewal requires an Infisical packet scope matching the case label,
+witness deployment and admitted runtime release (`apiVersion`). Agreement
+with that declaration does not verify the deployed version or token row.
+Private endpoints are `periodic-renewal/open`, `expire`,
+`arm`, `boundary`, `settle`, `delivery`, `recover` and `release`.
 
 Arm qualifies an exclusive original window across every ingress for the exact
 credential/token row and owns the response gate before the sole SDK renewal.
@@ -2772,9 +3130,20 @@ late work and incomplete inventories fail qualification. Source settlement binds
 all six lifetime fields and preserves the stopped caller's renewal receipt
 instance/evidence; Partial never becomes a passing Applied effect. A snapshot or
 local Stop alone cannot establish native completion. Captured inaccessible
-replacement material is not SDK-delivered. Cleanup preserves borrowed tokens,
-identities, grants and qualified lifetime changes while removing owned captures,
-resources and registrations. Native ingress fencing, row joins, clocks/lifetimes
+replacement material is not SDK-delivered. On both normal exit and pre-snapshot
+failure, the trial stops the session before reading `LastRenewal`, then runs
+non-destructive `recover` to close ingress, drain admitted original work and
+measure owned captures, registrations, foreign ingress and borrowed lifetime
+without removing any credential or registration. The host reconciles the live
+stopped receipt, baseline/qualified borrowed lifetime, owned replacement capture
+inventory (excluding borrowed handles and rows) and any accepted settlement
+before admitting `release`, preserving primary diagnoses separately from
+`CleanupIncomplete`. `release` carries the SHA-256 fingerprint of the admitted
+recovery census and re-validates the one-shot grant and fresh measurement under
+the removal lock before removing owned captures, private copies and registrations
+while preserving borrowed tokens, identities, grants and qualified lifetime
+changes. The former destructive `periodic-renewal/close` route returns HTTP 410
+and is not supported. Native ingress fencing, row joins, clocks/lifetimes
 and source cleanup remain separately unqualified.
 
 The separate dynamic SQL definition password witness covers PostgreSQL create/update
