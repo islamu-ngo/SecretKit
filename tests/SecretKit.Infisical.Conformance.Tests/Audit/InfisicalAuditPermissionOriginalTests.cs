@@ -68,6 +68,71 @@ public sealed class InfisicalAuditPermissionOriginalTests
         select (operation, fault, generic);
 
     [Test]
+    [Arguments("omitted-recovery-seed", false)]
+    [Arguments("restored-recovery-seed", true)]
+    [Arguments("undecodable-omitted-seed", false)]
+    [Arguments("undecodable-seed", true)]
+    [Arguments("rejected-seed", true)]
+    public async Task OriginalSeedCensusMustAuthorizeReleaseBeforeAnyRemoval(string fault, bool mayRelease)
+    {
+        await using var provider = new InfisicalAuditPermissionFixture(fault);
+        string operation = AuditPermissionContract.Operations.First();
+        using var environment = provider.Environment(operation, AuditPermissionAction.Read);
+        var definition = InfisicalAuditPermissionGateTests.Definition(operation, "permission.AuditLogs.read", "independent-effect");
+        var registry = new NativeCaseRegistry();
+        InfisicalPermissionFamilies.Register(registry, environment, [definition], auditPermissions: provider.Source.CreateClient());
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!mayRelease);
+        await Assert.That(provider.OriginalAttempts).IsEqualTo(0);
+        await Assert.That(provider.Recoveries).IsEqualTo(1);
+        await Assert.That(provider.Source.ReleaseAttempts).IsEqualTo(mayRelease ? 1 : 0);
+        await Assert.That(provider.Closes).IsEqualTo(mayRelease ? 1 : 0);
+        await Assert.That(provider.HistoricalRows > 0).IsEqualTo(fault != "rejected-seed");
+        if (mayRelease) await InfisicalAuditPermissionEffectTests.Clean(provider);
+        else
+        {
+            await Assert.That(provider.Remaining).IsGreaterThan(0);
+            await Assert.That(provider.Registrations).IsEqualTo(1);
+            await Assert.That(provider.BorrowedPreserved).IsTrue();
+        }
+    }
+
+    [Test]
+    [Arguments("refused-original-omitted", false)]
+    [Arguments("refused-original-restored", true)]
+    [Arguments("undecodable-original-omitted", false)]
+    [Arguments("undecodable-original-restored", true)]
+    [Arguments("refused-activation-omitted", false)]
+    [Arguments("refused-activation-restored", true)]
+    [Arguments("undecodable-activation-omitted", false)]
+    [Arguments("undecodable-activation-restored", true)]
+    public async Task OriginalPolicyAndActivationRequireTerminalCustodyBeforeRelease(string fault, bool mayRelease)
+    {
+        await using var provider = new InfisicalAuditPermissionFixture(fault);
+        bool activation = fault.Contains("activation", StringComparison.Ordinal);
+        string operation = "i.management.RoleChangeOperations." + (activation ? "CreateOrganizationRole" : "UpdateProjectRole");
+        using var environment = provider.Environment(operation, AuditPermissionAction.Read);
+        var definition = InfisicalAuditPermissionGateTests.Definition(operation, "permission.AuditLogs.read", "independent-effect");
+        var registry = new NativeCaseRegistry();
+        InfisicalPermissionFamilies.Register(registry, environment, [definition], auditPermissions: provider.Source.CreateClient());
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!mayRelease);
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(provider.OriginalAttempts).IsEqualTo(1);
+        await Assert.That(provider.PolicyCommits).IsEqualTo(activation ? 2 : 1);
+        await Assert.That(provider.Source.ReleaseAttempts).IsEqualTo(mayRelease ? 1 : 0);
+        if (mayRelease) await InfisicalAuditPermissionEffectTests.Clean(provider);
+        else
+        {
+            await Assert.That(provider.Registrations).IsEqualTo(1);
+            await Assert.That(provider.Remaining).IsGreaterThan(0);
+        }
+    }
+
+    [Test]
     [MethodDataSource(nameof(Failures))]
     public async Task OriginalRoutesRejectUnprovenPublicationAndRecover(string operation, string fault, bool generic)
     {
@@ -87,7 +152,16 @@ public sealed class InfisicalAuditPermissionOriginalTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var result = (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
         await Assert.That(result.Passed).IsFalse();
-        await Assert.That(provider.Closes).IsEqualTo(1);
-        await InfisicalAuditPermissionEffectTests.Clean(provider);
+        if (fault == "ignored-policy" && !AuditPermissionContract.Create(operation))
+        {
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(provider.Source.ReleaseAttempts).IsEqualTo(0);
+            await Assert.That(provider.Remaining).IsGreaterThan(0);
+        }
+        else
+        {
+            await Assert.That(provider.Closes).IsEqualTo(1);
+            await InfisicalAuditPermissionEffectTests.Clean(provider);
+        }
     }
 }

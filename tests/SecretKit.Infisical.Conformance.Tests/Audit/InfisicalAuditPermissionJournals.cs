@@ -35,12 +35,32 @@ internal sealed partial class InfisicalAuditPermissionFixture
             }
         }
         var credentialRows = credentials.ToArray(); var joins = Joins(); var inventory = states.ToArray();
+        if (published && Fault == "ambiguous-seed-issuance" &&
+            !credentialHistory.Any(c => c.Id == "second-setup-issuance"))
+        {
+            var setup = credentialHistory.Single(c => c.Principal == Authorities.Setup);
+            credentialHistory.Add(setup with { Id = "second-setup-issuance" });
+        }
         var history = credentialHistory.ToArray(); var events = publications.ToArray(); var requests = ingress.ToArray();
         var seeds = seedCommits.ToArray();
+        var remaining = resources.Values.ToArray();
+        if (published && Fault is ("omitted-recovery-seed" or "restored-recovery-seed") ||
+            step == AuditPermissionStep.Recover && Fault is ("omitted-recovery-seed" or "undecodable-omitted-seed"))
+        {
+            // Consistently omit the last original from all eight writers' views, not from
+            // the actual stores. Internal joins, counts, contiguous ordinals and seals agree.
+            var omitted = seeds[^1];
+            var seed = plan!.Seeds.Single(s => s.Key == omitted.Seed);
+            issue = issue.Where(b => b.Intent != seed.Target && b.Intent != seed.Audit).ToArray();
+            storage = storage.Where(b => b.Intent != seed.Target && b.Intent != seed.Audit).ToArray();
+            remaining = remaining.Where(r => r.Intent != seed.Target).ToArray();
+            requests = requests.Where(r => r.Request != omitted.Request).ToArray();
+            seeds = seeds[..^1]; events = events[..^1]; inventory = inventory[..^1];
+        }
         var access = decisions.ToArray();
-        if (step == AuditPermissionStep.Close && Fault == "unobserved-close-access")
+        if (step == AuditPermissionStep.Recover && Fault == "unobserved-close-access")
             access = [.. access, access[^1] with { Request = Id("unobserved-close-access") }];
-        if (step == AuditPermissionStep.Close && Fault == "unobserved-close-ingress")
+        if (step == AuditPermissionStep.Recover && Fault == "unobserved-close-ingress")
         {
             var read = requests.Last(row => row.Phase == "read");
             requests = [.. requests, read with { Request = Id("unobserved-close-ingress") }];
@@ -82,14 +102,28 @@ internal sealed partial class InfisicalAuditPermissionFixture
         }
         var allPolicies = new[] { policy, copiedPolicy }.OfType<AuditPermissionPolicy>().OrderBy(p => p.Resource).ToArray();
         var committed = commits.ToArray();
+        if (step is AuditPermissionStep.Recover or AuditPermissionStep.Release &&
+            Fault == "lost-activation-restored-membership")
+            joins[1] = joins[1] with { Assigned = true, RoleId = Id(plan!.PolicyKey), RoleSlug = plan.Slug };
+        bool omitOriginal = step == AuditPermissionStep.Settle && Fault.StartsWith("refused-original-", StringComparison.Ordinal) ||
+            step == AuditPermissionStep.Recover && Fault.EndsWith("original-omitted", StringComparison.Ordinal);
+        bool omitActivation = step == AuditPermissionStep.SeedAfter && Fault.StartsWith("refused-activation-", StringComparison.Ordinal) ||
+            step == AuditPermissionStep.Recover && Fault.EndsWith("activation-omitted", StringComparison.Ordinal);
+        if (omitOriginal || omitActivation)
+        {
+            string phase = omitOriginal ? "original" : "activation";
+            var omitted = requests.Single(r => r.Phase == phase);
+            requests = requests.Where(r => r.Request != omitted.Request).ToArray();
+            committed = committed.Where(c => c.Request != omitted.Request).ToArray();
+        }
         if (step == AuditPermissionStep.Settle && Fault == "wrong-policy-target" && committed.Length == 1)
         { committed[0] = committed[0] with { Policy = committed[0].Policy with { Resource = Guid.NewGuid().ToString() } }; allPolicies = [committed[0].Policy]; }
         var intents = plan!.Intents.ToArray();
         if (open && Fault == "intent-mutation") intents[0] = intents[0] with { Input = "changed" };
         var packet = new AuditPermissionPacket(
-            Sign(step, AuditPermissionJournal.Ownership, new AuditPermissionOwner(intents, resources.Values.ToArray(), Borrowed(), true, true,
+            Sign(step, AuditPermissionJournal.Ownership, new AuditPermissionOwner(intents, remaining, Borrowed(), true, true,
                 settled || closed, settled || closed, producerFence, publicationFence, open && Fault == "pending-issuer" ? 1 : 0,
-                closed ? 0 : 1, open ? actors : [], closed ? AuditPermissionContract.Hash(inventory) : "", root!.RetainUntil)),
+                closed ? 0 : 1, open ? actors : [], closing ? AuditPermissionContract.Hash(inventory) : "", root!.RetainUntil)),
             Sign(step, AuditPermissionJournal.Ingress, requests),
             Sign(step, AuditPermissionJournal.Policy, new AuditPermissionPolicies(allPolicies, committed)),
             Sign(step, AuditPermissionJournal.Storage, new AuditPermissionStorage(storage, inventory, seeds, AuditPermissionContract.Hash(inventory))),

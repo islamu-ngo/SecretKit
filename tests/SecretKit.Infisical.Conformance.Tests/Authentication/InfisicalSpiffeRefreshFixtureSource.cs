@@ -7,93 +7,176 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 internal sealed class InfisicalSpiffeRefreshFixtureSource(InfisicalSpiffeRefreshFixture fixture) : HttpMessageHandler
 {
+    private sealed record RecoveryGrant(SpiffeRefreshRoot Root, string RecoverEvent, string CensusHash);
+
+    private readonly object stateGate = new();
     private SpiffeRefreshRoot? root;
     private SpiffeRefreshBinding? binding;
     private SpiffeRefreshArm? arm;
     private SecretMaterial? capability;
+    private RecoveryGrant? grant;
     private readonly HashSet<int> measuredLogins = [];
-    internal int Opens { get; private set; }
-    internal int Closes { get; private set; }
-    internal int Registrations { get; private set; }
-    internal bool CopiesDestroyed => capability is null;
+    private int opens, recoveries, releases, releaseRequests, registrations;
+    internal int Opens { get { lock (stateGate) return opens; } }
+    internal int Recoveries { get { lock (stateGate) return recoveries; } }
+    internal int Releases { get { lock (stateGate) return releases; } }
+    internal int ReleaseRequests { get { lock (stateGate) return releaseRequests; } }
+    internal int Registrations { get { lock (stateGate) return registrations; } }
+    internal bool CopiesDestroyed { get { lock (stateGate) return capability is null; } }
+    internal Action<SpiffeRefreshRoot>? OnRecovered { get; set; }
     internal List<byte[]> Buffers { get; } = [];
     internal string? LostReply { get; set; }
+
     internal InfisicalSpiffeRefreshSource Client() => new(new(new(
         new("https://source.invalid/private/"), "channel", "refresh-source", 20), this,
-        size => { byte[] bytes = new byte[size]; Buffers.Add(bytes); return bytes; }),
+        size => { byte[] bytes = new byte[size]; lock (stateGate) Buffers.Add(bytes); return bytes; }),
         "refresh-source", SpiffeRefreshSourceKind.ControlledFixture);
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         if (request.Headers.Authorization?.Parameter != "channel") return new(HttpStatusCode.Forbidden);
-        byte[] bytes = await request.Content!.ReadAsByteArrayAsync(token);
+        string route = request.RequestUri!.AbsolutePath.Split('/').Last();
+        if (route == "close") return new(HttpStatusCode.Gone);
+        byte[] bytes = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(token);
         try
         {
-            using var document = JsonDocument.Parse(bytes);
+            using var document = JsonDocument.Parse(bytes.Length == 0 ? "{}"u8.ToArray() : bytes);
             JsonElement body = document.RootElement;
-            string route = request.RequestUri!.AbsolutePath.Split('/').Last();
             object facts;
             switch (route)
             {
                 case "open":
-                    if (root is not null) throw new InvalidOperationException("fixture-open-replay");
-                    root = body.GetProperty("root").Deserialize<SpiffeRefreshRoot>(InfisicalSpiffeRefreshFixture.Json)!;
-                    if (body.GetProperty("capability").GetString() != "exclusive-capability")
-                        throw new InvalidOperationException("fixture-capability");
-                    capability = SecretMaterial.FromText(body.GetProperty("capability").GetString()!);
-                    fixture.SelectIdentity(root.IdentityId);
-                    Opens++;
-                    Registrations++;
-                    facts = binding = new(root, Guid.NewGuid().ToString("N"), "old", "new", "wrong", true, true,
-                        fixture.BorrowedPreserved);
+                    lock (stateGate)
+                    {
+                        if (root is not null) throw new InvalidOperationException("fixture-open-replay");
+                        root = body.GetProperty("root").Deserialize<SpiffeRefreshRoot>(InfisicalSpiffeRefreshFixture.Json)!;
+                        string capabilityText = body.GetProperty("capability").GetString()!;
+                        if (capabilityText != "exclusive-capability")
+                            throw new InvalidOperationException("fixture-capability");
+                        capability = SecretMaterial.FromText(capabilityText);
+                        fixture.SelectIdentity(root.IdentityId);
+                        opens++;
+                        registrations++;
+                        facts = binding = new(root, Guid.NewGuid().ToString("N"), "old", "new", "wrong", true, true,
+                            fixture.BorrowedPreserved);
+                    }
                     break;
                 case "arm":
-                    Check(body);
-                    if (arm is not null) throw new InvalidOperationException("fixture-arm-replay");
-                    string window = Guid.NewGuid().ToString("N");
-                    fixture.PublishAndArm(window);
-                    facts = arm = new(binding!, window, "overlap", true, true, fixture.HasKey("old"));
+                    lock (stateGate)
+                    {
+                        CheckLocked(body);
+                        if (arm is not null) throw new InvalidOperationException("fixture-arm-replay");
+                        string window = Guid.NewGuid().ToString("N");
+                        fixture.PublishAndArm(window);
+                        facts = arm = new(binding!, window, "overlap", true, true, fixture.HasKey("old"));
+                    }
                     break;
                 case "settle":
-                    CheckArm(body);
-                    var receipt = body.GetProperty("receipt").Deserialize<SpiffeRefreshReceipt>(InfisicalSpiffeRefreshFixture.Json)!;
-                    await fixture.FenceAsync(token);
-                    facts = new SpiffeRefreshSettlement(arm!, receipt, fixture.Requests.Count,
-                        fixture.Bundles.Count(b => b.Window == arm!.Window),
-                        fixture.Cache.Count(c => c.Window == arm!.Window), fixture.ForeignRequests, fixture.Pending,
-                        fixture.Terminals.Count == fixture.Requests.Count, fixture.Fenced,
-                        fixture.Requests.Count <= 1, true, fixture.HasKey("old"), fixture.HasKey("new"),
-                        fixture.HasKey("wrong"), fixture.BorrowedPreserved);
+                    {
+                        SpiffeRefreshArm selectedArm;
+                        SpiffeRefreshReceipt receipt;
+                        lock (stateGate)
+                        {
+                            CheckArmLocked(body);
+                            selectedArm = arm!;
+                            receipt = body.GetProperty("receipt").Deserialize<SpiffeRefreshReceipt>(InfisicalSpiffeRefreshFixture.Json)!;
+                        }
+                        await fixture.FenceAsync(token);
+                        var snap = fixture.Snapshot();
+                        facts = new SpiffeRefreshSettlement(selectedArm, receipt, snap.Requests,
+                            snap.Fetches, snap.CacheCommits, snap.ForeignRequests, snap.Pending,
+                            snap.Terminal, snap.Fenced, snap.Requests <= 1, true,
+                            snap.CachedKeys.Contains("old", StringComparer.Ordinal),
+                            snap.CachedKeys.Contains("new", StringComparer.Ordinal),
+                            snap.CachedKeys.Contains("wrong", StringComparer.Ordinal),
+                            snap.BorrowedPreserved);
+                    }
                     break;
                 case "proof":
-                    Check(body);
-                    if (body.GetProperty("arm").ValueKind != JsonValueKind.Null) CheckArm(body);
-                    string jwt = body.GetProperty("jwt").GetString()!;
-                    string phase = body.GetProperty("phase").GetString()!;
-                    string proof = body.GetProperty("proof").GetString()!;
-                    string digest = InfisicalSpiffeRefreshFixture.Digest(jwt);
-                    int index = fixture.Logins.FindLastIndex(l => l.Digest == digest);
-                    if (index < 0 || !measuredLogins.Add(index) ||
-                        !fixture.Issuer.Any(i => i.Digest == digest && i.Proof == proof) ||
-                        (phase == "before" ? arm is not null : phase != "after" || arm is null || !fixture.Fenced))
-                        throw new InvalidOperationException("fixture-proof-join");
-                    var observed = fixture.Logins[index];
-                    facts = new SpiffeRefreshProofFacts(arm, binding!.Registration,
-                        phase, proof,
-                        observed.Allowed, observed.TokenId is null ? 0 : 1, true);
+                    lock (stateGate)
+                    {
+                        CheckLocked(body);
+                        if (body.GetProperty("arm").ValueKind != JsonValueKind.Null) CheckArmLocked(body);
+                        string jwt = body.GetProperty("jwt").GetString()!;
+                        string phase = body.GetProperty("phase").GetString()!;
+                        string proof = body.GetProperty("proof").GetString()!;
+                        string digest = InfisicalSpiffeRefreshFixture.Digest(jwt);
+                        var (index, observed, issuerMatched) = fixture.FindProofLogin(digest, proof);
+                        if (index < 0 || !measuredLogins.Add(index) || !issuerMatched ||
+                            (phase == "before" ? arm is not null : phase != "after" || arm is null || !fixture.Fenced))
+                            throw new InvalidOperationException("fixture-proof-join");
+                        facts = new SpiffeRefreshProofFacts(arm, binding!.Registration,
+                            phase, proof,
+                            observed.Allowed, observed.TokenId is null ? 0 : 1, true);
+                    }
                     break;
-                case "close":
-                    if (body.GetProperty("root").Deserialize<SpiffeRefreshRoot>(InfisicalSpiffeRefreshFixture.Json) != root)
-                        throw new InvalidOperationException("fixture-root-substitution");
-                    Closes++;
-                    await fixture.FenceAsync(token);
-                    fixture.CloseOwned();
-                    capability?.Dispose();
-                    capability = null;
-                    Registrations = 0;
-                    facts = new SpiffeRefreshCleanup(root!, fixture.Terminals.Count == fixture.Requests.Count,
-                        fixture.Fenced && fixture.ForeignRequests == 0, fixture.OwnedAbsent, fixture.BorrowedPreserved,
-                        CopiesDestroyed, Registrations, fixture.Pending);
+                case "recover":
+                    {
+                        SpiffeRefreshRoot? requestedRoot = body.TryGetProperty("root", out var rootProp)
+                            ? rootProp.Deserialize<SpiffeRefreshRoot>(InfisicalSpiffeRefreshFixture.Json)
+                            : null;
+                        lock (stateGate)
+                        {
+                            if (root is null || requestedRoot != root)
+                                return new(HttpStatusCode.Conflict);
+                        }
+                        // Non-destructive fence/drain; never deletes cache/tokens or drops registration.
+                        await fixture.FenceAsync(token);
+                        SpiffeRefreshRecovery recovery;
+                        SpiffeRefreshRoot recoveredRoot;
+                        Action<SpiffeRefreshRoot>? callback;
+                        lock (stateGate)
+                        {
+                            if (root is null || requestedRoot != root)
+                                return new(HttpStatusCode.Conflict);
+                            recoveries++;
+                            string eventId = Guid.NewGuid().ToString("N");
+                            recovery = BuildRecoveryLocked(eventId);
+                            recoveredRoot = root;
+                            if (SpiffeRefreshRecovery.Releasable(root, recovery))
+                                grant = new(root, eventId, recovery.Fingerprint());
+                            else
+                                grant = null;
+                            callback = OnRecovered;
+                        }
+                        callback?.Invoke(recoveredRoot);
+                        facts = recovery;
+                    }
+                    break;
+                case "release":
+                    {
+                        if (!body.TryGetProperty("root", out var rootProp) ||
+                            !body.TryGetProperty("recoverEvent", out var re) || re.ValueKind != JsonValueKind.String ||
+                            !body.TryGetProperty("censusHash", out var ch) || ch.ValueKind != JsonValueKind.String)
+                            return new(HttpStatusCode.Conflict);
+                        SpiffeRefreshRoot? requestedRoot = rootProp.Deserialize<SpiffeRefreshRoot>(InfisicalSpiffeRefreshFixture.Json);
+                        string recoverEvent = re.GetString()!;
+                        string censusHash = ch.GetString()!;
+                        lock (stateGate)
+                        {
+                            releaseRequests++;
+                            // Single-use grant consumed unconditionally before re-measurement or removal.
+                            RecoveryGrant? current = grant;
+                            grant = null;
+                            if (current is null || root is null || requestedRoot != root ||
+                                current.Root != root || current.RecoverEvent != recoverEvent ||
+                                current.CensusHash != censusHash)
+                                return new(HttpStatusCode.Conflict);
+                            // Re-measure live state atomically under lock (CWE-367 guard).
+                            SpiffeRefreshRecovery live = BuildRecoveryLocked(current.RecoverEvent);
+                            if (!SpiffeRefreshRecovery.Releasable(root, live) || live.Fingerprint() != current.CensusHash)
+                                return new(HttpStatusCode.Conflict);
+                            fixture.CloseOwned();
+                            capability?.Dispose();
+                            capability = null;
+                            registrations = 0;
+                            releases++;
+                            var post = fixture.Snapshot();
+                            facts = new SpiffeRefreshCleanup(root, post.Terminal,
+                                post.Fenced && post.ForeignRequests == 0, fixture.OwnedAbsent, post.BorrowedPreserved,
+                                capability is null, registrations, post.Pending);
+                        }
+                    }
                     break;
                 default: throw new InvalidOperationException("fixture-source-route");
             }
@@ -106,26 +189,60 @@ internal sealed class InfisicalSpiffeRefreshFixtureSource(InfisicalSpiffeRefresh
                 observedAt = DateTimeOffset.UtcNow,
                 facts
             }, InfisicalSpiffeRefreshFixture.Json);
-            Buffers.Add(response);
+            lock (stateGate) Buffers.Add(response);
             return new(HttpStatusCode.OK) { Content = new PrivateContent(response) };
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
-    private void Check(JsonElement body)
+
+    private SpiffeRefreshRecovery BuildRecoveryLocked(string eventId)
+    {
+        var snap = fixture.Snapshot();
+        return new SpiffeRefreshRecovery(
+            root!,
+            binding?.Registration ?? "",
+            eventId,
+            snap.Armed,
+            snap.Window,
+            snap.Requests,
+            snap.Fetches,
+            snap.CacheCommits,
+            snap.ForeignRequests,
+            snap.Pending,
+            snap.Terminal,
+            snap.Fenced && snap.ForeignRequests == 0,
+            snap.Requests <= 1,
+            snap.BorrowedPreserved,
+            snap.CachedKeys,
+            snap.IssuedTokens,
+            registrations);
+    }
+
+    private void CheckLocked(JsonElement body)
     {
         if (body.GetProperty("binding").Deserialize<SpiffeRefreshBinding>(InfisicalSpiffeRefreshFixture.Json) != binding)
             throw new InvalidOperationException("fixture-binding-substitution");
     }
-    private void CheckArm(JsonElement body)
+
+    private void CheckArmLocked(JsonElement body)
     {
         if (body.GetProperty("arm").Deserialize<SpiffeRefreshArm>(InfisicalSpiffeRefreshFixture.Json) != arm)
             throw new InvalidOperationException("fixture-arm-substitution");
     }
+
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { capability?.Dispose(); capability = null; }
+        if (disposing)
+        {
+            lock (stateGate)
+            {
+                capability?.Dispose();
+                capability = null;
+            }
+        }
         base.Dispose(disposing);
     }
+
     private sealed class PrivateContent : ByteArrayContent
     {
         private readonly byte[] bytes;

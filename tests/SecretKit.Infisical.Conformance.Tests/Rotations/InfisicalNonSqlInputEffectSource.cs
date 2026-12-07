@@ -1,76 +1,147 @@
+using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
-// The HTTP source API is open/arm/complete/observe/close. Private profiles are
-// expectations only: committed state and original validation come from the wire.
+// The HTTP source API is open/arm/complete/observe/recover/release (close is 410 Gone).
+// Private profiles are expectations only: committed state and original validation come from the wire.
 internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffectFixture fixture) : HttpMessageHandler
 {
+    private sealed record RecoveryGrant(
+        NonSqlInputRootAttempt Attempt,
+        string RecoveryId,
+        string RegistrationId,
+        long Sequence,
+        DateTimeOffset ObservedAt,
+        string CensusHash);
+
+    private sealed class MutationWindow(NonSqlInputArm arm)
+    {
+        internal NonSqlInputArm Arm { get; } = arm;
+        internal long? CompletedSequence { get; set; }
+    }
+
+    private readonly object gate = new();
+    private readonly List<MutationWindow> armedMutationWindows = [];
     private NonSqlInputRootAttempt? root;
     private NonSqlInputBinding? binding;
     private NonSqlInputArm? pending;
     private NonSqlInputFence? fence;
+    private RecoveryGrant? grant;
     private JsonObject? packet;
     private JsonObject? baseline;
     private JsonObject? selected;
     private bool registered;
-    internal int Opens { get; private set; }
-    internal int Observations { get; private set; }
-    internal int Closes { get; private set; }
-    internal int Registrations => (registered ? 1 : 0) + (pending is null ? 0 : 1);
-    internal bool PrivateCopiesDestroyed => packet is null && baseline is null && selected is null;
+    private bool closed;
+    private bool extraPendingDelivery;
+    private int opens;
+    private string? openedRelease;
+    private int requests;
+    private int observations;
+    private int recoveries;
+    private int releases;
+    private int releaseRequests;
+    private int destructiveCleanupEntries;
+    private bool recoveredOriginalRoot;
+    private bool closedOriginalRoot;
+
+    internal ConcurrentBag<byte[]> Buffers { get; } = [];
+    internal int Opens { get { lock (gate) return opens; } }
+    internal string? OpenedRelease { get { lock (gate) return openedRelease; } }
+    internal int Requests { get { lock (gate) return requests; } }
+    internal int Observations { get { lock (gate) return observations; } }
+    internal int Recoveries { get { lock (gate) return recoveries; } }
+    internal int Releases { get { lock (gate) return releases; } }
+    internal int ReleaseRequests { get { lock (gate) return releaseRequests; } }
+    internal bool RecoveredOriginalRoot { get { lock (gate) return recoveredOriginalRoot; } }
+    internal bool ClosedOriginalRoot { get { lock (gate) return closedOriginalRoot; } }
+    internal int DestructiveCleanupEntries { get { lock (gate) return destructiveCleanupEntries; } }
+    internal bool OwnedRootPresent { get { lock (gate) return registered; } }
+    internal string SecondaryFault { get; set; } = "";
+    internal Action? OnRecovered { get; set; }
+    internal int Registrations { get { lock (gate) return (registered ? 1 : 0) + (pending is null ? 0 : 1); } }
+    internal bool PrivateCopiesDestroyed { get { lock (gate) return packet is null && baseline is null && selected is null; } }
+
+    internal void RecordPendingDelivery() { lock (gate) extraPendingDelivery = true; }
+    internal void RecordBorrowedDamage() => fixture.MarkBorrowedDamaged();
 
     internal InfisicalNonSqlInputObserver CreateObserver() => new(
-        new(new(new("https://controlled.invalid/private/"), "controlled-source-token", "nonsql-source", 30), this),
+        new(new(new("https://controlled.invalid/private/"), "controlled-source-token", "nonsql-source", 30),
+            this, length => { byte[] bytes = new byte[length]; Buffers.Add(bytes); return bytes; }),
         "nonsql-source", NonSqlInputSource.ControlledFixture);
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         byte[] bytes = await request.Content!.ReadAsByteArrayAsync(token);
+        Buffers.Add(bytes);
         JsonObject command;
-        try { command = JsonNode.Parse(bytes)!.AsObject(); } finally { Array.Clear(bytes); }
-        object facts = request.RequestUri!.Segments.Last() switch
+        try { command = JsonNode.Parse(bytes)!.AsObject(); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+        try
         {
-            "open" => Open(command),
-            "arm" => Arm(command),
-            "complete" => Complete(command),
-            "observe" => Observe(command),
-            "close" => Close(command),
-            _ => throw new InvalidOperationException("controlled-source-command")
-        };
-        string nonce = command["nonce"]!.GetValue<string>();
-        command.Clear();
-        return new(HttpStatusCode.OK)
-        {
-            Content = JsonContent.Create(new
+            string route = request.RequestUri!.Segments.Last();
+            lock (gate) requests++;
+            if (route == "close") return new(HttpStatusCode.Gone);
+
+            object? facts;
+            Action? callback = null;
+            lock (gate)
+            {
+                facts = route switch
+                {
+                    "open" => OpenLocked(command),
+                    "arm" => ArmLocked(command),
+                    "complete" => CompleteLocked(command),
+                    "observe" => ObserveLocked(command),
+                    "recover" => RecoverLocked(command, out callback),
+                    "release" => TryReleaseLocked(command),
+                    _ => throw new InvalidOperationException("controlled-source-command")
+                };
+            }
+            callback?.Invoke();
+            if (facts is null) return new(HttpStatusCode.Conflict);
+            string nonce = command["nonce"]!.GetValue<string>();
+            if (route == "open" && fixture.Mode == "lost-open-incomplete-close")
+                throw new HttpRequestException("controlled-open-response-loss");
+            byte[] responseBytes = JsonSerializer.SerializeToUtf8Bytes(new
             {
                 schemaVersion = 1,
                 nonce,
                 observerIdentity = "nonsql-source",
                 observedAt = DateTimeOffset.UtcNow,
                 facts
-            }, options: InfisicalNonSqlInputEffectTests.Options)
-        };
+            }, InfisicalNonSqlInputEffectTests.Options);
+            Buffers.Add(responseBytes);
+            return new(HttpStatusCode.OK) { Content = new ClearingContent(responseBytes) };
+        }
+        finally { command.Clear(); }
     }
 
-    private NonSqlInputBinding Open(JsonObject command)
+    private NonSqlInputBinding OpenLocked(JsonObject command)
     {
         root = command["attempt"]!.Deserialize<NonSqlInputRootAttempt>(InfisicalNonSqlInputEffectTests.Options)!;
+        openedRelease = root.ProviderVersion;
         packet = command["profiles"]!.DeepClone().AsObject();
         baseline = MapPacket(packet["baseline"]!.AsObject());
         selected = MapPacket(packet["selected"]!.AsObject());
+        pending = null;
+        fence = null;
+        grant = null;
+        closed = false;
+        extraPendingDelivery = false;
+        armedMutationWindows.Clear();
         bool absent = !registered && fixture.DefinitionCount == 0;
         registered = true;
         long sequence = fixture.Tick();
         binding = new(root, Guid.NewGuid().ToString(), "nonsql-source",
             "provider-application-clock", "controlled-epoch", fixture.Now, sequence, registered, absent,
             !JsonNode.DeepEquals(baseline, selected), true, true, true, true);
-        Opens++;
+        opens++;
         return fixture.Mode switch
         {
             "foreign-source" => binding with { SourceIdentity = "foreign-source" },
@@ -82,15 +153,17 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
         };
     }
 
-    private NonSqlInputArm Arm(JsonObject command)
+    private NonSqlInputArm ArmLocked(JsonObject command)
     {
         var attempt = command["attempt"]!.Deserialize<NonSqlInputAttempt>(InfisicalNonSqlInputEffectTests.Options)!;
         long cursor = fixture.Tick();
         pending = new(attempt, Guid.NewGuid().ToString(), cursor, fixture.Now, true);
+        if (!NonSqlInputEvidenceGuard.IsRead(attempt.Operation))
+            armedMutationWindows.Add(new(pending));
         return pending;
     }
 
-    private NonSqlInputFence Complete(JsonObject command)
+    private NonSqlInputFence CompleteLocked(JsonObject command)
     {
         var arm = command["arm"]!.Deserialize<NonSqlInputArm>(InfisicalNonSqlInputEffectTests.Options)!;
         var receipt = command["receipt"]!.Deserialize<DispatchEvidence>(InfisicalNonSqlInputEffectTests.Options);
@@ -102,6 +175,8 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
         bool absent = fixture.Snapshot(id) is null;
         bool settled = MutationSettlementEstablished();
         long sequence = fixture.Tick();
+        if (!read && armedMutationWindows.LastOrDefault(w => w.Arm.Attempt.Id == arm.Attempt.Id) is { } window)
+            window.CompletedSequence = sequence;
         fence = new(arm, receipt, Guid.NewGuid().ToString(),
             actual.Length == 0 ? null : "native-request-" + actual[0].Sequence, sequence, fixture.Now,
             actual.Length, commits, commits != 0 && !read, id, true, absent,
@@ -119,7 +194,7 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
             } : fence;
     }
 
-    private NonSqlInputObservation Observe(JsonObject command)
+    private NonSqlInputObservation ObserveLocked(JsonObject command)
     {
         Guid? id = command["definitionId"]?.GetValue<Guid>();
         var configuration = command["configuration"]!.Deserialize<NonSqlInputConfiguration>(InfisicalNonSqlInputEffectTests.Options);
@@ -177,8 +252,8 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
             (saved is null || InfisicalNonSqlInputEffectFixture.Text(saved.Inputs, "caPrivateKey") ==
                 "controlled-private-" + keys[^1].Lineage);
         long sequence = fixture.Tick();
-        Observations++;
-        if (fixture.Mode == "cleanup-replacement" && Observations == 2 && saved is not null)
+        observations++;
+        if (fixture.Mode == "cleanup-replacement" && observations == 2 && saved is not null)
             fixture.ReplaceDefinitionForCleanup(saved);
         return new(binding!, id, configuration, phase, Guid.NewGuid().ToString(), sequence, fixture.Now,
             true, storage, options, root.ValidationKind,
@@ -190,23 +265,84 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
             validation, fixture.BorrowedRootIntact);
     }
 
-    private NonSqlInputCleanup Close(JsonObject command)
+    private NonSqlInputRecovery? RecoverLocked(JsonObject command, out Action? callback)
     {
+        callback = null;
         var attempt = command["attempt"]!.Deserialize<NonSqlInputRootAttempt>(InfisicalNonSqlInputEffectTests.Options)!;
-        // This is an explicit event-driven controlled clock delivery, not forced
-        // deletion or a shortened native lifetime. Unexpiring orphans stay active.
+        if (root is null || closed || attempt != root) return null;
+        recoveries++;
+        recoveredOriginalRoot = true;
+        // Explicit event-driven controlled clock delivery, never forced disposal.
+        // Unexpiring orphans stay active and block release admission.
         fixture.DeliverNaturalExpiry();
-        bool settled = fixture.PendingActions == 0 && MutationSettlementEstablished();
+        string recoveryId = Guid.NewGuid().ToString();
+        string registrationId = binding?.RegistrationId ?? "recover-" + recoveryId;
+        long seq = fixture.Tick();
+        DateTimeOffset observedAt = fixture.Now;
+        var recovery = SnapshotLocked(attempt, recoveryId, registrationId, seq, observedAt);
+        grant = recovery.Releasable
+            ? new(attempt, recoveryId, registrationId, seq, observedAt, NonSqlInputRelease.Fingerprint(recovery))
+            : null;
+        callback = OnRecovered;
+        return recovery;
+    }
+
+    private NonSqlInputCleanup? TryReleaseLocked(JsonObject command)
+    {
+        releaseRequests++;
+        // Single-use grant consumed unconditionally before live re-measurement or deletion.
+        RecoveryGrant? current = grant;
+        grant = null;
+        var attempt = command["attempt"]!.Deserialize<NonSqlInputRootAttempt>(InfisicalNonSqlInputEffectTests.Options)!;
+        string? recoveryId = command["recoveryId"]?.GetValue<string>();
+        string? censusHash = command["censusHash"]?.GetValue<string>();
+        if (current is null || root is null || closed || attempt != root || attempt != current.Attempt ||
+            recoveryId != current.RecoveryId || censusHash != current.CensusHash)
+            return null;
+        // Atomic live CWE-367 re-measurement under lock without mutating sequence or clock.
+        var live = SnapshotLocked(attempt, current.RecoveryId, current.RegistrationId, current.Sequence, current.ObservedAt);
+        if (!live.Releasable || NonSqlInputRelease.Fingerprint(live) != current.CensusHash)
+            return null;
+        destructiveCleanupEntries++;
+        closedOriginalRoot = true;
         registered = false;
         pending = null;
         packet?.Clear(); packet = null;
         baseline?.Clear(); baseline = null;
         selected?.Clear(); selected = null;
         foreach (var validation in fixture.Validations) validation.Inputs.Clear();
-        Closes++;
+        closed = true;
+        releases++;
         return new(attempt, true, !registered, fixture.BorrowedRootIntact, fixture.DefinitionCount == 0,
-            PrivateCopiesDestroyed, settled, settled, fixture.ActiveResources == 0,
-            fixture.ActiveMaterials == 0, fixture.PendingActions, Registrations, settled ? 0 : 1);
+            packet is null && baseline is null && selected is null, true, true,
+            fixture.ActiveResources == 0, fixture.ActiveMaterials == 0,
+            fixture.PendingActions, 0, 0);
+    }
+
+    private NonSqlInputRecovery SnapshotLocked(NonSqlInputRootAttempt attempt, string recoveryId,
+        string registrationId, long seq, DateTimeOffset observedAt)
+    {
+        int matchedRequests = 0;
+        int matchedCommits = 0;
+        foreach (var window in armedMutationWindows)
+        {
+            var actual = fixture.Requests.Where(r =>
+                r.Sequence > window.Arm.Cursor &&
+                (window.CompletedSequence is null || r.Sequence < window.CompletedSequence.Value) &&
+                r.Name == window.Arm.Attempt.OriginalName).ToArray();
+            matchedRequests += actual.Length;
+            matchedCommits += actual.Count(r => r.Applied);
+        }
+        bool settled = fixture.PendingActions == 0 && MutationSettlementEstablished();
+        int materials = fixture.Mode == "lost-open-incomplete-close"
+            ? Math.Max(fixture.ActiveMaterials, 1)
+            : fixture.ActiveMaterials;
+        int currentRegistrations = (registered ? 1 : 0) + (pending is null ? 0 : 1);
+        int pendingDeliveries = SecondaryFault == "recover-pending" || extraPendingDelivery || !settled ? 1 : 0;
+        return new(attempt, recoveryId, registrationId, seq, observedAt, registered,
+            fixture.BorrowedRootIntact, fixture.DefinitionCount, fixture.FolderCount,
+            fixture.ActiveResources, materials, fixture.PendingActions,
+            matchedRequests, matchedCommits, settled, settled, currentRegistrations, pendingDeliveries);
     }
 
     private bool MutationSettlementEstablished() => fixture.Mode switch
@@ -484,4 +620,15 @@ internal sealed class InfisicalNonSqlInputEffectSource(InfisicalNonSqlInputEffec
         InfisicalDynamicProvider.MongoDbAtlas => "atlas.digest-database-users-list",
         _ => throw new ArgumentException("controlled-provider")
     };
+
+    private sealed class ClearingContent : ByteArrayContent
+    {
+        private readonly byte[] bytes;
+        internal ClearingContent(byte[] bytes) : base(bytes) => this.bytes = bytes;
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing) CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
 }

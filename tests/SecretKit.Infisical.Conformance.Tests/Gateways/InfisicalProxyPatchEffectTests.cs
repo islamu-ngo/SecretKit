@@ -62,6 +62,26 @@ public sealed class InfisicalProxyPatchEffectTests
     }
 
     [Test]
+    [Arguments("good", true)]
+    [Arguments("missing-wrong-field", false)]
+    public async Task ConfiguredDeliveryCannotProveWrongFieldRejection(string mode, bool sampled)
+    {
+        await using var fixture = new InfisicalProxyPatchEffectFixture(mode);
+        using var environment = fixture.Environment();
+        var definition = Definition("credential.surface.Query", "independent-effect");
+        var registry = new NativeCaseRegistry();
+        InfisicalGovernanceFamilies.Register(registry, environment, [definition], fixture.Observers);
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
+        var observation = fixture.Source.LastObservation!;
+        await Assert.That(observation.Phase).IsEqualTo(fixture.Source.Fences[^1].Arm.AttemptId);
+        await Assert.That(observation.RuntimeSubstitutionMatches && observation.DeniedDeliveryAbsent).IsTrue();
+        await Assert.That(observation.WrongValueRejected).IsEqualTo(sampled);
+        await Assert.That(result.EffectObserved).IsEqualTo(sampled);
+        await Assert.That(result.Passed).IsEqualTo(sampled);
+        await Assert.That(result.ReasonCode).IsEqualTo(sampled ? "observed" : "effect-mismatch");
+    }
+
+    [Test]
     [Arguments("late", 1)]
     [Arguments("close-pending", 0)]
     [Arguments("delete-unconfirmed", 0)]
@@ -151,7 +171,7 @@ public sealed class InfisicalProxyPatchEffectTests
         var setup = environment.Tokens(NativeIdentityRole.Setup);
         string name = "sk" + Guid.NewGuid().ToString("N");
         var root = new ProxyPatchRootAttempt(Guid.NewGuid().ToString("N"), variant + "/" + boundary,
-            "v0.166.3", "controlled-proxy", "controlled-fixture", Guid.NewGuid().ToString("N"),
+            NativeEnvironment.AdmittedManagementRelease, "controlled-proxy", "controlled-fixture", Guid.NewGuid().ToString("N"),
             InfisicalProxyPatchEffectFixture.OrganizationId, InfisicalProxyPatchEffectFixture.ProjectId,
             "witness", name, name + "-renamed", ProxyPatchSource.ControlledFixture);
         var observer = fixture.Source.CreateObserver();

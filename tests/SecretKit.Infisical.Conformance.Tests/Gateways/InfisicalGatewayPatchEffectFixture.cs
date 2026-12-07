@@ -49,6 +49,8 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
     internal List<AuthenticationEvent> Authentications { get; } = [];
     internal int ResidualCount => gateways.Count + projects.Count + owned.Count;
     internal int GatewayCount => gateways.Count;
+    internal string? ReplacementId { get; private set; }
+    internal int RemovalRequests { get; private set; }
     internal bool BorrowedPreserved => destinations.Count == 2 &&
         destinations.GetValueOrDefault("https://cluster-one.invalid") == ("CA-one", "reviewer-one") &&
         destinations.GetValueOrDefault("https://cluster-two.invalid") == ("CA-two", "reviewer-two");
@@ -309,7 +311,10 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
         }
         Requests.Add(new(cursor, requestId, gatewayId, actor, before, Storage(gatewayId),
             authApplied, nameApplied, create || Fault != "late", Fault == "replay" && !create ? 2 : 1, status));
-        return (status, status == 200 ? Public(gateways.GetValueOrDefault(gatewayId) ?? before!) : new());
+        var response = status == 200 ? Public(gateways.GetValueOrDefault(gatewayId) ?? before!) : new();
+        if (status == 200 && create && Fault == "seed-acknowledgement-id")
+            response["id"] = Guid.NewGuid().ToString("D");
+        return (status, response);
     }
 
     private (int, JsonObject) ProjectResponse(string method, Uri uri, string[] path, JsonObject body)
@@ -375,22 +380,35 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
         IInfisicalTokenSource observer, CancellationToken token)
     {
         string? id;
-        lock (Gate) id = gateways.Keys.SingleOrDefault(k => Text(gateways[k], "name") == name);
+        lock (Gate)
+        {
+            id = gateways.Keys.SingleOrDefault(k => Text(gateways[k], "name") == name);
+            if (id is not null && Fault == "identity-seed-replaced" && ReplacementId is null &&
+                ownedIdentities.ContainsValue(id))
+            {
+                gateways.Remove(id);
+                id = Guid.NewGuid().ToString("D");
+                gateways.Add(id, Metadata(id, name, ApplyAuthentication(new() { ["method"] = "aws" }, null)));
+                ReplacementId = id;
+            }
+        }
         if (id is null) return SecretOutcome<GatewaySummary>.Failure(SecretStatus.Absent);
         using var request = GatewayAdministrationOperations.Get(organizationId, id);
         var authority = new ManagementAuthority(Client.Authority, observer, organizationId);
         return await Client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
             cancellationToken: token);
     }
-    public async ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name,
+    public async ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
         IInfisicalTokenSource setup, CancellationToken token)
     {
         using var identity = (await setup.GetTokenAsync(token)).Value;
         if (identity.Material.Reveal() != "setup-token") return SecretStatus.Denied;
         lock (Gate)
         {
+            RemovalRequests++;
             string? id = gateways.Keys.SingleOrDefault(k => Text(gateways[k], "name") == name);
             if (id is null) return SecretStatus.Absent;
+            if (id != expectedGatewayId) return SecretStatus.Conflict;
             gateways.Remove(id);
             Tick();
             return SecretStatus.Success;

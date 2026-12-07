@@ -248,7 +248,11 @@ internal sealed class GroupPermissionTrial : IAsyncDisposable
         try
         {
             var packet = await source.StepAsync(root, GroupPermissionStep.Close, null, deadline.Token);
-            verifier.Check(packet, GroupPermissionStep.Close); ownership.Check(packet, GroupPermissionStep.Close);
+            verifier.Check(packet, GroupPermissionStep.Close);
+            Require(packet.Ingress.Payload.Content.Length == 0 && packet.Access.Payload.Content.Length == 0 &&
+                packet.Policy.Payload.Content.Commits.Length == 0 && packet.Storage.Payload.Content.Changes.Length == 0,
+                "cleanup-incomplete");
+            ownership.Check(packet, GroupPermissionStep.Close);
         }
         catch (NativeCaseFailureException) { throw new NativeCaseFailureException("cleanup-incomplete"); }
         finally { issued?.Erase(); verifier.Dispose(); }

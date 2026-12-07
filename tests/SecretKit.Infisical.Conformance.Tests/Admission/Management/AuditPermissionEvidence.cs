@@ -21,14 +21,15 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // Publication is an exclusive, fenced census, not a polling timeout or empty page.
 // Native queue watermarks, producer cardinality, partition exclusion, history
 // completeness and retention authority need separate deployment qualification.
-// Close fences all producers, dispatch, issuance and publication, drains admitted
-// work, removes enrolled mutable resources, and seals bounded historical residue.
+// Recover fences and drains original work without removing anything. Release
+// removes enrolled mutable resources only after the host accepts that census.
 // No audit row DELETE exists here. Borrowed history and immutable original receipts
 // survive unchanged. Owned arrays clear; managed strings/socket buffers do not.
 internal enum AuditPermissionAction { Read, Edit }
 internal enum AuditPermissionScope { Project, Organization }
 internal enum AuditPermissionJournal { Ownership, Ingress, Policy, Storage, Issuer, Membership, Access, Publisher }
-internal enum AuditPermissionStep { Reserve, Open, SeedBefore, PublishedBefore, Before, ObserveBefore, Arm, Settle, SeedAfter, PublishedAfter, After, ObserveAfter, Close }
+// Never reuse 12 (the former destructive Close) for a non-destructive operation.
+internal enum AuditPermissionStep { Reserve, Open, SeedBefore, PublishedBefore, Before, ObserveBefore, Arm, Settle, SeedAfter, PublishedAfter, After, ObserveAfter, Recover = 13, Release }
 internal enum AuditPermissionOutcome { NonApplied, Applied, Partial }
 internal sealed record AuditPermissionPin(AuditPermissionJournal Journal, string Writer, string Channel, string Schema, string Spki);
 internal sealed record AuditPermissionProfile(string Deployment, string Epoch, string Revision, System.Collections.Immutable.ImmutableArray<AuditPermissionPin> Pins, string BorrowedHash);
@@ -112,7 +113,38 @@ internal sealed record AuditPermissionReceipt(ManagementReceipt Native, SecretSt
 }
 internal sealed record AuditPermissionPage(int Offset, int Limit, string QueryHash, SecretStatus Status, AuditPermissionView[] Values, bool Complete);
 internal sealed record AuditPermissionAttempt(AuditPermissionRow Row, string CredentialHash, AuditPermissionPage[] Pages);
-internal sealed record AuditPermissionSeedReceipt(AuditPermissionSeed Seed, AuditPermissionReceipt Receipt, string Target);
+internal class AuditPermissionWriteAttempt(string phase, string actor, string organization, string method,
+    string path, string input, ManagementReceipt receipt)
+{
+    internal string Phase { get; } = phase;
+    internal string Actor { get; } = actor;
+    internal string Organization { get; } = organization;
+    internal string Method { get; } = method;
+    internal string Path { get; } = path;
+    internal string Input { get; } = input;
+    internal ManagementReceipt Receipt { get; } = receipt;
+    internal bool Matches(AuditPermissionIngress r) => r.Phase == Phase && r.Actor == Actor &&
+        r.Organization == Organization && r.Kind == MemberPermissionActorKind.Machine &&
+        r.Path == Path && r.Method == Method && r.IntentHash == Input;
+    internal bool AccountsFor(AuditPermissionIngress[] entries, int commits) => Receipt.Evidence switch
+    {
+        DispatchEvidence.NotDispatched => entries.Length == 0 && commits == 0,
+        DispatchEvidence.Rejected or DispatchEvidence.Conflict => entries is [{ Authorized: false }] && commits == 0,
+        DispatchEvidence.Applied => entries is [{ Authorized: true }] && commits == 1,
+        DispatchEvidence.PossiblyDispatched or DispatchEvidence.Pending => entries.Length == 1 && commits <= 1 &&
+            (commits == 0 || entries[0].Authorized),
+        _ => false
+    };
+    public override string ToString() => "[AuditPermissionWriteAttempt]";
+}
+internal sealed class AuditPermissionSeedAttempt(AuditPermissionSeed seed, AuditPermissionRoot root, string path,
+    string input, ManagementReceipt receipt) : AuditPermissionWriteAttempt("seed", root.Authorities.Setup, root.Organization,
+        "POST", path, input, receipt)
+{
+    internal AuditPermissionSeed Seed { get; } = seed;
+    internal string? AcknowledgedId { get; set; }
+    public override string ToString() => "[AuditPermissionSeedAttempt]";
+}
 internal interface IAuditPermissionSource
 {
     string Identity { get; }

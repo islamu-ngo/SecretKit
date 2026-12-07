@@ -55,13 +55,20 @@ internal static class ProxiedServiceAdministrationEffects
     {
         IProxyBackendObserver observer = observers.Proxy ?? InfisicalProxyObserver.FromInputs(c.Environment) ??
             throw new NativeCaseFailureException("missing-input");
-        await c.EnsureProjectAsync(token, true);
+        bool serviceClear = true, fixtureClear = true;
+        await c.EnsureProjectAsync(token, true, mayRemove: () => serviceClear && fixtureClear);
         string environment = "witness";
         await c.NeedAsync(() => ProjectOperations.CreateEnvironment(c.OrganizationId, c.ProjectId,
             "Witness", environment), NativeIdentityRole.Setup, token);
         string name = ProjectFamilyContext.FreshName();
-        c.Cleanup(async ct => await observer.RemoveFixtureAsync(c.ProjectId, name,
-            c.Environment.Tokens(NativeIdentityRole.Setup), ct) is SecretStatus.Success or SecretStatus.Absent);
+        fixtureClear = false;
+        c.Cleanup(async ct =>
+        {
+            if (!serviceClear) return false;
+            fixtureClear = await observer.RemoveFixtureAsync(c.ProjectId, name,
+                c.Environment.Tokens(NativeIdentityRole.Setup), ct) is SecretStatus.Success or SecretStatus.Absent;
+            return fixtureClear;
+        });
         using ProxyCredentialFixture fixture = await observer.PrepareAsync(c.OrganizationId, c.ProjectId,
             environment, name, c.Environment.Tokens(NativeIdentityRole.Setup), token);
         string v = c.Variant;
@@ -100,7 +107,13 @@ internal static class ProxiedServiceAdministrationEffects
         using var creation = new ProxiedServiceCreation(c.ProjectId, environment, name, fixture.HostPattern,
             [credential], path, enabled);
         string? id = null;
-        // Resolve by the fresh owned name before cleanup. No create replay after an uncertain result.
+        ManagementReceipt? createReceipt = null;
+        bool DefinitivelyNotCreated() =>
+            createReceipt?.Evidence is DispatchEvidence.Rejected or DispatchEvidence.NotDispatched;
+        Func<ManagementRequest<ProxiedServiceSummary>> lookup = () =>
+            ProxiedServiceAdministrationOperations.GetByName(c.OrganizationId, c.ProjectId, environment, name, path);
+        Func<ManagementRequest<ProxiedServiceSummary>> exactLookup = () =>
+            ProxiedServiceAdministrationOperations.Get(c.OrganizationId, c.ProjectId, id!);
         async ValueTask<bool> AbsentAsync(SecretOutcome<ProxiedServiceSummary> exact, string? selectedId,
             CancellationToken ct)
         {
@@ -115,29 +128,25 @@ internal static class ProxiedServiceAdministrationEffects
         }
         c.Cleanup(async ct =>
         {
-            SecretOutcome<ProxiedServiceSummary> found = await c.ExecuteAsync(
-                () => ProxiedServiceAdministrationOperations.GetByName(c.OrganizationId, c.ProjectId, environment, name, path),
-                NativeIdentityRole.Observer, ct);
-            if (!found.IsSuccess) return await AbsentAsync(found, id, ct);
-            using ProxiedServiceSummary service = found.Value;
-            string selectedId = service.Id;
-            if (id is not null && selectedId != id) return false;
+            if (serviceClear) return true;
+            if (id is null && !DefinitivelyNotCreated()) return false;
+            var found = await c.ExecuteAsync(lookup, NativeIdentityRole.Observer, ct);
+            using var service = found.IsSuccess ? found.Value : null;
+            if (AbsenceWitness.Concealed(found))
+            {
+                var exact = id is null ? found : await c.ExecuteAsync(exactLookup, NativeIdentityRole.Observer, ct);
+                return serviceClear = await AbsentAsync(exact, id, ct);
+            }
+            if (id is null || service is null || service.Id != id || service.HostPattern != fixture.HostPattern)
+                return false;
             SecretOutcome<ProxiedServiceSummary> removed = await c.ExecuteAsync(
-                () => ProxiedServiceAdministrationOperations.Delete(c.OrganizationId, c.ProjectId, selectedId),
+                () => ProxiedServiceAdministrationOperations.Delete(c.OrganizationId, c.ProjectId, id),
                 NativeIdentityRole.Setup, ct);
-            if (removed.IsSuccess) removed.Value.Dispose();
-            SecretOutcome<ProxiedServiceSummary> absent = await c.ExecuteAsync(
-                () => ProxiedServiceAdministrationOperations.Get(c.OrganizationId, c.ProjectId, selectedId),
-                NativeIdentityRole.Observer, ct);
-            return (removed.IsSuccess || AbsenceWitness.Concealed(removed)) &&
-                await AbsentAsync(absent, selectedId, ct);
+            using var deleted = removed.IsSuccess ? removed.Value : null;
+            if (!removed.IsSuccess && !AbsenceWitness.Concealed(removed)) return false;
+            var absent = await c.ExecuteAsync(exactLookup, NativeIdentityRole.Observer, ct);
+            return serviceClear = await AbsentAsync(absent, id, ct);
         });
-        if (c.Operation != "Create")
-        {
-            using ProxiedServiceSummary seeded = await c.NeedAsync(
-                () => ProxiedServiceAdministrationOperations.Create(c.OrganizationId, creation), NativeIdentityRole.Setup, token);
-            id = seeded.Id;
-        }
         bool Match(ProxiedServiceSummary service)
         {
             if (service.Name != name || service.HostPattern != fixture.HostPattern ||
@@ -160,20 +169,42 @@ internal static class ProxiedServiceAdministrationEffects
                     actual.SubstitutionSurfaces is not null &&
                     actual.SubstitutionSurfaces.SequenceEqual([surface.ToString().ToLowerInvariant()]));
         }
+        bool Acknowledge(ProxiedServiceSummary service)
+        {
+            if (createReceipt?.Evidence != DispatchEvidence.Applied || !Match(service)) return false;
+            id = service.Id;
+            return true;
+        }
+        serviceClear = false;
+        if (c.Operation != "Create")
+        {
+            using var seeded = await c.NeedAsync(
+                () => ProxiedServiceAdministrationOperations.Create(c.OrganizationId, creation),
+                NativeIdentityRole.Setup, token, receipt => createReceipt = receipt);
+            c.Probe.Contract(Acknowledge(seeded), NativeFailure.MissingPrerequisite);
+            if (c.Operation == "Delete")
+            {
+                using var observed = await c.NeedAsync(lookup, NativeIdentityRole.Observer, token);
+                c.Probe.Contract(Match(observed), NativeFailure.MissingPrerequisite);
+            }
+        }
         async ValueTask<bool> Observe(bool applied, CancellationToken ct)
         {
-            SecretOutcome<ProxiedServiceSummary> found = await c.ExecuteAsync(
-                () => ProxiedServiceAdministrationOperations.GetByName(c.OrganizationId, c.ProjectId, environment, name, path),
-                NativeIdentityRole.Observer, ct);
-            bool absent = c.Operation == "Create" && !applied || c.Operation == "Delete" && applied;
-            if (absent) return await AbsentAsync(found, id, ct);
-            if (!found.IsSuccess || !Match(found.Value))
+            if (c.Operation == "Create")
             {
-                if (found.IsSuccess) found.Value.Dispose();
-                return false;
+                if (applied && id is null) throw new NativeCaseFailureException("observer-unavailable");
+                if (!applied && !DefinitivelyNotCreated()) return false;
             }
-            string serviceId = found.IsSuccess ? found.Value.Id : id ?? name;
-            if (found.IsSuccess) found.Value.Dispose();
+            var found = await c.ExecuteAsync(lookup, NativeIdentityRole.Observer, ct);
+            using var service = found.IsSuccess ? found.Value : null;
+            bool absent = c.Operation == "Create" && !applied || c.Operation == "Delete" && applied;
+            if (absent)
+            {
+                if (!AbsenceWitness.Concealed(found)) return false;
+                var exact = id is null ? found : await c.ExecuteAsync(exactLookup, NativeIdentityRole.Observer, ct);
+                return await AbsentAsync(exact, id, ct);
+            }
+            if (id is not { } serviceId || service is null || !Match(service)) return false;
             string challenge = ProjectFamilyContext.FreshName();
             using ProxyBackendFacts allowed = await observer.SendThroughAsync(serviceId, challenge, role, surface,
                 c.Environment.Tokens(NativeIdentityRole.Runtime), ct);
@@ -208,12 +239,10 @@ internal static class ProxiedServiceAdministrationEffects
                 "Delete" => () => ProxiedServiceAdministrationOperations.Delete(c.OrganizationId, c.ProjectId, id!),
                 _ => throw new NativeCaseFailureException("contract-mismatch")
             };
-            await c.CaseAsync(factory, service =>
-            {
-                if (!Match(service)) return false;
-                if (c.Operation == "Create") id = service.Id;
-                return true;
-            }, Observe, token);
+            if (c.Operation == "Create")
+                await c.CaseAsync(factory, Acknowledge, Observe, token, captureReceipt: receipt => createReceipt = receipt);
+            else
+                await c.CaseAsync(factory, Match, Observe, token);
         }
     }
 

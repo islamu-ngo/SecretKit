@@ -18,6 +18,11 @@ internal sealed partial class InfisicalAuditPermissionFixture
             path != (seed.Project.Length == 0 ? "/api/v1/organization/roles" : "/api/v1/projects/" + Id(seed.Project) + "/roles") ||
             body.GetProperty("name").GetString() != seed.Name || body.GetProperty("description").GetString() != "closed-seed" || body.GetProperty("permissions").GetArrayLength() != 0) return (403, new { });
         string request = Guid.NewGuid().ToString("N"), input = AuditPermissionContract.RawHash(bytes);
+        if (Fault == "rejected-seed")
+        {
+            Record(request, actor, method, path, bytes, input, false, "seed");
+            return (403, new { });
+        }
         string target = CommitCreation(seed.Target, request);
         Record(request, actor, method, path, bytes, input, true, "seed");
         var commit = new AuditPermissionSeedCommit(seed.Key, request, target, Id(seed.Organization), Id(seed.Project), input);
@@ -34,6 +39,7 @@ internal sealed partial class InfisicalAuditPermissionFixture
             ["createdAt"] = ingress[^1].At.ToString("O"),
             ["updatedAt"] = ingress[^1].At.ToString("O")
         };
+        if (Fault is "undecodable-seed" or "undecodable-omitted-seed") return (200, new { });
         return (200, new { role });
     }
     private async Task PublishAsync()
@@ -120,9 +126,14 @@ internal sealed partial class InfisicalAuditPermissionFixture
         ["userAgentType"] = "other",
         ["projectName"] = null
     };
-    internal async Task SealAndDrainAsync()
+    internal async Task SealAndDrainAsync(AuditPermissionRoot selected)
     {
-        lock (gate) { closing = true; settled = true; armed = false; CloseEntered.TrySetResult(); }
+        lock (gate)
+        {
+            AuditPermissionContract.Require(!closing && !closed && root is not null &&
+                AuditPermissionContract.Hash(root) == AuditPermissionContract.Hash(selected));
+            closing = true; settled = true; armed = false; CloseEntered.TrySetResult();
+        }
         if (delayed is not null) await delayed;
         await FencePublicationAsync();
     }

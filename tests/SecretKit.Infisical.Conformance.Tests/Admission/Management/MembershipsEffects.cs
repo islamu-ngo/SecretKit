@@ -270,23 +270,43 @@ internal static class MembershipsEffects
         string? selectedName = null)
     {
         string name = selectedName ?? ProjectFamilyContext.FreshName();
+        string? acknowledgedId = null;
+        ManagementReceipt? receipt = null;
+        bool Matches(GroupMetadata group) =>
+            group.OrganizationId == c.OrganizationId && group.Name == name && group.Slug == name;
+        bool Identifies(GroupMetadata group) =>
+            group.Id == acknowledgedId || group.Name == name || group.Slug == name;
+        ValueTask<SecretOutcome<ManagementPage<GroupMetadata>>> Inventory(CancellationToken ct) =>
+            c.ExecuteAsync(() => ScopedAccessOperations.ListGroups(c.OrganizationId), NativeIdentityRole.Observer, ct);
+        ValueTask<SecretOutcome<GroupMetadata>> Read(string id, CancellationToken ct) =>
+            c.ExecuteAsync(() => ScopedAccessOperations.GetGroup(c.OrganizationId, id), NativeIdentityRole.Observer, ct);
+        bool Complete(SecretOutcome<ManagementPage<GroupMetadata>> inventory) =>
+            inventory.IsSuccess && inventory.Value.IsComplete &&
+            inventory.Value.Items.All(g => g.OrganizationId == c.OrganizationId) &&
+            inventory.Value.Items.Select(g => g.Id).Distinct(StringComparer.Ordinal).Count() == inventory.Value.Items.Count;
+
         c.Cleanup(async ct =>
         {
-            SecretOutcome<ManagementPage<GroupMetadata>> groups = await c.ExecuteAsync(
-                () => ScopedAccessOperations.ListGroups(c.OrganizationId), NativeIdentityRole.Observer, ct);
-            if (!groups.IsSuccess || !groups.Value.IsComplete) return false;
-            GroupMetadata[] found = groups.Value.Items.Where(g => g.Name == name && g.Slug == name).ToArray();
-            if (found.Length == 0) return true;
-            if (found.Length != 1) return false;
-            string id = found[0].Id;
-            SecretOutcome<GroupMetadata> deleted = await c.ExecuteAsync(
+            if (acknowledgedId is null && receipt?.Evidence is not (DispatchEvidence.Rejected or DispatchEvidence.NotDispatched))
+                return false;
+            var groups = await Inventory(ct);
+            if (!Complete(groups)) return false;
+            GroupMetadata[] found = groups.Value.Items.Where(Identifies).ToArray();
+            if (acknowledgedId is not { } id) return found.Length == 0;
+            var exact = await Read(id, ct);
+            if (found.Length == 0) return AbsenceWitness.Concealed(exact);
+            if (found.Length != 1 || found[0].Id != id || !Matches(found[0]) ||
+                !exact.IsSuccess || exact.Value.Id != id || !Matches(exact.Value)) return false;
+            var deleted = await c.ExecuteAsync(
                 () => ScopedAccessOperations.DeleteGroup(c.OrganizationId, id), NativeIdentityRole.Setup, ct);
-            SecretOutcome<GroupMetadata> absent = await c.ExecuteAsync(
-                () => ScopedAccessOperations.GetGroup(c.OrganizationId, id), NativeIdentityRole.Observer, ct);
-            return deleted.IsSuccess && await c.AbsentAsync(absent, () => ScopedAccessOperations.ListGroups(c.OrganizationId),
-                new AbsenceTarget<GroupMetadata>(id, name, g => g.Id, g => g.Slug), ct);
+            if (!deleted.IsSuccess || !AbsenceWitness.Concealed(await Read(id, ct))) return false;
+            var after = await Inventory(ct);
+            return Complete(after) && !after.Value.Items.Any(Identifies);
         });
-        return await c.NeedAsync(() => ScopedAccessOperations.CreateGroup(c.OrganizationId, name, name, "no-access"),
-            NativeIdentityRole.Setup, token);
+        var created = await c.NeedAsync(() => ScopedAccessOperations.CreateGroup(c.OrganizationId, name, name, "no-access"),
+            NativeIdentityRole.Setup, token, value => receipt = value);
+        c.Probe.Contract(Matches(created) && !string.IsNullOrWhiteSpace(created.Id), NativeFailure.MissingPrerequisite);
+        acknowledgedId = created.Id;
+        return created;
     }
 }

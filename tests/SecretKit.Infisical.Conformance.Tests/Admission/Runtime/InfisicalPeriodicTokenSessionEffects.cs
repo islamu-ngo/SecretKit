@@ -34,6 +34,7 @@ internal static class InfisicalPeriodicTokenSessionEffects
         SessionInput input = InfisicalLifecycleFamilies.Input<SessionInput>(env, Family, row);
         lifetimeObserver ??= InfisicalLifecycleObservers.FromInputs(env, Family);
         bool renewal = row.Key.Operation == Prefix + "RenewAsync";
+        bool cancelled = row.Key.Case == "cancellation-boundary";
         string variant = row.Key.Variant;
         bool recovery = variant is "lifetime.Unknown.recovery-required" or "session.recovery-required";
         bool expired = variant == "session.expired";
@@ -46,6 +47,8 @@ internal static class InfisicalPeriodicTokenSessionEffects
                     input.Evidence.Lifetime == InfisicalTokenLifetime.Unknown : true) &&
             input.RenewBeforeSeconds > 0 && input.RenewBeforeSeconds <= 86400 &&
             input.RequestTimeoutSeconds is > 0 and <= 60, NativeFailure.MissingInput);
+        if (!renewal && cancelled && variant != "lifetime.Unknown.recovery-required")
+            probe.Contract(input.TokenLost == (variant == "session.recovery-required"), NativeFailure.MissingInput);
         bool denied = row.Key.Case == "denied-authority";
         SecretOutcome<InfisicalAccessToken> selected = await env.Tokens(denied ?
             NativeIdentityRole.Denied : NativeIdentityRole.Runtime).GetTokenAsync(token);
@@ -60,14 +63,18 @@ internal static class InfisicalPeriodicTokenSessionEffects
             probe.Contract(session.State == InfisicalTokenSessionState.Expired, NativeFailure.ContractMismatch);
         }
 
-        bool cancelled = row.Key.Case == "cancellation-boundary";
         bool lost = row.Key.Case == "lost-response-no-replay";
         if (!renewal)
         {
-            using var localCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
-            if (cancelled) localCancellation.Cancel();
             if (cancelled)
             {
+                var state = session.State;
+                probe.Contract(recovery ? state == InfisicalTokenSessionState.RecoveryRequired :
+                    expired ? state == InfisicalTokenSessionState.Expired :
+                    state is InfisicalTokenSessionState.Ready or InfisicalTokenSessionState.RenewalDue,
+                    NativeFailure.ContractMismatch);
+                using var localCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+                localCancellation.Cancel();
                 bool observed = false;
                 try { (await session.GetTokenAsync(localCancellation.Token)).Value.Dispose(); }
                 catch (OperationCanceledException) when (localCancellation.IsCancellationRequested) { observed = true; }

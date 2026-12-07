@@ -44,17 +44,32 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
     internal List<ValidationEvent> Validations { get; } = [];
     internal List<UpstreamAction> Actions { get; } = [];
     internal List<KeyEvent> Keys { get; } = [];
-    internal bool BorrowedRootIntact => borrowed.Count == 2 &&
-        borrowed.GetValueOrDefault("administrative-account") == "original" && borrowed.GetValueOrDefault("root") == "/borrowed";
-    internal long Sequence => sequence;
-    internal DateTimeOffset Now => clock;
-    internal int DefinitionCount => definitions.Count;
+    internal bool BorrowedRootIntact
+    {
+        get
+        {
+            lock (folders)
+                return borrowed.Count == 2 &&
+                    borrowed.GetValueOrDefault("administrative-account") == "original" &&
+                    borrowed.GetValueOrDefault("root") == "/borrowed";
+        }
+    }
+    internal long Sequence { get { lock (folders) return sequence; } }
+    internal DateTimeOffset Now { get { lock (folders) return clock; } }
+    internal int DefinitionCount { get { lock (folders) return definitions.Count; } }
+    internal int FolderCount { get { lock (folders) return folders.Count; } }
+    internal void MarkBorrowedDamaged() { lock (folders) borrowed["administrative-account"] = "damaged"; }
     internal Guid? CleanupReplacementId { get; private set; }
     internal int FolderDeleteRequests { get; private set; }
-    internal int ResidualCount => definitions.Count + folders.Count + ActiveMaterials + ActiveResources;
-    internal int ActiveMaterials => upstreamMaterials.Count;
-    internal int ActiveResources => upstreamResources.Count;
-    internal int PendingActions => Actions.Count(a => !a.Settled);
+    internal int ProviderWriteRequests { get; private set; }
+    internal List<string> LeaseInventoryReaders { get; } = [];
+    internal int LeaseDeleteRequests { get; private set; }
+    internal string? FolderPath(string id) { lock (folders) return folders.TryGetValue(id, out var folder) ? folder.Path : null; }
+    internal static readonly Guid InventoryLeaseId = Guid.Parse("00000000-0000-0000-0000-000000000123");
+    internal int ResidualCount { get { lock (folders) return definitions.Count + folders.Count + upstreamMaterials.Count + upstreamResources.Count; } }
+    internal int ActiveMaterials { get { lock (folders) return upstreamMaterials.Count; } }
+    internal int ActiveResources { get { lock (folders) return upstreamResources.Count; } }
+    internal int PendingActions { get { lock (folders) return Actions.Count(a => !a.Settled); } }
     internal long Tick() { lock (folders) { clock = clock.AddTicks(1); return ++sequence; } }
 
     internal InfisicalNonSqlInputEffectFixture(InfisicalDynamicProvider provider,
@@ -338,6 +353,7 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
 
     private (int, object) Handle(string method, Uri uri, string role, JsonObject body)
     {
+        if (method is "POST" or "PUT" or "PATCH" or "DELETE") ProviderWriteRequests++;
         string path = uri.AbsolutePath;
         if (path.StartsWith("/api/v2/folders", StringComparison.Ordinal))
         {
@@ -363,8 +379,29 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
             return (200, new { folder });
         }
         if (!path.StartsWith("/api/v1/dynamic-secrets", StringComparison.Ordinal)) return (404, new { });
+        if (method == "DELETE" && path.Contains("/leases/", StringComparison.Ordinal))
+            LeaseDeleteRequests++;
         if (path.EndsWith("/leases", StringComparison.Ordinal))
+        {
+            if (method != "GET") return (405, new { });
+            LeaseInventoryReaders.Add(role);
+            if (Mode == "nonempty-leases-" + role)
+            {
+                var lease = new
+                {
+                    id = InventoryLeaseId,
+                    dynamicSecretId = definitions.Values.Single().Id,
+                    createdAt = Epoch.AddSeconds(1),
+                    expireAt = Epoch.AddSeconds(2),
+                    updatedAt = Epoch.AddSeconds(1),
+                    version = 1,
+                    externalEntityId = "controlled-lease",
+                    status = (string?)null
+                };
+                return (200, new { leases = new[] { lease } });
+            }
             return (200, new { leases = Array.Empty<object>() });
+        }
         string name = path == "/api/v1/dynamic-secrets" ? Text(body, "name") : Uri.UnescapeDataString(path.Split('/').Last());
         long dispatch = Tick();
         if (role == "denied")
@@ -554,10 +591,13 @@ internal sealed class InfisicalNonSqlInputEffectFixture : IAsyncDisposable
     }
     internal void DeliverNaturalExpiry()
     {
-        var expiring = Actions.Where(a => a.Material && !a.Disposed && a.ExpiresAt != DateTimeOffset.MaxValue).ToArray();
-        if (expiring.Length != 0) clock = expiring.Max(a => a.ExpiresAt);
-        foreach (var action in expiring)
-            if (clock >= action.ExpiresAt && upstreamMaterials.Remove(action.Id, out var expired)) expired.Dispose();
+        lock (folders)
+        {
+            var expiring = Actions.Where(a => a.Material && !a.Disposed && a.ExpiresAt != DateTimeOffset.MaxValue).ToArray();
+            if (expiring.Length != 0) clock = expiring.Max(a => a.ExpiresAt);
+            foreach (var action in expiring)
+                if (clock >= action.ExpiresAt && upstreamMaterials.Remove(action.Id, out var expired)) expired.Dispose();
+        }
     }
 
     private object Folder(string id, string operation)

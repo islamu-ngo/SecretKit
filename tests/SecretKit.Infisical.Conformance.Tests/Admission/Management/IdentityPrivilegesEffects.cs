@@ -8,30 +8,15 @@ internal static class IdentityPrivilegesEffects
 {
     internal static async ValueTask ExecuteAsync(ProjectFamilyContext c, CancellationToken token)
     {
-        var scenario = await PermissionPrivilegeScenario.CreateAsync(c, false, true, false, token);
+        var scenario = await PermissionPrivilegeScenario.CreateAsync(c, true, false, token);
         if (c.Operation == "ListProjectPrivileges")
         {
             string slug = ProjectFamilyContext.FreshName();
-            string? acknowledgedId = null;
-            c.Cleanup(async ct =>
-            {
-                ValueTask<bool> Absent(SecretOutcome<IdentityPrivilegeSummary> exact) => c.AbsentAsync(exact,
-                    () => IdentityPrivilegeOperations.ListProjectPrivileges(c.OrganizationId, c.ProjectId,
-                        scenario.Selection.IdentityId),
-                    new AbsenceTarget<IdentityPrivilegeSummary>(acknowledgedId, slug, p => p.Id, p => p.Slug), ct);
-                var found = await c.ExecuteAsync(() => IdentityPrivilegeChangeOperations.GetProjectPrivilegeBySlug(
-                    scenario.Selection, slug), NativeIdentityRole.Observer, ct);
-                if (await Absent(found)) return true;
-                if (!found.IsSuccess || acknowledgedId is not null && found.Value.Id != acknowledgedId) return false;
-                var deleted = await c.ExecuteAsync(() => IdentityPrivilegeOperations.DeleteProjectPrivilege(
-                    c.OrganizationId, c.ProjectId, scenario.Selection.IdentityId, found.Value.Id), NativeIdentityRole.Setup, ct);
-                var absent = await c.ExecuteAsync(() => IdentityPrivilegeChangeOperations.GetProjectPrivilegeBySlug(
-                    scenario.Selection, slug), NativeIdentityRole.Observer, ct);
-                return deleted.IsSuccess && await Absent(absent);
-            });
+            var ownedPeer = new OwnedProjectPrivilege(c, scenario.Selection, slug);
             var peer = await c.NeedAsync(() => IdentityPrivilegeChangeOperations.CreateProjectPrivilege(
-                scenario.Selection, new([], PrivilegeLifetime.Permanent(), slug)), NativeIdentityRole.Setup, token);
-            acknowledgedId = peer.Id;
+                scenario.Selection, new([], PrivilegeLifetime.Permanent(), slug)), NativeIdentityRole.Setup, token,
+                ownedPeer.Capture);
+            c.Probe.Contract(ownedPeer.Acknowledge(peer), NativeFailure.MissingPrerequisite);
             var persisted = await c.NeedAsync(() => IdentityPrivilegeOperations.GetProjectPrivilege(
                 c.OrganizationId, c.ProjectId, scenario.Selection.IdentityId, peer.Id), NativeIdentityRole.Observer, token);
             c.Probe.Contract(persisted.Id == peer.Id && persisted.Slug == slug &&

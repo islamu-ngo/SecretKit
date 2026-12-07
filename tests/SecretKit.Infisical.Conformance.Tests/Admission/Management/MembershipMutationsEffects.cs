@@ -55,15 +55,19 @@ internal static class MembershipMutationsEffects
                     NativeIdentityRole.Observer, ct);
                 bool matched = (present ? observed.IsSuccess && observed.Value.UserId == userId &&
                     observed.Value.User.Username == username &&
-                    (roles is null || observed.Value.Roles.Any(r => r.Role == "viewer" && r.IsTemporary != true)) :
+                    (invite || roles is null || observed.Value.Roles.Any(r => r.Role == "viewer" && r.IsTemporary != true)) :
                     await UserAbsentAsync(c, observed, userId, ct)) &&
                     await canary.ReadAsync(NativeIdentityRole.Runtime, present, ct) &&
-                    await canary.ReadAsync(NativeIdentityRole.Denied, false, ct);
+                    await canary.ReadAsync(NativeIdentityRole.Denied, false, ct) &&
+                    (!present || !invite || roles is null || HasExactViewer(observed.Value));
                 if (matched) c.Environment.ConfirmPrerequisite(c.Definition.Key.Scope,
                     "membership-principal-observer", NativeObservation.Matched);
                 return matched;
             }, token);
     }
+
+    private static bool HasExactViewer(ProjectMembershipSummary membership) =>
+        membership.Roles is [{ Role: "viewer", IsTemporary: false }];
 
     private static ValueTask<bool> UserAbsentAsync(ProjectFamilyContext c, SecretOutcome<ProjectMembershipSummary> exact,
         string userId, CancellationToken token) => c.AbsentAsync(exact,
@@ -151,7 +155,9 @@ internal static class MembershipMutationsEffects
                 bool present = applied ? invite : !invite;
                 var observed = new[] { await Inspect(0, ct), await Inspect(1, ct) };
                 bool[] absence = present ? [false, false] : [await Absent(observed[0], 0, ct), await Absent(observed[1], 1, ct)];
-                bool state = Enumerable.Range(0, 2).All(i => present ? Member(observed[i], i) : absence[i]);
+                bool state = Enumerable.Range(0, 2).All(i => present
+                    ? Member(observed[i], i) && (!invite || HasExactViewer(observed[i].Value))
+                    : absence[i]);
                 bool access = await Access(present, present, ct);
                 if (state && access) c.Environment.ConfirmPrerequisite(c.Definition.Key.Scope,
                     "membership-principal-observer", NativeObservation.Matched);

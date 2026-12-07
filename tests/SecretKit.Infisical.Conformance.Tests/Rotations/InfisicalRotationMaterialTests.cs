@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
@@ -105,13 +108,16 @@ public sealed class InfisicalRotationMaterialTests
         var row = Row("GetAsync", "profile." + profile, "independent-effect");
         using var environment = Environment(row, input);
         var root = new RotationMaterialRoot(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, "v0.166.3", input.DeploymentId, input.SourceIdentity, input.ClockEpoch,
+            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity, input.ClockEpoch,
             input.Source, input.ProjectId, input.Environment, input.Folder, input.RotationId, input.Profile,
             input.Kind, input.Generation);
         var source = fixture.Source.Client();
         using var packet = new RotationMaterialPacket(profile, input.Kind, input.Generation, input.Fields);
         using var capability = SecretMaterial.FromText(input.SetupCapability);
-        // Root and Close ownership are retained BEFORE calling Open.
+        // Root and Recover/Release ownership are retained BEFORE calling Open.
+        bool readAttempted = false;
+        SecretStatus? observedStatus = null;
+        RotationMaterialWindow? acceptedWindow = null;
         try
         {
             var binding = await source.OpenAsync(root, packet, capability, CancellationToken.None);
@@ -124,8 +130,10 @@ public sealed class InfisicalRotationMaterialTests
             await using var clientConnection = new InfisicalConnection(environment.Origin, clientTokens, new() { Transport = InfisicalTransportOptions.HostControlled(http) });
             var authority = clientConnection.Authority;
             var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, input.ProjectId));
+            readAttempted = true;
             var got = await client.GetAsync(new(authority, new InfisicalRotationAddress(input.ProjectId,
                 input.Environment, input.Folder, profile, input.RotationId)));
+            observedStatus = got.Status;
             await Assert.That(got.Status).IsEqualTo(SecretStatus.Success);
             await using var consumer = fixture.Consumer(environment, NativeIdentityRole.Runtime);
             using var actual = await RotationMaterialPacket.ReadAsync(consumer, input, false, CancellationToken.None);
@@ -138,6 +146,7 @@ public sealed class InfisicalRotationMaterialTests
             await Assert.That(auth.AllowedActions.SequenceEqual(input.AllowedActions) &&
                 auth.DeniedActions.SequenceEqual(input.DeniedActions)).IsTrue();
             var window = await source.CompleteAsync(arm, got.Status, CancellationToken.None);
+            acceptedWindow = window;
             await Assert.That(window.OriginalSettled && window.ExcludesLateWork &&
                 window.IndependentReadWindow && window.ConfigurationUnchanged &&
                 window.MappingUnchanged && window.MaterialUnchanged && window.BackendInventoryUnchanged).IsTrue();
@@ -145,7 +154,9 @@ public sealed class InfisicalRotationMaterialTests
         }
         finally
         {
-            var cleanup = await source.CloseAsync(root, CancellationToken.None);
+            var recovery = await source.RecoverAsync(root, CancellationToken.None);
+            var release = RotationMaterialRelease.Admit(root, recovery, readAttempted, observedStatus, acceptedWindow);
+            var cleanup = await source.ReleaseAsync(root, release, CancellationToken.None);
             await Assert.That(cleanup.Root == root && cleanup.CompleteInventory && cleanup.PrivateDestroyed &&
                 cleanup.BackendResourcesAbsent && cleanup.MappedSecretsAbsent && cleanup.OwnedSetupAbsent &&
                 cleanup.BorrowedPreserved && cleanup.CapturedMaterialRetired).IsTrue();
@@ -179,6 +190,206 @@ public sealed class InfisicalRotationMaterialTests
     }
 
     [Test]
+    public async Task RejectedMaterialCloseDoesNotMaskLostOpen()
+    {
+        await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials, "lost-open");
+        fixture.Source.Change = (route, facts) =>
+        {
+            if (route == "recover") facts["completeInventory"] = false;
+        };
+        var result = await Run(fixture, Row("GetAsync", "profile.PostgresCredentials", "independent-effect"));
+        await Assert.That((fixture.Source.Opens, fixture.Source.Arms, fixture.Source.Recoveries, fixture.Source.Releases))
+            .IsEqualTo((1, 0, 1, 0));
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Residual).IsGreaterThan(0);
+        await Assert.That(fixture.Source.Registrations).IsGreaterThan(0);
+        await Assert.That(fixture.Source.OriginalRoot is not null && fixture.Source.OriginalRoot == fixture.Source.RecoveredRoot).IsTrue();
+        await Assert.That((fixture.MetadataSends, fixture.ConsumerGets)).IsEqualTo((0, 0));
+        await Assert.That(result.Passed || result.EffectObserved).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+    }
+
+    [Test]
+    [Arguments("late-work", "observer-unavailable")]
+    [Arguments("pending-work", "observer-unavailable")]
+    [Arguments("pending-delivery", "cleanup-incomplete")]
+    [Arguments("borrowed-damage", "cleanup-incomplete")]
+    public async Task IneligibleMaterialRecoveryCannotRemoveOwnedResourcesOrDropRegistration(
+        string mode, string expectedReason)
+    {
+        await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials, mode);
+        var result = await Run(fixture, Row("GetAsync", "profile.PostgresCredentials", "independent-effect"));
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Residual).IsGreaterThan(0);
+        await Assert.That(fixture.Source.Registrations).IsGreaterThan(0);
+    }
+
+    [Test]
+    [Arguments("wrong-material", "effect-mismatch")]
+    [Arguments("lost-arm", "observer-unavailable")]
+    public async Task RejectedMaterialRecoveryAfterReadFailureRetainsPrimaryDiagnosisAndResources(
+        string mode, string expectedReason)
+    {
+        await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials, mode);
+        fixture.Source.SecondaryFault = "recover-pending";
+        var result = await Run(fixture, Row("GetAsync", "profile.PostgresCredentials", "independent-effect"));
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Residual).IsGreaterThan(0);
+        await Assert.That(fixture.Source.Registrations).IsGreaterThan(0);
+    }
+
+    [Test]
+    public async Task FormerDestructiveMaterialCloseCannotRemoveOwnedResources()
+    {
+        await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials);
+        var input = fixture.Input();
+        var row = Row("GetAsync", "profile.PostgresCredentials", "independent-effect");
+        var root = new RotationMaterialRoot(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
+            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity,
+            input.ClockEpoch, input.Source, input.ProjectId, input.Environment, input.Folder, input.RotationId,
+            input.Profile, input.Kind, input.Generation);
+        var source = fixture.Source.Client();
+        using var packet = new RotationMaterialPacket(input.Profile, input.Kind, input.Generation, input.Fields);
+        using var capability = SecretMaterial.FromText(input.SetupCapability);
+        await source.OpenAsync(root, packet, capability, CancellationToken.None);
+        using var http = new HttpClient(fixture.Source, disposeHandler: false);
+        using var response = await PostDirectAsync(http, "close", new { nonce = Guid.NewGuid().ToString("N"), root });
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Gone);
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Residual).IsGreaterThan(0);
+        await Assert.That(fixture.Source.Registrations).IsGreaterThan(0);
+        var recovery = await source.RecoverAsync(root, CancellationToken.None);
+        var release = RotationMaterialRelease.Admit(root, recovery);
+        await source.ReleaseAsync(root, release, CancellationToken.None);
+        await Assert.That(fixture.Residual).IsEqualTo(0);
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task DirectMaterialRecoveryAndReleaseHttpBoundariesEnforceSingleUse()
+    {
+        await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials);
+        var input = fixture.Input();
+        var row = Row("GetAsync", "profile.PostgresCredentials", "independent-effect");
+        var root = new RotationMaterialRoot(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
+            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity,
+            input.ClockEpoch, input.Source, input.ProjectId, input.Environment, input.Folder, input.RotationId,
+            input.Profile, input.Kind, input.Generation);
+        var source = fixture.Source.Client();
+        using var packet = new RotationMaterialPacket(input.Profile, input.Kind, input.Generation, input.Fields);
+        using var capability = SecretMaterial.FromText(input.SetupCapability);
+        await source.OpenAsync(root, packet, capability, CancellationToken.None);
+        using var http = new HttpClient(fixture.Source, disposeHandler: false);
+        using (var premature = await PostDirectAsync(http, "release",
+            new { nonce = Guid.NewGuid().ToString("N"), root, recoverEventId = "missing", censusHash = "missing" }))
+            await Assert.That(premature.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+
+        var recovery = await source.RecoverAsync(root, CancellationToken.None);
+        var release = RotationMaterialRelease.Admit(root, recovery);
+
+        using (var tampered = await PostDirectAsync(http, "release",
+            new { nonce = Guid.NewGuid().ToString("N"), root, recoverEventId = release.RecoverEventId, censusHash = "tampered" }))
+            await Assert.That(tampered.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Residual).IsGreaterThan(0);
+
+        // Tampered request exhausted the single-use grant.
+        await Assert.That(async () => await source.ReleaseAsync(root, release, CancellationToken.None))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+
+        // Fresh direct recover -> release succeeds once; replay returns 409 Conflict.
+        RotationMaterialRecovery freshRecovery;
+        using (var recoverResponse = await PostDirectAsync(http, "recover",
+            new { nonce = Guid.NewGuid().ToString("N"), root }))
+        {
+            await Assert.That(recoverResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            using var doc = JsonDocument.Parse(await recoverResponse.Content.ReadAsStringAsync());
+            freshRecovery = doc.RootElement.GetProperty("facts").Deserialize<RotationMaterialRecovery>(InfisicalRotationMaterialFixture.Json)!;
+        }
+        var freshRelease = RotationMaterialRelease.Admit(root, freshRecovery);
+        using (var ok = await PostDirectAsync(http, "release",
+            new { nonce = Guid.NewGuid().ToString("N"), root, recoverEventId = freshRelease.RecoverEventId, censusHash = freshRelease.CensusHash }))
+            await Assert.That(ok.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        using (var replay = await PostDirectAsync(http, "release",
+            new { nonce = Guid.NewGuid().ToString("N"), root, recoverEventId = freshRelease.RecoverEventId, censusHash = freshRelease.CensusHash }))
+            await Assert.That(replay.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(fixture.Source.Releases).IsEqualTo(1);
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(1);
+        await Assert.That(fixture.Residual).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("borrowed-damage")]
+    [Arguments("pending-work")]
+    [Arguments("pending-delivery")]
+    public async Task ChangedMaterialStateAfterRecoveryInvalidatesReleaseAtRemoval(string mutation)
+    {
+        await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials);
+        fixture.Source.OnRecovered = () =>
+        {
+            if (mutation == "borrowed-damage") fixture.Source.RecordBorrowedDamage();
+            else if (mutation == "pending-work") fixture.Source.RecordPendingWork();
+            else fixture.Source.RecordPendingDelivery();
+        };
+        var result = await Run(fixture, Row("GetAsync", "profile.PostgresCredentials", "independent-effect"));
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Source.ReleaseRequests).IsEqualTo(1);
+        await Assert.That(fixture.Source.Releases).IsEqualTo(0);
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Residual).IsGreaterThan(0);
+        await Assert.That(fixture.Source.Registrations).IsGreaterThan(0);
+    }
+
+    [Test]
+    public async Task MaterialRecoveryCannotContradictObservedReadStatus()
+    {
+        await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials);
+        var input = fixture.Input();
+        var row = Row("GetAsync", "profile.PostgresCredentials", "independent-effect");
+        var root = new RotationMaterialRoot(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
+            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity,
+            input.ClockEpoch, input.Source, input.ProjectId, input.Environment, input.Folder, input.RotationId,
+            input.Profile, input.Kind, input.Generation);
+        var source = fixture.Source.Client();
+        using var packet = new RotationMaterialPacket(input.Profile, input.Kind, input.Generation, input.Fields);
+        using var capability = SecretMaterial.FromText(input.SetupCapability);
+        await source.OpenAsync(root, packet, capability, CancellationToken.None);
+        var recovery = await source.RecoverAsync(root, CancellationToken.None);
+        await Assert.That(() => RotationMaterialRelease.Admit(root, recovery, readAttempted: true, observedStatus: SecretStatus.Success))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(() => RotationMaterialRelease.Admit(root, recovery, readAttempted: true, observedStatus: SecretStatus.Denied))
+            .Throws<NativeCaseFailureException>();
+        var release = RotationMaterialRelease.Admit(root, recovery, readAttempted: false);
+        await source.ReleaseAsync(root, release, CancellationToken.None);
+        await Assert.That(fixture.Residual).IsEqualTo(0);
+    }
+
+    private static async Task<HttpResponseMessage> PostDirectAsync(HttpClient http, string route, object body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("https://source.invalid/private/rotation-material/" + route))
+        {
+            Content = new StringContent(JsonSerializer.Serialize(body, InfisicalRotationMaterialFixture.Json), Encoding.UTF8, "application/json")
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "source-channel-token");
+        return await http.SendAsync(request, CancellationToken.None);
+    }
+
+    [Test]
     [Arguments("wrong-material", "effect-mismatch")]
     [Arguments("mixed-generation", "effect-mismatch")]
     [Arguments("wrong-accepted", "effect-mismatch")]
@@ -189,16 +400,17 @@ public sealed class InfisicalRotationMaterialTests
     [Arguments("mapping-mutation", "effect-mismatch")]
     [Arguments("denied-material-accepted", "effect-mismatch")]
     [Arguments("echo-source", "observer-unavailable")]
-    [Arguments("late-work", "cleanup-incomplete")]
+    [Arguments("late-work", "observer-unavailable")]
     [Arguments("pending-delivery", "cleanup-incomplete")]
-    [Arguments("pending-work", "cleanup-incomplete")]
+    [Arguments("pending-work", "observer-unavailable")]
     [Arguments("borrowed-damage", "cleanup-incomplete")]
     [Arguments("incomplete-cleanup", "cleanup-incomplete")]
     [Arguments("lost-open", "observer-unavailable")]
     [Arguments("lost-arm", "observer-unavailable")]
     [Arguments("lost-authenticate", "observer-unavailable")]
     [Arguments("lost-complete", "observer-unavailable")]
-    [Arguments("lost-close", "cleanup-incomplete")]
+    [Arguments("lost-recover", "cleanup-incomplete")]
+    [Arguments("lost-release", "cleanup-incomplete")]
     public async Task IndependentJournalsRejectConcreteFaults(string mode, string code)
     {
         await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials, mode);
@@ -206,11 +418,28 @@ public sealed class InfisicalRotationMaterialTests
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(code);
         await Assert.That(fixture.Source.Opens).IsEqualTo(1);
-        await Assert.That(fixture.Source.Closes).IsEqualTo(1);
-        await Assert.That(fixture.Source.OriginalRoot == fixture.Source.ClosedRoot).IsTrue();
+        await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Source.OriginalRoot == fixture.Source.RecoveredRoot).IsTrue();
         await Assert.That(fixture.Source.Buffers.All(b => b.All(v => v == 0))).IsTrue();
-        if (mode != "incomplete-cleanup") await Assert.That(fixture.Residual).IsEqualTo(0);
-        else await Assert.That(fixture.Residual).IsGreaterThan(0);
+        bool quarantined = mode is "late-work" or "pending-delivery" or "pending-work" or "borrowed-damage" or "lost-recover";
+        if (quarantined)
+        {
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(fixture.Residual).IsGreaterThan(0);
+            await Assert.That(fixture.Source.Registrations).IsGreaterThan(0);
+        }
+        else if (mode == "incomplete-cleanup")
+        {
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(fixture.Residual).IsGreaterThan(0);
+            await Assert.That(fixture.Source.Registrations).IsGreaterThan(0);
+        }
+        else
+        {
+            await Assert.That(fixture.Source.OriginalRoot == fixture.Source.ClosedRoot).IsTrue();
+            await Assert.That(fixture.Residual).IsEqualTo(0);
+        }
     }
 
     [Test]
@@ -222,15 +451,24 @@ public sealed class InfisicalRotationMaterialTests
     [Arguments("complete", "originalSettled")]
     [Arguments("complete", "excludesLateWork")]
     [Arguments("complete", "noReplay")]
-    [Arguments("close", "completeInventory")]
+    [Arguments("recover", "completeInventory")]
+    [Arguments("release", "capturedMaterialRetired")]
     public async Task ConcreteChannelRejectsOmittedRequiredEvidence(string stage, string field)
     {
         await using var fixture = new InfisicalRotationMaterialFixture(InfisicalRotationProfile.PostgresCredentials);
         fixture.Source.Change = (route, facts) => { if (route == stage) facts.Remove(field); };
         var result = await Run(fixture, Row("ListAsync", "collection.bounded", "selected-contract"));
         await Assert.That(result.Passed).IsFalse();
-        await Assert.That(result.ReasonCode).IsEqualTo(stage == "close" ? "cleanup-incomplete" : "observer-unavailable");
-        await Assert.That(fixture.Residual).IsEqualTo(0);
+        await Assert.That(result.ReasonCode).IsEqualTo(stage is "recover" or "release" ? "cleanup-incomplete" : "observer-unavailable");
+        if (stage == "recover")
+        {
+            await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(fixture.Residual).IsGreaterThan(0);
+        }
+        else
+        {
+            await Assert.That(fixture.Residual).IsEqualTo(0);
+        }
         await Assert.That(fixture.Source.Buffers.All(b => b.All(v => v == 0))).IsTrue();
     }
 
@@ -281,7 +519,7 @@ public sealed class InfisicalRotationMaterialTests
         var input = fixture.Input();
         var row = Row("GetAsync", "selector.exact", "cancellation-boundary");
         using var environment = Environment(row, input);
-        await using var trial = await RotationMaterialTrial.OpenAsync(fixture.Source.Client(), input, row,
+        await using var trial = await RotationMaterialTrial.OpenAsync(fixture.Source.Client(), input, row, new NativeCaseProbe(),
             CancellationToken.None);
         await trial.ArmAsync(CancellationToken.None);
         using var boundary = new LifecycleTransport("lost-response-no-replay", fixture.MetadataTransport);
@@ -349,7 +587,7 @@ public sealed class InfisicalRotationMaterialTests
         var result = await Run(fixture, Row("GetAsync", "profile.LdapPassword", "independent-effect"), injected: source);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
-        await Assert.That(fixture.Source.Closes).IsEqualTo(1);
+        await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
         await Assert.That(fixture.Residual).IsEqualTo(0);
     }
 
@@ -386,7 +624,9 @@ public sealed class InfisicalRotationMaterialTests
             var result = await inner.CompleteAsync(arm, status, token);
             return stage == "complete" ? result with { Stamp = Change(result.Stamp) } : result;
         }
-        public ValueTask<RotationMaterialCleanup> CloseAsync(RotationMaterialRoot root, CancellationToken token) =>
-            inner.CloseAsync(root, token);
+        public ValueTask<RotationMaterialRecovery> RecoverAsync(RotationMaterialRoot root, CancellationToken token) =>
+            inner.RecoverAsync(root, token);
+        public ValueTask<RotationMaterialCleanup> ReleaseAsync(RotationMaterialRoot root, RotationMaterialRelease release,
+            CancellationToken token) => inner.ReleaseAsync(root, release, token);
     }
 }

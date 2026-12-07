@@ -10,15 +10,19 @@ internal sealed class GovernanceObservers
 {
     public IGatewayAgentObserver? Gateway { get; init; }
     public IGatewayPatchObserver? GatewayPatch { get; init; }
+    internal HttpMessageHandler? GatewayPatchTransport { get; init; }
     public IProxyBackendObserver? Proxy { get; init; }
     public IProxyPatchObserver? ProxyPatch { get; init; }
+    internal HttpMessageHandler? ProxyPatchTransport { get; init; }
     public IAuditEventObserver? Audit { get; init; }
     public IShareRecipientObserver? Share { get; init; }
     public IDatabaseFixtureFactory? Database { get; init; }
     public IInfisicalSpiffeRefreshSource? SpiffeRefresh { get; init; }
+    internal HttpMessageHandler? SpiffeRefreshTransport { get; init; }
     public IOrganizationUserSource? OrganizationUsers { get; init; }
     public IProjectTypeSource? ProjectTypes { get; init; }
     public IWorkloadTransitionSource? WorkloadTransitions { get; init; }
+    internal HttpMessageHandler? WorkloadTransitionTransport { get; init; }
     public IMetadataPermissionSource? MetadataPermissions { get; init; }
     public ITemplatePrincipalSource? TemplatePrincipals { get; init; }
     public IDynamicPermissionSource? DynamicPermissions { get; init; }
@@ -41,6 +45,7 @@ internal sealed class GovernanceObservers
     public IIntegrationPermissionSource? IntegrationPermissions { get; init; }
     public ISettingsPermissionSource? SettingsPermissions { get; init; }
     public IAuthTemplatePermissionSource? AuthTemplatePermissions { get; init; }
+    internal HttpMessageHandler? AuthTemplatePermissionTransport { get; init; }
 }
 
 internal static class InfisicalGovernanceFamilies
@@ -170,7 +175,8 @@ internal static class InfisicalGovernanceFamilies
                         await GatewayPatchEffects.ExecuteAsync(context,
                             observers.Gateway ?? InfisicalGatewayObserver.FromInputs(environment) ??
                                 throw new NativeCaseFailureException("missing-input"),
-                            observers.GatewayPatch ?? observers.Gateway as IGatewayPatchObserver, deadline.Token);
+                            observers.GatewayPatch ?? observers.Gateway as IGatewayPatchObserver, deadline.Token,
+                            observers.GatewayPatchTransport);
                     else await GatewayAdministrationEffects.ExecuteAsync(context, observers, deadline.Token);
                     break;
                 case "ProxiedServiceAdministration":

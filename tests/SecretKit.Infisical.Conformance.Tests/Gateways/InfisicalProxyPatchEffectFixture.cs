@@ -37,6 +37,8 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
     internal string Mode { get; }
     internal Uri Origin { get; }
     internal InfisicalProxyPatchEffectSource Source { get; }
+    internal List<(string Method, string Path)> IngressWrites { get; } = [];
+    internal bool HasProject(string id) => projects.ContainsKey(id);
     internal List<PatchEvent> Patches { get; } = [];
     internal List<CommitEvent> Commits { get; } = [];
     private readonly HashSet<string> pendingActions = [];
@@ -86,9 +88,9 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
             InfisicalProxyPatchEffectTests.Options)
     };
 
-    internal NativeEnvironment Environment()
+    internal NativeEnvironment Environment(JsonObject? family = null, IReadOnlyList<NativeProviderScope>? declaredScopes = null)
     {
-        var family = new JsonObject { ["scopes"] = new JsonObject { ["local"] = Input() } };
+        family ??= new JsonObject { ["scopes"] = new JsonObject { ["local"] = Input() } };
         return NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
         {
             origin = Origin.AbsoluteUri,
@@ -99,7 +101,7 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
             runtime = "runtime-token",
             denied = "denied-token",
             families = new Dictionary<string, JsonObject> { ["C08-IM-ProxiedServiceAdministration"] = family }
-        }, InfisicalProxyPatchEffectTests.Options));
+        }, InfisicalProxyPatchEffectTests.Options), declaredScopes: declaredScopes);
     }
 
     public async ValueTask<ProxyCredentialFixture> PrepareAsync(string organizationId, string projectId,
@@ -162,7 +164,8 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
             string actualSurface = row?["substitutionSurfaces"]?[0]?.GetValue<string>() ?? "header";
             SecretMaterial? material = actual is null ? null : SecretMaterial.FromText(actual);
             if (material is not null) copies.Add(material);
-            Deliveries.Add(new(Tick(), serviceId, challenge, selected, count, actual, actualRole, actualSurface));
+            Deliveries.Add(new(Tick(), serviceId, challenge, selected, count, actual, actualRole, actualSurface,
+                requestedRole, requestedSurface));
             return new(serviceId, challenge, status, count, material,
                 actualRole == "header-rewrite" ? ProxiedServiceCredentialRole.HeaderRewrite :
                     ProxiedServiceCredentialRole.CredentialSubstitution,
@@ -430,6 +433,9 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
                 }
                 string[] lines = Encoding.ASCII.GetString(header.ToArray()).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
                 string[] first = lines[0].Split(' ');
+                var uri = new Uri(Origin, first[1]);
+                if (first[0] is not ("GET" or "HEAD" or "OPTIONS"))
+                    lock (Gate) IngressWrites.Add((first[0], uri.AbsolutePath));
                 var headers = lines.Skip(1).Select(line => line.Split(':', 2))
                     .ToDictionary(parts => parts[0], parts => parts[1].Trim(), StringComparer.OrdinalIgnoreCase);
                 int length = headers.TryGetValue("Content-Length", out var size) ? int.Parse(size, CultureInfo.InvariantCulture) : 0;
@@ -438,7 +444,7 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
                 var body = length == 0 ? new JsonObject() : JsonNode.Parse(bytes)!.AsObject();
                 Array.Clear(bytes);
                 (int Status, JsonObject Body) reply;
-                lock (Gate) reply = Respond(first[0], new(Origin, first[1]),
+                lock (Gate) reply = Respond(first[0], uri,
                     headers["Authorization"].Replace("Bearer ", "", StringComparison.Ordinal), body);
                 byte[] response = Encoding.UTF8.GetBytes(reply.Body.ToJsonString());
                 byte[] responseHeader = Encoding.ASCII.GetBytes($"HTTP/1.1 {reply.Status} Response\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n");
@@ -466,7 +472,7 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
     internal sealed record ReferenceEvent(long Sequence, string ServiceId, string? Reference, string Actor,
         string Action, string Privilege, bool Accepted, bool Brokerable, bool Entitled);
     internal sealed record DeliveryEvent(long Sequence, string ServiceId, string Challenge, string Actor,
-        int Requests, string? Value, string Role, string Surface);
+        int Requests, string? Value, string Role, string Surface, string RequestedRole, string RequestedSurface);
     private sealed record Reference(string Value, bool Dynamic, bool Allowed, bool Brokerable, string Field,
         bool Entitled = true);
 }

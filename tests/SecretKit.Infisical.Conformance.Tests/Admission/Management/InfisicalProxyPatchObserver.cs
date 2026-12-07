@@ -17,7 +17,7 @@ internal sealed class InfisicalProxyPatchObserver(InfisicalLifecycleObservers ch
     private readonly HashSet<string> attempts = new(StringComparer.Ordinal);
     private bool busy;
 
-    internal static InfisicalProxyPatchObserver? FromInputs(NativeEnvironment env)
+    internal static InfisicalProxyPatchObserver? FromInputs(NativeEnvironment env, HttpMessageHandler? transport = null)
     {
         const string family = "C08-IM-ProxiedServiceAdministration";
         var input = env.RequireFamilyInput(family);
@@ -33,8 +33,8 @@ internal sealed class InfisicalProxyPatchObserver(InfisicalLifecycleObservers ch
             var endpoint = new Uri(settings.GetProperty("endpoint").GetString()!, UriKind.Absolute);
             var credential = settings.GetProperty("token").GetString()!;
             int seconds = settings.GetProperty("timeoutSeconds").GetInt32();
-            Require(Text(label), "missing-input");
-            return new(new(new(endpoint, credential, label, seconds)), label);
+            Require(SourceIdentity(label), "missing-input");
+            return new(new(new(endpoint, credential, label, seconds), transport), label);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException)
         { throw new NativeCaseFailureException("missing-input"); }
@@ -42,9 +42,9 @@ internal sealed class InfisicalProxyPatchObserver(InfisicalLifecycleObservers ch
 
     public async ValueTask<ProxyPatchBinding> OpenAsync(ProxyPatchRootAttempt attempt, CancellationToken token)
     {
-        Require(channel is not null && Text(identity) && Enum.IsDefined(source) &&
-            identity is not ("setup" or "runtime" or "denied" or "administrative" or "observer") &&
-            Text(attempt.Id) && Text(attempt.CaseIdentity) && attempt.ProviderVersion == "v0.166.3" &&
+        Require(channel is not null && SourceIdentity(identity) && Enum.IsDefined(source) &&
+            Text(attempt.Id) && Text(attempt.CaseIdentity) &&
+            attempt.ProviderVersion == NativeEnvironment.AdmittedManagementRelease &&
             Text(attempt.DeploymentId) && Text(attempt.SourceProfile) && Text(attempt.RootNonce) &&
             Text(attempt.OrganizationId) && Text(attempt.ProjectId) && Text(attempt.Environment) &&
             Text(attempt.OriginalName) && Text(attempt.Renamed) && attempt.OriginalName != attempt.Renamed &&
@@ -216,6 +216,8 @@ internal sealed class InfisicalProxyPatchObserver(InfisicalLifecycleObservers ch
     }
     private static bool Text(string? value) => value is { Length: > 0 and <= 512 } &&
         !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl);
+    private static bool SourceIdentity(string? value) =>
+        Text(value) && value is not ("setup" or "runtime" or "denied" or "administrative" or "observer");
     private static bool Utc(DateTimeOffset value) => value != default && value.Offset == TimeSpan.Zero;
     private static bool Unique(HashSet<string> values, string? value) => Text(value) && values.Add(value!);
     private static void Require([DoesNotReturnIf(false)] bool condition, string code = "observer-unavailable")

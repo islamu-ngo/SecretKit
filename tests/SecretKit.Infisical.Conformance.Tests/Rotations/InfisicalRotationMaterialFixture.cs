@@ -37,6 +37,10 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
     private long generation = 7;
     private long configurationRevision = 1;
     private long mappingRevision = 1;
+    private int metadataSends;
+    private int consumerGets;
+    internal int MetadataSends => Volatile.Read(ref metadataSends);
+    internal int ConsumerGets => Volatile.Read(ref consumerGets);
     internal InfisicalRotationProfile Profile { get; }
     internal RotationMaterialKind MaterialKind { get; }
     internal string Mode { get; }
@@ -45,8 +49,12 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
     internal List<string> ReadJournal { get; } = [];
     internal List<(bool Accepted, string Action)> AuthenticationJournal { get; } = [];
     internal List<(string Root, int Secrets, int Resources, bool Borrowed)> TerminalJournal { get; } = [];
-    internal bool BorrowedPreserved { get; private set; } = true;
+    internal bool BorrowedPreserved { get { lock (gate) return borrowedPreserved; } }
+    private bool borrowedPreserved = true;
+    internal int OwnedSetupCount { get { lock (gate) return setupExists ? 1 : 0; } }
+    internal int BackendResourceCount { get { lock (gate) return backendExists ? 1 : 0; } }
     internal int Residual { get { lock (gate) return (setupExists ? 1 : 0) + secretJournal.Count + (backendExists ? 1 : 0); } }
+    internal void MarkBorrowedDamaged() { lock (gate) borrowedPreserved = false; }
     internal long Generation { get { lock (gate) return generation; } }
     internal long ConfigurationRevision { get { lock (gate) return configurationRevision; } }
     internal long MappingRevision { get { lock (gate) return mappingRevision; } }
@@ -180,8 +188,8 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
                 backendJournal.Clear();
                 backendExists = false;
             }
-            if (Mode == "borrowed-damage") BorrowedPreserved = false;
-            TerminalJournal.Add((root.Id, secretJournal.Count, backendJournal.Count, BorrowedPreserved));
+            if (Mode == "borrowed-damage") borrowedPreserved = false;
+            TerminalJournal.Add((root.Id, secretJournal.Count, backendJournal.Count, borrowedPreserved));
             foreach (var material in materialJournal.Values) material.Dispose();
             materialJournal.Clear();
             return (!setupExists, secretJournal.Count == 0, !backendExists, backendJournal.Count == 0);
@@ -218,12 +226,14 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
                     if (bytes.Count >= 4 && bytes.TakeLast(4).SequenceEqual("\r\n\r\n"u8.ToArray())) break;
                 }
                 string[] headers = Encoding.ASCII.GetString(bytes.ToArray()).Split("\r\n");
+                if (headers[0].StartsWith("GET ", StringComparison.Ordinal))
+                    Interlocked.Increment(ref consumerGets);
                 string role = headers.FirstOrDefault(h => h.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?
                     .Split(' ').Last() ?? "";
                 string path = new Uri(Origin, headers[0].Split(' ')[1]).AbsolutePath;
                 string destination = Uri.UnescapeDataString(path.Split('/').Last());
-                object payload = new { };
                 int status = 404;
+                using var jsonBuffer = new InfisicalLifecycleObservers.OwnedJsonBuffer(static length => new byte[length]);
                 lock (gate)
                 {
                     if (path.StartsWith("/api/v4/secrets/", StringComparison.Ordinal) &&
@@ -231,31 +241,52 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
                     {
                         ReadJournal.Add(role + "/" + destination);
                         status = role == "denied" && Mode != "denied-material-accepted" ? 403 : 200;
-                        string value = secret.Value.Reveal();
-                        if (Mode == "wrong-material" && role == "runtime") value = "wrong-" + value;
                         int version = secret.Version + (Mode == "mixed-generation" && destination == Fields[^1].Destination ? 1 : 0);
-                        payload = new
+                        using var writer = new Utf8JsonWriter(jsonBuffer);
+                        writer.WriteStartObject();
+                        writer.WriteStartObject("secret");
+                        writer.WriteString("id", destination);
+                        writer.WriteString("_id", destination);
+                        writer.WriteString("workspace", Project);
+                        writer.WriteString("environment", EnvironmentSlug);
+                        writer.WriteString("type", "shared");
+                        writer.WriteString("secretPath", FolderPath);
+                        writer.WriteString("secretKey", destination);
+                        bool wrongMaterial = Mode == "wrong-material" && role == "runtime";
+                        secret.Value.UseUtf8((Writer: writer, Wrong: wrongMaterial), static (utf8, state) =>
                         {
-                            secret = new
+                            if (!state.Wrong)
                             {
-                                id = destination,
-                                _id = destination,
-                                workspace = Project,
-                                environment = EnvironmentSlug,
-                                type = "shared",
-                                secretPath = FolderPath,
-                                secretKey = destination,
-                                secretValue = value,
-                                secretValueHidden = false,
-                                secretComment = "",
-                                createdAt = Clock,
-                                updatedAt = Clock,
-                                version
+                                state.Writer.WriteString("secretValue", utf8);
+                                return;
                             }
-                        };
+                            byte[] prefixed = new byte[6 + utf8.Length];
+                            try
+                            {
+                                "wrong-"u8.CopyTo(prefixed);
+                                utf8.CopyTo(prefixed.AsSpan(6));
+                                state.Writer.WriteString("secretValue", prefixed);
+                            }
+                            finally { CryptographicOperations.ZeroMemory(prefixed); }
+                        });
+                        writer.WriteBoolean("secretValueHidden", false);
+                        writer.WriteString("secretComment", "");
+                        writer.WriteString("createdAt", Clock);
+                        writer.WriteString("updatedAt", Clock);
+                        writer.WriteNumber("version", version);
+                        writer.WriteEndObject();
+                        writer.WriteEndObject();
+                        writer.Flush();
+                    }
+                    else
+                    {
+                        using var writer = new Utf8JsonWriter(jsonBuffer);
+                        writer.WriteStartObject();
+                        writer.WriteEndObject();
+                        writer.Flush();
                     }
                 }
-                responseBytes = JsonSerializer.SerializeToUtf8Bytes(payload);
+                responseBytes = jsonBuffer.Buffer.AsSpan(0, jsonBuffer.WrittenCount).ToArray();
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(
                     $"HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {responseBytes.Length}\r\nConnection: close\r\n\r\n"),
                     shutdown.Token);
@@ -271,6 +302,7 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            Interlocked.Increment(ref owner.metadataSends);
             token.ThrowIfCancellationRequested();
             lock (owner.gate)
             {
@@ -296,9 +328,13 @@ internal sealed class InfisicalRotationMaterialFixture : IAsyncDisposable
 
     private static bool Equal(SecretMaterial material, string value)
     {
-        char[] chars = material.ExportCharacters();
-        try { return chars.AsSpan().SequenceEqual(value.AsSpan()); }
-        finally { Array.Clear(chars); }
+        byte[] expected = Encoding.UTF8.GetBytes(value);
+        try
+        {
+            return material.UseUtf8(expected, static (actual, want) =>
+                actual.Length == want.Length && CryptographicOperations.FixedTimeEquals(actual, want));
+        }
+        finally { CryptographicOperations.ZeroMemory(expected); }
     }
 
     public async ValueTask DisposeAsync()

@@ -8,26 +8,37 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 internal sealed class NativeEnvironment : IDisposable
 {
+    // Checked against the runtime OpenAPI provenance; not a measured deployment version.
+    internal const string AdmittedRuntimeRelease = "v0.167.14";
+    // Checked against the management OpenAPI provenance independently of runtime.
+    internal const string AdmittedManagementRelease = "v0.167.14";
     private readonly SelectedTokens[] tokens;
     private readonly JsonElement families;
     private readonly ManagementTransport managementTransport;
     private readonly Uri requestOrigin;
+    private readonly NativeProviderScope[] declaredScopes;
     [JsonIgnore] public RotationPermissionRuntime RotationPermissionRuntime { get; }
     private readonly NativePrerequisiteObservations prerequisites = new();
     [JsonIgnore] public Uri Origin { get; }
     [JsonIgnore] public bool AllowLoopbackDevelopmentHttp { get; }
 
     private NativeEnvironment(Uri origin, bool loopback, SelectedTokens[] selected, JsonElement familyInputs,
-        Uri? fixtureControlOrigin)
+        Uri? fixtureControlOrigin, NativeProviderScope[] declaredScopes, HttpMessageHandler? managementHandler)
     {
         Origin = origin;
         AllowLoopbackDevelopmentHttp = loopback;
         tokens = selected;
         families = familyInputs;
+        this.declaredScopes = declaredScopes;
         // Controlled split-plane fixtures can serve setup/observer resources on
         // a separately owned loopback origin. Native JSON never selects this seam.
         requestOrigin = fixtureControlOrigin ?? origin;
-        managementTransport = new(requestOrigin, new() { AllowLoopbackDevelopmentHttp = loopback });
+        managementTransport = new(requestOrigin, new()
+        {
+            AllowLoopbackDevelopmentHttp = loopback,
+            Transport = managementHandler is null
+                ? InfisicalTransportOptions.SafeDefault : InfisicalTransportOptions.HostControlled(managementHandler)
+        });
         RotationPermissionRuntime = new(origin, new HttpClient(new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -35,7 +46,8 @@ internal sealed class NativeEnvironment : IDisposable
         }));
     }
 
-    public static NativeEnvironment Create(JsonElement settings, Uri? fixtureControlOrigin = null)
+    public static NativeEnvironment Create(JsonElement settings, Uri? fixtureControlOrigin = null,
+        IReadOnlyList<NativeProviderScope>? declaredScopes = null, HttpMessageHandler? managementHandler = null)
     {
         var selected = new List<SelectedTokens>();
         try
@@ -54,7 +66,8 @@ internal sealed class NativeEnvironment : IDisposable
             }
             JsonElement familyInputs = settings.GetProperty("families");
             if (familyInputs.ValueKind != JsonValueKind.Object) throw new InvalidOperationException("native-missing-input");
-            return new(origin, loopback, selected.ToArray(), familyInputs.Clone(), fixtureControlOrigin);
+            return new(origin, loopback, selected.ToArray(), familyInputs.Clone(), fixtureControlOrigin,
+                declaredScopes?.ToArray() ?? [], managementHandler);
         }
         catch (Exception error) when (error is InvalidOperationException or KeyNotFoundException or
             ArgumentException or FormatException)
@@ -72,6 +85,9 @@ internal sealed class NativeEnvironment : IDisposable
     }
     public JsonElement RequireFamilyInput(string family) =>
         TryGetFamilyInput(family, out JsonElement input) ? input : throw new NativeCaseFailureException("missing-input");
+    internal bool DeclaresScope(string label, string deployment, string apiVersion) =>
+        declaredScopes.Any(s => s.Provider == "Infisical" && s.Label == label &&
+            s.Deployment == deployment && s.ApiVersion == apiVersion);
     public IInfisicalTokenSource Tokens(NativeIdentityRole role) => tokens[(int)role];
     public InfisicalConnection CreateClient(NativeIdentityRole role) => CreateClient(Tokens(role));
     internal InfisicalConnection CreateClient(IInfisicalTokenSource identity) =>

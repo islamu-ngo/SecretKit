@@ -11,7 +11,6 @@ internal sealed class SqlRotationDialect
     internal required string NativeType { get; init; }
     internal required string ListSubsetOperation { get; init; }
     internal required string OptionsSubsetOperation { get; init; }
-    internal required string NestedUpdatePrefix { get; init; }
     internal required Func<string, SqlSecretRotationCreation, ManagementRequest<SqlSecretRotationSummary>> Create { get; init; }
     internal required Func<string, InfisicalRotationAddress, ManagementRequest<SqlSecretRotationSummary>> Get { get; init; }
     internal required Func<string, string, string, string, string, ManagementRequest<SqlSecretRotationSummary>> GetByName { get; init; }
@@ -30,7 +29,6 @@ internal sealed class SqlRotationDialect
         NativeType = "postgres-credentials",
         ListSubsetOperation = nameof(PostgresSecretRotationOperations.ListPostgresSubset),
         OptionsSubsetOperation = nameof(PostgresSecretRotationOperations.PostgresOptionsSubset),
-        NestedUpdatePrefix = "PostgresRotation",
         Create = PostgresSecretRotationOperations.Create,
         Get = PostgresSecretRotationOperations.Get,
         GetByName = PostgresSecretRotationOperations.GetByName,
@@ -50,7 +48,6 @@ internal sealed class SqlRotationDialect
         NativeType = "mysql-credentials",
         ListSubsetOperation = nameof(MySqlSecretRotationOperations.ListMySqlSubset),
         OptionsSubsetOperation = nameof(MySqlSecretRotationOperations.MySqlOptionsSubset),
-        NestedUpdatePrefix = "MySqlRotation",
         Create = MySqlSecretRotationOperations.Create,
         Get = MySqlSecretRotationOperations.Get,
         GetByName = MySqlSecretRotationOperations.GetByName,
@@ -70,7 +67,6 @@ internal sealed class SqlRotationDialect
         NativeType = "mssql-credentials",
         ListSubsetOperation = nameof(MsSqlSecretRotationOperations.ListMsSqlSubset),
         OptionsSubsetOperation = nameof(MsSqlSecretRotationOperations.MsSqlOptionsSubset),
-        NestedUpdatePrefix = "MsSqlRotation",
         Create = MsSqlSecretRotationOperations.Create,
         Get = MsSqlSecretRotationOperations.Get,
         GetByName = MsSqlSecretRotationOperations.GetByName,

@@ -12,6 +12,7 @@ internal sealed class InfisicalRotationMutationSource(InfisicalLifecycleObserver
     private readonly Dictionary<string, RotationMutationRoot> roots = new(StringComparer.Ordinal);
     private readonly HashSet<string> calls = new(StringComparer.Ordinal);
     private readonly HashSet<string> closed = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RotationMutationStamp> fences = new(StringComparer.Ordinal);
 
     public ValueTask<RotationMutationBinding> OpenAsync(RotationMutationRoot root,
         RotationMaterialPacket baseline, SecretMaterial setupCapability, CancellationToken token)
@@ -19,7 +20,7 @@ internal sealed class InfisicalRotationMutationSource(InfisicalLifecycleObserver
         lock (roots)
         {
             RotationMaterialTrial.Require(root.Material.SourceIdentity == identity && root.Material.Source == source &&
-                root.Material.ProviderVersion == "v0.166.3" &&
+                root.Material.ProviderVersion == NativeEnvironment.AdmittedRuntimeRelease &&
                 RotationMaterialTrial.Text(root.AttemptId) &&
                 !roots.ContainsKey(root.Material.Id) &&
                 roots.Values.All(r => r.AttemptId != root.AttemptId && r.Material.Nonce != root.Material.Nonce) &&
@@ -57,8 +58,25 @@ internal sealed class InfisicalRotationMutationSource(InfisicalLifecycleObserver
             wrong.Write(w, "wrong");
         }, token);
 
-    public ValueTask<RotationMutationCleanup> CloseAsync(RotationMutationRoot root, CancellationToken token) =>
-        Post<RotationMutationCleanup>(root, "close", w => Write(w, "root", root), token);
+    public async ValueTask<RotationMutationRecovery> RecoverAsync(RotationMutationRoot root, CancellationToken token)
+    {
+        var result = await Post<RotationMutationRecovery>(root, "recover", w => Write(w, "root", root), token);
+        RotationMaterialTrial.Require(result.Stamp.Root == root, "cleanup-incomplete");
+        if (result.Releasable)
+            lock (roots) fences.Add(root.Material.Id, result.Stamp);
+        return result;
+    }
+
+    public ValueTask<RotationMutationCleanup> ReleaseAsync(RotationMutationRelease release, CancellationToken token)
+    {
+        var stamp = release.Fence;
+        lock (roots) RotationMaterialTrial.Require(fences.Remove(stamp.Root.Material.Id, out var saved) && stamp == saved, "cleanup-incomplete");
+        return Post<RotationMutationCleanup>(stamp.Root, "release", w =>
+        {
+            Write(w, "fence", stamp);
+            w.WriteString("censusHash", release.CensusHash);
+        }, token);
+    }
 
     private ValueTask<T> Post<T>(RotationMutationRoot root, string method, Action<Utf8JsonWriter> fields,
         CancellationToken token) where T : notnull
@@ -66,8 +84,8 @@ internal sealed class InfisicalRotationMutationSource(InfisicalLifecycleObserver
         lock (roots)
         {
             RotationMaterialTrial.Require(roots.TryGetValue(root.Material.Id, out var original) && original == root &&
-                !closed.Contains(root.Material.Id) && calls.Add(root.Material.Id + "/" + method));
-            if (method == "close") closed.Add(root.Material.Id);
+                (!closed.Contains(root.Material.Id) || method == "release") && calls.Add(root.Material.Id + "/" + method));
+            if (method == "recover") closed.Add(root.Material.Id);
         }
         return channel.PostAsync<T>("rotation-mutation/" + method, fields, token);
     }

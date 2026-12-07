@@ -925,11 +925,12 @@ internal static class InfisicalPermissionFamilies
         IImportPermissionSource? importPermissions = null, IRotationPermissionSource? rotationPermissions = null,
         RotationPermissionRuntime? rotationPermissionRuntime = null, IMemberPermissionSource? memberPermissions = null,
         IGroupPermissionSource? groupPermissions = null, IIdentityPermissionSource? identityPermissions = null,
-        IProjectTemplatePermissionSource? projectTemplatePermissions = null, IRolePermissionSource? rolePermissions = null, IEnvironmentPermissionSource? environmentPermissions = null, IAuditPermissionSource? auditPermissions = null, IWorkspacePermissionSource? workspacePermissions = null, IGatewayPermissionSource? gatewayPermissions = null, IProxyPermissionSource? proxyPermissions = null, IValidationPermissionSource? validationPermissions = null, IIntegrationPermissionSource? integrationPermissions = null, ISettingsPermissionSource? settingsPermissions = null, IAuthTemplatePermissionSource? authTemplatePermissions = null)
+        IProjectTemplatePermissionSource? projectTemplatePermissions = null, IRolePermissionSource? rolePermissions = null, IEnvironmentPermissionSource? environmentPermissions = null, IAuditPermissionSource? auditPermissions = null, IWorkspacePermissionSource? workspacePermissions = null, IGatewayPermissionSource? gatewayPermissions = null, IProxyPermissionSource? proxyPermissions = null, IValidationPermissionSource? validationPermissions = null, IIntegrationPermissionSource? integrationPermissions = null, ISettingsPermissionSource? settingsPermissions = null, IAuthTemplatePermissionSource? authTemplatePermissions = null,
+        HttpMessageHandler? privilegeExpiryTransport = null, HttpMessageHandler? authTemplatePermissionTransport = null)
     {
         foreach (NativeCaseDefinition definition in expected)
             if (Owns(definition.Key.Operation))
-                registry.Add(new(definition, (probe, token) => RunAsync(environment, definition, probe, observer, metadataPermissions, dynamicPermissions, folderPermissions, tagPermissions, importPermissions, rotationPermissions, rotationPermissionRuntime, memberPermissions, groupPermissions, identityPermissions, projectTemplatePermissions, rolePermissions, environmentPermissions, auditPermissions, workspacePermissions, gatewayPermissions, proxyPermissions, validationPermissions, integrationPermissions, settingsPermissions, authTemplatePermissions, token)));
+                registry.Add(new(definition, (probe, token) => RunAsync(environment, definition, probe, observer, metadataPermissions, dynamicPermissions, folderPermissions, tagPermissions, importPermissions, rotationPermissions, rotationPermissionRuntime, memberPermissions, groupPermissions, identityPermissions, projectTemplatePermissions, rolePermissions, environmentPermissions, auditPermissions, workspacePermissions, gatewayPermissions, proxyPermissions, validationPermissions, integrationPermissions, settingsPermissions, authTemplatePermissions, token, privilegeExpiryTransport, authTemplatePermissionTransport)));
     }
 
     internal static bool Owns(string operation) => Bindings.ContainsKey(operation) ||
@@ -986,7 +987,8 @@ internal static class InfisicalPermissionFamilies
         IRotationPermissionSource? rotationPermissions, RotationPermissionRuntime? rotationPermissionRuntime,
         IMemberPermissionSource? memberPermissions, IGroupPermissionSource? groupPermissions,
         IIdentityPermissionSource? identityPermissions, IProjectTemplatePermissionSource? projectTemplatePermissions,
-        IRolePermissionSource? rolePermissions, IEnvironmentPermissionSource? environmentPermissions, IAuditPermissionSource? auditPermissions, IWorkspacePermissionSource? workspacePermissions, IGatewayPermissionSource? gatewayPermissions, IProxyPermissionSource? proxyPermissions, IValidationPermissionSource? validationPermissions, IIntegrationPermissionSource? integrationPermissions, ISettingsPermissionSource? settingsPermissions, IAuthTemplatePermissionSource? authTemplatePermissions, CancellationToken token)
+        IRolePermissionSource? rolePermissions, IEnvironmentPermissionSource? environmentPermissions, IAuditPermissionSource? auditPermissions, IWorkspacePermissionSource? workspacePermissions, IGatewayPermissionSource? gatewayPermissions, IProxyPermissionSource? proxyPermissions, IValidationPermissionSource? validationPermissions, IIntegrationPermissionSource? integrationPermissions, ISettingsPermissionSource? settingsPermissions, IAuthTemplatePermissionSource? authTemplatePermissions, CancellationToken token,
+        HttpMessageHandler? privilegeExpiryTransport, HttpMessageHandler? authTemplatePermissionTransport)
     {
         probe.Contract(Valid(d), NativeFailure.ContractMismatch);
         bool metadataSelected = MetadataPermissionInput.Selected(environment, "C08-IM-" + Family(d.Key.Operation), d);
@@ -1021,7 +1023,8 @@ internal static class InfisicalPermissionFamilies
             if (authTemplateSelected)
             {
                 deadline.CancelAfter(InfisicalGovernanceFamilies.CaseTimeout(context.Input));
-                await AuthTemplatePermissionEffects.ExecuteAsync(context, authTemplatePermissions, deadline.Token);
+                await AuthTemplatePermissionEffects.ExecuteAsync(context, authTemplatePermissions, deadline.Token,
+                    authTemplatePermissionTransport);
                 return;
             }
             if (settingsSelected)
@@ -1141,14 +1144,17 @@ internal static class InfisicalPermissionFamilies
             if (TemporalPrivilegeEffects.Owns(d))
             {
                 deadline.CancelAfter(InfisicalGovernanceFamilies.CaseTimeout(context.Input));
-                await TemporalPrivilegeEffects.ExecuteAsync(context, observer, deadline.Token);
+                await TemporalPrivilegeEffects.ExecuteAsync(context, observer, deadline.Token, privilegeExpiryTransport);
                 return;
             }
+            // Only the original route is gated; specialized and temporal cases retain their own contracts.
+            if (family == "LegacyIdentityPrivileges" ||
+                family == "IdentityPrivilegeChanges" && context.Operation.Contains("Legacy", StringComparison.Ordinal))
+                probe.Contract(false, NativeFailure.LegacyPrivilegeIdCleanupUnavailable);
             switch (family)
             {
                 case "IdentityPrivilegeChanges": await IdentityPrivilegeChangesEffects.ExecuteAsync(context, deadline.Token); break;
                 case "IdentityPrivileges": await IdentityPrivilegesEffects.ExecuteAsync(context, deadline.Token); break;
-                case "LegacyIdentityPrivileges": await LegacyIdentityPrivilegesEffects.ExecuteAsync(context, deadline.Token); break;
                 case "RoleChanges": await RoleChangesEffects.ExecuteAsync(context, deadline.Token); break;
                 case "ScopedAccess": await ScopedAccessEffects.ExecuteAsync(context, deadline.Token); break;
             }
@@ -1162,6 +1168,7 @@ internal static class InfisicalPermissionFamilies
                 "observer-unavailable" => NativeFailure.ObserverUnavailable,
                 "effect-mismatch" => NativeFailure.EffectMismatch,
                 "cleanup-incomplete" => NativeFailure.CleanupIncomplete,
+                "legacy-privilege-id-cleanup-unavailable" => NativeFailure.LegacyPrivilegeIdCleanupUnavailable,
                 "contract-mismatch" => NativeFailure.ContractMismatch,
                 _ => NativeFailure.UnexpectedFailure
             });

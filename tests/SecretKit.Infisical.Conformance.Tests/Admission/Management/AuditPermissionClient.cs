@@ -14,17 +14,19 @@ internal static class AuditPermissionClient
         root.ScopeProfile == AuditPermissionScope.Organization ? RoleChangeOperations.CreateOrganizationRole(issued.Id(seed.Organization),
             new(seed.Name, seed.Slug, new("closed-seed"), [])) : RoleChangeOperations.CreateProjectRole(issued.Id(seed.Organization), issued.Id(seed.Project),
             new(seed.Name, seed.Slug, new("closed-seed"), []));
-    internal static async ValueTask<AuditPermissionSeedReceipt> SeedAsync(NativeEnvironment env, AuditPermissionRoot root,
-        AuditPermissionIssued issued, AuditPermissionSeed seed, CancellationToken token)
+    internal static async ValueTask SeedAsync(NativeEnvironment env, AuditPermissionRoot root,
+        AuditPermissionIssued issued, AuditPermissionSeed seed, Action<AuditPermissionSeedAttempt> retain, CancellationToken token)
     {
         using var request = SeedRequest(root, issued, seed); var client = env.CreateManagementClient();
         var receipt = client.CreateReceipt(request);
+        var attempt = new AuditPermissionSeedAttempt(seed, root, SeedPath(root, issued, seed), request.Target.SecondaryId!, receipt);
+        retain(attempt);
         var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, issued.Id(seed.Organization), request.Target.ProjectId);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, token);
+        if (result.IsSuccess) attempt.AcknowledgedId = result.Value.Id;
         AuditPermissionContract.Require(result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied &&
             result.Value.Name == seed.Name && result.Value.Slug == seed.Slug && result.Value.Description == "closed-seed" &&
             result.Value.IncludesPermissions && result.Value.Permissions is { Count: 0 }, "effect-mismatch");
-        return new(seed, new(receipt, result.Status, false, request.Target.SecondaryId!), result.Value.Id);
     }
     internal static AuditSelectors Selectors(AuditPermissionRoot root, AuditPermissionPlan plan) => new(actor: root.Authorities.Setup,
         actorType: "identity", eventClass: AuditEventFilter.Classes([AuditEventClass.Management]), eventType: AuditEventFilter.Types([plan.EventType]));

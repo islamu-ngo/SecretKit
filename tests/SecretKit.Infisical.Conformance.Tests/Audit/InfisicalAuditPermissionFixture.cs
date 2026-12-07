@@ -76,8 +76,10 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
     internal TaskCompletionSource PublisherRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal int Originals { get; private set; }
     internal int OriginalAttempts { get; private set; }
+    internal int PolicyCommits => commits.Count;
     internal int Opens { get; private set; }
     internal int Closes { get; private set; }
+    internal int Recoveries { get; private set; }
     internal int Generated => storageBindings.Count;
     internal int Registrations => root is not null && !closed ? 1 : 0;
     internal int HistoricalRows => states.Count;
@@ -233,8 +235,13 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
                 if (Fault is "collision" or "lost-reserve") throw new NativeCaseFailureException("observer-unavailable");
             }
             AuditPermissionContract.Require(root is not null && AuditPermissionContract.Hash(root) == AuditPermissionContract.Hash(selected) && !closed &&
-                (step == AuditPermissionStep.Close || stage == (int)step));
-            if (step != AuditPermissionStep.Close) stage++;
+                Enum.IsDefined(step) && (step switch
+                {
+                    AuditPermissionStep.Recover => closing && Recoveries == 0,
+                    AuditPermissionStep.Release => closing && Recoveries == 1,
+                    _ => !closing && stage == (int)step
+                }));
+            if (!closing) stage++;
             switch (step)
             {
                 case AuditPermissionStep.Open: Open(); break;
@@ -248,7 +255,11 @@ internal sealed partial class InfisicalAuditPermissionFixture : IAsyncDisposable
                 case AuditPermissionStep.After: window = "after"; break;
                 case AuditPermissionStep.ObserveBefore:
                 case AuditPermissionStep.ObserveAfter: window = ""; break;
-                case AuditPermissionStep.Close:
+                case AuditPermissionStep.Recover:
+                    AuditPermissionContract.Require(producerFence && publicationFence && outbox.Count == 0 && (delayed is null || delayed.IsCompletedSuccessfully));
+                    Recoveries++;
+                    break;
+                case AuditPermissionStep.Release:
                     Closes++;
                     AuditPermissionContract.Require(closing && producerFence && publicationFence && outbox.Count == 0 && (delayed is null || delayed.IsCompletedSuccessfully));
                     AuditPermissionContract.Require(issuanceBindings.SequenceEqual(storageBindings));

@@ -19,7 +19,7 @@ public sealed class InfisicalSqlInputObserverTests
     private static readonly Guid Definition = Guid.Parse("00000000-0000-0000-0000-000000000002");
     private static readonly InfisicalLifecycleObservers.Settings Settings =
         new(new("https://observer.invalid/owned/"), "synthetic-token", "sql-source-instance", 30);
-    private static SqlInputRootAttempt Root() => new("root", "case", "v0.166.3", "deployment",
+    private static SqlInputRootAttempt Root() => new("root", "case", NativeEnvironment.AdmittedRuntimeRelease, "deployment",
         "sql-profile", "owned-nonce", NativeSqlEngine.Postgres,
         "00000000-0000-0000-0000-000000000001", "testing", "/owned", SqlInputSource.ControlledFixture);
     private static DynamicSqlInput Profile(string target, string? ca = "synthetic-ca") =>
@@ -37,6 +37,13 @@ public sealed class InfisicalSqlInputObserverTests
     {
         using var profiles = Profiles();
         return await observer.OpenAsync(root, profiles, CancellationToken.None);
+    }
+    private static async Task RecoverAndRelease(InfisicalSqlInputObserver observer, SqlInputRootAttempt root,
+        CancellationToken token = default)
+    {
+        var recovery = await observer.RecoverAsync(root, token);
+        var release = SqlInputRelease.Admit(root, recovery);
+        await observer.ReleaseAsync(root, release, token);
     }
 
     [Test]
@@ -62,7 +69,7 @@ public sealed class InfisicalSqlInputObserverTests
             "UpdateDefinitionAsync", "metadata.value", "selected-user",
             [new("selected-key", "selected-value")], optionsSupplied: true, clearUsernameTemplate: true);
         await observer.OpenAsync(root, profiles, CancellationToken.None);
-        await observer.CloseAsync(root, CancellationToken.None);
+        await RecoverAndRelease(observer, root);
         await Assert.That(captured).IsTrue();
         await Assert.That(service.PrivateOnlyInOpen).IsTrue();
         await Assert.That(service.Buffers.All(buffer => buffer.All(value => value == 0))).IsTrue();
@@ -92,7 +99,7 @@ public sealed class InfisicalSqlInputObserverTests
             .Throws<NativeCaseFailureException>();
         await Assert.That(async () => await observer.ObserveAsync(binding, Definition,
             observation.Configuration, CancellationToken.None)).Throws<NativeCaseFailureException>();
-        await observer.CloseAsync(root, CancellationToken.None);
+        await RecoverAndRelease(observer, root);
         await Assert.That(service.RootExists || service.PrivateRetained).IsFalse();
         await Assert.That(service.BorrowedStatePreserved).IsTrue();
         await Assert.That(service.Buffers.All(b => b.All(v => v == 0))).IsTrue();
@@ -121,7 +128,7 @@ public sealed class InfisicalSqlInputObserverTests
         await Assert.That(fence.MatchedRequests).IsEqualTo(0);
         await Assert.That(async () => await observer.CompleteAsync(arm,
             DispatchEvidence.PossiblyDispatched, CancellationToken.None)).Throws<NativeCaseFailureException>();
-        await observer.CloseAsync(root, CancellationToken.None);
+        await RecoverAndRelease(observer, root);
         await Assert.That(service.RootExists || service.PrivateRetained).IsFalse();
     }
 
@@ -150,7 +157,7 @@ public sealed class InfisicalSqlInputObserverTests
                 DispatchEvidence.PossiblyDispatched, CancellationToken.None)).Throws<NativeCaseFailureException>();
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
-        await observer.CloseAsync(root, cancelled.Token);
+        await RecoverAndRelease(observer, root, cancelled.Token);
         await Assert.That(service.ClosedAttempt).IsEqualTo(root);
         await Assert.That(service.RootExists || service.PrivateRetained).IsFalse();
         await Assert.That(service.Routes.Count(r => r == lost)).IsEqualTo(1);
@@ -161,7 +168,8 @@ public sealed class InfisicalSqlInputObserverTests
     [Arguments("arm")]
     [Arguments("complete")]
     [Arguments("observe")]
-    [Arguments("close")]
+    [Arguments("recover")]
+    [Arguments("release")]
     public async Task AllNestedEvidenceFieldsAreRequired(string route)
     {
         JsonObject? baseline = null;
@@ -183,7 +191,8 @@ public sealed class InfisicalSqlInputObserverTests
                 }
             };
             await Assert.That(async () => await Exercise(service, route)).Throws<NativeCaseFailureException>();
-            await Assert.That(service.RootExists || service.PrivateRetained).IsFalse();
+            await Assert.That(service.RootExists).IsEqualTo(route == "recover");
+            if (route != "recover") await Assert.That(service.PrivateRetained).IsFalse();
         }
     }
 
@@ -238,17 +247,32 @@ public sealed class InfisicalSqlInputObserverTests
     [Arguments("observe", "invalidTrustRejected")]
     [Arguments("observe", "freshPublicLeaseObserved")]
     [Arguments("observe", "retainedStatementsMatch")]
-    [Arguments("close", "closed")]
-    [Arguments("close", "ownedRootRemoved")]
-    [Arguments("close", "borrowedStatePreserved")]
-    [Arguments("close", "definitionsAbsent")]
-    [Arguments("close", "leasesAbsent")]
-    [Arguments("close", "principalsAbsent")]
-    [Arguments("close", "privateProfilesDestroyed")]
-    [Arguments("close", "originalAttemptsSettled")]
-    [Arguments("close", "lateCreationFenced")]
-    [Arguments("close", "remainingRegistrations")]
-    [Arguments("close", "pendingDeliveries")]
+    [Arguments("recover", "recoveryId")]
+    [Arguments("recover", "registrationId")]
+    [Arguments("recover", "sequence")]
+    [Arguments("recover", "observedAt")]
+    [Arguments("recover", "borrowedStatePreserved")]
+    [Arguments("recover", "definitionsCount")]
+    [Arguments("recover", "leasesCount")]
+    [Arguments("recover", "principalsCount")]
+    [Arguments("recover", "foldersCount")]
+    [Arguments("recover", "matchedRequests")]
+    [Arguments("recover", "matchedCommits")]
+    [Arguments("recover", "originalAttemptsSettled")]
+    [Arguments("recover", "lateCreationFenced")]
+    [Arguments("recover", "remainingRegistrations")]
+    [Arguments("recover", "pendingDeliveries")]
+    [Arguments("release", "closed")]
+    [Arguments("release", "ownedRootRemoved")]
+    [Arguments("release", "borrowedStatePreserved")]
+    [Arguments("release", "definitionsAbsent")]
+    [Arguments("release", "leasesAbsent")]
+    [Arguments("release", "principalsAbsent")]
+    [Arguments("release", "privateProfilesDestroyed")]
+    [Arguments("release", "originalAttemptsSettled")]
+    [Arguments("release", "lateCreationFenced")]
+    [Arguments("release", "remainingRegistrations")]
+    [Arguments("release", "pendingDeliveries")]
     public async Task ForgedQualificationAndBackwardEvidenceFailClosed(string route, string field)
     {
         using var service = new Service
@@ -264,6 +288,11 @@ public sealed class InfisicalSqlInputObserverTests
                 else if (field is "sequence" or "cursor") facts[field] = -1;
                 else if (field == "disposition") facts[field] = (int)DispatchEvidence.Rejected;
                 else if (field == "configuration") facts[field] = (int)SqlInputConfiguration.Baseline;
+                else if (route == "recover" && field is "definitionsCount" or "leasesCount" or "principalsCount" or
+                    "foldersCount" or "pendingDeliveries") facts[field] = 1;
+                else if (route == "recover" && field == "remainingRegistrations") facts[field] = 4;
+                else if (route == "recover" && field == "matchedRequests") facts[field] = -1;
+                else if (route == "recover" && field == "matchedCommits") facts[field] = 2;
                 else if (field is "remainingRegistrations" or "pendingDeliveries") facts[field] = 1;
                 else if (field is "matchedRequests" or "matchedCommits") facts[field] = 0;
                 else if (value is JsonValue scalar && scalar.TryGetValue<bool>(out _)) facts[field] = false;
@@ -271,7 +300,8 @@ public sealed class InfisicalSqlInputObserverTests
             }
         };
         await Assert.That(async () => await Exercise(service, route)).Throws<NativeCaseFailureException>();
-        await Assert.That(service.RootExists || service.PrivateRetained).IsFalse();
+        await Assert.That(service.RootExists).IsEqualTo(route == "recover");
+        if (route != "recover") await Assert.That(service.PrivateRetained).IsFalse();
     }
 
     [Test]
@@ -318,7 +348,7 @@ public sealed class InfisicalSqlInputObserverTests
             var next = await observer.ArmAsync(Attempt(binding, "second"), CancellationToken.None);
             await observer.CompleteAsync(next, DispatchEvidence.Applied, CancellationToken.None);
         }).Throws<NativeCaseFailureException>();
-        await observer.CloseAsync(root, CancellationToken.None);
+        await RecoverAndRelease(observer, root);
     }
 
     [Test]
@@ -340,10 +370,51 @@ public sealed class InfisicalSqlInputObserverTests
         await observer.CompleteAsync(arm, DispatchEvidence.Applied, CancellationToken.None);
         await Assert.That(async () => await observer.ObserveAsync(binding, Guid.Empty,
             SqlInputConfiguration.Selected, CancellationToken.None)).Throws<NativeCaseFailureException>();
-        await Assert.That(async () => await observer.CloseAsync(root with { }, CancellationToken.None))
+        await Assert.That(async () => await observer.RecoverAsync(root with { }, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
-        await observer.CloseAsync(root, CancellationToken.None);
+        var syntheticRecovery = new SqlInputRecovery(root, "forged-recovery", "root-registration", 99, Clock,
+            true, true, 0, 0, 0, 0, 1, 1, true, true, 1, 0);
+        var prematureRelease = SqlInputRelease.Admit(root, syntheticRecovery);
+        await Assert.That(async () => await observer.ReleaseAsync(root, prematureRelease, CancellationToken.None))
+            .Throws<NativeCaseFailureException>();
+        var recovery = await observer.RecoverAsync(root, CancellationToken.None);
+        await Assert.That(async () => await observer.RecoverAsync(root, CancellationToken.None))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(async () => await observer.ReleaseAsync(root, prematureRelease, CancellationToken.None))
+            .Throws<NativeCaseFailureException>();
+        var release = SqlInputRelease.Admit(root, recovery);
+        await observer.ReleaseAsync(root, release, CancellationToken.None);
+        await Assert.That(async () => await observer.ReleaseAsync(root, release, CancellationToken.None))
+            .Throws<NativeCaseFailureException>();
         await Assert.That(async () => await Open(observer, root)).Throws<NativeCaseFailureException>();
+    }
+
+    [Test]
+    public async Task SqlRecoveryCannotContradictLiveMutationReceipt()
+    {
+        var root = Root();
+        SqlInputRecovery Make(int requests, int commits) => new(root, "recover-" + Guid.NewGuid().ToString("N"),
+            "root-registration", 10, Clock, true, true, 0, 0, 0, 0, requests, commits, true, true, 1, 0);
+
+        await Assert.That(() => SqlInputRelease.Admit(root, Make(1, 0), [DispatchEvidence.Applied]))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(() => SqlInputRelease.Admit(root, Make(0, 0), [DispatchEvidence.Rejected]))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(() => SqlInputRelease.Admit(root, Make(1, 0), [DispatchEvidence.NotDispatched]))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(() => SqlInputRelease.Admit(root, Make(2, 1), [DispatchEvidence.Applied]))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(() => SqlInputRelease.Admit(root, Make(1, 1), [DispatchEvidence.Pending]))
+            .Throws<NativeCaseFailureException>();
+
+        var applied = SqlInputRelease.Admit(root, Make(1, 1), [DispatchEvidence.Applied]);
+        var rejected = SqlInputRelease.Admit(root, Make(2, 1), [DispatchEvidence.Applied, DispatchEvidence.Rejected]);
+        var uncertain = SqlInputRelease.Admit(root, Make(1, 1), [DispatchEvidence.Applied, DispatchEvidence.PossiblyDispatched]);
+        var notDispatched = SqlInputRelease.Admit(root, Make(0, 0), [DispatchEvidence.NotDispatched]);
+        await Assert.That(applied.CensusHash).IsNotEmpty();
+        await Assert.That(rejected.CensusHash).IsNotEmpty();
+        await Assert.That(uncertain.CensusHash).IsNotEmpty();
+        await Assert.That(notDispatched.CensusHash).IsNotEmpty();
     }
 
     [Test]
@@ -360,7 +431,7 @@ public sealed class InfisicalSqlInputObserverTests
         var root = Root();
         await Assert.That(async () => await Open(observer, root)).Throws<NativeCaseFailureException>();
         service.EnvelopeFault = null;
-        await observer.CloseAsync(root, CancellationToken.None);
+        await RecoverAndRelease(observer, root);
     }
 
     [Test]
@@ -391,7 +462,7 @@ public sealed class InfisicalSqlInputObserverTests
         var arm = await observer.ArmAsync(Attempt(binding, variant: variant), CancellationToken.None);
         await observer.CompleteAsync(arm, DispatchEvidence.Applied, CancellationToken.None);
         await observer.ObserveAsync(binding, Definition, SqlInputConfiguration.Selected, CancellationToken.None);
-        await observer.CloseAsync(root, CancellationToken.None);
+        await RecoverAndRelease(observer, root);
         await Assert.That(service.NormalizedVariant).IsEqualTo(InfisicalDynamicClientEffects.NormalizeSqlVariant(variant));
         await Assert.That(service.BaselineVariant).IsEqualTo("seed");
     }
@@ -406,7 +477,7 @@ public sealed class InfisicalSqlInputObserverTests
         profiles.Dispose();
         await Assert.That(async () => await observer.OpenAsync(root, profiles, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
-        await observer.CloseAsync(root, CancellationToken.None);
+        await RecoverAndRelease(observer, root);
         await Assert.That(service.Buffers.All(b => b.All(v => v == 0))).IsTrue();
         await Assert.That(profiles.ToString()).IsEqualTo("[SqlInputPrivateProfiles]");
         await Assert.That(root.ToString()).IsEqualTo("[SqlInputRootAttempt]");
@@ -425,12 +496,17 @@ public sealed class InfisicalSqlInputObserverTests
             await observer.CompleteAsync(arm, DispatchEvidence.Applied, CancellationToken.None);
             if (route == "complete") return;
             await observer.ObserveAsync(binding, Definition, SqlInputConfiguration.Selected, CancellationToken.None);
-            if (route == "close") await observer.CloseAsync(root, CancellationToken.None);
+            if (route == "recover")
+            {
+                var recovery = await observer.RecoverAsync(root, CancellationToken.None);
+                SqlInputRelease.Admit(root, recovery);
+            }
+            if (route == "release") await RecoverAndRelease(observer, root);
         }
         finally
         {
             service.Change = null;
-            if (route != "close") await observer.CloseAsync(root, CancellationToken.None);
+            if (route is not ("recover" or "release")) await RecoverAndRelease(observer, root);
         }
     }
 
@@ -522,6 +598,13 @@ public sealed class InfisicalSqlInputObserverTests
                             true, true, true, true, true, true, true, true, true, true, true, true, true);
                         break;
                     case "close":
+                        return new(HttpStatusCode.Gone);
+                    case "recover":
+                        var recoverAttempt = body.GetProperty("attempt").Deserialize<SqlInputRootAttempt>(Json)!;
+                        evidence = new SqlInputRecovery(recoverAttempt, "recover-" + sequence, "root-registration",
+                            ++sequence, Clock, RootExists, true, 0, 0, 0, 0, 1, Applied ? 1 : 0, true, true, 1, 0);
+                        break;
+                    case "release":
                         ClosedAttempt = body.GetProperty("attempt").Deserialize<SqlInputRootAttempt>(Json)!;
                         RootExists = false;
                         foreach (byte[] value in privateCopies) CryptographicOperations.ZeroMemory(value);

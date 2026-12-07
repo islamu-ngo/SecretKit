@@ -8,11 +8,13 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 internal sealed class NonSqlInputTrial : IAsyncDisposable
 {
+    private readonly object receiptGate = new();
     private readonly IInfisicalNonSqlInputObserver source;
     private readonly NonSqlInputRootAttempt root;
     private readonly NonSqlInputPrivateProfiles profiles;
     private readonly NonSqlInputEvidenceGuard guard;
     private readonly TimeSpan timeout;
+    private readonly List<InfisicalDynamicMutationReceipt> attemptReceipts = [];
     private NonSqlInputArm? pending;
     private bool unavailable;
     private bool closed;
@@ -35,7 +37,8 @@ internal sealed class NonSqlInputTrial : IAsyncDisposable
         NativeCaseDefinition row, InfisicalDynamicClientEffects.DynamicInput input,
         InfisicalDynamicProvider provider, InfisicalDynamicProfileInput? profile,
         InfisicalDynamicAlternativeProfileInput? alternative, string? alternativeVariant,
-        string folder, IInfisicalNonSqlInputObserver? injected, CancellationToken token)
+        string folder, IInfisicalNonSqlInputObserver? injected, NativeCaseProbe probe, CancellationToken token,
+        HttpMessageHandler? observerTransport = null)
     {
         var settings = input.NonSqlInputWitness ?? throw new NativeCaseFailureException("missing-input");
         NonSqlInputEvidenceGuard.Require(settings.CaseTimeoutSeconds is >= 1 and <= 900 &&
@@ -45,7 +48,7 @@ internal sealed class NonSqlInputTrial : IAsyncDisposable
         bool controlled = settings.SourceProfile == "controlled-fixture";
         NonSqlInputEvidenceGuard.Require(injected is null || controlled, "missing-input");
         NonSqlInputEvidenceGuard.Require(!controlled || injected is not null);
-        var observer = injected ?? InfisicalNonSqlInputObserver.FromInputs(env, InfisicalDynamicClientEffects.Family);
+        var observer = injected ?? InfisicalNonSqlInputObserver.FromInputs(env, InfisicalDynamicClientEffects.Family, observerTransport);
         NonSqlInputEvidenceGuard.Require(observer is not null);
         const string prefix = "i.runtime.InfisicalDynamicClient.";
         NonSqlInputEvidenceGuard.Require(row.Key.Operation.StartsWith(prefix, StringComparison.Ordinal), "missing-input");
@@ -54,7 +57,7 @@ internal sealed class NonSqlInputTrial : IAsyncDisposable
             alternativeVariant, operation, row.Key.Variant, input);
         var root = new NonSqlInputRootAttempt(Guid.NewGuid().ToString("D"),
             row.Key.Operation + "/" + row.Key.Variant + "/" + row.Key.Case,
-            "v0.166.3", settings.DeploymentId, settings.SourceProfile, settings.RootNonce,
+            NativeEnvironment.AdmittedRuntimeRelease, settings.DeploymentId, settings.SourceProfile, settings.RootNonce,
             provider, NonSqlInputPrivateProfiles.Kind(provider), input.Sandbox.ProjectId,
             input.Sandbox.Environment, folder,
             controlled ? NonSqlInputSource.ControlledFixture : NonSqlInputSource.NativeProvider);
@@ -69,7 +72,8 @@ internal sealed class NonSqlInputTrial : IAsyncDisposable
         }
         catch
         {
-            await trial.DisposeAsync();
+            try { await trial.DisposeAsync(); }
+            catch (Exception) { probe.MarkCleanupIncomplete(); }
             throw;
         }
     }
@@ -127,17 +131,36 @@ internal sealed class NonSqlInputTrial : IAsyncDisposable
         finally { Exit(); }
     }
 
+    internal void AttachAttemptReceipt(InfisicalDynamicMutationReceipt receipt)
+    {
+        lock (receiptGate)
+        {
+            NonSqlInputEvidenceGuard.Require(!closed && receipt is not null, "contract-mismatch");
+            attemptReceipts.Add(receipt!);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (closed) return;
         NonSqlInputEvidenceGuard.Require(Interlocked.CompareExchange(ref busy, 1, 0) == 0, "cleanup-incomplete");
-        closed = true;
+        DispatchEvidence[] liveReceipts;
+        lock (receiptGate)
+        {
+            closed = true;
+            liveReceipts = [.. attemptReceipts.Select(static receipt => receipt.Evidence)];
+        }
         try
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            NonSqlInputEvidenceGuard.Cleanup(root, await source.CloseAsync(root, cleanup.Token));
+            long priorSequence = guard.Sequence;
+            DateTimeOffset priorTime = guard.Time;
+            HashSet<string> seenEvents = guard.EventsSnapshot();
+            var recovery = await source.RecoverAsync(root, cleanup.Token);
+            var release = NonSqlInputRelease.Admit(root, recovery, liveReceipts, priorSequence, priorTime, seenEvents);
+            NonSqlInputEvidenceGuard.Cleanup(root, await source.ReleaseAsync(root, release, cleanup.Token));
         }
-        catch (Exception error) when (error is NativeCaseFailureException or OperationCanceledException)
+        catch (Exception)
         { throw new NativeCaseFailureException("cleanup-incomplete"); }
         finally { profiles.Dispose(); Exit(); }
     }
@@ -170,12 +193,15 @@ internal sealed class NonSqlInputEvidenceGuard
     private readonly HashSet<string> requests = new(StringComparer.Ordinal);
     private readonly HashSet<string> attempts = new(StringComparer.Ordinal);
     private readonly HashSet<string> phases = new(StringComparer.Ordinal);
-    private long sequence;
+    private long sequence = -1;
     private DateTimeOffset time;
     private NonSqlInputConfiguration savedConfiguration = NonSqlInputConfiguration.Baseline;
 
     internal NonSqlInputBinding? Binding { get; private set; }
     internal NonSqlInputFence? Fence { get; private set; }
+    internal long Sequence => sequence;
+    internal DateTimeOffset Time => time;
+    internal HashSet<string> EventsSnapshot() => new(events, StringComparer.Ordinal);
 
     internal NonSqlInputEvidenceGuard(NonSqlInputRootAttempt root, NonSqlInputPrivateProfiles profiles)
     {
@@ -198,7 +224,7 @@ internal sealed class NonSqlInputEvidenceGuard
     }
 
     internal static bool ValidRoot(NonSqlInputRootAttempt value) =>
-        Text(value.Id) && Text(value.CaseIdentity) && value.ProviderVersion == "v0.166.3" &&
+        Text(value.Id) && Text(value.CaseIdentity) && value.ProviderVersion == NativeEnvironment.AdmittedRuntimeRelease &&
         Text(value.DeploymentId) && Text(value.SourceProfile) && Text(value.RootNonce) &&
         Enum.IsDefined(value.Provider) && value.Provider != InfisicalDynamicProvider.SqlDatabase &&
         value.ValidationKind == NonSqlInputPrivateProfiles.Kind(value.Provider) &&
@@ -302,6 +328,12 @@ internal sealed class NonSqlInputEvidenceGuard
             facts.WrongAuthorityRejected && facts.ProviderSpecificTransportMatches &&
             facts.DeploymentAuthorityMatches && !facts.LocalTransformationMatches &&
             !facts.LocalKeyLineageMatches, "effect-mismatch");
+    }
+
+    internal void CheckRecovery(NonSqlInputRecovery facts)
+    {
+        Require(facts is not null && facts.Attempt == root && Unique(events, facts.RecoveryId) &&
+            Text(facts.RegistrationId) && Next(facts.Sequence, facts.ObservedAt), "cleanup-incomplete");
     }
 
     internal static void Cleanup(NonSqlInputRootAttempt root, NonSqlInputCleanup facts) =>

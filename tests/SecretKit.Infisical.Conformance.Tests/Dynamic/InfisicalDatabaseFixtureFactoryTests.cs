@@ -256,6 +256,38 @@ public sealed class InfisicalDatabaseFixtureFactoryTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task OptionsCatalogRequiresUniqueTypes(bool duplicate)
+    {
+        using var environment = Environment();
+        using var service = new Service(duplicate ? "options-duplicate-types" : "options-distinct-types");
+        var factory = new InfisicalDatabaseFixtureFactory(new(Settings, service));
+        await using var fixture = await factory.CreateAsync(environment, Definition("Postgres"), Project,
+            Input(), Name, CancellationToken.None);
+        try
+        {
+            if (duplicate)
+                await Assert.That(async () =>
+                {
+                    using var catalog = await fixture.ObserveCatalogAsync(true, CancellationToken.None);
+                }).Throws<NativeCaseFailureException>();
+            else
+            {
+                using var catalog = await fixture.ObserveCatalogAsync(true, CancellationToken.None);
+                await Assert.That(catalog.Options.Select(o => o.Type).ToArray())
+                    .IsEquivalentTo(["postgres-credentials", "mysql-credentials"]);
+            }
+        }
+        finally
+        {
+            await fixture.CleanupAsync(CancellationToken.None);
+            var remaining = await fixture.ObserveCleanupAsync(CancellationToken.None);
+            await Assert.That(remaining).IsEqualTo(new DatabaseCleanupMeasurement(0, 0, 0));
+        }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task InstalledFactoryReadsOnlyMatchingFamilyRootAndRegistrationIsLazy(bool configured)
     {
         JsonObject family = new()
@@ -463,6 +495,13 @@ public sealed class InfisicalDatabaseFixtureFactoryTests
                     if (mode == "catalog-project") facts["projectId"] = "foreign";
                     if (mode == "catalog-kind") facts["optionsCatalog"] = !options;
                     if (mode == "catalog-duplicate") facts["rows"]!.AsArray()[1]!["id"] = Connection;
+                    if (options && mode is "options-duplicate-types" or "options-distinct-types")
+                    {
+                        var entries = facts["options"]!.AsArray();
+                        var second = entries[0]!.DeepClone();
+                        if (mode == "options-distinct-types") second["type"] = "mysql-credentials";
+                        entries.Add(second);
+                    }
                 }
                 else
                 {

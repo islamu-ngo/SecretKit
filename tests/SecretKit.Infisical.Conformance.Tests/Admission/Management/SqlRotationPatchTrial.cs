@@ -28,12 +28,7 @@ internal sealed class SqlRotationPatchTrial(SqlRotationPatchBinding binding, ISq
             binding.OrganizationId == c.OrganizationId && binding.OwnedName == fixture.Name &&
             binding.SourcePath == fixture.SourcePath && binding.Coordinate == fixture.BackendCoordinate,
             NativeFailure.ContractMismatch);
-        await source.OpenAsync(binding, token);
-        // The source subscription/ownership registration precedes the bootstrap write.
-        T seeded = await c.NeedAsync(create, NativeIdentityRole.Setup, token);
-        string rotation;
-        try { rotation = id(seeded); }
-        finally { if (seeded is IDisposable owned) owned.Dispose(); }
+        string rotation = await SeedAsync(c, create, id, token);
         var plan = new SqlRotationPatchPlan(fixture, c.Variant);
         using (var before = await source.ReadAsync(binding, rotation, token))
         {
@@ -107,6 +102,27 @@ internal sealed class SqlRotationPatchTrial(SqlRotationPatchBinding binding, ISq
             });
     }
 
+    internal async ValueTask<string> SeedAsync<T>(ProjectFamilyContext c, Func<ManagementRequest<T>> create,
+        Func<T, string> id, CancellationToken token) where T : notnull
+    {
+        await source.OpenAsync(binding, token);
+        ManagementReceipt? receipt = null;
+        T seeded = await c.NeedAsync(create, NativeIdentityRole.Setup, token, captured => receipt = captured);
+        string acknowledged;
+        try { acknowledged = id(seeded); }
+        finally { if (seeded is IDisposable owned) owned.Dispose(); }
+        if (receipt is not { Evidence: DispatchEvidence.Applied })
+            throw new NativeCaseFailureException("contract-mismatch");
+
+        // The acknowledgement is a comparison value, never an observer lookup target.
+        var seed = await source.CompleteSeedAsync(binding, receipt.Evidence, token);
+        Require(seed.Binding == binding && seed.MatchedCreates == 1 && seed.TerminalCommits == 1 &&
+            seed.Pending == 0 && seed.Locks == 0 && seed.ExcludesLateApplication &&
+            Guid.TryParseExact(seed.CommittedRotationId, "D", out _) &&
+            seed.CommittedRotationId == acknowledged);
+        return seed.CommittedRotationId;
+    }
+
     private void Validate(SqlRotationPatchMeasurement state, string rotation) =>
         Require(state.Binding == binding && state.RotationId == rotation && state.ObservedAt != default &&
             state.Epoch == binding.Epoch && state.SourceRegistrations == 1 &&
@@ -171,6 +187,8 @@ internal sealed class SqlRotationPatchPlan
 internal interface ISqlRotationPatchSource
 {
     ValueTask OpenAsync(SqlRotationPatchBinding binding, CancellationToken token);
+    ValueTask<SqlRotationSeedSettlement> CompleteSeedAsync(SqlRotationPatchBinding binding,
+        DispatchEvidence receipt, CancellationToken token);
     ValueTask<SqlRotationPatchMeasurement> ReadAsync(SqlRotationPatchBinding binding, string rotationId, CancellationToken token);
     ValueTask<SqlRotationPatchControls> ControlsAsync(SqlRotationPatchBinding binding, string rotationId, CancellationToken token);
     ValueTask<SqlRotationPatchMeasurement> CompleteAsync(SqlRotationPatchBinding binding, string rotationId,
@@ -189,6 +207,14 @@ internal sealed record SqlRotationPatchBinding(
     [property: JsonIgnore] string ClockId, [property: JsonIgnore] long Epoch)
 {
     public override string ToString() => "[SqlRotationPatchBinding]";
+}
+internal sealed record SqlRotationSeedSettlement(
+    [property: JsonIgnore] SqlRotationPatchBinding Binding, [property: JsonIgnore] string CommittedRotationId,
+    [property: JsonIgnore] int MatchedCreates, [property: JsonIgnore] int TerminalCommits,
+    [property: JsonIgnore] int Pending, [property: JsonIgnore] int Locks,
+    [property: JsonIgnore] bool ExcludesLateApplication)
+{
+    public override string ToString() => "[SqlRotationSeedSettlement]";
 }
 internal sealed record SqlRotationPatchMeasurement(
     [property: JsonIgnore] SqlRotationPatchBinding Binding, [property: JsonIgnore] string RotationId,

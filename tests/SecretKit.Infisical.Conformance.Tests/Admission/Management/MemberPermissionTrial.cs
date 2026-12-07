@@ -363,7 +363,9 @@ internal sealed class MemberPermissionTrial : IAsyncDisposable
             var packet = await source.StepAsync(root, MemberPermissionStep.Close, null, timeout.Token);
             Validate(packet, MemberPermissionStep.Close);
             var owner = packet.Owner.Payload.Content;
-            Require(owner.Registrations == 0 && owner.Remaining.Length == 0 &&
+            Require(packet.Ingress.Payload.Content.Length == 0 && packet.Access.Payload.Content.Length == 0 &&
+                packet.Policy.Payload.Content.Commits.Length == 0 && packet.Storage.Payload.Content.Changes.Length == 0 &&
+                owner.Registrations == 0 && owner.Remaining.Length == 0 &&
                 packet.Policy.Payload.Content.Inventory.Length == 0 && packet.Storage.Payload.Content.Inventory.Length == 0 &&
                 packet.Issuer.Payload.Content.Length == 0 && packet.Membership.Payload.Content.Length == 0, "cleanup-incomplete");
         }

@@ -10,6 +10,11 @@ internal sealed class InfisicalSqlRotationPatchSource(InfisicalSqlRotationPatchF
     : ISqlRotationPatchSource
 {
     private SqlRotationPatchBinding? original;
+    internal int SeedStarts { get; set; }
+    internal List<string> SeedCommits { get; } = [];
+    internal DispatchEvidence? SeedReceipt { get; private set; }
+    internal int ReadAttempts { get; private set; }
+    internal int ControlAttempts { get; private set; }
     internal int Registrations { get; private set; }
     internal int CompletedCallbacks { get; private set; }
     internal DispatchEvidence? CallerReceipt { get; private set; }
@@ -18,6 +23,7 @@ internal sealed class InfisicalSqlRotationPatchSource(InfisicalSqlRotationPatchF
 
     public ValueTask OpenAsync(SqlRotationPatchBinding binding, CancellationToken token)
     {
+        SqlRotationPatchTrial.Require(original is null && binding == lease.SqlRotationPatch?.Binding);
         original = binding;
         Registrations = 1;
         if (Store.Mode == "arm-loss") throw new NativeCaseFailureException("observer-unavailable");
@@ -26,9 +32,33 @@ internal sealed class InfisicalSqlRotationPatchSource(InfisicalSqlRotationPatchF
     private void Bound(SqlRotationPatchBinding binding) =>
         SqlRotationPatchTrial.Require(original is null || binding == original, "cleanup-incomplete");
 
+    public ValueTask<SqlRotationSeedSettlement> CompleteSeedAsync(SqlRotationPatchBinding binding,
+        DispatchEvidence receipt, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        SqlRotationPatchTrial.Require(binding == original && Registrations == 1 && SeedReceipt is null);
+        SeedReceipt = receipt;
+        // The loopback CREATE runs synchronously under the store lock. Commit is recorded
+        // after its last write; no job can apply an additional part of the original CREATE.
+        int pending = SeedStarts - SeedCommits.Count;
+        var seed = new SqlRotationSeedSettlement(binding, SeedCommits.Count == 1 ? SeedCommits[0] : "",
+            SeedStarts, SeedCommits.Count, pending, pending, pending == 0);
+        return ValueTask.FromResult(Store.Mode switch
+        {
+            "seed-binding" => seed with { Binding = binding with { Nonce = "foreign" } },
+            "seed-duplicate" => seed with { MatchedCreates = 2 },
+            "seed-no-commit" => seed with { TerminalCommits = 0 },
+            "seed-pending" => seed with { Pending = 1 },
+            "seed-lock" => seed with { Locks = 1 },
+            "seed-late" => seed with { ExcludesLateApplication = false },
+            _ => seed
+        });
+    }
+
     public ValueTask<SqlRotationPatchMeasurement> ReadAsync(SqlRotationPatchBinding binding,
         string rotationId, CancellationToken token)
     {
+        ReadAttempts++;
         Bound(binding);
         JsonObject row = Store.Configurations[rotationId];
         JsonNode p = row["parameters"]!, m = row["secretsMapping"]!, t = row["rotateAtUtc"]!;
@@ -94,6 +124,7 @@ internal sealed class InfisicalSqlRotationPatchSource(InfisicalSqlRotationPatchF
     public async ValueTask<SqlRotationPatchControls> ControlsAsync(SqlRotationPatchBinding binding,
         string rotationId, CancellationToken token)
     {
+        ControlAttempts++;
         Bound(binding);
         using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "administrative");
@@ -127,7 +158,8 @@ internal sealed class InfisicalSqlRotationPatchSource(InfisicalSqlRotationPatchF
     {
         Bound(binding);
         RecoveryRoots.Add(binding);
-        SqlRotationPatchTrial.Require(Store.Pending.Values.Sum() == 0 && Store.BorrowedIntact, "cleanup-incomplete");
+        SqlRotationPatchTrial.Require(SeedStarts == SeedCommits.Count &&
+            Store.Pending.Values.Sum() == 0 && Store.BorrowedIntact, "cleanup-incomplete");
         return ValueTask.CompletedTask;
     }
     public ValueTask<SqlRotationPatchCleanup> CloseAsync(SqlRotationPatchBinding binding, CancellationToken token)

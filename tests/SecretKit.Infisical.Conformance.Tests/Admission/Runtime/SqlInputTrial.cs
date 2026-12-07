@@ -12,6 +12,7 @@ internal sealed record SqlInputWitnessInput(string DeploymentId, string SourcePr
 // Injection is not a trust bypass: the host checks the original source facts too.
 internal sealed class SqlInputTrial : IAsyncDisposable
 {
+    private readonly object gate = new();
     private readonly IInfisicalSqlInputObserver source;
     private readonly SqlInputRootAttempt root;
     private readonly SqlInputPrivateProfiles profiles;
@@ -20,7 +21,8 @@ internal sealed class SqlInputTrial : IAsyncDisposable
     private readonly HashSet<string> events = new(StringComparer.Ordinal);
     private readonly HashSet<string> requests = new(StringComparer.Ordinal);
     private readonly HashSet<string> attempts = new(StringComparer.Ordinal);
-    private long sequence;
+    private readonly List<InfisicalDynamicMutationReceipt> attemptReceipts = [];
+    private long sequence = -1;
     private DateTimeOffset time;
     private SqlInputArm? pending;
     private bool closed;
@@ -40,7 +42,7 @@ internal sealed class SqlInputTrial : IAsyncDisposable
     internal static async ValueTask<SqlInputTrial> OpenAsync(NativeEnvironment env,
         NativeCaseDefinition row, InfisicalDynamicClientEffects.DynamicInput input,
         SqlInputWitnessInput settings, string folder, IInfisicalSqlInputObserver? injected,
-        CancellationToken token)
+        NativeCaseProbe probe, CancellationToken token, HttpMessageHandler? observerTransport = null)
     {
         var baseline = settings.Baseline ?? throw new NativeCaseFailureException("missing-input");
         var selected = input.Profile ?? throw new NativeCaseFailureException("missing-input");
@@ -50,7 +52,7 @@ internal sealed class SqlInputTrial : IAsyncDisposable
         bool controlled = settings.SourceProfile == "controlled-fixture";
         Require(injected is null || controlled, "missing-input");
         Require(!controlled || injected is not null, "observer-unavailable");
-        var source = injected ?? InfisicalSqlInputObserver.FromInputs(env, InfisicalDynamicClientEffects.Family);
+        var source = injected ?? InfisicalSqlInputObserver.FromInputs(env, InfisicalDynamicClientEffects.Family, observerTransport);
         Require(source is not null, "observer-unavailable");
         Require(baseline.Username != selected.Username ||
             baseline.Password != selected.Password ||
@@ -64,7 +66,7 @@ internal sealed class SqlInputTrial : IAsyncDisposable
             variant != "options.omitted", variant == "usernameTemplate.null");
         var root = new SqlInputRootAttempt(Guid.NewGuid().ToString("D"),
             row.Key.Operation + "/" + row.Key.Variant + "/" + row.Key.Case,
-            "v0.166.3", settings.DeploymentId, settings.SourceProfile, settings.RootNonce,
+            NativeEnvironment.AdmittedRuntimeRelease, settings.DeploymentId, settings.SourceProfile, settings.RootNonce,
             selected.Engine, input.Sandbox.ProjectId, input.Sandbox.Environment, folder,
             controlled ? SqlInputSource.ControlledFixture : SqlInputSource.NativeProvider);
         var trial = new SqlInputTrial(source!, root, packet, settings.CaseTimeoutSeconds);
@@ -88,7 +90,8 @@ internal sealed class SqlInputTrial : IAsyncDisposable
         }
         catch
         {
-            await trial.DisposeAsync();
+            try { await trial.DisposeAsync(); }
+            catch (Exception) { probe.MarkCleanupIncomplete(); }
             throw;
         }
     }
@@ -122,6 +125,7 @@ internal sealed class SqlInputTrial : IAsyncDisposable
                 facts.MatchedRequests is >= 0 and <= 1 && (!facts.Applied || facts.MatchedRequests == 1) :
                 facts.MatchedRequests == (receipt == DispatchEvidence.NotDispatched ? 0 : 1)) &&
             facts.MatchedCommits == (facts.Applied ? 1 : 0) &&
+            (!facts.Applied || !facts.DefinitionAbsent) &&
             !(receipt is DispatchEvidence.NotDispatched or DispatchEvidence.Rejected && facts.Applied) &&
             (receipt != DispatchEvidence.Applied || facts.Applied), "effect-mismatch");
         Require((facts.MatchedRequests == 0 ? facts.ProviderRequestId is null :
@@ -152,20 +156,44 @@ internal sealed class SqlInputTrial : IAsyncDisposable
                 facts.OwnedCaChain && facts.InvalidTrustRejected), "effect-mismatch");
     }
 
+    internal void AttachAttemptReceipt(InfisicalDynamicMutationReceipt receipt)
+    {
+        lock (gate)
+        {
+            Require(!closed && receipt is not null, "contract-mismatch");
+            attemptReceipts.Add(receipt!);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        if (closed) return;
-        closed = true;
+        DispatchEvidence[] liveReceipts;
+        long currentSequence;
+        DateTimeOffset currentTime;
+        HashSet<string> seenEvents;
+        lock (gate)
+        {
+            if (closed) return;
+            closed = true;
+            liveReceipts = [.. attemptReceipts.Select(static receipt => receipt.Evidence)];
+            currentSequence = sequence;
+            currentTime = time;
+            seenEvents = new(events, StringComparer.Ordinal);
+        }
         try
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var facts = await source.CloseAsync(root, cleanup.Token);
+            var recovery = await source.RecoverAsync(root, cleanup.Token);
+            var release = SqlInputRelease.Admit(root, recovery, liveReceipts, currentSequence, currentTime, seenEvents);
+            var facts = await source.ReleaseAsync(root, release, cleanup.Token);
             Require(facts.Attempt == root && facts.Closed && facts.OwnedRootRemoved &&
                 facts.BorrowedStatePreserved && facts.DefinitionsAbsent && facts.LeasesAbsent &&
                 facts.PrincipalsAbsent && facts.PrivateProfilesDestroyed && facts.OriginalAttemptsSettled &&
                 facts.LateCreationFenced && facts.RemainingRegistrations == 0 && facts.PendingDeliveries == 0,
                 "cleanup-incomplete");
         }
+        catch (Exception)
+        { throw new NativeCaseFailureException("cleanup-incomplete"); }
         finally { profiles.Dispose(); }
     }
 
@@ -183,7 +211,7 @@ internal sealed class SqlInputTrial : IAsyncDisposable
         return true;
     }
     private static bool Utc(DateTimeOffset value) => value != default && value.Offset == TimeSpan.Zero;
-    private static bool Text(string? value) => value is { Length: > 0 and <= 256 } &&
+    internal static bool Text(string? value) => value is { Length: > 0 and <= 256 } &&
         !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl);
     private static bool Unique(HashSet<string> used, string? value) => Text(value) && used.Add(value!);
     private static void Require(bool condition, string reason = "observer-unavailable")

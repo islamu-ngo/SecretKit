@@ -215,7 +215,12 @@ internal sealed class RolePermissionTrial : IAsyncDisposable
         try
         {
             var packet = await source.StepAsync(root, RolePermissionStep.Close, null, deadline.Token);
-            verifier.Check(packet, RolePermissionStep.Close); ownership.Check(packet, RolePermissionStep.Close);
+            verifier.Check(packet, RolePermissionStep.Close);
+            // Transitions belong to the earlier steps where their requests are reconciled.
+            Require(packet.Ingress.Payload.Content.Length == 0 && packet.Access.Payload.Content.Length == 0 &&
+                packet.Policy.Payload.Content.Commits.Length == 0 && packet.Storage.Payload.Content.Changes.Length == 0,
+                "cleanup-incomplete");
+            ownership.Check(packet, RolePermissionStep.Close);
         }
         catch (NativeCaseFailureException) { throw new NativeCaseFailureException("cleanup-incomplete"); }
         finally { issued?.Erase(); verifier.Dispose(); }

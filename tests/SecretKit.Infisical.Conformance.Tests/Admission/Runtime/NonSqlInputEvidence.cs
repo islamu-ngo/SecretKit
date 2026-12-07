@@ -267,6 +267,128 @@ internal sealed record NonSqlInputObservation(
     public override string ToString() => "[NonSqlInputObservation]";
 }
 
+internal sealed record NonSqlInputRecovery(
+    [property: JsonRequired] NonSqlInputRootAttempt Attempt,
+    [property: JsonRequired] string RecoveryId,
+    [property: JsonRequired] string RegistrationId,
+    [property: JsonRequired] long Sequence,
+    [property: JsonRequired] DateTimeOffset ObservedAt,
+    [property: JsonRequired] bool OwnedRootPresent,
+    [property: JsonRequired] bool BorrowedStatePreserved,
+    [property: JsonRequired] int DefinitionsCount,
+    [property: JsonRequired] int FoldersCount,
+    [property: JsonRequired] int OwnedUpstreamResourcesCount,
+    [property: JsonRequired] int OwnedUpstreamMaterialsCount,
+    [property: JsonRequired] int PendingUpstreamActions,
+    [property: JsonRequired] int MatchedMutationRequests,
+    [property: JsonRequired] int MatchedMutationCommits,
+    [property: JsonRequired] bool OriginalAttemptsSettled,
+    [property: JsonRequired] bool LateCreationFenced,
+    [property: JsonRequired] int RemainingRegistrations,
+    [property: JsonRequired] int PendingDeliveries)
+{
+    internal bool Releasable =>
+        BorrowedStatePreserved &&
+        DefinitionsCount == 0 && FoldersCount == 0 &&
+        OwnedUpstreamResourcesCount == 0 && OwnedUpstreamMaterialsCount == 0 &&
+        PendingUpstreamActions == 0 &&
+        OriginalAttemptsSettled && LateCreationFenced &&
+        MatchedMutationRequests >= 0 && MatchedMutationCommits >= 0 &&
+        MatchedMutationCommits <= MatchedMutationRequests &&
+        RemainingRegistrations is >= 0 and <= 3 && PendingDeliveries == 0;
+    public override string ToString() => "[NonSqlInputRecovery]";
+}
+
+internal sealed class NonSqlInputRelease
+{
+    internal string RecoveryId { get; }
+    internal string CensusHash { get; }
+    private NonSqlInputRelease(string recoveryId, string censusHash) =>
+        (RecoveryId, CensusHash) = (recoveryId, censusHash);
+
+    internal static string Fingerprint(NonSqlInputRecovery recovery)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            recovery.Attempt,
+            recovery.RecoveryId,
+            recovery.RegistrationId,
+            recovery.Sequence,
+            recovery.ObservedAt,
+            recovery.OwnedRootPresent,
+            recovery.BorrowedStatePreserved,
+            recovery.DefinitionsCount,
+            recovery.FoldersCount,
+            recovery.OwnedUpstreamResourcesCount,
+            recovery.OwnedUpstreamMaterialsCount,
+            recovery.PendingUpstreamActions,
+            recovery.MatchedMutationRequests,
+            recovery.MatchedMutationCommits,
+            recovery.OriginalAttemptsSettled,
+            recovery.LateCreationFenced,
+            recovery.RemainingRegistrations,
+            recovery.PendingDeliveries
+        }, InfisicalLifecycleFamilies.Options);
+        try { return Convert.ToHexString(SHA256.HashData(bytes)); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    internal static NonSqlInputRelease Admit(
+        NonSqlInputRootAttempt root,
+        NonSqlInputRecovery recovery,
+        IReadOnlyList<DispatchEvidence>? liveReceipts = null,
+        long priorSequence = -1,
+        DateTimeOffset priorAt = default,
+        IReadOnlySet<string>? seenEvents = null)
+    {
+        NonSqlInputEvidenceGuard.Require(recovery is not null && recovery.Attempt == root &&
+            NonSqlInputEvidenceGuard.Text(recovery.RecoveryId) &&
+            (seenEvents is null || !seenEvents.Contains(recovery.RecoveryId)) &&
+            NonSqlInputEvidenceGuard.Text(recovery.RegistrationId) &&
+            recovery.Sequence > priorSequence &&
+            recovery.ObservedAt != default && recovery.ObservedAt.Offset == TimeSpan.Zero &&
+            recovery.ObservedAt > priorAt && recovery.Releasable, "cleanup-incomplete");
+
+        if (liveReceipts is not null)
+        {
+            int minRequests = 0, maxRequests = 0, minCommits = 0, maxCommits = 0;
+            foreach (var evidence in liveReceipts)
+            {
+                switch (evidence)
+                {
+                    case DispatchEvidence.NotDispatched:
+                        break;
+                    case DispatchEvidence.Rejected:
+                        minRequests += 1;
+                        maxRequests += 1;
+                        break;
+                    case DispatchEvidence.Applied:
+                        minRequests += 1;
+                        maxRequests += 1;
+                        minCommits += 1;
+                        maxCommits += 1;
+                        break;
+                    case DispatchEvidence.PossiblyDispatched:
+                        maxRequests += 1;
+                        maxCommits += 1;
+                        break;
+                    default:
+                        throw new NativeCaseFailureException("cleanup-incomplete");
+                }
+            }
+            NonSqlInputEvidenceGuard.Require(
+                recovery!.MatchedMutationRequests >= minRequests &&
+                recovery.MatchedMutationRequests <= maxRequests &&
+                recovery.MatchedMutationCommits >= minCommits &&
+                recovery.MatchedMutationCommits <= maxCommits, "cleanup-incomplete");
+        }
+
+        return new(recovery!.RecoveryId, Fingerprint(recovery));
+    }
+
+    public override string ToString() => "[NonSqlInputRelease]";
+}
+
 internal sealed record NonSqlInputCleanup(
     [property: JsonRequired] NonSqlInputRootAttempt Attempt,
     [property: JsonRequired] bool Closed,
@@ -291,5 +413,6 @@ internal interface IInfisicalNonSqlInputObserver
     ValueTask<NonSqlInputArm> ArmAsync(NonSqlInputAttempt attempt, CancellationToken token);
     ValueTask<NonSqlInputFence> CompleteAsync(NonSqlInputArm arm, DispatchEvidence receipt, CancellationToken token);
     ValueTask<NonSqlInputObservation> ObserveAsync(NonSqlInputBinding binding, Guid? definitionId, NonSqlInputConfiguration configuration, CancellationToken token);
-    ValueTask<NonSqlInputCleanup> CloseAsync(NonSqlInputRootAttempt attempt, CancellationToken token);
+    ValueTask<NonSqlInputRecovery> RecoverAsync(NonSqlInputRootAttempt attempt, CancellationToken token);
+    ValueTask<NonSqlInputCleanup> ReleaseAsync(NonSqlInputRootAttempt attempt, NonSqlInputRelease release, CancellationToken token);
 }

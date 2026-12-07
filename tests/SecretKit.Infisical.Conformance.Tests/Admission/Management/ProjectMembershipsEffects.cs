@@ -71,27 +71,11 @@ internal static class ProjectMembershipsEffects
     private static async ValueTask IdentitiesAsync(ProjectFamilyContext c, CancellationToken token)
     {
         string name = ProjectFamilyContext.FreshName();
-        string? id = null;
-        c.Cleanup(async ct =>
-        {
-            SecretOutcome<ManagementPage<IdentitySummary>> inventory = await c.ExecuteAsync(
-                () => IdentityOperations.ListOrganizationIdentities(c.OrganizationId), NativeIdentityRole.Observer, ct);
-            if (!inventory.IsSuccess || !inventory.Value.IsComplete) return false;
-            IdentitySummary[] found = inventory.Value.Items.Where(i => i.Name == name).ToArray();
-            if (found.Length == 0) return true;
-            if (found.Length != 1 || id is not null && found[0].Id != id) return false;
-            string selected = found[0].Id;
-            SecretOutcome<IdentitySummary> deleted = await c.ExecuteAsync(
-                () => IdentityOperations.DeleteOrganizationIdentity(c.OrganizationId, selected), NativeIdentityRole.Setup, ct);
-            SecretOutcome<IdentitySummary> absent = await c.ExecuteAsync(
-                () => IdentityOperations.GetOrganizationIdentity(c.OrganizationId, selected), NativeIdentityRole.Observer, ct);
-            return deleted.IsSuccess && await c.AbsentAsync(absent,
-                () => IdentityOperations.ListOrganizationIdentities(c.OrganizationId),
-                new AbsenceTarget<IdentitySummary>(selected, name, i => i.Id, i => i.Name), ct);
-        });
+        var owned = new OwnedIdentityCleanup(c, null, name);
         IdentitySummary identity = await c.NeedAsync(() => IdentityOperations.CreateOrganizationIdentity(
-            c.OrganizationId, name, "no-access"), NativeIdentityRole.Setup, token);
-        id = identity.Id;
+            c.OrganizationId, name, "no-access"), NativeIdentityRole.Setup, token, owned.Capture);
+        c.Probe.Contract(owned.Acknowledge(identity), NativeFailure.MissingPrerequisite);
+        string id = identity.Id;
         string? filter = c.Variant == "identityName.value" ? name : null;
         if (c.Operation == "ListAvailableProjectIdentities")
         {

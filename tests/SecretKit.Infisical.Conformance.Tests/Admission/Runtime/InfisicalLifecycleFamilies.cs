@@ -1222,9 +1222,10 @@ internal sealed class LifecycleOwnedFolder : IAsyncDisposable
     private readonly InfisicalConnection observer;
     private bool attempted;
     private bool retainForRecovery;
-    private string? id;
+    private string? acknowledgedId;
+    private string? verifiedId;
     internal string Path => input.Parent.TrimEnd('/') + "/" + name;
-    internal Guid FolderId => Guid.Parse(id!);
+    internal Guid FolderId => Guid.Parse(verifiedId!);
 
     internal LifecycleOwnedFolder(NativeEnvironment env, LifecycleSandbox input, NativeCaseProbe probe, string scope)
     {
@@ -1241,9 +1242,9 @@ internal sealed class LifecycleOwnedFolder : IAsyncDisposable
         observer = env.CreateObserverClient();
     }
 
-    private SecretReference Target(InfisicalConnection client) => new(client.Authority,
+    private SecretReference Target(InfisicalConnection client, string? id = null) => new(client.Authority,
         new InfisicalFolderAddress(input.ProjectId, input.Environment, input.EnvironmentId,
-            input.Parent, id, name));
+            input.Parent, id, id is null ? name : null));
 
     private InfisicalNativeAuthority Authority(InfisicalConnection client, NativeIdentityRole role) =>
         new(client.Authority, env.Tokens(role), input.ProjectId, input.Environment, input.Parent);
@@ -1257,10 +1258,12 @@ internal sealed class LifecycleOwnedFolder : IAsyncDisposable
             receipt, cancellationToken: token);
         probe.Contract(created.IsSuccess && receipt.Evidence == DispatchEvidence.Applied,
             NativeFailure.MissingPrerequisite);
-        id = created.Value.Id;
-        var observed = await new InfisicalInventoryClient(observer).GetFolderAsync(Target(observer), token);
-        probe.Contract(observed.IsSuccess && observed.Value.Id == id &&
-            observed.Value.Path == Path, NativeFailure.ObserverUnavailable);
+        acknowledgedId = created.Value.Id;
+        var observed = await new InfisicalInventoryClient(observer).GetFolderAsync(Target(observer, acknowledgedId), token);
+        probe.Contract(observed.IsSuccess && observed.Value.Id == acknowledgedId &&
+            observed.Value.Name == name && observed.Value.Path == Path &&
+            observed.Value.EnvironmentId == input.EnvironmentId, NativeFailure.ObserverUnavailable);
+        verifiedId = acknowledgedId;
     }
 
     internal void RetainForRecovery() => retainForRecovery = true;
@@ -1273,16 +1276,28 @@ internal sealed class LifecycleOwnedFolder : IAsyncDisposable
         {
             if (attempted && !retainForRecovery)
             {
-                SecretReference target = Target(administrative);
-                var result = await new InfisicalPolicyClient(administrative).DeleteFolderAsync(target,
-                    Authority(administrative, NativeIdentityRole.Administrative), administrative.CreateReceipt(target),
-                    forceDelete: true, cancellationToken: deadline.Token);
-                var remaining = await new InfisicalInventoryClient(observer).ListFoldersAsync(new(observer.Authority,
-                    new InfisicalFolderAddress(input.ProjectId, input.Environment, input.EnvironmentId,
-                        input.Parent)), cancellationToken: deadline.Token);
-                clean = (result.IsSuccess || AbsenceWitness.Concealed(result)) &&
-                    remaining.IsSuccess && remaining.Value.IsComplete &&
-                    !remaining.Value.Items.Any(f => f.Name == name);
+                clean = false;
+                // The exact observer GET is ID-only; inventory omission cannot replace it.
+                if (acknowledgedId is not null)
+                {
+                    if (verifiedId is not null)
+                    {
+                        SecretReference target = Target(administrative, verifiedId);
+                        var receipt = administrative.CreateReceipt(target);
+                        var result = await new InfisicalPolicyClient(administrative).DeleteFolderAsync(target,
+                            Authority(administrative, NativeIdentityRole.Administrative), receipt,
+                            forceDelete: true, cancellationToken: deadline.Token);
+                        if (!result.IsSuccess || receipt.Evidence != DispatchEvidence.Applied) return;
+                    }
+
+                    var inventory = new InfisicalInventoryClient(observer);
+                    var exact = await inventory.GetFolderAsync(Target(observer, acknowledgedId), deadline.Token);
+                    var remaining = await inventory.ListFoldersAsync(new(observer.Authority,
+                        new InfisicalFolderAddress(input.ProjectId, input.Environment, input.EnvironmentId,
+                            input.Parent)), cancellationToken: deadline.Token);
+                    clean = AbsenceWitness.Holds(exact, remaining,
+                        new(acknowledgedId, name, f => f.Id, f => f.Name));
+                }
             }
         }
         catch (Exception) { clean = false; }
@@ -1296,7 +1311,7 @@ internal sealed class LifecycleOwnedFolder : IAsyncDisposable
             if (attempted)
                 env.ConfirmPrerequisite(scope, "approved-sandbox-cleanup",
                     clean ? NativeObservation.Matched : NativeObservation.Mismatched);
-            if (!clean) probe.Contract(false, NativeFailure.CleanupIncomplete);
+            if (!clean) probe.MarkCleanupIncomplete();
         }
     }
 }

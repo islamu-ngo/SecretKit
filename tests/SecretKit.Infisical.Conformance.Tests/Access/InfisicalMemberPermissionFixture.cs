@@ -306,6 +306,18 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
         var committed = observe || step == MemberPermissionStep.Settle ? commits.ToArray() : [];
         var access = observe ? decisions.ToArray() : [];
         var storageChanges = observe ? changes.ToArray() : [];
+        var actionIngress = observe || step == MemberPermissionStep.Settle ? ingress.ToArray() : [];
+        if (step == MemberPermissionStep.Close)
+        {
+            if (Fault == "terminal-action-ingress")
+                actionIngress = [ingress.First(e => e.Phase == "action") with { Request = Guid.NewGuid().ToString("N") }];
+            if (Fault == "terminal-access-decision")
+                access = [decisions[0] with { Request = Guid.NewGuid().ToString("N") }];
+            if (Fault == "terminal-policy-commit")
+                committed = [commits.Single() with { Request = Guid.NewGuid().ToString("N") }];
+            if (Fault == "terminal-storage-change")
+                storageChanges = [changes[0] with { Request = Guid.NewGuid().ToString("N") }];
+        }
         if ((step == MemberPermissionStep.ObserveBefore && Fault == "reuse-read-ingress-before") ||
             (step == MemberPermissionStep.ObserveAfter && Fault == "reuse-read-ingress-after"))
         {
@@ -331,7 +343,7 @@ internal sealed class InfisicalMemberPermissionFixture : IAsyncDisposable
             Sign(step, MemberPermissionJournal.Ownership, new MemberPermissionOwner(true, true, true,
                 settled || closed, settled || closed, Fault == "pending-issuer" && opened ? 1 : 0, closed ? 0 : 1,
                 opened ? issued : null, enrolled.ToArray(), resources.Values.ToArray(), Borrowed())),
-            Sign(step, MemberPermissionJournal.Ingress, observe || step == MemberPermissionStep.Settle ? ingress.ToArray() : []),
+            Sign(step, MemberPermissionJournal.Ingress, actionIngress),
             Sign(step, MemberPermissionJournal.Policy, new MemberPermissionPolicies(policies, committed)),
             Sign(step, MemberPermissionJournal.Storage, new MemberPermissionStorage(inventory, storageChanges)),
             Sign(step, MemberPermissionJournal.Issuer, issuer),

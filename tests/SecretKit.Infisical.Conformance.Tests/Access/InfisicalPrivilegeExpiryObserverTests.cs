@@ -17,7 +17,8 @@ public sealed class InfisicalPrivilegeExpiryObserverTests
         new(new("https://observer.invalid/owned/"), "service-token", "independent-service", 30);
     private static readonly DateTimeOffset Clock = DateTimeOffset.UnixEpoch.AddDays(1);
     private static PrivilegeExpiryIntent Intent(string? existing = "privilege", string duration = "1m") =>
-        new(new("attempt", "case", "operation", PrivilegeExpiryVersion.ProjectV2, "organization", "project",
+        new(new("attempt", "case", "operation", PrivilegeExpiryVersion.ProjectV2,
+            NativeEnvironment.AdmittedManagementRelease, "fixture-deployment", "organization", "project",
             "project-slug", "identity", "membership", "privilege-slug", existing,
             PrivilegeExpirySource.ControlledFixture), duration, 10);
 
@@ -136,6 +137,8 @@ public sealed class InfisicalPrivilegeExpiryObserverTests
     [Test]
     [Arguments("source")]
     [Arguments("version")]
+    [Arguments("providerVersion")]
+    [Arguments("deploymentId")]
     [Arguments("duration")]
     [Arguments("lead")]
     [Arguments("lead-high")]
@@ -150,6 +153,8 @@ public sealed class InfisicalPrivilegeExpiryObserverTests
         {
             "source" => intent with { Attempt = intent.Attempt with { Source = PrivilegeExpirySource.NativeProvider } },
             "version" => intent with { Attempt = intent.Attempt with { Version = (PrivilegeExpiryVersion)99 } },
+            "providerVersion" => intent with { Attempt = intent.Attempt with { ProviderVersion = "v0.166.3" } },
+            "deploymentId" => intent with { Attempt = intent.Attempt with { DeploymentId = "" } },
             "duration" => intent with { RelativeDuration = "60s" },
             "lead" => intent with { ActivationLeadSeconds = 0 },
             "lead-high" => intent with { ActivationLeadSeconds = 301 },
@@ -535,6 +540,8 @@ public sealed class InfisicalPrivilegeExpiryObserverTests
     [Arguments("privilegeSlug")]
     [Arguments("existingPrivilegeId")]
     [Arguments("source")]
+    [Arguments("providerVersion")]
+    [Arguments("deploymentId")]
     public async Task EverySelectedAttemptBindingRejectsServiceSubstitution(string field)
     {
         using var service = new Service

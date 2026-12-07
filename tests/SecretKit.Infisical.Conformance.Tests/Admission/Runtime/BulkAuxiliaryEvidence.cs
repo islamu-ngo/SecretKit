@@ -111,6 +111,108 @@ internal sealed record BulkAuxiliarySnapshot(
     public override string ToString() => "[BulkAuxiliarySnapshot]";
 }
 
+internal sealed record BulkAuxiliaryRecovery(
+    [property: JsonRequired] BulkAuxiliaryRoot Root,
+    [property: JsonRequired] string Registration,
+    [property: JsonRequired] string EventId,
+    [property: JsonRequired] long Sequence,
+    [property: JsonRequired] DateTimeOffset At,
+    [property: JsonRequired] bool OriginalSettled,
+    [property: JsonRequired] bool LateWorkExcluded,
+    [property: JsonRequired] bool NoReplay,
+    [property: JsonRequired] int OriginalRequests,
+    [property: JsonRequired] int CommittedRows,
+    [property: JsonRequired] string? RequestId,
+    [property: JsonRequired] bool RootPresent,
+    [property: JsonRequired] string[] OwnedKeys,
+    [property: JsonRequired] bool BorrowedPreserved,
+    [property: JsonRequired] int Registrations,
+    [property: JsonRequired] int PendingDeliveries,
+    [property: JsonRequired] int PendingWork)
+{
+    internal static bool Releasable(BulkAuxiliaryRoot root, BulkAuxiliaryRecovery recovery)
+    {
+        if (recovery is null || recovery.Root != root ||
+            !BulkAuxiliaryContract.Text(recovery.Registration) ||
+            !BulkAuxiliaryContract.Text(recovery.EventId) ||
+            recovery.Sequence < 0 || recovery.At == default || recovery.At.Offset != TimeSpan.Zero ||
+            !recovery.OriginalSettled || !recovery.LateWorkExcluded || !recovery.NoReplay ||
+            !recovery.BorrowedPreserved || recovery.Registrations != 1 ||
+            recovery.PendingDeliveries != 0 || recovery.PendingWork != 0 ||
+            recovery.OriginalRequests is < 0 or > 1 || recovery.CommittedRows < 0 ||
+            (recovery.OriginalRequests == 0 ? recovery.RequestId is not null || recovery.CommittedRows != 0 :
+                !BulkAuxiliaryContract.Text(recovery.RequestId)) ||
+            recovery.OwnedKeys is null ||
+            recovery.OwnedKeys.Any(k => !BulkAuxiliaryContract.Text(k)) ||
+            recovery.OwnedKeys.Distinct(StringComparer.Ordinal).Count() != recovery.OwnedKeys.Length ||
+            (!recovery.RootPresent && recovery.OwnedKeys.Length != 0))
+            return false;
+        return true;
+    }
+
+    internal string Fingerprint() => BulkAuxiliaryContract.Hash(this with
+    {
+        OwnedKeys = OwnedKeys.Order(StringComparer.Ordinal).ToArray()
+    });
+
+    public override string ToString() => "[BulkAuxiliaryRecovery]";
+}
+
+internal sealed class BulkAuxiliaryRelease
+{
+    internal string RecoverEvent { get; }
+    internal string CensusHash { get; }
+    private BulkAuxiliaryRelease(string recoverEvent, string censusHash) =>
+        (RecoverEvent, CensusHash) = (recoverEvent, censusHash);
+
+    internal static BulkAuxiliaryRelease Admit(
+        BulkAuxiliaryRoot root,
+        BulkAuxiliaryRecovery recovery,
+        BulkAuxiliaryBinding? binding,
+        DispatchEvidence? liveReceipt,
+        BulkAuxiliaryFence? fence,
+        long sequence,
+        DateTimeOffset at,
+        IReadOnlyCollection<string>? observedKeys = null)
+    {
+        BulkAuxiliaryContract.Require(BulkAuxiliaryRecovery.Releasable(root, recovery), "cleanup-incomplete");
+        if (binding is not null)
+        {
+            BulkAuxiliaryContract.Require(recovery.Registration == binding.Registration &&
+                recovery.Sequence > sequence && recovery.At >= at && recovery.RootPresent, "cleanup-incomplete");
+        }
+        if (liveReceipt is null or DispatchEvidence.NotDispatched)
+        {
+            BulkAuxiliaryContract.Require(recovery.OriginalRequests == 0 && recovery.CommittedRows == 0 &&
+                recovery.RequestId is null, "cleanup-incomplete");
+        }
+        else if (liveReceipt == DispatchEvidence.Rejected)
+        {
+            BulkAuxiliaryContract.Require(recovery.CommittedRows == 0, "cleanup-incomplete");
+        }
+        else if (liveReceipt == DispatchEvidence.Applied)
+        {
+            BulkAuxiliaryContract.Require(recovery.OriginalRequests == 1, "cleanup-incomplete");
+        }
+        if (fence is not null)
+        {
+            BulkAuxiliaryContract.Require(recovery.OriginalRequests == fence.OriginalRequests &&
+                recovery.CommittedRows == fence.CommittedRows &&
+                recovery.RequestId == fence.RequestId, "cleanup-incomplete");
+        }
+        if (observedKeys is not null)
+        {
+            BulkAuxiliaryContract.Require(recovery.RootPresent &&
+                recovery.OwnedKeys.Order(StringComparer.Ordinal)
+                    .SequenceEqual(observedKeys.Order(StringComparer.Ordinal)),
+                "cleanup-incomplete");
+        }
+        return new(recovery.EventId, recovery.Fingerprint());
+    }
+
+    public override string ToString() => "[BulkAuxiliaryRelease]";
+}
+
 internal sealed record BulkAuxiliaryCleanup(
     [property: JsonRequired] BulkAuxiliaryRoot Root,
     [property: JsonRequired] bool OriginalSettled,
@@ -134,7 +236,9 @@ internal interface IBulkAuxiliarySource
     ValueTask<BulkAuxiliaryFence> CompleteAsync(BulkAuxiliaryRoot root,
         DispatchEvidence receipt, CancellationToken token);
     ValueTask<BulkAuxiliarySnapshot> ObserveAsync(BulkAuxiliaryRoot root, CancellationToken token);
-    ValueTask<BulkAuxiliaryCleanup> CloseAsync(BulkAuxiliaryRoot root, CancellationToken token);
+    ValueTask<BulkAuxiliaryRecovery> RecoverAsync(BulkAuxiliaryRoot root, CancellationToken token);
+    ValueTask<BulkAuxiliaryCleanup> ReleaseAsync(BulkAuxiliaryRoot root,
+        BulkAuxiliaryRelease release, CancellationToken token);
 }
 
 internal static class BulkAuxiliaryContract
@@ -168,25 +272,34 @@ internal static class BulkAuxiliaryContract
         try { return Convert.ToHexString(SHA256.HashData(bytes)); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
+    internal static string Hash<T>(T value)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value, Options);
+        try { return Convert.ToHexString(SHA256.HashData(bytes)); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+    internal static bool Text(string? value) => value is { Length: > 0 and <= 2048 } &&
+        !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl);
     internal static byte[] Bytes(string value) => Encoding.UTF8.GetBytes(value);
     internal static bool Equal(BulkAuxiliaryRow[] actual, BulkAuxiliaryRow[] expected, bool storage)
     {
         if (actual.Length != expected.Length || actual.Select(r => r.Key).Distinct().Count() != actual.Length) return false;
         return expected.All(e => actual.SingleOrDefault(a => a.Key == e.Key) is { } a &&
-            a.Material.AsSpan().SequenceEqual(e.Material) && a.Comment.AsSpan().SequenceEqual(e.Comment) &&
+            CryptographicOperations.FixedTimeEquals(a.Material, e.Material) &&
+            CryptographicOperations.FixedTimeEquals(a.Comment, e.Comment) &&
             a.Version == e.Version && a.SkipMultilineEncoding == e.SkipMultilineEncoding &&
             a.ReminderRepeatDays == e.ReminderRepeatDays &&
             (a.ReminderNote is null ? e.ReminderNote is null :
-                e.ReminderNote is not null && a.ReminderNote.AsSpan().SequenceEqual(e.ReminderNote)) &&
+                e.ReminderNote is not null && CryptographicOperations.FixedTimeEquals(a.ReminderNote, e.ReminderNote)) &&
             a.TagIds.Order(StringComparer.Ordinal).SequenceEqual(e.TagIds.Order(StringComparer.Ordinal)) &&
             a.CreationMetadata.Count == e.CreationMetadata.Count &&
             e.CreationMetadata.All(p => a.CreationMetadata.TryGetValue(p.Key, out var v) && v == p.Value) &&
             a.Metadata.Length == e.Metadata.Length && a.Metadata.Select(m => m.Key).Distinct().Count() == a.Metadata.Length &&
             e.Metadata.All(m => a.Metadata.SingleOrDefault(n => n.Key == m.Key) is { } n &&
-                n.Plaintext.AsSpan().SequenceEqual(m.Plaintext) && n.Encrypted == m.Encrypted &&
+                CryptographicOperations.FixedTimeEquals(n.Plaintext, m.Plaintext) && n.Encrypted == m.Encrypted &&
                 (!storage || (n.Encrypted ? n.AuthenticatedDecryption && n.Stored.Length >= 28 &&
-                    !n.Stored.AsSpan().SequenceEqual(n.Plaintext) :
-                    !n.AuthenticatedDecryption && n.Stored.AsSpan().SequenceEqual(n.Plaintext)))));
+                    !CryptographicOperations.FixedTimeEquals(n.Stored, n.Plaintext) :
+                    !n.AuthenticatedDecryption && CryptographicOperations.FixedTimeEquals(n.Stored, n.Plaintext)))));
     }
     internal static void Require(bool condition, string code = "observer-unavailable")
     { if (!condition) throw new NativeCaseFailureException(code); }

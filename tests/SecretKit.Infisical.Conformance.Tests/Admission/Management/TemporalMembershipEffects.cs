@@ -14,7 +14,7 @@ internal static class TemporalMembershipEffects
     }
 
     internal static async ValueTask ExecuteAsync(ProjectFamilyContext c, IMembershipExpiryObserver? observer,
-        CancellationToken token)
+        CancellationToken token, HttpMessageHandler? observerTransport = null)
     {
         bool injected = observer is not null;
         if (!c.Input.TryGetProperty("temporal", out JsonElement input))
@@ -28,11 +28,19 @@ internal static class TemporalMembershipEffects
             lead is < 1 or > 300 || !input.TryGetProperty("sourceProfile", out var profile) ||
             profile.ValueKind != JsonValueKind.String || !Enum.TryParse<MembershipExpirySource>(
                 profile.GetString(), out var source) || !Enum.IsDefined(source) ||
-            source == MembershipExpirySource.ControlledFixture && !injected ||
+            (source == MembershipExpirySource.ControlledFixture) != injected ||
             InfisicalGovernanceFamilies.CaseTimeout(c.Input).TotalSeconds < lead + 90)
             throw new NativeCaseFailureException("missing-input");
+        string? deployment = input.TryGetProperty("deploymentId", out var deploymentValue)
+            ? deploymentValue.ValueKind == JsonValueKind.String ? deploymentValue.GetString() : null
+            : injected ? "controlled-fixture" : null;
+        if (deployment is null || !Text(deployment))
+            throw new NativeCaseFailureException("missing-input");
+        if (!injected)
+            c.Probe.Contract(c.Environment.DeclaresScope(c.Definition.Key.Scope, deployment,
+                NativeEnvironment.AdmittedManagementRelease), NativeFailure.MissingInput);
         observer ??= InfisicalMembershipExpiryObserver.FromInputs(c.Environment, "C08-IM-" +
-            (c.Operation == "UpdateProjectMembershipRoles" ? "ProjectMemberships" : "Memberships"));
+            (c.Operation == "UpdateProjectMembershipRoles" ? "ProjectMemberships" : "Memberships"), observerTransport);
         if (observer is null) c.Probe.Effect(NativeObservation.Unavailable);
         if (!injected)
         {
@@ -99,21 +107,19 @@ internal static class TemporalMembershipEffects
         var canary = await ProjectCanary.CreateAsync(c, project, "witness", token);
         c.Probe.Contract(await canary.ReadAsync(NativeIdentityRole.Runtime, false, token) &&
             await canary.ReadAsync(NativeIdentityRole.Denied, false, token), NativeFailure.MissingPrerequisite);
-        string controlName = ProjectFamilyContext.FreshName();
-        c.OwnProject(controlName);
-        var controlProject = await c.NeedAsync(() => ProjectOperations.CreateProject(c.OrganizationId,
-            controlName, controlName, createDefaultEnvironments: false), NativeIdentityRole.Setup, token);
-        await c.AddObserversAsync(controlProject.Id, token);
+        string controlProject = await c.CreateOwnedSetupProjectAsync(ProjectFamilyContext.FreshName(), token);
+        await c.AddObserversAsync(controlProject, token);
         if (user)
             await c.NeedAsync(() => MembershipMutationOperations.InviteProjectMembers(c.OrganizationId,
-                controlProject.Id, new(usernames: [username!]), ["viewer"]), NativeIdentityRole.Setup, token);
+                controlProject, new(usernames: [username!]), ["viewer"]), NativeIdentityRole.Setup, token);
         else
-            await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId, controlProject.Id,
+            await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId, controlProject,
                 runtime, new MembershipRoleSelection(roles: [new("viewer")])), NativeIdentityRole.Setup, token);
-        var control = await ProjectCanary.CreateAsync(c, controlProject.Id, "witness", token);
+        var control = await ProjectCanary.CreateAsync(c, controlProject, "witness", token);
         c.Probe.Contract(await control.ReadAsync(NativeIdentityRole.Runtime, true, token),
             NativeFailure.MissingPrerequisite);
         var attempt = new MembershipExpiryAttempt(Guid.NewGuid().ToString("N"), c.Definition.Key.Identity,
+            NativeEnvironment.AdmittedManagementRelease, deployment,
             c.OrganizationId, project, group ? MembershipExpiryPrincipal.Group :
                 user ? MembershipExpiryPrincipal.User : MembershipExpiryPrincipal.Identity,
             principal, runtime, before?.Id, source);

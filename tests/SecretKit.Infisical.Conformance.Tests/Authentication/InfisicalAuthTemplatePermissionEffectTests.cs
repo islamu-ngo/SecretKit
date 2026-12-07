@@ -1,3 +1,4 @@
+using SecretKit.Core;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -50,9 +51,21 @@ public sealed class InfisicalAuthTemplatePermissionEffectTests
         await using var fixture = new InfisicalAuthTemplatePermissionFixture(fault);
         var result = await RunAsync(fixture, operation, (AuthTemplatePermissionAction)action, "independent-effect");
         await Assert.That(result.Passed).IsFalse().Because(fault);
-        await Assert.That(fixture.Closes).IsEqualTo(1);
+        await Assert.That(fixture.Recoveries).IsEqualTo(1);
         if (fault is "cleanup" or "borrowed-change")
+        {
             await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(fixture.Registrations).IsEqualTo(1);
+            await Assert.That(fixture.Remaining).IsGreaterThan(0);
+            if (fault == "borrowed-change")
+                await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        }
+        else if (IsUncausalJournalFault(fault))
+        {
+            await Quarantined(fixture, result);
+            await Assert.That(fixture.BorrowedPreserved).IsTrue();
+        }
         else await Clean(fixture);
     }
     public static IEnumerable<(int Action, string Fault)> StateFaults() =>
@@ -65,7 +78,8 @@ public sealed class InfisicalAuthTemplatePermissionEffectTests
     {
         await using var fixture = new InfisicalAuthTemplatePermissionFixture(fault);
         var result = await RunAsync(fixture, AuthTemplatePermissionContract.Operations[0], (AuthTemplatePermissionAction)action, "independent-effect");
-        await Assert.That(result.Passed).IsFalse().Because(fault); await Clean(fixture);
+        await Quarantined(fixture, result);
+        await Assert.That(fixture.BorrowedPreserved).IsTrue();
     }
     [Test]
     [Arguments(false)]
@@ -75,8 +89,185 @@ public sealed class InfisicalAuthTemplatePermissionEffectTests
         await using var fixture = new InfisicalAuthTemplatePermissionFixture("empty-collection");
         var result = await RunAsync(fixture, AuthTemplatePermissionContract.Operations[0],
             attach ? AuthTemplatePermissionAction.Attach : AuthTemplatePermissionAction.List, "independent-effect");
-        await Assert.That(result.Passed).IsFalse(); await Clean(fixture);
+        await Quarantined(fixture, result);
+        await Assert.That(fixture.BorrowedPreserved).IsTrue();
     }
+    [Test]
+    [Arguments("borrowed-change")]
+    [Arguments("recover-nonterminal")]
+    public async Task IneligibleAuthTemplateRecoveryCannotAuthorizeResourceRemovalOrDropRegistration(string fault)
+    {
+        await using var fixture = fault == "recover-nonterminal"
+            ? new InfisicalAuthTemplatePermissionFixture() { SecondaryFault = "recover-nonterminal" }
+            : new InfisicalAuthTemplatePermissionFixture(fault);
+        var result = await RunAsync(fixture, AuthTemplatePermissionContract.Operations[0],
+            AuthTemplatePermissionAction.Edit, "independent-effect");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Remaining).IsGreaterThan(0);
+        await Assert.That(fixture.Registrations).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("ignored-policy", "effect-mismatch")]
+    [Arguments("lost-open", "observer-unavailable")]
+    public async Task RejectedAuthTemplateRecoveryRetainsPrimaryDiagnosisAndOwnedResources(string fault, string expectedReason)
+    {
+        await using var fixture = new InfisicalAuthTemplatePermissionFixture(fault)
+        { SecondaryFault = "recover-nonterminal" };
+        var result = await RunAsync(fixture, AuthTemplatePermissionContract.Operations[0],
+            AuthTemplatePermissionAction.Edit, "independent-effect");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Remaining).IsGreaterThan(0);
+        await Assert.That(fixture.Registrations).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("undeclared")]
+    [Arguments("stale")]
+    [Arguments("other-deployment")]
+    [Arguments("other-scope")]
+    [Arguments("matching")]
+    public async Task NativeAuthTemplatePermissionChecksScopeBeforeCapabilityBearingReserve(string caseName)
+    {
+        await using var fixture = new InfisicalAuthTemplatePermissionFixture();
+        var profile = fixture.Profile with { Deployment = "owned-local", Revision = NativeEnvironment.AdmittedManagementRelease };
+        NativeProviderScope[] scopes = caseName switch
+        {
+            "matching" => [new("local", "Infisical", "owned-local", NativeEnvironment.AdmittedManagementRelease,
+                "runtime", "observer", "setup", "denied", "administrative")],
+            "stale" => [new("local", "Infisical", "owned-local", "v0.166.3",
+                "runtime", "observer", "setup", "denied", "administrative")],
+            "other-deployment" => [new("local", "Infisical", "other-deployment", NativeEnvironment.AdmittedManagementRelease,
+                "runtime", "observer", "setup", "denied", "administrative")],
+            "other-scope" => [new("other-scope", "Infisical", "owned-local", NativeEnvironment.AdmittedManagementRelease,
+                "runtime", "observer", "setup", "denied", "administrative")],
+            _ => []
+        };
+        using var env = fixture.Environment(AuthTemplatePermissionContract.Operations[0],
+            AuthTemplatePermissionAction.Edit, profile: profile, declaredScopes: scopes);
+        var definition = Definition(AuthTemplatePermissionContract.Operations[0],
+            AuthTemplatePermissionAction.Edit, "independent-effect");
+        var registry = new NativeCaseRegistry();
+        InfisicalPermissionFamilies.Register(registry, env, [definition], authTemplatePermissionTransport: fixture.Source);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
+        if (caseName == "matching")
+        {
+            await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
+            await Assert.That(fixture.Opens).IsEqualTo(1);
+            await Assert.That(fixture.Recoveries).IsEqualTo(1);
+            await Assert.That(fixture.Releases).IsEqualTo(1);
+            await Clean(fixture);
+            return;
+        }
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
+        await Assert.That(fixture.Opens).IsEqualTo(0);
+        await Assert.That(fixture.Recoveries).IsEqualTo(0);
+        await Assert.That(fixture.Registrations).IsEqualTo(0);
+        await Assert.That(fixture.Generated).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("borrowed-damage")]
+    [Arguments("pending-work")]
+    public async Task ChangedAuthTemplateStateAfterRecoveryInvalidatesReleaseAtRemoval(string mutation)
+    {
+        await using var fixture = new InfisicalAuthTemplatePermissionFixture();
+        fixture.OnRecovered = _ =>
+        {
+            if (mutation == "borrowed-damage") fixture.RecordBorrowedDamage();
+            else fixture.RecordPendingWork();
+        };
+        var result = await RunAsync(fixture, AuthTemplatePermissionContract.Operations[0],
+            AuthTemplatePermissionAction.Edit, "independent-effect");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.ReleaseRequests).IsEqualTo(1);
+        await Assert.That(fixture.Releases).IsEqualTo(0);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Remaining).IsGreaterThan(0);
+        await Assert.That(fixture.Registrations).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AuthTemplateRecoveryCannotContradictLiveOriginalReceipt()
+    {
+        await using var fixture = new InfisicalAuthTemplatePermissionFixture();
+        string operation = AuthTemplatePermissionContract.Operations[0];
+        using var env = fixture.Environment(operation, AuthTemplatePermissionAction.Edit);
+        var root = fixture.Root(operation, AuthTemplatePermissionAction.Edit, "independent-effect");
+        var source = fixture.Source.CreateClient();
+        using var verifier = new AuthTemplatePermissionVerifier(root);
+        using var capability = SecretMaterial.FromText("auth-template-capability");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var plan = new AuthTemplatePermissionPlan(root);
+        AuthTemplatePermissionIssued? issued = null;
+        try
+        {
+            verifier.Check(await source.StepAsync(root, AuthTemplatePermissionStep.Reserve, capability, deadline.Token),
+                AuthTemplatePermissionStep.Reserve);
+            var opened = await source.StepAsync(root, AuthTemplatePermissionStep.Open, null, deadline.Token);
+            issued = new([], opened.Actors);
+            verifier.Check(opened, AuthTemplatePermissionStep.Open);
+            issued = issued with { Bindings = verifier.Bindings };
+            verifier.Check(await source.StepAsync(root, AuthTemplatePermissionStep.Before, null, deadline.Token),
+                AuthTemplatePermissionStep.Before);
+            verifier.Check(await source.StepAsync(root, AuthTemplatePermissionStep.ObserveBefore, null, deadline.Token),
+                AuthTemplatePermissionStep.ObserveBefore);
+            verifier.Check(await source.StepAsync(root, AuthTemplatePermissionStep.Arm, null, deadline.Token),
+                AuthTemplatePermissionStep.Arm);
+            var original = await AuthTemplatePermissionEffects.DispatchAsync(env, root, plan, issued, deadline.Token);
+            await Assert.That(original.Native.Evidence).IsEqualTo(DispatchEvidence.Applied);
+            verifier.Check(await source.StepAsync(root, AuthTemplatePermissionStep.Settle, null, deadline.Token),
+                AuthTemplatePermissionStep.Settle);
+            var recovered = await source.StepAsync(root, AuthTemplatePermissionStep.Recover, null, deadline.Token);
+            foreach (var contradictory in new[] { DispatchEvidence.NotDispatched, DispatchEvidence.Rejected })
+            {
+                using var checkVerifier = new AuthTemplatePermissionVerifier(root);
+                NativeCaseFailureException? failure = null;
+                try { _ = AuthTemplatePermissionRelease.Admit(checkVerifier, recovered, contradictory); }
+                catch (NativeCaseFailureException error) { failure = error; }
+                await Assert.That(failure?.Message).IsEqualTo("cleanup-incomplete");
+            }
+            var release = AuthTemplatePermissionRelease.Admit(verifier, recovered, original.Native.Evidence, original);
+            var released = await source.ReleaseAsync(root, release, deadline.Token);
+            verifier.Check(released, AuthTemplatePermissionStep.Release);
+        }
+        finally { issued?.Erase(); }
+        await Clean(fixture);
+    }
+
+    internal static bool IsUncausalJournalFault(string fault) =>
+        fault is "wrong-configuration" or "actor-leak" or "organization-leak" or "kind-leak" or
+            "credential-leak" or "wrong-credential" or "assignment-echo" or
+            "authorized-uncommitted" or "unauthorized-commit" or "peer-change" or "wrong-state" or "empty-collection";
+
+    internal static async Task Quarantined(InfisicalAuthTemplatePermissionFixture fixture, NativeCaseResult result)
+    {
+        await fixture.DrainAsync();
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsNotEqualTo("cleanup-incomplete");
+        await Assert.That(fixture.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Releases).IsEqualTo(0);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Remaining).IsGreaterThan(0);
+        await Assert.That(fixture.Registrations).IsEqualTo(1);
+    }
+
     internal static NativeCaseDefinition Definition(string operation, AuthTemplatePermissionAction action, string boundary) =>
         new(new("Infisical", operation, AuthTemplatePermissionContract.Variant(action), "local", boundary),
             InfisicalPermissionFamilies.Bindings[operation].Member);

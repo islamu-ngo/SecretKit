@@ -35,7 +35,7 @@ public sealed class InfisicalNonSqlInputObserverTests
                 Profile(provider, "baseline")));
     private static NonSqlInputRootAttempt Root(InfisicalDynamicProvider provider = InfisicalDynamicProvider.Redis,
         string id = "root", string nonce = "root-nonce") =>
-        new(id, "case", "v0.166.3", "deployment", "controlled-fixture", nonce, provider,
+        new(id, "case", NativeEnvironment.AdmittedRuntimeRelease, "deployment", "controlled-fixture", nonce, provider,
             NonSqlInputPrivateProfiles.Kind(provider), Input(provider).Sandbox.ProjectId, "testing", "/owned",
             NonSqlInputSource.ControlledFixture);
     private static NonSqlInputPrivateProfiles Profiles(InfisicalDynamicProvider provider = InfisicalDynamicProvider.Redis,
@@ -63,15 +63,23 @@ public sealed class InfisicalNonSqlInputObserverTests
                     new JsonObject { ["observer"] = observer.DeepClone() }
             }
         }, Json));
+    private static async Task RecoverAndRelease(InfisicalNonSqlInputObserver observer, NonSqlInputRootAttempt root,
+        CancellationToken token = default)
+    {
+        var recovery = await observer.RecoverAsync(root, token);
+        var release = NonSqlInputRelease.Admit(root, recovery);
+        await observer.ReleaseAsync(root, release, token);
+    }
+
     private static ValueTask<NonSqlInputTrial> Trial(Service service, NativeEnvironment environment,
         bool channel = true, InfisicalDynamicProvider provider = InfisicalDynamicProvider.Redis,
-        string operation = "UpdateDefinitionAsync")
+        string operation = "UpdateDefinitionAsync", NativeCaseProbe? probe = null)
     {
         var input = Input(provider);
         var row = new NativeCaseDefinition(new("Infisical", "i.runtime.InfisicalDynamicClient." + operation,
             "profile", "offline", "case"), "synthetic-member");
         return NonSqlInputTrial.OpenAsync(environment, row, input, provider, input.NonSqlProfile, null, null,
-            "/owned", channel ? service.Observer() : service, CancellationToken.None);
+            "/owned", channel ? service.Observer() : service, probe ?? new(), CancellationToken.None);
     }
 
     [Test]
@@ -156,7 +164,8 @@ public sealed class InfisicalNonSqlInputObserverTests
     [Arguments("arm")]
     [Arguments("complete")]
     [Arguments("observe")]
-    [Arguments("close")]
+    [Arguments("recover")]
+    [Arguments("release")]
     public async Task EveryNestedJsonFieldIsRequired(string route)
     {
         JsonObject? original = null;
@@ -183,7 +192,8 @@ public sealed class InfisicalNonSqlInputObserverTests
             };
             using var env = Environment();
             await Assert.That(async () => await Exercise(service, env, true)).Throws<NativeCaseFailureException>();
-            await Assert.That(service.RootExists || service.PrivateRetained).IsFalse();
+            await Assert.That(service.RootExists).IsEqualTo(route == "recover");
+            if (route != "recover") await Assert.That(service.PrivateRetained).IsFalse();
         }
     }
 
@@ -242,6 +252,38 @@ public sealed class InfisicalNonSqlInputObserverTests
             catch (NativeCaseFailureException error) { code = error.Message; }
             await Assert.That(code).IsEqualTo(fault.Code);
         }
+        foreach (string field in new[] { "recoveryId", "registrationId", "sequence", "observedAt",
+            "borrowedStatePreserved", "definitionsCount", "foldersCount", "ownedUpstreamResourcesCount",
+            "ownedUpstreamMaterialsCount", "pendingUpstreamActions", "matchedMutationRequests",
+            "matchedMutationCommits", "originalAttemptsSettled", "lateCreationFenced",
+            "remainingRegistrations", "pendingDeliveries" })
+        {
+            using var service = new Service
+            {
+                Change = (route, facts) =>
+                {
+                    if (route != "recover") return;
+                    facts[field] = field switch
+                    {
+                        "recoveryId" or "registrationId" => JsonValue.Create(""),
+                        "sequence" => JsonValue.Create(0),
+                        "observedAt" => JsonValue.Create(Clock),
+                        "definitionsCount" or "foldersCount" or "ownedUpstreamResourcesCount" or
+                            "ownedUpstreamMaterialsCount" or "pendingUpstreamActions" or "pendingDeliveries" => JsonValue.Create(1),
+                        "remainingRegistrations" => JsonValue.Create(4),
+                        "matchedMutationRequests" => JsonValue.Create(-1),
+                        "matchedMutationCommits" => JsonValue.Create(2),
+                        _ => JsonValue.Create(false)
+                    };
+                }
+            };
+            using var env = Environment();
+            string? code = null;
+            try { await Exercise(service, env, channel); }
+            catch (NativeCaseFailureException error) { code = error.Message; }
+            await Assert.That(code).IsEqualTo("cleanup-incomplete");
+            await Assert.That(service.RootExists).IsTrue();
+        }
         foreach (string field in new[] { "closed", "ownedRootRemoved", "borrowedStatePreserved",
             "definitionsAbsent", "privateProfilesDestroyed", "originalAttemptsSettled", "lateCreationFenced",
             "ownedUpstreamResourcesAbsent", "ownedUpstreamMaterialDisposed", "pendingUpstreamActions",
@@ -251,7 +293,7 @@ public sealed class InfisicalNonSqlInputObserverTests
             {
                 Change = (route, facts) =>
                 {
-                    if (route == "close") facts[field] = field is "pendingUpstreamActions" or
+                    if (route == "release") facts[field] = field is "pendingUpstreamActions" or
                         "remainingRegistrations" or "pendingDeliveries" ? JsonValue.Create(1) : JsonValue.Create(false);
                 }
             };
@@ -302,7 +344,7 @@ public sealed class InfisicalNonSqlInputObserverTests
             DispatchEvidence.PossiblyDispatched, CancellationToken.None)).Throws<NativeCaseFailureException>();
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
-        await observer.CloseAsync(root, cancelled.Token);
+        await RecoverAndRelease(observer, root, cancelled.Token);
     }
 
     [Test]
@@ -335,7 +377,7 @@ public sealed class InfisicalNonSqlInputObserverTests
             await observer.CompleteAsync(second, DispatchEvidence.Applied, CancellationToken.None);
         }).Throws<NativeCaseFailureException>();
         service.Change = null;
-        await observer.CloseAsync(root, CancellationToken.None);
+        await RecoverAndRelease(observer, root);
     }
 
     [Test]
@@ -352,9 +394,51 @@ public sealed class InfisicalNonSqlInputObserverTests
         await Assert.That(async () => await observer.CompleteAsync(arm with { },
             DispatchEvidence.Applied, CancellationToken.None)).Throws<NativeCaseFailureException>();
         await observer.CompleteAsync(arm, DispatchEvidence.Applied, CancellationToken.None);
-        await observer.CloseAsync(root, CancellationToken.None);
+        var synthetic = new NonSqlInputRecovery(root, "forged-recovery", "root-registration", 99, Clock.AddSeconds(1),
+            true, true, 0, 0, 0, 0, 0, 1, 1, true, true, 1, 0);
+        var forgedRelease = NonSqlInputRelease.Admit(root, synthetic);
+        await Assert.That(async () => await observer.ReleaseAsync(root, forgedRelease, CancellationToken.None))
+            .Throws<NativeCaseFailureException>();
+        var recovery = await observer.RecoverAsync(root, CancellationToken.None);
+        await Assert.That(async () => await observer.RecoverAsync(root, CancellationToken.None))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(async () => await observer.ReleaseAsync(root, forgedRelease, CancellationToken.None))
+            .Throws<NativeCaseFailureException>();
+        var release = NonSqlInputRelease.Admit(root, recovery);
+        await observer.ReleaseAsync(root, release, CancellationToken.None);
+        await Assert.That(async () => await observer.ReleaseAsync(root, release, CancellationToken.None))
+            .Throws<NativeCaseFailureException>();
         await Assert.That(async () => await observer.OpenAsync(Root(id: "second"), profiles, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
+    }
+
+    [Test]
+    public async Task NonSqlRecoveryCannotContradictLiveMutationReceipt()
+    {
+        var root = Root();
+        NonSqlInputRecovery Make(int requests, int commits) => new(root, "recover-" + Guid.NewGuid().ToString("N"),
+            "root-registration", 10, Clock.AddSeconds(1), true, true, 0, 0, 0, 0, 0,
+            requests, commits, true, true, 1, 0);
+
+        await Assert.That(() => NonSqlInputRelease.Admit(root, Make(1, 0), [DispatchEvidence.Applied]))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(() => NonSqlInputRelease.Admit(root, Make(0, 0), [DispatchEvidence.Rejected]))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(() => NonSqlInputRelease.Admit(root, Make(1, 0), [DispatchEvidence.NotDispatched]))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(() => NonSqlInputRelease.Admit(root, Make(2, 1), [DispatchEvidence.Applied]))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(() => NonSqlInputRelease.Admit(root, Make(1, 1), [DispatchEvidence.Pending]))
+            .Throws<NativeCaseFailureException>();
+
+        var applied = NonSqlInputRelease.Admit(root, Make(1, 1), [DispatchEvidence.Applied]);
+        var rejected = NonSqlInputRelease.Admit(root, Make(2, 1), [DispatchEvidence.Applied, DispatchEvidence.Rejected]);
+        var uncertain = NonSqlInputRelease.Admit(root, Make(1, 1), [DispatchEvidence.Applied, DispatchEvidence.PossiblyDispatched]);
+        var notDispatched = NonSqlInputRelease.Admit(root, Make(0, 0), [DispatchEvidence.NotDispatched]);
+        await Assert.That(applied.CensusHash).IsNotEmpty();
+        await Assert.That(rejected.CensusHash).IsNotEmpty();
+        await Assert.That(uncertain.CensusHash).IsNotEmpty();
+        await Assert.That(notDispatched.CensusHash).IsNotEmpty();
     }
 
     [Test]
@@ -475,21 +559,25 @@ public sealed class InfisicalNonSqlInputObserverTests
     }
 
     [Test]
-    public async Task CleanupFailureOverridesLostOpenAndActiveMaterialCannotQualify()
+    public async Task CleanupFailureDoesNotMaskLostOpenAndActiveMaterialCannotQualify()
     {
         using var service = new Service
         {
             Lost = "open",
             Change = (route, facts) =>
             {
-                if (route == "close") facts["ownedUpstreamMaterialDisposed"] = false;
+                if (route == "recover") facts["ownedUpstreamMaterialsCount"] = 1;
             }
         };
         using var env = Environment();
         string? code = null;
-        try { await Trial(service, env); }
+        var probe = new NativeCaseProbe();
+        try { await Trial(service, env, probe: probe); }
         catch (NativeCaseFailureException error) { code = error.Message; }
-        await Assert.That(code).IsEqualTo("cleanup-incomplete");
+        await Assert.That(code).IsEqualTo("observer-unavailable");
+        await Assert.That(probe.Result(default, code).CleanupIncomplete).IsTrue();
+        await Assert.That(service.RootExists).IsTrue();
+        await Assert.That(service.ClosedRoot).IsNull();
     }
 
     [Test]
@@ -618,7 +706,12 @@ public sealed class InfisicalNonSqlInputObserverTests
                         local ? null : "synthetic-target.invalid", !local, !local, local,
                         binding.Attempt.Provider == InfisicalDynamicProvider.Ssh, !local, !local, true, true);
                     break;
-                case "close":
+                case "recover":
+                    var recoverAttempt = body.GetProperty("attempt").Deserialize<NonSqlInputRootAttempt>(Json)!;
+                    evidence = new NonSqlInputRecovery(recoverAttempt, "recover-" + cursor, "root-registration",
+                        cursor, time, RootExists, true, 0, 0, 0, 0, 0, 0, 0, true, true, 1, 0);
+                    break;
+                case "release":
                     ClosedRoot = body.GetProperty("attempt").Deserialize<NonSqlInputRootAttempt>(Json)!;
                     RootExists = false;
                     foreach (var bytes in privateCopies) CryptographicOperations.ZeroMemory(bytes);
@@ -642,6 +735,7 @@ public sealed class InfisicalNonSqlInputObserverTests
                 using var document = JsonDocument.Parse(bytes);
                 var body = document.RootElement;
                 string route = request.RequestUri!.AbsolutePath.Split('/').Last();
+                if (route == "close") return new(HttpStatusCode.Gone);
                 await Assert.That(request.RequestUri.AbsolutePath).IsEqualTo("/private/nonsql-input/" + route);
                 // Keep JsonRequired failures inside the channel, not this fixture.
                 Action<string, JsonObject>? change = Change;
@@ -663,7 +757,7 @@ public sealed class InfisicalNonSqlInputObserverTests
                     ["observedAt"] = DateTimeOffset.UtcNow,
                     ["facts"] = facts
                 };
-                if (EnvelopeFault is not null && route != "close")
+                if (EnvelopeFault is not null && route is not ("recover" or "release"))
                 {
                     if (EnvelopeFault == "schemaVersion") envelope[EnvelopeFault] = 2;
                     else if (EnvelopeFault == "unknown") facts["privateMaterial"] = "synthetic";
@@ -703,7 +797,9 @@ public sealed class InfisicalNonSqlInputObserverTests
         public ValueTask<NonSqlInputObservation> ObserveAsync(NonSqlInputBinding binding, Guid? definitionId,
             NonSqlInputConfiguration configuration, CancellationToken token) =>
             Direct<NonSqlInputObservation>("observe", new { binding, definitionId, configuration }, token);
-        public ValueTask<NonSqlInputCleanup> CloseAsync(NonSqlInputRootAttempt attempt, CancellationToken token) =>
-            Direct<NonSqlInputCleanup>("close", new { attempt }, token);
+        public ValueTask<NonSqlInputRecovery> RecoverAsync(NonSqlInputRootAttempt attempt, CancellationToken token) =>
+            Direct<NonSqlInputRecovery>("recover", new { attempt }, token);
+        public ValueTask<NonSqlInputCleanup> ReleaseAsync(NonSqlInputRootAttempt attempt, NonSqlInputRelease release, CancellationToken token) =>
+            Direct<NonSqlInputCleanup>("release", new { attempt, recoveryId = release.RecoveryId, censusHash = release.CensusHash }, token);
     }
 }

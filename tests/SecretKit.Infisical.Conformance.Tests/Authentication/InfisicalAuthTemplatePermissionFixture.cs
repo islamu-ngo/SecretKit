@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -13,6 +13,8 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // coordinator never authors snapshots for those writers to sign.
 internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
 {
+    private sealed record RecoveryGrant(AuthTemplatePermissionRoot Root, string RecoverHead, string CensusHash);
+
     internal const string Organization = "10000000-0000-0000-0000-000000000001";
     internal static MemberPermissionAuthorities Authorities => InfisicalMemberPermissionFixture.Authorities;
     private readonly object gate = new();
@@ -41,10 +43,14 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
     private AuthTemplatePermissionRoot? root;
     private AuthTemplatePermissionPlan? plan;
     private AuthTemplatePermissionActor[] actors = [];
-    private int stage;
-    private bool closing, closed, armed, settled, acceptingPatches;
+    private RecoveryGrant? grant;
+    private AuthTemplatePermissionPacket? closedPacket;
+    private int stage, opens, recoveries, releases, releaseRequests, originals, destructiveCleanupEntries;
+    private bool closing, closed, armed, settled, acceptingPatches, extraPending;
     private Task? delayedIssuer;
     internal string Fault { get; }
+    internal string SecondaryFault { get; set; } = "";
+    internal Action<AuthTemplatePermissionRoot>? OnRecovered { get; set; }
     internal Uri Origin { get; }
     internal AuthTemplatePermissionProfile Profile { get; }
     internal InfisicalAuthTemplatePermissionFixtureSource Source { get; }
@@ -58,15 +64,19 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
     internal TaskCompletionSource StorageEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal TaskCompletionSource StorageRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal TaskCompletionSource CloseEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    internal int Opens { get; private set; }
-    internal int Closes { get; private set; }
-    internal int Originals { get; private set; }
-    internal int Generated => storage.Bindings.Length;
-    internal int Remaining => storage.Remaining;
-    internal int Registrations => root is not null && !closed ? 1 : 0;
+    internal int Opens { get { lock (gate) return opens; } }
+    internal int Recoveries { get { lock (gate) return recoveries; } }
+    internal int Releases { get { lock (gate) return releases; } }
+    internal int ReleaseRequests { get { lock (gate) return releaseRequests; } }
+    internal int DestructiveCleanupEntries { get { lock (gate) return destructiveCleanupEntries; } }
+    internal int Originals { get { lock (gate) return originals; } }
+    internal int Generated { get { lock (gate) return storage.Bindings.Length; } }
+    internal int Remaining { get { lock (gate) return storage.Remaining; } }
+    internal int Registrations { get { lock (gate) return root is not null && !closed ? 1 : 0; } }
     internal int ConnectionCount => connections.Count;
-    internal AuthTemplatePermissionPacket? ClosedPacket { get; private set; }
-    internal bool BorrowedPreserved => Borrowed().SequenceEqual(borrowed);
+    internal AuthTemplatePermissionPacket? ClosedPacket { get { lock (gate) return closedPacket; } }
+    internal bool BorrowedPreserved { get { lock (gate) return Borrowed().SequenceEqual(borrowed); } }
+
     internal InfisicalAuthTemplatePermissionFixture(string fault = "")
     {
         Fault = fault; storage = new(fault); issuer = new(storage); storage.ObserveIssuer(issuer);
@@ -77,14 +87,19 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
         borrowed = Borrowed(); listener.Start(); Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
         Source = new(this); accept = AcceptAsync();
     }
+
     private MemberPermissionBorrowed[] Borrowed() => hostTokens.Select(p => new MemberPermissionBorrowed("host-credential", p.Key,
         AuthTemplatePermissionContract.Hash(p.Value))).Concat(journals.Select(j => new MemberPermissionBorrowed("host-key", j.Pin.Writer,
             AuthTemplatePermissionContract.Hash(j.Pin.Spki)))).Concat([new MemberPermissionBorrowed("borrowed-template",
                 "30000000-0000-0000-0000-000000000001", "unchanged-borrowed-state")]).ToArray();
-    internal AuthTemplatePermissionInput Input(string operation, AuthTemplatePermissionAction action) =>
+
+    internal AuthTemplatePermissionInput Input(string operation, AuthTemplatePermissionAction action,
+        AuthTemplatePermissionProfile? profile = null) =>
         new(new(new("https://auth-template-source.invalid/"), "coordinator-token", "auth-template-coordinator", 30),
-            "auth-template-capability", Profile, action, 30);
-    internal NativeEnvironment Environment(string operation, AuthTemplatePermissionAction action, bool configured = true)
+            "auth-template-capability", profile ?? Profile, action, 30);
+
+    internal NativeEnvironment Environment(string operation, AuthTemplatePermissionAction action, bool configured = true,
+        AuthTemplatePermissionProfile? profile = null, IReadOnlyList<NativeProviderScope>? declaredScopes = null)
     {
         var scope = JsonSerializer.SerializeToNode(new
         {
@@ -98,7 +113,7 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
                     deniedIdentityId = Authorities.Denied,
                     administrativeIdentityId = Authorities.Administrative,
                     observerIdentityId = Authorities.Observer,
-                    authTemplatePermission = Input(operation, action)
+                    authTemplatePermission = Input(operation, action, profile)
                 }
             }
         }, AuthTemplatePermissionContract.Options)!;
@@ -114,31 +129,56 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
             observer = "observer",
             families = new Dictionary<string, object>
             { ["C08-IM-RoleChanges"] = scope, ["C08-IM-ManagementClient"] = scope }
-        }, AuthTemplatePermissionContract.Options));
+        }, AuthTemplatePermissionContract.Options), declaredScopes: declaredScopes);
     }
+
     internal AuthTemplatePermissionRoot Root(string operation, AuthTemplatePermissionAction action, string boundary) =>
         new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Origin.AbsoluteUri, Organization, operation,
             AuthTemplatePermissionContract.Variant(action), boundary, "local", "auth-template-coordinator", MemberPermissionSourceKind.ControlledFixture,
             action, Authorities, Profile);
+
+    internal void RecordBorrowedDamage()
+    {
+        lock (gate) hostTokens[Authorities.Observer] = "changed";
+    }
+
+    internal void RecordPendingWork()
+    {
+        lock (gate) extraPending = true;
+    }
+
     private AuthTemplatePermissionIssued Issued => new(storage.Bindings, actors);
     private string Id(string key) => storage.Id(key);
+
     internal AuthTemplatePermissionPacket Step(AuthTemplatePermissionRoot selected, AuthTemplatePermissionStep step, string? capability)
     {
+        AuthTemplatePermissionContract.Require(step is not (AuthTemplatePermissionStep.Close or AuthTemplatePermissionStep.Release),
+            "cleanup-incomplete");
+        Action<AuthTemplatePermissionRoot>? callback = null;
+        AuthTemplatePermissionPacket packet;
         lock (gate)
         {
             if (step == AuthTemplatePermissionStep.Reserve)
             {
-                AuthTemplatePermissionContract.Require(root is null && capability == "auth-template-capability" && selected.Origin == Origin.AbsoluteUri &&
-                    selected.Organization == Organization && selected.Authorities == Authorities && selected.Kind == MemberPermissionSourceKind.ControlledFixture &&
-                    selected.Source == "auth-template-coordinator" && AuthTemplatePermissionVerifier.Same(selected.Profile, Profile));
+                bool validProfile = selected.Kind == MemberPermissionSourceKind.NativeProvider
+                    ? selected.Profile.Deployment == "owned-local" &&
+                        selected.Profile.Revision == NativeEnvironment.AdmittedManagementRelease &&
+                        selected.Profile.Epoch == Profile.Epoch &&
+                        AuthTemplatePermissionVerifier.Same(selected.Profile.Pins, Profile.Pins)
+                    : AuthTemplatePermissionVerifier.Same(selected.Profile, Profile);
+                AuthTemplatePermissionContract.Require(root is null && capability == "auth-template-capability" &&
+                    selected.Origin == Origin.AbsoluteUri && selected.Organization == Organization &&
+                    selected.Authorities == Authorities &&
+                    selected.Kind is MemberPermissionSourceKind.ControlledFixture or MemberPermissionSourceKind.NativeProvider &&
+                    selected.Source == "auth-template-coordinator" && validProfile);
                 root = selected; plan = new(selected);
                 foreach (var journal in journals) journal.Enroll(selected);
                 ownership.Reserve(Borrowed());
                 if (Fault == "collision") throw new NativeCaseFailureException("observer-unavailable");
             }
             AuthTemplatePermissionContract.Require(root is not null && AuthTemplatePermissionVerifier.Same(root, selected) && !closed &&
-                (step == AuthTemplatePermissionStep.Close || stage == (int)step));
-            if (step != AuthTemplatePermissionStep.Close) stage++;
+                (step == AuthTemplatePermissionStep.Recover || stage == (int)step));
+            if (step != AuthTemplatePermissionStep.Recover) stage++;
             switch (step)
             {
                 case AuthTemplatePermissionStep.Open: Open(); break;
@@ -148,27 +188,113 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
                 case AuthTemplatePermissionStep.ObserveAfter: acceptingPatches = false; break;
                 case AuthTemplatePermissionStep.Arm: armed = true; break;
                 case AuthTemplatePermissionStep.Settle: settled = true; armed = false; break;
-                case AuthTemplatePermissionStep.Close:
+                case AuthTemplatePermissionStep.Recover:
                     AuthTemplatePermissionContract.Require(closing && (delayedIssuer is null || delayedIssuer.IsCompletedSuccessfully));
-                    Closes++;
+                    recoveries++;
+                    acceptingPatches = armed = false;
                     foreach (var journal in journals) journal.Fence();
-                    policy.Clear(); membership.Clear(); storage.Clear();
                     if (Fault == "borrowed-change") hostTokens[Authorities.Observer] = "changed";
-                    ownership.Close(Borrowed()); foreach (var actor in actors) actor.Erase();
-                    closed = true; acceptingPatches = armed = false; break;
+                    ownership.Recover(Borrowed());
+                    break;
             }
-            var packet = new AuthTemplatePermissionPacket(journals.Select(j => j.Publish(selected, step)).ToArray(), step == AuthTemplatePermissionStep.Open ? actors : []);
-            if (step == AuthTemplatePermissionStep.Close)
+            packet = new AuthTemplatePermissionPacket(journals.Select(j => j.Publish(selected, step)).ToArray(),
+                step == AuthTemplatePermissionStep.Open ? actors : []);
+            if (step == AuthTemplatePermissionStep.Recover)
             {
-                ClosedPacket = packet;
-                foreach (var journal in journals) foreach (var bytes in journal.ReleaseCaptures()) Copies.Add(bytes);
+                if (SecondaryFault == "recover-nonterminal" || extraPending)
+                {
+                    packet = packet with
+                    {
+                        Journals = packet.Journals.Select(s => s.Content.Journal == AuthTemplatePermissionJournal.Storage
+                            ? s with { Content = s.Content with { Terminal = false, Pending = 1 } }
+                            : s).ToArray()
+                    };
+                }
+                bool eligible = Borrowed().SequenceEqual(borrowed) &&
+                    SecondaryFault != "recover-nonterminal" && !extraPending &&
+                    packet.Journals.All(j => j.Content.Terminal && j.Content.Fenced && j.Content.Pending == 0);
+                if (eligible)
+                {
+                    string head = packet.Journals
+                        .Single(j => j.Content.Journal == AuthTemplatePermissionJournal.Ownership).Content.Head;
+                    grant = new(selected, head, AuthTemplatePermissionRelease.Fingerprint(packet));
+                }
+                else
+                {
+                    grant = null;
+                }
+                callback = OnRecovered;
             }
+        }
+        callback?.Invoke(selected);
+        return packet;
+    }
+
+    internal AuthTemplatePermissionPacket? TryRelease(AuthTemplatePermissionRoot selected,
+        string recoverHead, string censusHash)
+    {
+        lock (gate)
+        {
+            releaseRequests++;
+            // Single-use grant consumed unconditionally before re-measurement or removal.
+            RecoveryGrant? current = grant;
+            grant = null;
+            if (current is null || root is null || closed ||
+                !AuthTemplatePermissionVerifier.Same(root, selected) ||
+                !AuthTemplatePermissionVerifier.Same(current.Root, selected) ||
+                current.RecoverHead != recoverHead || current.CensusHash != censusHash)
+                return null;
+            // Re-measure live state atomically under lock without publishing (CWE-367 guard).
+            bool liveBorrowed = Borrowed().SequenceEqual(borrowed);
+            string liveCensusHash = LiveCensusHashLocked();
+            if (!liveBorrowed || SecondaryFault == "recover-nonterminal" || extraPending ||
+                journals.Any(j => !j.Fenced || j.Pending != 0) ||
+                liveCensusHash != current.CensusHash)
+                return null;
+            destructiveCleanupEntries++;
+            policy.Clear();
+            membership.Clear();
+            storage.Clear();
+            ownership.Close(Borrowed());
+            foreach (var actor in actors) actor.Erase();
+            if (storage.Remaining == 0)
+            {
+                closed = true;
+                releases++;
+            }
+            var packet = new AuthTemplatePermissionPacket(
+                journals.Select(j => j.Publish(selected, AuthTemplatePermissionStep.Release)).ToArray(), []);
+            closedPacket = packet;
+            if (closed)
+                foreach (var journal in journals) foreach (var bytes in journal.ReleaseCaptures()) Copies.Add(bytes);
             return packet;
         }
     }
+
+    private string LiveCensusHashLocked()
+    {
+        var summary = journals
+            .OrderBy(j => j.Pin.Journal)
+            .Select(j =>
+            {
+                int pending = j.Pending + (extraPending && j.Pin.Journal == AuthTemplatePermissionJournal.Storage ? 1 : 0);
+                return new
+                {
+                    j.Pin.Journal,
+                    Count = j.EventCount,
+                    Head = j.CurrentHead,
+                    Terminal = pending == 0 && SecondaryFault != "recover-nonterminal",
+                    j.Fenced,
+                    Pending = pending
+                };
+            })
+            .ToArray();
+        return AuthTemplatePermissionContract.Hash(summary);
+    }
+
     private void Open()
     {
-        Opens++; storage.Create(AuthTemplatePermissionPlan.OtherOrganization);
+        opens++; storage.Create(AuthTemplatePermissionPlan.OtherOrganization);
         if (Fault == "partial-open") throw new NativeCaseFailureException("observer-unavailable");
         foreach (var host in hostTokens) issuer.Host(host.Key, host.Value);
         actors = Enumerable.Range(0, 5).Select(i =>
@@ -183,12 +309,14 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
         if (Fault == "delayed-issuer") { delayedIssuer = DelayedIssuerAsync(); throw new NativeCaseFailureException("observer-unavailable"); }
         if (Fault == "lost-open") throw new NativeCaseFailureException("observer-unavailable");
     }
+
     private async Task DelayedIssuerAsync()
     {
         using var admitted = issuer.AdmitProvisioning();
         IssuerEntered.TrySetResult(); await IssuerRelease.Task.WaitAsync(shutdown.Token);
         lock (gate) storage.Create("deferred"); // Admitted before closing; drain precedes fencing and deletion.
     }
+
     private async Task AcceptAsync()
     {
         try
@@ -201,6 +329,7 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
     }
+
     private async Task ServeAsync(TcpClient socket)
     {
         using (socket)
@@ -220,9 +349,10 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
                     }
                     string[] lines = Encoding.ASCII.GetString(header, 0, count).Split("\r\n");
                     string[] request = lines[0].Split(' ');
-                    int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?.Split(':')[1].Trim() ?? "0",
-                        System.Globalization.CultureInfo.InvariantCulture);
-                    AuthTemplatePermissionContract.Require(length is >= 0 and <= 131072);
+                    string? lengthHeader = lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?.Split(':', 2)[1].Trim();
+                    int length = 0;
+                    AuthTemplatePermissionContract.Require(lengthHeader is null ||
+                        (int.TryParse(lengthHeader, NumberStyles.None, CultureInfo.InvariantCulture, out length) && length <= 131072));
                     body = new byte[length]; Copies.Add(body); await stream.ReadExactlyAsync(body, ingressStop.Token);
                     credential = Encoding.ASCII.GetBytes(lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?.Split(' ').Last() ?? "");
                     Copies.Add(credential);
@@ -251,9 +381,6 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
                         // observable. Transport draining is a separate boundary.
                         storageWork?.Dispose(); work?.Dispose();
                     }
-                    // There is no denial payload in this bounded protocol. A zero
-                    // length response also avoids asynchronous error-body drains
-                    // opening fresh sockets between sequential denied probes.
                     response = result.Status == 403 ? [] : JsonSerializer.SerializeToUtf8Bytes(result.Body); Copies.Add(response);
                     await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\n\r\n"), shutdown.Token);
                     await stream.WriteAsync(response, shutdown.Token);
@@ -268,14 +395,15 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
             }
         }
     }
+
     private (int, object) Handle(string method, string path, byte[] bearer, byte[] bytes, bool admitted)
     {
         if (root is null || plan is null || actors.Length == 0 || closed || closing && !admitted) return (403, new { });
         bool create = AuthTemplatePermissionContract.Create(root.Operation);
         if (path == AuthTemplatePermissionEffects.OriginalPath(root, Issued) && method == (create ? "POST" : "PATCH"))
         {
-            if (!armed || settled || Originals != 0) return (409, new { });
-            Originals++; using var document = JsonDocument.Parse(bytes); var body = document.RootElement;
+            if (!armed || settled || originals != 0) return (409, new { });
+            originals++; using var document = JsonDocument.Parse(bytes); var body = document.RootElement;
             var request = ingress.Capture(bearer, method, path, bytes, AuthTemplatePermissionContract.RawHash(bytes), "original");
             var decision = access.Decide(request, "original"); if (!decision.Allowed) return (403, new { });
             policy.Apply(request, bytes, actors[0]);
@@ -335,8 +463,6 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
         {
             var rows = collection.Read(r, d);
             if (!d.Allowed) return (403, new { });
-            // No link is seeded or created by this unit. Usage is an actual empty
-            // association collection for an existing selected, owned template.
             if (phase == "template-usage") return rows.Length == 0 ? (404, new { }) : (200, Array.Empty<object>());
             if (phase == "template-get") return rows.Length == 0 ? (404, new { }) : (200, Wire(rows.Single()));
             if (observer) return rows.Length == 0 ? (404, new { }) : (200, Wire(rows.Single()));
@@ -346,11 +472,13 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
         if (!d.Allowed) return (403, new { });
         return method == "DELETE" ? (200, new { message = "Template deleted" }) : (200, Wire(stored!));
     }
+
     private static string TemplateIntent(byte[] bytes, bool create)
     {
         using var document = JsonDocument.Parse(bytes);
         return WireHash(new object?[] { "kubernetes", document.RootElement });
     }
+
     private static object Wire(AuthTemplatePermissionState state) => new
     {
         id = state.Id,
@@ -369,29 +497,27 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
             hasTokenReviewerJwt = state.Configuration.HasCredential
         }
     };
+
     private static string WireHash(object value)
     {
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value);
         try { return AuthTemplatePermissionContract.RawHash(bytes); } finally { CryptographicOperations.ZeroMemory(bytes); }
     }
+
     internal async Task SealAndDrainAsync()
     {
         lock (gate) { closing = true; CloseEntered.TrySetResult(); }
-        // New issuer work and dispatch are rejected by closing under the same
-        // admission lock. Cancel partial transports, drain previously admitted
-        // work, THEN fence each synchronous store and delete only enrolled IDs.
         ingressStop.Cancel();
         if (delayedIssuer is not null) await delayedIssuer;
         await Task.WhenAll(connections);
     }
+
     internal Task DrainAsync()
     {
-        // Unconfigured original factories can still open a transport without
-        // enrolling a source root. Close that read boundary explicitly instead
-        // of waiting for the client's connection-pool idle timer.
         if (root is null) ingressStop.Cancel();
         return Task.WhenAll(connections);
     }
+
     public async ValueTask DisposeAsync()
     {
         OpenRelease.TrySetResult(); IssuerRelease.TrySetResult(); DispatchRelease.TrySetResult(); StorageRelease.TrySetResult();
@@ -403,6 +529,6 @@ internal sealed class InfisicalAuthTemplatePermissionFixture : IAsyncDisposable
         foreach (var journal in journals) journal.Dispose();
         Source.Dispose(); ingressStop.Dispose(); shutdown.Dispose();
         foreach (var bytes in Copies) CryptographicOperations.ZeroMemory(bytes);
-        Copies.Clear(); connections.Clear(); actors = []; root = null; plan = null; ClosedPacket = null;
+        Copies.Clear(); connections.Clear(); actors = []; root = null; plan = null; closedPacket = null;
     }
 }

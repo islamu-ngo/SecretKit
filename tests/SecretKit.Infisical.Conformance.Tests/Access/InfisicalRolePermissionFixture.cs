@@ -302,6 +302,18 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         if (open && Fault == "intent-mutation") intents[0] = intents[0] with { Input = "changed" };
         var access = observe ? decisions.ToArray() : [];
         var storageChanges = observe ? changes.ToArray() : [];
+        var actionIngress = observe || step == RolePermissionStep.Settle ? ingress.ToArray() : [];
+        if (step == RolePermissionStep.Close)
+        {
+            if (Fault == "terminal-action-ingress")
+                actionIngress = [ingress.First(e => e.Phase == "action") with { Request = Guid.NewGuid().ToString("N") }];
+            if (Fault == "terminal-access-decision")
+                access = [decisions[0] with { Request = Guid.NewGuid().ToString("N") }];
+            if (Fault == "terminal-policy-commit")
+                committed = [commits.Single() with { Request = Guid.NewGuid().ToString("N") }];
+            if (Fault == "terminal-storage-change")
+                storageChanges = [changes[0] with { Request = Guid.NewGuid().ToString("N") }];
+        }
         if (step == RolePermissionStep.ObserveBefore && Fault == "reuse-create-ingress")
         {
             var rows = plan.Window(false, RolePermissionOutcome.NonApplied);
@@ -313,7 +325,7 @@ internal sealed class InfisicalRolePermissionFixture : IAsyncDisposable
         var packet = new RolePermissionPacket(
             Sign(step, RolePermissionJournal.Ownership, new RolePermissionOwner(intents, resources.Values.ToArray(), Borrowed(), true, true,
                 settled || closed, settled || closed, open && Fault == "pending-issuer" ? 1 : 0, closed ? 0 : 1, open ? actors : [])),
-            Sign(step, RolePermissionJournal.Ingress, observe || step == RolePermissionStep.Settle ? ingress.ToArray() : []),
+            Sign(step, RolePermissionJournal.Ingress, actionIngress),
             Sign(step, RolePermissionJournal.Policy, new RolePermissionPolicies(allPolicies, committed)),
             Sign(step, RolePermissionJournal.Storage, new RolePermissionStorage(storage, inventory, storageChanges)),
             Sign(step, RolePermissionJournal.Issuer, new RolePermissionIssuance(issue, credentialRows)),

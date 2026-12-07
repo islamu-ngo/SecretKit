@@ -17,7 +17,8 @@ public sealed class InfisicalMembershipExpiryObserverTests
         new(new("https://observer.invalid/owned/"), "service-token", "independent-service", 30);
     private static readonly DateTimeOffset Clock = DateTimeOffset.UnixEpoch.AddDays(1);
     private static MembershipExpiryIntent Intent(string? existing = "membership") =>
-        new(new("attempt", "case", "organization", "project", MembershipExpiryPrincipal.Identity,
+        new(new("attempt", "case", NativeEnvironment.AdmittedManagementRelease, "fixture-deployment",
+            "organization", "project", MembershipExpiryPrincipal.Identity,
             "principal", "runtime", existing, MembershipExpirySource.ControlledFixture), "1m", 10);
 
     [Test]
@@ -100,6 +101,8 @@ public sealed class InfisicalMembershipExpiryObserverTests
     [Test]
     [Arguments("source")]
     [Arguments("principal")]
+    [Arguments("version")]
+    [Arguments("deployment")]
     [Arguments("duration")]
     [Arguments("lead")]
     [Arguments("id")]
@@ -113,6 +116,8 @@ public sealed class InfisicalMembershipExpiryObserverTests
         {
             "source" => intent with { Attempt = intent.Attempt with { Source = MembershipExpirySource.NativeProvider } },
             "principal" => intent with { Attempt = intent.Attempt with { PrincipalKind = (MembershipExpiryPrincipal)99 } },
+            "version" => intent with { Attempt = intent.Attempt with { ProviderVersion = "v0.166.3" } },
+            "deployment" => intent with { Attempt = intent.Attempt with { DeploymentId = "" } },
             "duration" => intent with { RelativeDuration = "60s" },
             "lead" => intent with { ActivationLeadSeconds = 0 },
             "id" => intent with { Attempt = intent.Attempt with { Id = "bad\nid" } },

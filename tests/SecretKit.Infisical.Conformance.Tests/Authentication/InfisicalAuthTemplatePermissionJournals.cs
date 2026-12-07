@@ -22,6 +22,8 @@ internal abstract class InfisicalAuthTemplatePermissionJournal : IDisposable
     internal AuthTemplatePermissionPin Pin { get; }
     internal bool Fenced { get; private set; }
     internal int Pending { get { lock (admission) return pending; } }
+    internal int EventCount => events.Count;
+    internal string CurrentHead => head;
     internal InfisicalAuthTemplatePermissionJournal(AuthTemplatePermissionJournal journal) =>
         Pin = new(journal, journal + "-writer", journal + "-capture", "auth-template-history-v1", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     internal void Enroll(AuthTemplatePermissionRoot root)
@@ -254,6 +256,11 @@ internal sealed class InfisicalAuthTemplatePermissionOwnership : InfisicalAuthTe
     {
         AuthTemplatePermissionContract.Require(baseline is null);
         baseline = new(Plan.Intents, borrowed, true); Append("reserve", baseline);
+    }
+    internal void Recover(MemberPermissionBorrowed[] borrowed)
+    {
+        AuthTemplatePermissionContract.Require(Fenced && baseline is not null);
+        Append("recover", baseline! with { Borrowed = borrowed });
     }
     internal void Close(MemberPermissionBorrowed[] borrowed)
     {

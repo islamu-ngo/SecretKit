@@ -10,7 +10,7 @@ using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
-public sealed class InfisicalPermissionFamilyTests
+public sealed partial class InfisicalPermissionFamilyTests
 {
     private const string Org = "00000000-0000-0000-0000-000000000001";
     private const string Admin = "00000000-0000-0000-0000-000000000002";
@@ -40,7 +40,6 @@ public sealed class InfisicalPermissionFamilyTests
     [Test]
     [Arguments("RoleChangeOperations.UpdateOrganizationRole")]
     [Arguments("RoleChangeOperations.UpdateProjectRole")]
-    [Arguments("IdentityPrivilegeChangeOperations.UpdateLegacyPrivilege")]
     [Arguments("IdentityPrivilegeChangeOperations.UpdateProjectPrivilege")]
     public async Task EmptyPermissionUpdatesMustRevokeEstablishedAccess(string operation)
     {
@@ -80,6 +79,80 @@ public sealed class InfisicalPermissionFamilyTests
         var result = await RunAsync(environment, Definition("IdentityPrivilegeOperations.ListProjectPrivileges", "collection.bounded"));
         await Assert.That(result.ReasonCode).IsEqualTo("contract-mismatch").Because(result.ReasonCode);
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("good", "independent-effect", "observed", 0, 1)]
+    [Arguments("missing-ack", "independent-effect", "contract-mismatch", 1, 0)]
+    [Arguments("unknown-empty", "independent-effect", "contract-mismatch", 0, 0)]
+    [Arguments("missing-seed-ack", "independent-effect", "missing-prerequisite", 1, 0)]
+    [Arguments("missing-peer-ack", "independent-effect", "missing-prerequisite", 1, 1)]
+    [Arguments("unexpected-privilege-slug", "independent-effect", "cleanup-incomplete", 1, 0)]
+    [Arguments("surviving-privilege-id", "independent-effect", "cleanup-incomplete", 1, 1)]
+    [Arguments("conflicting-privilege-slug", "independent-effect", "cleanup-incomplete", 2, 0)]
+    [Arguments("good", "denied-authority", "observed", 0, 0)]
+    [Arguments("good", "cancellation-boundary", "observed", 0, 0)]
+    [Arguments("good", "lost-response-no-replay", "cleanup-incomplete", 1, 0)]
+    [Arguments("peer", "independent-effect", "observed", 0, 2)]
+    public async Task OriginalProjectPrivilegeCleanupRequiresAcknowledgedId(string mode, string boundary,
+        string reason, int remaining, int deletes)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+        var (operation, variant) = mode switch
+        {
+            "peer" or "missing-peer-ack" => ("IdentityPrivilegeOperations.ListProjectPrivileges", "collection.bounded"),
+            "missing-seed-ack" => ("IdentityPrivilegeOperations.GetProjectPrivilege", "selector.exact"),
+            _ => ("IdentityPrivilegeChangeOperations.CreateProjectPrivilege", "permission.scalar-crud")
+        };
+        var result = await RunAsync(environment, Definition(operation, variant, boundary));
+        bool clean = reason == "observed";
+        await Assert.That(backend.PrivilegeSetupInventory).IsEqualTo((0, remaining));
+        await Assert.That(backend.SetupPrivilegeDeletes).IsEqualTo(deletes);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!clean);
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(clean);
+    }
+
+    [Test]
+    [Arguments("IdentityPrivilegeChangeOperations.CreatePermanentLegacyPrivilege", "permission.scalar-crud")]
+    [Arguments("IdentityPrivilegeChangeOperations.UpdateLegacyPrivilege", "permissions.empty")]
+    [Arguments("LegacyIdentityPrivilegeOperations.ListPrivileges", "collection.bounded")]
+    [Arguments("LegacyIdentityPrivilegeOperations.GetPrivilege", "selector.exact")]
+    public async Task OriginalLegacyPrivilegeRequiresIdBoundCleanupBeforeSetup(string operation, string variant)
+    {
+        await using var backend = new Backend();
+        using NativeEnvironment environment = Environment(backend.Origin);
+        var result = await RunAsync(environment, Definition(operation, variant));
+        await Assert.That(backend.Trace).IsEqualTo("");
+        await Assert.That(backend.IngressWrites).IsEqualTo(0);
+        await Assert.That(result.ReasonCode).IsEqualTo("legacy-privilege-id-cleanup-unavailable");
+        await Assert.That(result.Passed || result.EffectObserved || result.CleanupIncomplete).IsFalse();
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
+    }
+
+    [Test]
+    public async Task OriginalFactorySelectedLegacyPrivilegeRequiresIdBoundCleanupBeforeSetup()
+    {
+        const string operation = "i.management.ManagementClient.ExecuteAsync";
+        const string factory = "factory.i.management.IdentityPrivilegeChangeOperations.CreatePermanentLegacyPrivilege";
+        await using var backend = new Backend();
+        using NativeEnvironment environment = Environment(backend.Origin);
+        var definition = new NativeCaseDefinition(new("Infisical", operation, factory, "local", "independent-effect"),
+            InfisicalGovernanceFamilies.Bindings[operation].Member);
+        var registry = new NativeCaseRegistry();
+        InfisicalGovernanceFamilies.Register(registry, environment, [definition]);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
+
+        await Assert.That(result.ReasonCode).IsEqualTo("legacy-privilege-id-cleanup-unavailable");
+        await Assert.That(backend.Trace).IsEqualTo("");
+        await Assert.That(backend.IngressWrites).IsEqualTo(0);
+        await Assert.That(result.Passed || result.EffectObserved || result.CleanupIncomplete).IsFalse();
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
     }
 
     private static async Task<NativeCaseDefinition[]> DefinitionsAsync()
@@ -148,13 +221,94 @@ public sealed class InfisicalPermissionFamilyTests
             await using var backend = new Backend();
             using NativeEnvironment environment = Environment(backend.Origin);
             NativeCaseResult result = await RunAsync(environment, d);
+            bool legacyUnavailable = d.Key.Operation.StartsWith("i.management.LegacyIdentityPrivilegeOperations.", StringComparison.Ordinal) ||
+                d.Key.Operation.EndsWith(".CreatePermanentLegacyPrivilege", StringComparison.Ordinal) ||
+                d.Key.Operation.EndsWith(".UpdateLegacyPrivilege", StringComparison.Ordinal);
+            bool unacknowledgedCreate = d.Key.Operation.EndsWith(".CreateProjectPrivilege", StringComparison.Ordinal) &&
+                d.Key.Case == "lost-response-no-replay";
+            bool unacknowledgedRole = (d.Key.Operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal) ||
+                d.Key.Operation.EndsWith(".CreateOrganizationRole", StringComparison.Ordinal)) &&
+                d.Key.Case == "lost-response-no-replay";
+            bool unacknowledgedGroup = d.Key.Operation.EndsWith(".CreateGroup", StringComparison.Ordinal) &&
+                d.Key.Case == "lost-response-no-replay";
             int mutations = InfisicalPermissionFamilies.Bindings[d.Key.Operation].Mutation &&
                 d.Key.Case is "selected-contract" or "independent-effect" or "lost-response-no-replay" ? 1 : 0;
-            if (!result.Passed || backend.AdministrativeMutations != mutations || backend.OwnedCount != 0)
+            bool expected = legacyUnavailable ? !result.Passed && !result.EffectObserved && !result.CleanupIncomplete &&
+                result.ReasonCode == "legacy-privilege-id-cleanup-unavailable" && backend.Trace.Length == 0 :
+                unacknowledgedCreate ? !result.Passed && result.EffectObserved && result.CleanupIncomplete &&
+                result.ReasonCode == "cleanup-incomplete" && backend.AdministrativeMutations == 1 &&
+                backend.PrivilegeSetupInventory == (0, 1) && backend.SetupPrivilegeDeletes == 0 :
+                unacknowledgedRole ? !result.Passed && !result.EffectObserved && result.CleanupIncomplete &&
+                    result.ReasonCode == "observer-unavailable" && backend.RoleCreates == 1 &&
+                    backend.RoleAssignments == 0 && backend.RoleDeletes == 0 && backend.RemainingRoles == 1 :
+                unacknowledgedGroup ? !result.Passed && !result.EffectObserved && result.CleanupIncomplete &&
+                    result.ReasonCode == "observer-unavailable" && backend.AdministrativeMutations == 1 &&
+                    backend.OwnedCount == (d.Key.Variant == "role.value" ? 2 : 1) &&
+                    backend.RemainingRoles == (d.Key.Variant == "role.value" ? 1 : 0) :
+                result.Passed && backend.AdministrativeMutations == mutations && backend.OwnedCount == 0;
+            if (!expected)
                 failures.Add(d.Key.Operation + "|" + d.Key.Variant + "|" + d.Key.Case + "|" + result.ReasonCode +
                     "|mutations=" + backend.AdministrativeMutations + "|owned=" + backend.OwnedCount + "|" + backend.Trace);
         }
         await Assert.That(failures.Count).IsEqualTo(0).Because(string.Join("\n", failures.Take(15)));
+    }
+
+    [Test]
+    [Arguments("CreateProjectRole", "lost-response-no-replay", "good", "observer-unavailable", 1, true)]
+    [Arguments("CreateProjectRole", "lost-response-no-replay", "drift", "observer-unavailable", 0, true)]
+    [Arguments("CreateProjectRole", "independent-effect", "role-exact-disagrees", "effect-mismatch", 1, true)]
+    [Arguments("UpdateProjectRole", "independent-effect", "role-seed-uncertain", "missing-prerequisite", 1, true)]
+    [Arguments("GetOrganizationRole", "selected-contract", "role-seed-uncertain", "missing-prerequisite", 1, true)]
+    [Arguments("GetOrganizationRole", "selected-contract", "role-exact-disagrees", "missing-prerequisite", 1, true)]
+    [Arguments("CreateProjectRole", "denied-authority", "good", "observed", 0, false)]
+    [Arguments("CreateProjectRole", "cancellation-boundary", "good", "observed", 0, false)]
+    [Arguments("CreateProjectRole", "independent-effect", "good", "observed", 0, false)]
+    [Arguments("GetOrganizationRole", "selected-contract", "good", "observed", 0, false)]
+    [Arguments("UpdateProjectRole", "independent-effect", "good", "observed", 0, false)]
+    public async Task OriginalRoleRequiresCorroboratedCreateOwnership(string operation, string boundary,
+        string mode, string reason, int remaining, bool retain)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+        bool organization = operation.Contains("Organization", StringComparison.Ordinal);
+        bool selectedCreate = operation == "CreateProjectRole";
+        string variant = organization ? "selector.exact" : "condition.literal";
+        var result = await RunAsync(environment, Definition(
+            (organization ? "ScopedAccessOperations." : "RoleChangeOperations.") + operation, variant, boundary));
+
+        bool healthy = mode == "good" && boundary is "independent-effect" or "selected-contract";
+        await Assert.That(backend.RoleCreates).IsEqualTo(boundary is "denied-authority" or "cancellation-boundary" ? 0 : 1);
+        await Assert.That(backend.RoleAssignmentAttempts).IsEqualTo(healthy ? 1 : 0);
+        await Assert.That(backend.RoleDeleteAttempts).IsEqualTo(healthy ? 1 : 0);
+        await Assert.That(backend.RoleAssignments).IsEqualTo(healthy ? 1 : 0);
+        await Assert.That(backend.RoleDeletes).IsEqualTo(healthy ? 1 : 0);
+        await Assert.That(backend.PrivilegeSetupInventory.Projects).IsEqualTo(retain && !organization ? 1 : 0);
+        await Assert.That(backend.RemainingRoles).IsEqualTo(remaining);
+        if (retain && !selectedCreate) await Assert.That(backend.AdministrativeRoleRequests).IsEqualTo(0);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
+    }
+
+    [Test]
+    [Arguments("good", "observed", 1, 0)]
+    [Arguments("role-group-lost", "missing-prerequisite", 0, 1)]
+    [Arguments("role-group-exact-disagrees", "missing-prerequisite", 0, 1)]
+    public async Task OriginalOrganizationRoleRequiresCorroboratedGroupSeed(string mode, string reason,
+        int writes, int remaining)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+        var result = await RunAsync(environment, Definition("ScopedAccessOperations.GetOrganizationRole", "selector.exact"));
+        await Assert.That(backend.GroupAttachAttempts).IsEqualTo(writes);
+        await Assert.That(backend.GroupDeleteAttempts).IsEqualTo(writes);
+        await Assert.That(backend.RoleCreates).IsEqualTo(writes);
+        await Assert.That(backend.RoleAssignmentAttempts).IsEqualTo(writes);
+        await Assert.That(backend.AdministrativeRoleRequests).IsEqualTo(writes);
+        await Assert.That(backend.OwnedCount).IsEqualTo(remaining);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(writes == 1);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(writes == 0);
     }
 
     [Test]
@@ -202,15 +356,40 @@ public sealed class InfisicalPermissionFamilyTests
         NativeCaseResult result = await RunAsync(environment,
             Definition("IdentityPrivilegeChangeOperations.CreateProjectPrivilege", "permission.scalar-crud"));
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode + "|" + backend.Trace);
-        string[] measured = ["selected-runtime-identity",
-            "selected-administrative-identity", "scoped-administrative-rights", "permission-policy-entitlement",
+        string[] measured = ["permission-policy-entitlement",
             "intended-principal-permission-observer", "approved-sandbox-cleanup"];
         await Assert.That(environment.PrerequisiteResults(measured.Select(p =>
             new NativePrerequisiteKey("Infisical", "local", p)).ToArray()).All(p => p.Confirmed)).IsTrue();
         await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "selected-runtime-identity"),
+            new("Infisical", "local", "selected-administrative-identity"),
+            new("Infisical", "local", "scoped-administrative-rights"),
             new("Infisical", "local", "separate-observer-identity"),
             new("Infisical", "local", "primary-permission-response-shapes"),
             new("Infisical", "local", "owned-origin-api-revision")]).All(p => !p.Confirmed)).IsTrue();
+    }
+
+    [Test]
+    [Arguments("good")]
+    [Arguments("uncertain")]
+    [Arguments("conflicting")]
+    public async Task OriginalTemporalPrivilegeRequiresCorroboratedControlProject(string fault)
+    {
+        await using var backend = new Backend("temporal-control-" + fault);
+        var expiry = new ControlledPrivilegeExpiryObserver(backend);
+        using NativeEnvironment environment = Environment(backend.Origin, temporalDuration: "1m");
+        var result = await RunAsync(environment, Definition("IdentityPrivilegeChangeOperations.CreateProjectPrivilege",
+            "lifetime.relative-minute"), expiry);
+
+        bool healthy = fault == "good";
+        await Assert.That(backend.TemporalProjectCreates).IsEqualTo(2);
+        await Assert.That(backend.TemporalProjectDeletes).IsEqualTo(healthy ? 2 : 1);
+        await Assert.That(backend.PrivilegeSetupInventory).IsEqualTo((healthy ? 0 : 1, 0));
+        if (!healthy) await Assert.That(backend.DisputedControlWrites).IsEqualTo(0);
+        await Assert.That(expiry.Arm is not null).IsEqualTo(healthy);
+        await Assert.That(result.ReasonCode).IsEqualTo(healthy ? "observed" : "missing-prerequisite");
+        await Assert.That(result.EffectObserved).IsEqualTo(healthy);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!healthy);
     }
 
     public static IEnumerable<(string Operation, string Variant, string Case, string Duration)> TemporalPrivilegeCases()
@@ -447,6 +626,7 @@ public sealed class InfisicalPermissionFamilyTests
             string slug = ProjectFamilyContext.FreshName();
             attempt = new(Guid.NewGuid().ToString(), "fixture-sdk-clock", definition.Key.Operation,
                 legacy ? PrivilegeExpiryVersion.LegacyV1 : PrivilegeExpiryVersion.ProjectV2,
+                NativeEnvironment.AdmittedManagementRelease, "fixture-deployment",
                 Org, context.ProjectId, context.ProjectSlug, Runtime, member.Id, slug, null,
                 PrivilegeExpirySource.ControlledFixture);
             selection = new(Org, context.ProjectId, context.ProjectSlug, Runtime, member.Id);
@@ -544,7 +724,8 @@ public sealed class InfisicalPermissionFamilyTests
     }
 
     private static NativeEnvironment Environment(Uri origin, bool inputs = true, bool duplicate = false,
-        string? temporalDuration = null, string temporalFault = "good")
+        string? temporalDuration = null, string temporalFault = "good",
+        IReadOnlyList<NativeProviderScope>? declarations = null, Action<JsonObject>? configureFamily = null)
     {
         var families = new Dictionary<string, object>();
         if (inputs)
@@ -609,7 +790,8 @@ public sealed class InfisicalPermissionFamilyTests
                 case "native-budget": temporal["sourceProfile"] = "NativeProvider"; temporal["nativeDuration"] = "1d"; break;
             }
         }
-        return NativeEnvironment.Create(JsonSerializer.SerializeToElement(settings));
+        configureFamily?.Invoke(settings["families"]!["C08-IM-IdentityPrivilegeChanges"]!.AsObject());
+        return NativeEnvironment.Create(JsonSerializer.SerializeToElement(settings), declaredScopes: declarations);
     }
 
     private sealed class PrivilegeClock : TimeProvider
@@ -814,7 +996,7 @@ public sealed class InfisicalPermissionFamilyTests
         private readonly HashSet<(string Group, string Principal)> userGroups = [];
         private readonly Dictionary<string, string> users = new()
         { [Runtime] = "fixture-runtime", [ScopedUser] = "z-other-user", [UnassignedUser] = "eligible-user" };
-        private readonly Dictionary<(string Project, string Environment, string Key), string> secrets = [];
+        private readonly Dictionary<(string Project, string Environment, string Key), (string Id, string Value)> secrets = [];
         private readonly Dictionary<(string Project, string Environment, string Key), string[]> secretTags = [];
         private readonly Dictionary<string, string> tags = [];
         private readonly Task accept;
@@ -828,7 +1010,27 @@ public sealed class InfisicalPermissionFamilyTests
         internal string Trace => string.Join(",", trace);
         internal Uri Origin { get; }
         internal int AdministrativeMutations { get; private set; }
+        internal int SetupPrivilegeDeletes { get; private set; }
+        internal int RoleCreates { get; private set; }
+        internal int RoleAssignments { get; private set; }
+        internal int RoleDeletes { get; private set; }
+        internal int RoleAssignmentAttempts { get; private set; }
+        internal int RoleDeleteAttempts { get; private set; }
+        internal int GroupAttachAttempts { get; private set; }
+        internal int GroupDeleteAttempts { get; private set; }
+        internal int AdministrativeRoleRequests { get; private set; }
+        internal int RemainingRoles { get { lock (projects) return roles.Count; } }
+        internal int TemporalProjectCreates { get; private set; }
+        internal int TemporalProjectDeletes { get; private set; }
+        internal int DisputedControlWrites { get; private set; }
+        private string? disputedControlId;
+        private const string ConflictingControlId = "00000000-0000-0000-0000-000000000099";
+        private bool privilegeDeleteAttempted;
         internal int OwnedCount => projects.Count + roles.Count + privileges.Count + groups.Count + identities.Count;
+        private int ingressWrites;
+        internal int IngressWrites => Volatile.Read(ref ingressWrites);
+        internal (int Projects, int Privileges) PrivilegeSetupInventory
+        { get { lock (projects) return (projects.Count, privileges.Count); } }
 
         internal Backend(string mode = "good")
         {
@@ -863,6 +1065,8 @@ public sealed class InfisicalPermissionFamilyTests
                 }
                 string[] lines = Encoding.ASCII.GetString(header.ToArray()).Split("\r\n");
                 string[] request = lines[0].Split(' ');
+                if (request[0] is not ("GET" or "HEAD" or "OPTIONS"))
+                    Interlocked.Increment(ref ingressWrites);
                 string credential = lines.Single(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))
                     .Split(' ').Last();
                 string? length = lines.SingleOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase));
@@ -874,6 +1078,7 @@ public sealed class InfisicalPermissionFamilyTests
                 lock (projects)
                 {
                     Uri uri = new(Origin, request[1]);
+                    CountRoleAttempts(request[0], uri, body);
                     (status, response) = ExpiryObserver?.IsClosedMutation(uri, body) == true ?
                         (409, new JsonObject()) : Respond(request[0], uri, credential, body);
                     ExpiryObserver?.Capture(request[0], uri, body, status);
@@ -895,12 +1100,36 @@ public sealed class InfisicalPermissionFamilyTests
             }
         }
 
+        private void CountRoleAttempts(string method, Uri uri, JsonObject body)
+        {
+            string[] path = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries)
+                .Select(Uri.UnescapeDataString).ToArray();
+            if (method == "DELETE" && path is
+                ["api", "v1", "organization", "roles", _] or ["api", "v1", "projects", _, "roles", _])
+                RoleDeleteAttempts++;
+
+            bool assignment = method == "PATCH" &&
+                path is ["api", "v1", "projects", _, "memberships", "identities", Runtime] ||
+                method is "POST" or "PATCH" && path is ["api", "v1", "organizations", "memberships", "groups", _];
+            // These original assignment routes use a custom slug; no-access is baseline or reset traffic.
+            if (assignment && body["roles"] is JsonArray roles && roles.Any(row =>
+                row?["role"] is JsonValue value && value.TryGetValue<string>(out string? slug) &&
+                !string.IsNullOrWhiteSpace(slug) && slug != "no-access"))
+                RoleAssignmentAttempts++;
+        }
+
         private (int, JsonNode) Respond(string method, Uri uri, string credential, JsonObject body)
         {
             string[] p = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToArray();
             var selectors = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
                 .Select(s => s.Split('=', 2)).ToLookup(s => s[0], s => Uri.UnescapeDataString(s[1]));
             var q = selectors.ToDictionary(s => s.Key, s => s.Last());
+            if (method == "POST" && p is [_, _, "groups", _, "machine-identities", _]) GroupAttachAttempts++;
+            if (method == "DELETE" && p is [_, _, "groups", _]) GroupDeleteAttempts++;
+            if (disputedControlId is not null && method != "GET" &&
+                p is [_, _, "projects", var target, ..] &&
+                (target == disputedControlId || target == ConflictingControlId))
+                DisputedControlWrites++;
             if (p[2] == "secrets") return Secret(method, p, q, body, credential);
             if (credential == "denied")
             {
@@ -961,6 +1190,9 @@ public sealed class InfisicalPermissionFamilyTests
             if (p[2] == "organization" && p[3] == "roles") return Role(method, p, body, credential, null);
             if (p[2] == "organizations" && p[3] == "memberships")
             {
+                if (method is "POST" or "PATCH" && body["roles"]?.AsArray().Any(r =>
+                    roles.Values.Any(role => Text(role, "slug") == Text(r!.AsObject(), "role"))) == true)
+                    RoleAssignments++;
                 string group = p[5];
                 if (method == "POST") organizationGroups[group] = NewMember(body["roles"]!.AsArray());
                 if (!organizationGroups.TryGetValue(group, out JsonObject? member)) return (404, new JsonObject());
@@ -973,9 +1205,16 @@ public sealed class InfisicalPermissionFamilyTests
             // endpoint, not the project-nested role authoring endpoint.
             if (method == "GET" && p.Length == 5 && p[3] == "roles")
                 return roles.TryGetValue(p[4], out JsonObject? exactRole) ?
-                    (200, Wrap("role", exactRole)) : (404, new JsonObject());
+                    (200, Wrap("role", ObserveExactRole(exactRole))) : (404, new JsonObject());
             if (p.Length == 3)
             {
+                if (method == "GET")
+                    return (200, new JsonObject
+                    {
+                        ["projects"] = new JsonArray(projects.Values.Select(project => project.DeepClone()).ToArray()),
+                        ["totalCount"] = projects.Count
+                    });
+                if (method != "POST") return (405, new JsonObject());
                 string id = Guid.NewGuid().ToString();
                 var project = new JsonObject
                 {
@@ -992,6 +1231,16 @@ public sealed class InfisicalPermissionFamilyTests
                     ["deletedEnvironments"] = new JsonArray()
                 };
                 projects.Add(id, project);
+                if (mode.StartsWith("temporal-control-", StringComparison.Ordinal) && ++TemporalProjectCreates == 2 &&
+                    mode is "temporal-control-uncertain" or "temporal-control-conflicting")
+                {
+                    disputedControlId = id;
+                    if (mode == "temporal-control-uncertain") return (503, new JsonObject());
+                    var conflicting = project.DeepClone().AsObject();
+                    conflicting["id"] = ConflictingControlId;
+                    conflicting["_id"] = ConflictingControlId;
+                    return (200, Wrap("project", conflicting));
+                }
                 return (200, Wrap("project", project));
             }
             string? projectId = p[3] == "slug" ? projects.Keys.SingleOrDefault(id => Text(projects[id], "slug") == p[4]) : p[3];
@@ -999,7 +1248,8 @@ public sealed class InfisicalPermissionFamilyTests
             if (p[3] == "slug") return (200, owner.DeepClone());
             if (p.Length == 4)
             {
-                if (method == "DELETE") projects.Remove(projectId);
+                if (method == "DELETE" && projects.Remove(projectId) &&
+                    mode.StartsWith("temporal-control-", StringComparison.Ordinal)) TemporalProjectDeletes++;
                 return (200, Wrap("project", method == "DELETE" ?
                     Without(owner, "_id", "environments", "deletedEnvironments") : owner));
             }
@@ -1012,6 +1262,9 @@ public sealed class InfisicalPermissionFamilyTests
                 if (!members.TryGetValue((projectId, principal), out JsonObject? m)) return (404, new JsonObject());
                 if (method == "PATCH")
                 {
+                    if (body["roles"]!.AsArray().Any(r =>
+                        roles.Values.Any(role => Text(role, "slug") == Text(r!.AsObject(), "role"))))
+                        RoleAssignments++;
                     m["roles"] = NewMember(body["roles"]!.AsArray())["roles"]!.DeepClone();
                 }
                 if (group) return (200, Wrap("groupMembership", GroupMembership(principal, m, projectId)));
@@ -1064,8 +1317,16 @@ public sealed class InfisicalPermissionFamilyTests
             return (404, new JsonObject());
         }
 
+        private JsonObject ObserveExactRole(JsonObject value)
+        {
+            var observed = value.DeepClone().AsObject();
+            if (mode == "role-exact-disagrees") observed["name"] = "different-fixture-role";
+            return observed;
+        }
+
         private (int, JsonNode) Role(string method, string[] p, JsonObject body, string credential, string? project)
         {
+            if (credential == "administrative") AdministrativeRoleRequests++;
             int index = project is null ? 4 : 5;
             if (method == "GET" && p.Length == index)
                 return (200, new JsonObject
@@ -1077,23 +1338,30 @@ public sealed class InfisicalPermissionFamilyTests
             JsonObject value;
             if (method == "POST")
             {
+                RoleCreates++;
                 id = Guid.NewGuid().ToString();
                 value = Stamp(new JsonObject { ["id"] = id, [project is null ? "orgId" : "projectId"] = project ?? Org });
                 Merge(value, body);
                 CorruptPermissions(value, credential);
                 if (mode != "drift" || credential != "administrative") roles.Add(id, (JsonObject)value.DeepClone());
+                if (mode == "role-seed-uncertain" && credential == "setup") return (503, new JsonObject());
             }
             else
             {
                 if (id is null || !roles.TryGetValue(id, out JsonObject? current)) return (404, new JsonObject());
-                value = (JsonObject)current.DeepClone();
+                value = method == "GET" && p[index] != "slug" ? ObserveExactRole(current) :
+                    (JsonObject)current.DeepClone();
                 if (method == "PATCH")
                 {
                     if (mode != "ignore-update" || credential != "administrative") Merge(value, body);
                     CorruptPermissions(value, credential);
                     if (mode != "drift" || credential != "administrative") roles[id] = (JsonObject)value.DeepClone();
                 }
-                if (method == "DELETE") roles.Remove(id);
+                if (method == "DELETE")
+                {
+                    RoleDeletes++;
+                    roles.Remove(id);
+                }
             }
             if (credential == "administrative" && mode == "wrong-coordinate") value["projectId"] = Runtime;
             return (200, Wrap("role", value));
@@ -1104,6 +1372,8 @@ public sealed class InfisicalPermissionFamilyTests
         {
             bool legacy = p[2] == "additional-privilege";
             bool create = method == "POST";
+            if (create && credential == "administrative" && mode == "unknown-empty") return (500, new JsonObject());
+            if (method == "DELETE" && credential == "setup") SetupPrivilegeDeletes++;
             string? id = create ? null : legacy ? privileges.Keys.SingleOrDefault(k =>
                 Text(privileges[k], "slug") == (method == "GET" ? p.Length > 4 ? p[4] : "" : Text(body, "privilegeSlug"))) :
                 p.Length > 3 ? p[3] == "slug" ?
@@ -1142,6 +1412,8 @@ public sealed class InfisicalPermissionFamilyTests
             }
             else
             {
+                if (method == "GET" && credential == "observer" && mode == "surviving-privilege-id" && privilegeDeleteAttempted)
+                    return (404, new JsonObject());
                 if (id is null || !privileges.TryGetValue(id, out JsonObject? found)) return (404, new JsonObject());
                 value = (JsonObject)found.DeepClone();
             }
@@ -1172,8 +1444,26 @@ public sealed class InfisicalPermissionFamilyTests
                 CorruptPermissions(value, credential);
                 if (credential != "administrative" || mode != "drift") privileges[id!] = (JsonObject)value.DeepClone();
             }
-            if (method == "DELETE") privileges.Remove(id!);
-            if (method == "GET" && credential == "observer") PrivilegeReadbacks.Add((JsonObject)value.DeepClone());
+            if (method == "DELETE")
+            {
+                privilegeDeleteAttempted = true;
+                if (mode == "surviving-privilege-id") privileges[id!]["slug"] = "unexpected-fixture-slug";
+                else privileges.Remove(id!);
+            }
+            if (method == "GET" && credential == "observer")
+            {
+                PrivilegeReadbacks.Add((JsonObject)value.DeepClone());
+                if (mode == "unexpected-privilege-slug") privileges[id!]["slug"] = "unexpected-fixture-slug";
+                if (mode == "conflicting-privilege-slug" && privileges.Count == 1)
+                {
+                    string foreign = Guid.NewGuid().ToString();
+                    privileges[foreign] = (JsonObject)value.DeepClone();
+                    privileges[foreign]["id"] = foreign;
+                }
+            }
+            if (create && (mode == "missing-ack" && credential == "administrative" ||
+                credential == "setup" && (mode == "missing-seed-ack" || mode == "missing-peer-ack" && privileges.Count == 2)))
+                return (200, new JsonObject());
             return (200, Wrap("privilege", legacy ? Without(value, "projectId", "identityId") :
                 Without(value, "projectId", "identityId", "projectMembershipId")));
         }
@@ -1197,12 +1487,19 @@ public sealed class InfisicalPermissionFamilyTests
                 });
                 groups.Add(id, g);
                 organizationGroups[id] = NewMember(new JsonArray(new JsonObject { ["role"] = role }));
+                if (credential == "setup" && mode == "role-group-lost") return (503, new JsonObject());
                 return (200, Without(g, "role", "customRoleSlug"));
             }
             string group = p[3];
             if (!groups.TryGetValue(group, out JsonObject? selected)) return (404, new JsonObject());
             if (p.Length == 4)
             {
+                if (method == "GET" && credential == "observer" && mode == "role-group-exact-disagrees")
+                {
+                    JsonObject wrong = selected.DeepClone().AsObject();
+                    wrong["slug"] = "different-group-slug";
+                    return (200, wrong);
+                }
                 if (method == "PATCH")
                 {
                     Merge(selected, body);
@@ -1329,7 +1626,7 @@ public sealed class InfisicalPermissionFamilyTests
                 foreach (JsonNode? s in body["secrets"]!.AsArray())
                 {
                     string key = Text(s!.AsObject(), "secretKey");
-                    secrets[(project, environment, key)] = Text(s.AsObject(), "secretValue");
+                    secrets[(project, environment, key)] = (Guid.NewGuid().ToString(), Text(s.AsObject(), "secretValue"));
                     secretTags[(project, environment, key)] = (s["tagIds"]?.AsArray() ?? []).Select(t => tags[t!.GetValue<string>()]).ToArray();
                     items.Add(new JsonObject { ["secretKey"] = key, ["workspace"] = project, ["environment"] = environment, ["type"] = "shared", ["version"] = 1 });
                 }
@@ -1349,15 +1646,21 @@ public sealed class InfisicalPermissionFamilyTests
                     ["secrets"] = new JsonArray(secrets.Keys.Where(k => k.Project == project && k.Environment == environment)
                         .Select(k => new JsonObject { ["secretKey"] = k.Key, ["version"] = 1 }).ToArray())
                 });
-            if (method == "POST") secrets.Add((project, environment, selectedKey), Text(body, "secretValue"));
-            if (!secrets.TryGetValue((project, environment, selectedKey), out string? value)) return (404, new JsonObject());
+            if (method == "POST") secrets.Add((project, environment, selectedKey), (Guid.NewGuid().ToString(), Text(body, "secretValue")));
+            if (!secrets.TryGetValue((project, environment, selectedKey), out var secret)) return (404, new JsonObject());
             return (200, Wrap("secret", new JsonObject
             {
-                ["id"] = Guid.NewGuid().ToString(),
+                ["id"] = secret.Id,
+                ["_id"] = secret.Id,
                 ["secretKey"] = selectedKey,
-                ["secretValue"] = value,
+                ["secretValue"] = secret.Value,
+                ["secretComment"] = "",
                 ["workspace"] = project,
                 ["environment"] = environment,
+                ["secretPath"] = "/",
+                ["type"] = "shared",
+                ["createdAt"] = Date,
+                ["updatedAt"] = Date,
                 ["version"] = 1,
                 ["secretValueHidden"] = false
             }));

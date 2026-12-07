@@ -16,10 +16,12 @@ internal sealed class AuthenticationIssuanceTrial : IAsyncDisposable
     private readonly object gate = new();
     private AuthenticationIssuanceOwner? reservation;
     private AuthenticationIssuanceCaptured? captured;
+    private AuthenticationIssuanceIngress? settledIngress;
     private AuthenticationIssuanceIssuer? issuer;
+    private AuthenticationIssuanceDelivery? settledDelivery;
     private Func<DispatchEvidence>? receipt;
     private int stage;
-    private bool busy, failed, closed;
+    private bool busy, failed, closed, opened;
     internal AuthenticationIssuanceDisposition? Outcome { get; private set; }
     internal DispatchEvidence? OriginalEvidence { get; private set; }
 
@@ -54,6 +56,7 @@ internal sealed class AuthenticationIssuanceTrial : IAsyncDisposable
         trial.Require(trial.reservation.CollisionChecked && trial.reservation.PreEnrolled &&
             trial.reservation.Remaining.Length == 0);
         await trial.StepAsync(AuthenticationIssuanceStep.Open, null, token);
+        trial.opened = true;
         return trial;
     }
 
@@ -77,53 +80,60 @@ internal sealed class AuthenticationIssuanceTrial : IAsyncDisposable
         Require(packet.Ingress.Length <= 1 && packet.Issuers.Length == 1 &&
             packet.Deliveries.Length == 1 && packet.Access.Length == 0, "effect-mismatch");
         var ingress = packet.Ingress.SingleOrDefault()?.Content;
-        issuer = packet.Issuers[0].Content;
+        var candidateIssuer = packet.Issuers[0].Content;
         var delivery = packet.Deliveries[0].Content;
-        Require((ingress is null ? issuer.Request == "" && issuer.IngressEvent == "" &&
-                issuer.Disposition == AuthenticationIssuanceDisposition.NonApplied :
+        Require((ingress is null ? candidateIssuer.Request == "" && candidateIssuer.IngressEvent == "" &&
+                candidateIssuer.Disposition == AuthenticationIssuanceDisposition.NonApplied :
                 AuthenticationIssuanceContract.Text(ingress.Request) && ingress.Identity == root.Identity &&
                 ingress.Method == root.Method && ingress.Path == "/api/v1/auth/" + root.Method + "/login" &&
-                issuer.Request == ingress.Request && issuer.IngressEvent == ingress.Header.Event) &&
-            issuer.Identity == root.Identity && issuer.Method == root.Method &&
-            AuthenticationIssuanceContract.Text(issuer.StateRevision) &&
-            delivery.Request == issuer.Request && delivery.IssuerEvent == issuer.Header.Event &&
+                candidateIssuer.Request == ingress.Request && candidateIssuer.IngressEvent == ingress.Header.Event) &&
+            candidateIssuer.Identity == root.Identity && candidateIssuer.Method == root.Method &&
+            AuthenticationIssuanceContract.Text(candidateIssuer.StateRevision) &&
+            delivery.Request == candidateIssuer.Request && delivery.IssuerEvent == candidateIssuer.Header.Event &&
             delivery.Settled && !delivery.ResponseDelivered, "effect-mismatch");
         // A separately signed label is not a documented incomplete issuer state.
-        Require(issuer.Disposition != AuthenticationIssuanceDisposition.Partial);
-        Require(Enum.IsDefined(issuer.Disposition), "effect-mismatch");
-        if (issuer.Disposition == AuthenticationIssuanceDisposition.NonApplied)
+        Require(candidateIssuer.Disposition != AuthenticationIssuanceDisposition.Partial);
+        Require(Enum.IsDefined(candidateIssuer.Disposition), "effect-mismatch");
+        if (candidateIssuer.Disposition == AuthenticationIssuanceDisposition.NonApplied)
         {
-            Require(issuer.MetadataId == "" && issuer.CredentialWitness == "" &&
+            Require(candidateIssuer.MetadataId == "" && candidateIssuer.CredentialWitness == "" &&
                 packet.Metadata.Length == 0 && packet.Captures.Length == 0, "effect-mismatch");
+            settledIngress = ingress;
+            issuer = candidateIssuer;
+            settledDelivery = delivery;
         }
         else
         {
-            Require(ingress is { Authorized: true } && Guid.TryParseExact(issuer.MetadataId, "D", out var metadataId) &&
-                metadataId != Guid.Empty && !reservation!.Borrowed.Any(b => b.Id == issuer.MetadataId) &&
+            Require(ingress is { Authorized: true } && Guid.TryParseExact(candidateIssuer.MetadataId, "D", out var metadataId) &&
+                metadataId != Guid.Empty && !reservation!.Borrowed.Any(b => b.Id == candidateIssuer.MetadataId) &&
                 packet.Metadata.Length == 1 && packet.Captures.Length <= 1, "effect-mismatch");
             var metadata = packet.Metadata[0].Content;
-            Require(metadata.Request == issuer.Request && metadata.IssuerEvent == issuer.Header.Event &&
+            Require(metadata.Request == candidateIssuer.Request && metadata.IssuerEvent == candidateIssuer.Header.Event &&
                 metadata.Identity == root.Identity && metadata.Method == root.Method &&
-                metadata.MetadataId == issuer.MetadataId && metadata.StateRevision == issuer.StateRevision &&
-                metadata.CredentialWitness == issuer.CredentialWitness &&
+                metadata.MetadataId == candidateIssuer.MetadataId && metadata.StateRevision == candidateIssuer.StateRevision &&
+                metadata.CredentialWitness == candidateIssuer.CredentialWitness &&
                 metadata.Policy == root.Policy && metadata.Active, "effect-mismatch");
             Require(packet.Captures.Length == 1); // Missing capture is unavailable, not Partial.
             var capture = packet.Captures[0].Content;
-            Require(capture.Request == issuer.Request && capture.IssuerEvent == issuer.Header.Event &&
+            Require(capture.Request == candidateIssuer.Request && capture.IssuerEvent == candidateIssuer.Header.Event &&
                 capture.Identity == root.Identity && capture.Method == root.Method &&
-                capture.MetadataId == issuer.MetadataId && capture.StateRevision == issuer.StateRevision &&
-                capture.CredentialWitness == issuer.CredentialWitness, "effect-mismatch");
+                capture.MetadataId == candidateIssuer.MetadataId && capture.StateRevision == candidateIssuer.StateRevision &&
+                capture.CredentialWitness == candidateIssuer.CredentialWitness, "effect-mismatch");
             Require(capture.PrivateDeliveryReady);
+            settledIngress = ingress;
+            issuer = candidateIssuer;
+            settledDelivery = delivery;
             try
             {
                 captured = await source.TakeCaptureAsync(root, capture.Header.Event, token);
                 Require(captured.CaptureEvent == capture.Header.Event &&
-                    AuthenticationIssuanceContract.EqualWitness(issuer.CredentialWitness,
+                    AuthenticationIssuanceContract.EqualWitness(candidateIssuer.CredentialWitness,
                         AuthenticationIssuanceContract.Witness(root, key, captured.Material)), "effect-mismatch");
             }
             catch
             {
-                failed = true; captured?.Dispose(); captured = null;
+                lock (gate) failed = true;
+                captured?.Dispose(); captured = null;
                 throw;
             }
         }
@@ -202,7 +212,7 @@ internal sealed class AuthenticationIssuanceTrial : IAsyncDisposable
             if (step is AuthenticationIssuanceStep.Reserve or AuthenticationIssuanceStep.Open or AuthenticationIssuanceStep.Arm)
                 Require(packet.Ingress.Length + packet.Issuers.Length + packet.Deliveries.Length +
                     packet.Metadata.Length + packet.Captures.Length + packet.Access.Length == 0, "effect-mismatch");
-            failed = false;
+            lock (gate) failed = false;
             return packet;
         }
         finally { lock (gate) busy = false; }
@@ -213,7 +223,7 @@ internal sealed class AuthenticationIssuanceTrial : IAsyncDisposable
         var owner = packet.Owner.Content;
         Require(owner.Exclusive && owner.PreEnrolled && owner.CollisionChecked && owner.Terminal &&
             owner.PendingIssuers == 0 && owner.PendingCaptures == 0 && owner.PendingDeliveries == 0 &&
-            owner.Registrations == (step == AuthenticationIssuanceStep.Close ? 0 : 1) &&
+            owner.Registrations == (step == AuthenticationIssuanceStep.Release ? 0 : 1) &&
             owner.Enrolled.Length == 7 && owner.Enrolled.Select(e => e.Kind).Distinct().Count() == 7 &&
             owner.Enrolled.All(e => Enum.IsDefined(e.Kind) && e.Root == root.Id && e.Nonce == root.Nonce &&
                 AuthenticationIssuanceContract.Text(e.Slot)) &&
@@ -237,28 +247,38 @@ internal sealed class AuthenticationIssuanceTrial : IAsyncDisposable
             closed = true;
         }
         captured?.Dispose(); captured = null;
-        // Release local copies even when remote Close is interrupted or rejects.
+        // Release local copies even when remote recovery or release rejects.
         CryptographicOperations.ZeroMemory(key);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         try
         {
-            var packet = await source.StepAsync(root, AuthenticationIssuanceStep.Close, null,
-                ReadOnlyMemory<byte>.Empty, deadline.Token);
-            Owner(packet, AuthenticationIssuanceStep.Close);
+            DispatchEvidence? currentReceipt = receipt?.Invoke();
+            Require(OriginalEvidence is null || currentReceipt == OriginalEvidence, "cleanup-incomplete");
+            var recovered = await source.RecoverAsync(root, deadline.Token);
+            verifier.Packet(recovered, AuthenticationIssuanceStep.Recover);
+            var release = AuthenticationIssuanceRelease.Admit(root, recovered, reservation, opened,
+                currentReceipt, OriginalEvidence, issuer, settledDelivery, settledIngress);
+            var recoveredIssuer = recovered.Issuers[0].Content;
+            string? expectedRevoked = recoveredIssuer.Disposition == AuthenticationIssuanceDisposition.Applied
+                ? recoveredIssuer.MetadataId : null;
+            Require(receipt is null || receipt() == currentReceipt, "cleanup-incomplete");
+            var packet = await source.ReleaseAsync(root, release, deadline.Token);
+            Owner(packet, AuthenticationIssuanceStep.Release);
             var owner = packet.Owner.Content;
             Require(owner.KeysReleased && owner.Registrations == 0 && owner.Remaining.Length == 0 &&
-                (issuer is not { Disposition: AuthenticationIssuanceDisposition.Applied } ||
-                    owner.RevokedMetadata.Contains(issuer.MetadataId)) &&
+                (expectedRevoked is null ? owner.RevokedMetadata.Length == 0 :
+                    owner.RevokedMetadata.Length == 1 && owner.RevokedMetadata[0] == expectedRevoked) &&
                 packet.Ingress.Length + packet.Issuers.Length + packet.Deliveries.Length +
-                    packet.Metadata.Length + packet.Captures.Length + packet.Access.Length == 0, "cleanup-incomplete");
+                    packet.Metadata.Length + packet.Captures.Length + packet.Access.Length == 0 &&
+                (receipt is null || receipt() == currentReceipt), "cleanup-incomplete");
         }
-        catch (Exception e) when (e is NativeCaseFailureException or OperationCanceledException)
+        catch (Exception)
         { throw new NativeCaseFailureException("cleanup-incomplete"); }
         finally { verifier.Dispose(); }
     }
     private void Require(bool condition, string code = "observer-unavailable")
     {
-        if (!condition) failed = true;
+        if (!condition) lock (gate) failed = true;
         AuthenticationIssuanceContract.Require(condition, code);
     }
     public override string ToString() => "[AuthenticationIssuanceTrial]";

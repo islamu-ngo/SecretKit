@@ -10,13 +10,14 @@ namespace SecretKit.Infisical.Conformance.Tests;
 internal static class InfisicalStaticFamilies
 {
     public static void Register(NativeCaseRegistry registry, NativeEnvironment env,
-        IReadOnlyList<NativeCaseDefinition> expected, IBulkAuxiliarySource? bulkAuxiliary = null)
+        IReadOnlyList<NativeCaseDefinition> expected, IBulkAuxiliarySource? bulkAuxiliary = null,
+        HttpMessageHandler? bulkAuxiliaryTransport = null)
     {
         InfisicalClientEffects.Register(registry, env, expected);
         InfisicalNativeReadEffects.Register(registry, env, expected);
         InfisicalNativeInventoryEffects.Register(registry, env, expected);
         InfisicalStaticChangesEffects.Register(registry, env, expected);
-        NativeBulkEffects.Register(registry, env, expected, bulkAuxiliary);
+        NativeBulkEffects.Register(registry, env, expected, bulkAuxiliary, bulkAuxiliaryTransport);
     }
 
     internal static T Input<T>(NativeEnvironment env, string family, NativeCaseDefinition definition)
@@ -128,6 +129,7 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
     private readonly string scope;
     private readonly List<(string Parent, string Name, string? Id)> folders = [];
     private bool retainForRecovery;
+    private string? importSource;
     internal StaticFixtureInput Input { get; }
     internal InfisicalConnection Setup { get; }
     internal InfisicalConnection Runtime { get; }
@@ -140,14 +142,7 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
     internal StaticOwnedFixture(NativeEnvironment env, StaticFixtureInput input,
         NativeCaseProbe probe, string scope)
     {
-        if (string.IsNullOrWhiteSpace(input.OwnedNamespace) || input.OwnedNamespace == "/" ||
-            !input.OwnedNamespace.StartsWith('/') ||
-            input.OwnedNamespace.Split('/').Any(p => p is "." or "..") ||
-            !Guid.TryParse(input.EnvironmentId, out _) || input.Seeds is null ||
-            input.Seeds.Length > 128 || input.Seeds.Any(s => string.IsNullOrWhiteSpace(s.Key)) ||
-            input.Seeds.Select(s => s.Key).Distinct(StringComparer.Ordinal).Count() != input.Seeds.Length ||
-            input.ApiRevision != StaticApiRevision.SecretsV4FoldersV2)
-            throw new NativeCaseFailureException("missing-input");
+        ValidateInput(input);
         this.env = env;
         Input = input;
         this.probe = probe;
@@ -157,6 +152,18 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
         Denied = env.CreateDeniedClient();
         Administrative = env.CreateClient(NativeIdentityRole.Administrative);
         Observer = env.CreateObserverClient();
+    }
+
+    internal static void ValidateInput(StaticFixtureInput input)
+    {
+        if (string.IsNullOrWhiteSpace(input.OwnedNamespace) || input.OwnedNamespace == "/" ||
+            !input.OwnedNamespace.StartsWith('/') ||
+            input.OwnedNamespace.Split('/').Any(p => p is "." or "..") ||
+            !Guid.TryParse(input.EnvironmentId, out _) || input.Seeds is null ||
+            input.Seeds.Length > 128 || input.Seeds.Any(s => string.IsNullOrWhiteSpace(s.Key)) ||
+            input.Seeds.Select(s => s.Key).Distinct(StringComparer.Ordinal).Count() != input.Seeds.Length ||
+            input.ApiRevision != StaticApiRevision.SecretsV4FoldersV2)
+            throw new NativeCaseFailureException("missing-input");
     }
 
     internal SecretReference Secret(InfisicalConnection client, string key, string? folder = null,
@@ -186,20 +193,19 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
         var target = new SecretReference(Setup.Authority, new InfisicalFolderAddress(
             Input.ProjectId, Input.Environment, Input.EnvironmentId, parent, name: name));
         var receipt = Setup.CreateReceipt(target);
-        // Ownership is recorded before send, so a lost setup response still gets name-scoped cleanup.
-        // Child cleanup must run before root deletion; sibling sources still follow the root.
-        int cleanupIndex = childOfRoot ? 0 : folders.Count;
-        folders.Insert(cleanupIndex, (parent, name, null));
+        // An uncertain setup blocks ancestor cleanup but grants no deletion authority.
+        int cleanupIndex = folders.Count;
+        folders.Add((parent, name, null));
         SecretOutcome<InfisicalFolder> created = await new InfisicalPolicyClient(Setup).CreateFolderAsync(target,
             Authority(Setup, NativeIdentityRole.Setup, parent), receipt, cancellationToken: token);
         probe.Contract(created.IsSuccess && receipt.Evidence == DispatchEvidence.Applied,
             NativeFailure.MissingPrerequisite);
-        folders[cleanupIndex] = (parent, name, created.Value.Id);
         var observedTarget = new SecretReference(Observer.Authority, new InfisicalFolderAddress(
             Input.ProjectId, Input.Environment, Input.EnvironmentId, parent, created.Value.Id, name));
         SecretOutcome<InfisicalFolder> observed = await new InfisicalInventoryClient(Observer).GetFolderAsync(observedTarget, token);
         probe.Contract(observed.IsSuccess && observed.Value.Name == name &&
             observed.Value.Id == created.Value.Id, NativeFailure.ObserverUnavailable);
+        folders[cleanupIndex] = (parent, name, created.Value.Id);
         return (path, created.Value.Id);
     }
 
@@ -282,18 +288,33 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
 
     internal void RetainForRecovery() => retainForRecovery = true;
 
-    public async ValueTask DisposeAsync()
+    // Imported reads create the destination first and the source as its sibling.
+    // Record the edge before sending the import, even if its acknowledgement is lost.
+    internal void RequireDestinationRemovalBeforeSource(string sourceFolder) => importSource = sourceFolder;
+
+    public async ValueTask DisposeAsync() => _ = await DisposeAndConfirmAsync();
+
+    internal async ValueTask<bool> DisposeAndConfirmAsync()
     {
         bool clean = !retainForRecovery;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         try
         {
-            if (retainForRecovery) return;
-            // Sibling source folders are created after the destination; remove its imports first.
-            foreach (var folder in folders)
+            if (retainForRecovery) return false;
+            var retained = new List<string>();
+            bool destinationRemoved = false;
+            foreach (var folder in folders.OrderByDescending(f => f.Parent.Count(c => c == '/')))
             {
+                string path = folder.Parent + "/" + folder.Name;
                 try
                 {
+                    if (folder.Id is null || path == importSource && !destinationRemoved ||
+                        retained.Any(p => p == path || p.StartsWith(path + "/", StringComparison.Ordinal)))
+                    {
+                        clean = false;
+                        retained.Add(path);
+                        continue;
+                    }
                     var target = new SecretReference(Administrative.Authority, new InfisicalFolderAddress(
                         Input.ProjectId, Input.Environment, Input.EnvironmentId, folder.Parent,
                         folder.Id, folder.Name));
@@ -301,15 +322,22 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
                     SecretOutcome<InfisicalFolder> result = await new InfisicalPolicyClient(Administrative).DeleteFolderAsync(target,
                         Authority(Administrative, NativeIdentityRole.Administrative, folder.Parent),
                         receipt, forceDelete: true, cancellationToken: deadline.Token);
+                    var observer = new InfisicalInventoryClient(Observer);
+                    var exact = await observer.GetFolderAsync(new(Observer.Authority, target.Address), deadline.Token);
                     var scopeTarget = new SecretReference(Observer.Authority, new InfisicalFolderAddress(
                         Input.ProjectId, Input.Environment, Input.EnvironmentId, folder.Parent));
                     SecretOutcome<InfisicalNativeList<InfisicalFolder>> remaining =
-                        await new InfisicalInventoryClient(Observer).ListFoldersAsync(scopeTarget, cancellationToken: deadline.Token);
-                    clean &= (result.IsSuccess || AbsenceWitness.Concealed(result)) &&
-                        remaining.IsSuccess && remaining.Value.IsComplete &&
-                        !remaining.Value.Items.Any(f => f.Name == folder.Name);
+                        await observer.ListFoldersAsync(scopeTarget, cancellationToken: deadline.Token);
+                    if (result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied &&
+                        AbsenceWitness.Holds(exact, remaining, new(folder.Id, folder.Name, f => f.Id, f => f.Name)))
+                    {
+                        if (path == Folder) destinationRemoved = true;
+                        continue;
+                    }
                 }
-                catch (Exception) { clean = false; }
+                catch (Exception) { /* Unconfirmed removal must block ancestor cleanup. */ }
+                clean = false;
+                retained.Add(path);
             }
         }
         finally
@@ -321,8 +349,9 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
             }
             env.ConfirmPrerequisite(scope, "approved-sandbox-cleanup",
                 clean ? NativeObservation.Matched : NativeObservation.Mismatched);
-            if (!clean) probe.Contract(false, NativeFailure.CleanupIncomplete);
+            if (!clean) probe.MarkCleanupIncomplete();
         }
+        return clean;
     }
 }
 

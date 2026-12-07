@@ -6,6 +6,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 internal sealed class PeriodicRenewalTrial : IAsyncDisposable
 {
     private readonly IInfisicalPeriodicRenewalSource source;
+    private readonly PeriodicRenewalLifetime baseline;
     private readonly HashSet<string> events = new(StringComparer.Ordinal);
     private long sequence = -1;
     private DateTimeOffset at;
@@ -13,36 +14,44 @@ internal sealed class PeriodicRenewalTrial : IAsyncDisposable
     private bool armed;
     private bool settled;
     private bool inspected;
+    private InfisicalPeriodicTokenSession? session;
+    private InfisicalTokenRenewal? live;
+    private PeriodicRenewalReceipt? returned;
+    private SecretStatus observedStatus = SecretStatus.Unknown;
     internal PeriodicRenewalRoot Root { get; }
     internal PeriodicRenewalBinding Binding { get; private set; } = null!;
     internal PeriodicRenewalArm Arm { get; private set; } = null!;
     internal PeriodicRenewalSettlement Settlement { get; private set; } = null!;
     internal PeriodicRenewalArrival? Arrival { get; private set; }
 
-    private PeriodicRenewalTrial(IInfisicalPeriodicRenewalSource source, PeriodicRenewalRoot root)
+    private PeriodicRenewalTrial(IInfisicalPeriodicRenewalSource source, PeriodicRenewalRoot root,
+        PeriodicRenewalLifetime baseline)
     {
         this.source = source;
         Root = root;
+        this.baseline = baseline;
+        at = baseline.OriginalIssuedAt;
     }
 
     internal static PeriodicRenewalRoot CreateRoot(PeriodicRenewalInput input, NativeCaseDefinition row,
         bool expectsRequest, PeriodicRenewalBoundary boundary) =>
         new(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), row.Key.Identity,
-            row.Key.Operation, row.Key.Variant, row.Key.Case, "v0.166.3", input.Deployment,
+            row.Key.Operation, row.Key.Variant, row.Key.Case, NativeEnvironment.AdmittedRuntimeRelease, input.Deployment,
             input.SourceIdentity, input.Epoch, input.Source, input.IdentityId, input.TokenRow,
             expectsRequest, boundary);
 
     internal static async ValueTask<PeriodicRenewalTrial> OpenAsync(IInfisicalPeriodicRenewalSource source,
         PeriodicRenewalInput input, NativeCaseDefinition row, SecretMaterial borrowed,
         InfisicalTokenLifetimeEvidence evidence, bool expectsRequest, PeriodicRenewalBoundary boundary,
-        CancellationToken token)
+        NativeCaseProbe probe, CancellationToken token)
     {
         Require(Text(input.Deployment) && Text(input.SourceIdentity) && Text(input.Epoch) &&
             Text(input.IdentityId) && Text(input.TokenRow) && Text(input.Capability) &&
             Text(input.AllowedKey) && Text(input.DeniedKey) && input.AllowedKey != input.DeniedKey &&
             Enum.IsDefined(input.Source) && input.SourceIdentity is not
                 ("setup" or "runtime" or "denied" or "administrative" or "observer"), "missing-input");
-        var trial = new PeriodicRenewalTrial(source, CreateRoot(input, row, expectsRequest, boundary));
+        var baseline = PeriodicRenewalLifetime.From(evidence);
+        var trial = new PeriodicRenewalTrial(source, CreateRoot(input, row, expectsRequest, boundary), baseline);
         // Cleanup ownership exists before any remote registration can be created.
         try
         {
@@ -51,11 +60,33 @@ internal sealed class PeriodicRenewalTrial : IAsyncDisposable
             trial.Stamp(binding.Stamp);
             Require(Text(binding.CredentialHandle) && binding.ExactCredentialRowJoin &&
                 binding.IndependentJournal && binding.BorrowedIdentityAndGrants);
-            Require(binding.Lifetime == PeriodicRenewalLifetime.From(evidence), "effect-mismatch");
+            Require(binding.Lifetime == baseline, "effect-mismatch");
             trial.Binding = binding;
             return trial;
         }
-        catch { await trial.DisposeAsync(); throw; }
+        catch
+        {
+            try { await trial.DisposeAsync(); }
+            catch (Exception) { probe.MarkCleanupIncomplete(); }
+            throw;
+        }
+    }
+
+    internal void Attach(InfisicalPeriodicTokenSession attached)
+    {
+        Require(!closed && session is null, "contract-mismatch");
+        session = attached;
+    }
+
+    internal void RecordStatus(SecretStatus status) => observedStatus = status;
+
+    internal async ValueTask<PeriodicRenewalReceipt> StopAndSnapshotAsync(SecretStatus status)
+    {
+        Require(!closed && session is not null && returned is null, "contract-mismatch");
+        observedStatus = status;
+        await session!.StopAsync();
+        live = session.LastRenewal;
+        return returned = new(live?.Evidence, status);
     }
 
     internal async ValueTask ExpireAsync(CancellationToken token)
@@ -108,7 +139,11 @@ internal sealed class PeriodicRenewalTrial : IAsyncDisposable
             (Arrival is null || s.RequestId == Arrival.RequestId));
         Require(Root.ExpectsRequest ? receipt.Evidence is not null :
             receipt.Evidence is null && s.Outcome == PeriodicRenewalOutcome.NonApplied);
+        Require(receipt.Evidence != InfisicalRenewalEvidence.NotDispatched ||
+            s.OriginalRequests == 0 && s.Outcome == PeriodicRenewalOutcome.NonApplied);
         Require(Root.Boundary == PeriodicRenewalBoundary.None || Arrival is not null);
+        Require(receipt.Status != SecretStatus.Success || !Root.ExpectsRequest ||
+            s.Outcome == PeriodicRenewalOutcome.Applied && s.OriginalCommits == 1, "effect-mismatch");
         Require(receipt.Evidence != InfisicalRenewalEvidence.Applied ||
             s.Outcome == PeriodicRenewalOutcome.Applied && s.OriginalCommits == 1, "effect-mismatch");
         Require(receipt.Evidence != InfisicalRenewalEvidence.Rejected ||
@@ -120,25 +155,36 @@ internal sealed class PeriodicRenewalTrial : IAsyncDisposable
         {
             Require(s.OriginalRequests == 1 && s.OriginalCommits == 1 && s.CapturedLifetime is not null &&
                 Text(s.CapturedTokenRow) && Text(s.CapturedCredentialHandle), "effect-mismatch");
+            Require(s.CapturedCredentialHandle == s.CredentialHandle
+                ? s.CapturedTokenRow == Root.TokenRow && s.CapturedLifetime == s.OriginalLifetime
+                : s.CapturedTokenRow != Root.TokenRow, "effect-mismatch");
             // Every lifetime component is authenticated by the source. Renewal may
             // change expiry only, including the borrowed row's qualified expiry.
-            Require((s.OriginalLifetime with { ExpiresAt = Binding.Lifetime.ExpiresAt }) == Binding.Lifetime &&
-                (s.CapturedLifetime! with { ExpiresAt = Binding.Lifetime.ExpiresAt }) == Binding.Lifetime &&
-                s.OriginalLifetime.ExpiresAt >= Binding.Lifetime.ExpiresAt &&
-                s.CapturedLifetime!.ExpiresAt >= Binding.Lifetime.ExpiresAt &&
-                WithinEstablishedCeiling(Binding.Lifetime, s.OriginalLifetime.ExpiresAt) &&
-                WithinEstablishedCeiling(Binding.Lifetime, s.CapturedLifetime.ExpiresAt), "effect-mismatch");
+            Require(QualifiedRenewalLifetime(Binding.Lifetime, s.OriginalLifetime) &&
+                QualifiedRenewalLifetime(Binding.Lifetime, s.CapturedLifetime!), "effect-mismatch");
         }
         Settlement = s;
         // Terminal Partial is recorded but never promoted into a passing effect.
         Require(s.Outcome != PeriodicRenewalOutcome.Partial, "effect-mismatch");
     }
 
+    internal static bool QualifiedRenewalLifetime(PeriodicRenewalLifetime baseline, PeriodicRenewalLifetime current) =>
+        (current with { ExpiresAt = baseline.ExpiresAt }) == baseline &&
+        current.ExpiresAt >= baseline.ExpiresAt &&
+        WithinEstablishedCeiling(baseline, current.ExpiresAt);
+
     private static bool WithinEstablishedCeiling(PeriodicRenewalLifetime baseline, DateTimeOffset expiresAt) =>
         baseline.Lifetime switch
         {
-            InfisicalTokenLifetime.Finite => expiresAt - baseline.OriginalIssuedAt <= baseline.ReportedMaximumTtl,
-            InfisicalTokenLifetime.Periodic => baseline.AbsoluteLifetimeLimit is not { } limit || expiresAt <= limit,
+            InfisicalTokenLifetime.Finite =>
+                baseline.ReportedMaximumTtl > TimeSpan.Zero &&
+                baseline.Period is null &&
+                baseline.AbsoluteLifetimeLimit is null &&
+                baseline.ReportedMaximumTtl <= DateTimeOffset.MaxValue - baseline.OriginalIssuedAt &&
+                expiresAt <= baseline.OriginalIssuedAt.ToUniversalTime() + baseline.ReportedMaximumTtl,
+            InfisicalTokenLifetime.Periodic =>
+                baseline.Period is { } period && period > TimeSpan.Zero &&
+                (baseline.AbsoluteLifetimeLimit is not { } limit || expiresAt <= limit),
             _ => false
         };
 
@@ -173,12 +219,29 @@ internal sealed class PeriodicRenewalTrial : IAsyncDisposable
         closed = true;
         try
         {
+            if (session is not null)
+                await session.StopAsync();
+            var currentLive = session?.LastRenewal;
+            Require(session is null || (session.State == InfisicalTokenSessionState.Stopped &&
+                (live is null || ReferenceEquals(live, currentLive))), "cleanup-incomplete");
+            PeriodicRenewalReceipt? Current() => session is null ? null :
+                new PeriodicRenewalReceipt(session.LastRenewal?.Evidence, returned?.Status ?? observedStatus);
+            var local = Current();
+            Require(returned is null || returned == local, "cleanup-incomplete");
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var c = await source.CloseAsync(Root, deadline.Token);
+            var recovery = await source.RecoverAsync(Root, deadline.Token);
+            Stamp(recovery.Stamp, Binding?.Stamp.Registration);
+            Require(session is null || (ReferenceEquals(currentLive, session.LastRenewal) &&
+                Current() == local && session.State == InfisicalTokenSessionState.Stopped), "cleanup-incomplete");
+            var release = PeriodicRenewalRelease.Admit(Root, baseline, recovery, local, Binding, Arm, Arrival, Settlement, armed);
+            var c = await source.ReleaseAsync(release, deadline.Token);
             Require(c.Root == Root && c.OriginalTerminal && c.ExcludesLateWork && c.CompleteInventory &&
                 c.BorrowedIdentityAndGrants && c.QualifiedLifetimePreserved &&
                 c.OwnedCapturedResourcesAbsent && c.PrivateCopiesDestroyed &&
-                c.Registrations == 0 && c.PendingWork == 0 && c.PendingDeliveries == 0, "cleanup-incomplete");
+                c.Registrations == 0 && c.PendingWork == 0 && c.PendingDeliveries == 0 &&
+                (session is null || (ReferenceEquals(currentLive, session.LastRenewal) &&
+                    Current() == local && session.State == InfisicalTokenSessionState.Stopped)),
+                "cleanup-incomplete");
         }
         catch (Exception) { throw new NativeCaseFailureException("cleanup-incomplete"); }
     }

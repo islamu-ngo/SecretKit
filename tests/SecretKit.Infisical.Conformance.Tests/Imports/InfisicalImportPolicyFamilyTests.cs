@@ -98,6 +98,32 @@ public sealed class InfisicalImportPolicyFamilyTests
     }
 
     [Test]
+    [Arguments("rejected-visible", "GetTagAsync", "missing-prerequisite", true, false)]
+    [Arguments("rejected-absent", "GetTagAsync", "missing-prerequisite", false, false)]
+    [Arguments("unverified", "GetTagAsync", "observer-unavailable", true, false)]
+    [Arguments("verified", "GetTagAsync", "observed", false, true)]
+    [Arguments("verified", "CreateTagAsync", "observed", false, true)]
+    [Arguments("verified", "UpdateTagAsync", "observed", false, true)]
+    [Arguments("verified", "DeleteTagAsync", "observed", false, false)]
+    [Arguments("renamed-retained", "UpdateTagAsync", "cleanup-incomplete", true, true)]
+    public async Task TagCleanupRequiresAcknowledgedAndIndependentlyVerifiedIdentity(
+        string mode, string method, string reason, bool incomplete, bool administrativeDelete)
+    {
+        await using var backend = new Backend { TagCleanupMode = mode };
+        var d = await DefinitionAsync(method, "independent-effect");
+        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Organization", d, OrganizationInput(true)));
+
+        var result = await RunAsync(env, d);
+
+        await Assert.That(backend.AdministrativeTagDeletes.ToArray()).IsEquivalentTo(
+            administrativeDelete ? new[] { backend.AcknowledgedTagId } : Array.Empty<string?>());
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(incomplete);
+        await Assert.That(result.EffectObserved).IsEqualTo(reason is "observed" or "cleanup-incomplete");
+        await Assert.That(backend.ResourceCount).IsEqualTo(incomplete ? 1 : 0);
+    }
+
+    [Test]
     [Arguments("DeleteEnvironmentAsync", false)]
     [Arguments("RestoreEnvironmentAsync", false)]
     [Arguments("DeleteEnvironmentAsync", true)]
@@ -118,8 +144,35 @@ public sealed class InfisicalImportPolicyFamilyTests
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(method == "RestoreEnvironmentAsync" ?
             "observer-unavailable" : "effect-mismatch");
-        await Assert.That(result.CleanupIncomplete).IsEqualTo(invalidRead);
-        await Assert.That(backend.ResourceCount).IsEqualTo(invalidRead ? 1 : 0);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(backend.ResourceCount).IsEqualTo(1);
+        await Assert.That(backend.AdminEnvironmentDeletes.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("rejected-visible", "GetEnvironmentAsync", "missing-prerequisite", true, false)]
+    [Arguments("rejected-absent", "GetEnvironmentAsync", "missing-prerequisite", false, false)]
+    [Arguments("unverified", "GetEnvironmentAsync", "observer-unavailable", true, false)]
+    [Arguments("fresh-wrong-position", "GetEnvironmentAsync", "cleanup-incomplete", true, false)]
+    [Arguments("conflicting-live", "DeleteEnvironmentAsync", "effect-mismatch", true, false)]
+    [Arguments("duplicate-deleted", "DeleteEnvironmentAsync", "effect-mismatch", true, false)]
+    [Arguments("missing-deleted", "DeleteEnvironmentAsync", "effect-mismatch", true, false)]
+    [Arguments("exact", "DeleteEnvironmentAsync", "observed", false, true)]
+    [Arguments("exact", "RestoreEnvironmentAsync", "observed", false, true)]
+    public async Task EnvironmentCleanupRequiresAcknowledgedAndCorroboratedIdentity(
+        string mode, string method, string reason, bool incomplete, bool deleted)
+    {
+        await using var backend = new Backend { EnvironmentCleanupMode = mode };
+        var d = await DefinitionAsync(method, "independent-effect");
+        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Organization", d, OrganizationInput(true)));
+        var result = await RunAsync(env, d);
+        await Assert.That(backend.AdminEnvironmentDeletes.ToArray()).IsEquivalentTo(
+            deleted ? new[] { backend.SeededEnvironmentId } : Array.Empty<string?>());
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(reason is "observed" or "cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(incomplete);
+        await Assert.That(backend.EnvironmentCount).IsEqualTo(incomplete ? 1 : 0);
+        await Assert.That(backend.ResourceCount).IsEqualTo(backend.EnvironmentCount);
     }
 
     [Test]
@@ -222,6 +275,29 @@ public sealed class InfisicalImportPolicyFamilyTests
             await using var backend = new Backend { LoseResponse = lost, PartialBatch = input.PartialBatch };
             using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Organization", d, input));
             var result = await RunAsync(env, d);
+            if (lost && d.Key.Operation == "i.runtime.InfisicalClient.CreateEnvironmentAsync" &&
+                v is "position.omitted" or "position.value")
+            {
+                await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete").Because(v);
+                await Assert.That(result.Passed).IsFalse();
+                await Assert.That(result.EffectObserved).IsTrue();
+                await Assert.That(result.CleanupIncomplete).IsTrue();
+                await Assert.That(backend.EnvironmentCount).IsEqualTo(1);
+                await Assert.That(backend.ResourceCount).IsEqualTo(1);
+                await Assert.That(backend.AdminEnvironmentDeletes.Count).IsEqualTo(0);
+                continue;
+            }
+            if (lost && d.Key.Operation == "i.runtime.InfisicalClient.CreateTagAsync" && v == "input.target-color")
+            {
+                await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+                await Assert.That(result.Passed).IsFalse();
+                await Assert.That(result.EffectObserved).IsFalse();
+                await Assert.That(result.CleanupIncomplete).IsTrue();
+                await Assert.That(backend.TagCount).IsEqualTo(1);
+                await Assert.That(backend.ResourceCount).IsEqualTo(1);
+                await Assert.That(backend.AdministrativeTagDeletes.Count).IsEqualTo(0);
+                continue;
+            }
             await Assert.That(result.ReasonCode).IsEqualTo("observed").Because(d.Key.Operation + "/" + v + "/" + d.Key.Case);
             await Assert.That(backend.ResourceCount).IsEqualTo(0);
         }
@@ -277,6 +353,35 @@ public sealed class InfisicalImportPolicyFamilyTests
 
         await Assert.That(result.ReasonCode).IsEqualTo("contract-mismatch");
         await Assert.That(backend.ResourceCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ImportedGroupOrderDistinguishesEnvironmentsSharingAPath(bool reverseObserver)
+    {
+        await using var backend = new Backend { ReverseObserverImportedGroups = reverseObserver };
+        var d = await DefinitionAsync("ReadImportedSecretsAsync", "independent-effect", "group-order.preserved");
+        var defaults = ImportInput(true);
+        var input = defaults with
+        {
+            TwoGroups = true,
+            SupplySourceEnvironment = true,
+            Replacement = defaults.Replacement with
+            { Environment = "replacement-env", EnvironmentId = ReplacementEnvironmentId }
+        };
+        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-Imports", d, input));
+
+        var result = await RunAsync(env, d);
+
+        await Assert.That(backend.RuntimeImportedGroups).IsEqualTo(2);
+        await Assert.That(result.ReasonCode).IsEqualTo(reverseObserver ? "effect-mismatch" : "observed");
+        await Assert.That(result.Passed).IsEqualTo(!reverseObserver);
+        await Assert.That(result.EffectObserved).IsEqualTo(!reverseObserver);
+        await Assert.That(backend.ObserverImportedGroups).IsEqualTo(2);
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(backend.ResourceCount).IsEqualTo(0);
+        await Assert.That(backend.SecretCount).IsEqualTo(0);
     }
 
     [Test]
@@ -455,6 +560,46 @@ public sealed class InfisicalImportPolicyFamilyTests
         await Assert.That(backend.RuleDeletionCount).IsEqualTo(1);
         await Assert.That(backend.FolderCount).IsEqualTo(reportReplacement ? 1 : 0);
         await Assert.That(backend.ResourceCount).IsEqualTo(reportReplacement ? 1 : 0);
+    }
+
+    [Test]
+    [Arguments("wrong-folder", "observer-unavailable", false, false)]
+    [Arguments("foreign-name", "observer-unavailable", false, false)]
+    [Arguments("duplicate-id", "observer-unavailable", false, false)]
+    [Arguments("hidden-from-list", "effect-mismatch", false, false)]
+    [Arguments("wrong-constraint", "effect-mismatch", true, true)]
+    [Arguments("unconfirmed-absence", "effect-mismatch", true, false)]
+    [Arguments("authorized-rename-and-clear", "observed", true, true)]
+    public async Task ValidationCleanupRequiresUnambiguousExactOwnedIdentity(string fault, string reason,
+        bool deletes, bool confirmed)
+    {
+        await using var backend = new Backend { RuleCleanupFault = fault };
+        string method = fault switch
+        {
+            "wrong-folder" or "foreign-name" => "GetValidationRuleAsync",
+            "authorized-rename-and-clear" => "UpdateValidationRuleAsync",
+            _ => "CreateValidationRuleAsync"
+        };
+        var d = await DefinitionAsync(method, "independent-effect", "kind.StaticSecrets");
+        var input = PolicyInput(method);
+        if (fault == "authorized-rename-and-clear")
+            input = input with
+            {
+                Change = input.Change with
+                { Name = "selected-rename", SupplyEnvironment = false, ClearEnvironment = true }
+            };
+        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-ValidationPolicies", d, input));
+
+        var result = await RunAsync(env, d);
+
+        await Assert.That(backend.AdministrativeRuleDeletes.Count).IsEqualTo(deletes ? 1 : 0);
+        if (deletes)
+            await Assert.That(backend.AdministrativeRuleDeletes.Single()).IsEqualTo(backend.AcknowledgedRuleId);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.Passed).IsEqualTo(reason == "observed");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!confirmed);
+        await Assert.That(backend.FolderCount).IsEqualTo(confirmed ? 0 : 1);
+        await Assert.That(backend.RuleCount).IsEqualTo(deletes ? 0 : 1);
     }
 
     [Test]
@@ -817,6 +962,12 @@ public sealed class InfisicalImportPolicyFamilyTests
         internal int FolderCount { get { lock (folders) return folders.Count; } }
         internal int SecretCount { get { lock (folders) return secrets.Count; } }
         internal int ImportCount { get { lock (folders) return imports.Count; } }
+        internal int TagCount { get { lock (folders) return tags.Count; } }
+        internal int EnvironmentCount { get { lock (folders) return environments.Count; } }
+        internal string? EnvironmentCleanupMode { get; init; }
+        internal string? SeededEnvironmentId { get; private set; }
+        internal List<string> AdminEnvironmentDeletes { get; } = [];
+        private int observerLiveEnvironmentReads;
         internal HashSet<string> Roles { get; } = [];
         internal int ResourceCount
         {
@@ -846,15 +997,25 @@ public sealed class InfisicalImportPolicyFamilyTests
         private JsonObject? removedImport;
         internal bool ReportReplacementRuleAfterRemoval { get; init; }
         internal int RuleDeletionCount { get; private set; }
+        internal string? RuleCleanupFault { get; init; }
+        internal string? AcknowledgedRuleId { get; private set; }
+        internal List<string> AdministrativeRuleDeletes { get; } = [];
+        internal int RuleCount { get { lock (folders) return rules.Count; } }
         private JsonObject? replacementRule;
         internal int SelectedImportReadCount { get; private set; }
         internal bool IgnoreImportEnvironmentChange { get; init; }
         internal bool DeliverFromOldEnvironment { get; init; }
+        internal bool ReverseObserverImportedGroups { get; init; }
+        internal int RuntimeImportedGroups { get; private set; }
+        internal int ObserverImportedGroups { get; private set; }
         internal string? DuplicateImported { get; init; }
         internal bool DuplicateObserverOnly { get; init; }
         internal bool DuplicateOrganizationInventory { get; init; }
         internal bool IgnoreValidation { get; init; }
         internal bool DenyCleanup { get; init; }
+        internal string? TagCleanupMode { get; init; }
+        internal string? AcknowledgedTagId { get; private set; }
+        internal List<string> AdministrativeTagDeletes { get; } = [];
         internal bool WrongDeletedEnvironmentName { get; init; }
         internal bool InvalidSoftDeletedRead { get; init; }
         internal bool RetainEnvironmentOnHardDelete { get; init; }
@@ -968,11 +1129,21 @@ public sealed class InfisicalImportPolicyFamilyTests
                         ["deleteAfter"] = e["deleteAfter"]!.DeepClone(),
                         ["deletedBy"] = null
                     }).ToArray());
+                if (EnvironmentCleanupMode == "conflicting-live" && project["deletedEnvironments"] is JsonArray { Count: 1 } deleted)
+                    project["environments"]!.AsArray().Add(new JsonObject
+                    {
+                        ["id"] = deleted[0]!["id"]!.DeepClone(),
+                        ["name"] = deleted[0]!["name"]!.DeepClone(),
+                        ["slug"] = deleted[0]!["slug"]!.DeepClone()
+                    });
+                if (EnvironmentCleanupMode == "duplicate-deleted" && project["deletedEnvironments"] is JsonArray { Count: 1 } duplicate)
+                    duplicate.Add(duplicate[0]!.DeepClone());
+                if (EnvironmentCleanupMode == "missing-deleted") project.Remove("deletedEnvironments");
                 return (200, Response("project", project));
             }
             if (path.Contains("/environments", StringComparison.Ordinal))
-                return EnvironmentState(method, path, b, uri.Query.Contains("hardDelete=true", StringComparison.Ordinal));
-            if (path.Contains("/tags", StringComparison.Ordinal)) return TagState(method, path, b);
+                return EnvironmentState(method, path, b, uri.Query.Contains("hardDelete=true", StringComparison.Ordinal), role);
+            if (path.Contains("/tags", StringComparison.Ordinal)) return TagState(method, path, role, b);
             if (path.StartsWith("/api/v2/secret-imports", StringComparison.Ordinal)) return ImportState(method, uri, b, role);
             if (path.StartsWith("/api/v1/secret-validation-rules", StringComparison.Ordinal)) return RuleState(method, uri, b, role);
             if (path.StartsWith("/api/v4/secrets", StringComparison.Ordinal)) return SecretState(method, uri, b, role);
@@ -1119,7 +1290,7 @@ public sealed class InfisicalImportPolicyFamilyTests
             }
             return result;
         }
-        private (int, JsonObject) EnvironmentState(string method, string path, JsonObject b, bool hardDelete)
+        private (int, JsonObject) EnvironmentState(string method, string path, JsonObject b, bool hardDelete, string role)
         {
             bool restore = path.EndsWith("/restore", StringComparison.Ordinal);
             string selector = path.Split('/')[restore ? ^2 : ^1];
@@ -1128,8 +1299,16 @@ public sealed class InfisicalImportPolicyFamilyTests
                 JsonObject e = Stamp();
                 e["projectId"] = "project"; e["name"] = b["name"]!.DeepClone();
                 e["slug"] = b["slug"]!.DeepClone(); e["position"] = b["position"]?.DeepClone() ?? JsonValue.Create(1);
+                if (EnvironmentCleanupMode == "rejected-absent") return (403, new());
                 environments.Add(Text(e, "id"), e);
+                if (EnvironmentCleanupMode == "rejected-visible") return (403, new());
+                if (role == "setup") SeededEnvironmentId = Text(e, "id");
                 return (200, EnvironmentResponse(e, mutation: true));
+            }
+            if (method == "DELETE" && hardDelete && role == "administrative")
+            {
+                AdminEnvironmentDeletes.Add(selector);
+                if (EnvironmentCleanupMode is "rejected-visible" or "unverified") return (403, new());
             }
             JsonObject? found = environments.Values.SingleOrDefault(e => Text(e, "id") == selector || Text(e, "slug") == selector);
             if (found is null) return (404, new());
@@ -1155,25 +1334,53 @@ public sealed class InfisicalImportPolicyFamilyTests
                 if (hardDelete && !RetainEnvironmentOnHardDelete) environments.Remove(Text(found, "id"));
             }
             else result = EnvironmentResponse(found, mutation: method != "GET");
+            if (method == "GET" && role == "observer")
+            {
+                if (EnvironmentCleanupMode == "unverified") result["environment"]!["name"] = "foreign";
+                if (EnvironmentCleanupMode == "fresh-wrong-position" && ++observerLiveEnvironmentReads == 3)
+                    result["environment"]!["position"] = 99;
+            }
             if (restore && WrongRestorePosition) result["environment"]!["position"] = 6;
             return (200, result);
         }
-        private (int, JsonObject) TagState(string method, string path, JsonObject b)
+        private (int, JsonObject) TagState(string method, string path, string role, JsonObject b)
         {
             if (method == "GET" && path.EndsWith("/tags", StringComparison.Ordinal)) return (200, List("tags", tags.Values));
             if (method == "POST")
             {
                 JsonObject tag = Stamp(); tag["projectId"] = "project"; tag["slug"] = b["slug"]!.DeepClone();
-                tag["color"] = b["color"]!.DeepClone(); tags.Add(Text(tag, "id"), tag);
+                tag["color"] = b["color"]!.DeepClone();
+                if (TagCleanupMode == "rejected-absent") return (403, new());
+                tags.Add(Text(tag, "id"), tag);
+                if (TagCleanupMode == "rejected-visible") return (403, new());
+                AcknowledgedTagId = Text(tag, "id");
                 return (200, Response("tag", tag));
             }
             string selector = path.Split('/').Last();
+            if (method == "DELETE" && role == "administrative")
+            {
+                AdministrativeTagDeletes.Add(selector);
+                if (TagCleanupMode is "rejected-visible" or "unverified") return (403, new());
+            }
             JsonObject? found = tags.Values.SingleOrDefault(t => Text(t, "id") == selector || Text(t, "slug") == selector);
             if (found is null) return (404, new());
             if (method == "PATCH") { found["slug"] = b["slug"]!.DeepClone(); found["color"] = b["color"]!.DeepClone(); }
             var result = Response("tag", found);
-            if (method == "GET") result["tag"]!["name"] = found["slug"]!.DeepClone();
-            if (method == "DELETE") tags.Remove(Text(found, "id"));
+            if (method == "GET")
+            {
+                result["tag"]!["name"] = found["slug"]!.DeepClone();
+                if (TagCleanupMode == "unverified" && role == "observer") result["tag"]!["color"] = "#000000";
+            }
+            if (method == "DELETE")
+            {
+                tags.Remove(Text(found, "id"));
+                if (TagCleanupMode == "renamed-retained")
+                {
+                    var replacement = (JsonObject)found.DeepClone();
+                    replacement["id"] = Guid.NewGuid().ToString();
+                    tags.Add(Text(replacement, "id"), replacement);
+                }
+            }
             return (200, result);
         }
         private (int, JsonObject) ImportState(string method, Uri uri, JsonObject b, string role)
@@ -1221,6 +1428,12 @@ public sealed class InfisicalImportPolicyFamilyTests
                             var items = group["secrets"]!.AsArray();
                             if (items.Count > 1) items[1] = items[0]!.DeepClone();
                         }
+                }
+                if (role == "runtime") RuntimeImportedGroups = groups.Count;
+                if (role == "observer")
+                {
+                    ObserverImportedGroups = groups.Count;
+                    if (ReverseObserverImportedGroups) groups.Reverse();
                 }
                 return (200, List("secrets", groups));
             }
@@ -1330,7 +1543,10 @@ public sealed class InfisicalImportPolicyFamilyTests
             string path = uri.AbsolutePath;
             if (method == "GET" && uri.Query.Length != 0)
             {
-                var observed = List("secretValidationRules", rules.Values);
+                var observed = List("secretValidationRules", role == "observer" && RuleCleanupFault == "hidden-from-list"
+                    ? [] : rules.Values);
+                if (role == "observer" && RuleCleanupFault == "duplicate-id" && rules.Count != 0)
+                    observed["secretValidationRules"]!.AsArray().Add(rules.Values.Single().DeepClone());
                 if (role == "observer" && replacementRule is { } replacement)
                     observed["secretValidationRules"]!.AsArray().Add(replacement.DeepClone());
                 return (200, observed);
@@ -1342,11 +1558,25 @@ public sealed class InfisicalImportPolicyFamilyTests
                 foreach (var field in b) rule[field.Key] = field.Value?.DeepClone();
                 rule["environment"] = b["environment"] is null ? null :
                     new JsonObject { ["id"] = EnvironmentId, ["name"] = "Env", ["slug"] = Text(b, "environment") };
-                rules.Add(Text(rule, "id"), rule);
-                return (201, Response("secretValidationRule", rule));
+                string createdId = Text(rule, "id");
+                AcknowledgedRuleId = createdId;
+                var ack = Response("secretValidationRule", rule);
+                if (RuleCleanupFault == "wrong-folder") rule["secretPath"] = "/outside-fixture";
+                if (RuleCleanupFault == "foreign-name") rule["name"] = "foreign-rule";
+                if (RuleCleanupFault is "wrong-constraint" or "unconfirmed-absence")
+                    rule["valueConstraints"]!["regexPattern"] = "^different";
+                rules.Add(createdId, rule);
+                return (201, ack);
             }
             string id = path.Split('/').Last();
-            if (method == "DELETE") RuleDeletionCount++;
+            if (method == "DELETE")
+            {
+                RuleDeletionCount++;
+                if (role == "administrative") AdministrativeRuleDeletes.Add(id);
+            }
+            if (role == "observer" && method == "GET" && RuleCleanupFault == "unconfirmed-absence" &&
+                AdministrativeRuleDeletes.Contains(id))
+                return (403, new());
             if (!rules.TryGetValue(id, out JsonObject? found)) return (404, new());
             if (method == "PATCH")
                 foreach (var field in b)

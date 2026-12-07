@@ -12,6 +12,7 @@ internal sealed class InfisicalPeriodicRenewalSource(InfisicalLifecycleObservers
     private readonly Dictionary<string, PeriodicRenewalRoot> roots = new(StringComparer.Ordinal);
     private readonly HashSet<string> calls = new(StringComparer.Ordinal);
     private readonly HashSet<string> closed = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PeriodicRenewalStamp> fences = new(StringComparer.Ordinal);
 
     public ValueTask<PeriodicRenewalBinding> OpenAsync(PeriodicRenewalRoot root, SecretMaterial borrowed,
         SecretMaterial capability, CancellationToken token)
@@ -19,11 +20,12 @@ internal sealed class InfisicalPeriodicRenewalSource(InfisicalLifecycleObservers
         lock (roots)
         {
             PeriodicRenewalTrial.Require(root.SourceIdentity == identity && root.Source == kind &&
-                root.ProviderVersion == "v0.166.3" && !roots.ContainsKey(root.Id) &&
+                root.ProviderVersion == NativeEnvironment.AdmittedRuntimeRelease && !roots.ContainsKey(root.Id) &&
                 roots.Values.All(r => r.Nonce != root.Nonce), "missing-input");
             roots.Add(root.Id, root); // retained even if the Open reply is lost
+            PeriodicRenewalTrial.Require(calls.Add(root.Id + "/open"));
         }
-        return Post<PeriodicRenewalBinding>(root, "open", w =>
+        return channel.PostAsync<PeriodicRenewalBinding>("periodic-renewal/open", w =>
         {
             Write(w, "root", root);
             Material(w, "borrowed", borrowed);
@@ -51,8 +53,25 @@ internal sealed class InfisicalPeriodicRenewalSource(InfisicalLifecycleObservers
             Write(w, "arm", arm);
             Material(w, "actual", actualSdkMaterial);
         }, token);
-    public ValueTask<PeriodicRenewalCleanup> CloseAsync(PeriodicRenewalRoot root, CancellationToken token) =>
-        Post<PeriodicRenewalCleanup>(root, "close", w => Write(w, "root", root), token);
+    public async ValueTask<PeriodicRenewalRecovery> RecoverAsync(PeriodicRenewalRoot root, CancellationToken token)
+    {
+        var result = await Post<PeriodicRenewalRecovery>(root, "recover", w => Write(w, "root", root), token);
+        PeriodicRenewalTrial.Require(result.Stamp.Root == root, "cleanup-incomplete");
+        if (result.Releasable)
+            lock (roots) fences.Add(root.Id, result.Stamp);
+        return result;
+    }
+
+    public ValueTask<PeriodicRenewalCleanup> ReleaseAsync(PeriodicRenewalRelease release, CancellationToken token)
+    {
+        var stamp = release.Fence;
+        lock (roots) PeriodicRenewalTrial.Require(fences.Remove(stamp.Root.Id, out var saved) && stamp == saved, "cleanup-incomplete");
+        return Post<PeriodicRenewalCleanup>(stamp.Root, "release", w =>
+        {
+            Write(w, "fence", stamp);
+            w.WriteString("censusHash", release.CensusHash);
+        }, token);
+    }
 
     private ValueTask<T> Post<T>(PeriodicRenewalRoot root, string method,
         Action<Utf8JsonWriter> fields, CancellationToken token) where T : notnull
@@ -60,18 +79,14 @@ internal sealed class InfisicalPeriodicRenewalSource(InfisicalLifecycleObservers
         lock (roots)
         {
             PeriodicRenewalTrial.Require(roots.TryGetValue(root.Id, out var registered) && registered == root &&
-                !closed.Contains(root.Id) && calls.Add(root.Id + "/" + method));
-            if (method == "close") closed.Add(root.Id);
+                (!closed.Contains(root.Id) || method == "release") && calls.Add(root.Id + "/" + method));
+            if (method == "recover") closed.Add(root.Id);
         }
         return channel.PostAsync<T>("periodic-renewal/" + method, fields, token);
     }
 
-    private static void Material(Utf8JsonWriter writer, string name, SecretMaterial material)
-    {
-        char[] copy = material.ExportCharacters();
-        try { writer.WriteString(name, copy); }
-        finally { Array.Clear(copy); }
-    }
+    private static void Material(Utf8JsonWriter writer, string name, SecretMaterial material) =>
+        material.Use((writer, name), static (value, state) => state.writer.WriteString(state.name, value));
     private static void Write<T>(Utf8JsonWriter writer, string name, T value)
     {
         writer.WritePropertyName(name);

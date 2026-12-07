@@ -63,7 +63,7 @@ internal sealed class AuthTemplatePermissionVerifier : IDisposable
             Require(valid && p.RootHash == AuthTemplatePermissionContract.Hash(root) && p.Writer == pin.Writer && p.Channel == pin.Channel &&
                 p.Schema == pin.Schema && p.KeyHash == AuthTemplatePermissionContract.RawHash(key.ExportSubjectPublicKeyInfo()) &&
                 p.Step == step && p.Terminal && p.Pending == 0 && p.Count == p.Events.Length && p.Events.Length > 0 &&
-                (step != AuthTemplatePermissionStep.Close || p.Fenced));
+                (step is not (AuthTemplatePermissionStep.Recover or AuthTemplatePermissionStep.Release) || p.Fenced));
             string head = "";
             for (int i = 0; i < p.Events.Length; i++)
             {
@@ -84,7 +84,7 @@ internal sealed class AuthTemplatePermissionVerifier : IDisposable
     }
     private static bool Allowed(AuthTemplatePermissionJournal journal, string kind) => kind == "enroll" || journal switch
     {
-        AuthTemplatePermissionJournal.Ownership => kind is "reserve" or "bind" or "retire" or "close",
+        AuthTemplatePermissionJournal.Ownership => kind is "reserve" or "bind" or "retire" or "recover" or "close",
         AuthTemplatePermissionJournal.Issuer => kind is "bind" or "credential" or "retire",
         AuthTemplatePermissionJournal.Storage => kind is "bind" or "change" or "retire",
         AuthTemplatePermissionJournal.Policy => kind is "change",
@@ -140,11 +140,19 @@ internal sealed class AuthTemplatePermissionVerifier : IDisposable
                 storage.Any(b => b.CanonicalId == c.Principal && b.Kind == (c.Kind == MemberPermissionActorKind.User ? "user" : "machine")));
         Credentials = allCredentials.Where(c => !retired.Any(r => r.Id == c.Id)).ToArray();
         if (step == AuthTemplatePermissionStep.Reserve) Require(storage.Length == 0 && allCredentials.Length == 0);
-        if (step == AuthTemplatePermissionStep.Close)
+        if (step == AuthTemplatePermissionStep.Recover)
+        {
+            Require(retired.Length == 0);
+            var recovers = packet.Values<AuthTemplatePermissionOwner>(AuthTemplatePermissionJournal.Ownership, "recover");
+            var closes = packet.Values<AuthTemplatePermissionOwner>(AuthTemplatePermissionJournal.Ownership, "close");
+            Require(recovers.Length >= 1 && Same(owner, recovers[^1]) && closes.Length == 0);
+        }
+        if (step == AuthTemplatePermissionStep.Release)
         {
             Require(retired.Length == storage.Length && Credentials.All(c => !c.Owned));
+            var recovers = packet.Values<AuthTemplatePermissionOwner>(AuthTemplatePermissionJournal.Ownership, "recover");
             var closes = packet.Values<AuthTemplatePermissionOwner>(AuthTemplatePermissionJournal.Ownership, "close");
-            Require(closes.Length == 1 && Same(owner, closes[0]));
+            Require(recovers.Length >= 1 && Same(owner, recovers[^1]) && closes.Length == 1 && Same(owner, closes[0]));
         }
     }
     private void CheckState(AuthTemplatePermissionPacket packet, AuthTemplatePermissionStep step)
@@ -157,7 +165,7 @@ internal sealed class AuthTemplatePermissionVerifier : IDisposable
             string id = c.After?.Id ?? c.Before?.Id ?? "";
             Require(id.Length > 0 && Same(policies.GetValueOrDefault(id), c.Before) && c.PreviousHash == AuthTemplatePermissionContract.Hash(c.Before));
             Require(c.Request != "bootstrap" || !AuthTemplatePermissionContract.Create(root.Operation) && c.Before is null && c.After!.Actions.Length == 0);
-            Require(c.Request != "cleanup" || step == AuthTemplatePermissionStep.Close && c.After is null);
+            Require(c.Request != "cleanup" || step == AuthTemplatePermissionStep.Release && c.After is null);
             if (c.After is null) policies.Remove(id); else policies[id] = c.After;
         }
         Policies = policies.Values.ToArray();
@@ -167,7 +175,7 @@ internal sealed class AuthTemplatePermissionVerifier : IDisposable
             string id = c.After?.Id ?? c.Before?.Id ?? "";
             Require(id.Length > 0 && members.GetValueOrDefault(id) == c.Before);
             Require(c.Request != "bootstrap" || c.Before is null && c.After!.Role == "");
-            Require(c.Request != "cleanup" || step == AuthTemplatePermissionStep.Close && c.After is null);
+            Require(c.Request != "cleanup" || step == AuthTemplatePermissionStep.Release && c.After is null);
             if (c.After is not null && c.After.Role.Length > 0)
                 Require(Bindings.Any(b => b.CanonicalId == c.After.Assignment && b.Kind == "role-assignment" && b.Scope == c.After.Organization));
             if (c.After is null) members.Remove(id); else members[id] = c.After;
@@ -183,11 +191,11 @@ internal sealed class AuthTemplatePermissionVerifier : IDisposable
                 Require(b is not null && b.Kind == "template" && b.Intent != AuthTemplatePermissionPlan.Created &&
                     c.Before is null && c.Commit == b.Commit && Same(c.After, plan.Initial(b.Intent, Id)));
             }
-            if (c.Request == "cleanup") Require(step == AuthTemplatePermissionStep.Close && c.After is null);
+            if (c.Request == "cleanup") Require(step == AuthTemplatePermissionStep.Release && c.After is null);
             if (c.After is null) states.Remove(c.Target); else states[c.Target] = c.After;
         }
         Inventory = states.Values.ToArray();
-        if (step == AuthTemplatePermissionStep.Close) Require(Inventory.Length == 0 && Policies.Length == 0 && Members.Length == 0);
+        if (step == AuthTemplatePermissionStep.Release) Require(Inventory.Length == 0 && Policies.Length == 0 && Members.Length == 0);
     }
     private void CheckRequests(AuthTemplatePermissionPacket packet)
     {

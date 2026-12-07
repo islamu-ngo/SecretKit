@@ -26,7 +26,7 @@ internal sealed class GatewayPatchTrial(IGatewayPatchObserver source, GatewayPat
         CancellationToken token)
     {
         Require(seconds is >= 1 and <= 900 && Text(root.Id) && Text(root.CaseIdentity) &&
-            root.ProviderVersion == "v0.166.3" && Text(root.DeploymentId) && Text(root.RootNonce) &&
+            root.ProviderVersion == NativeEnvironment.AdmittedManagementRelease && Text(root.DeploymentId) && Text(root.RootNonce) &&
             Text(root.OrganizationId) && Text(root.OriginalName) && Text(root.Renamed) &&
             root.OriginalName != root.Renamed && Enum.IsDefined(root.Source) &&
             (root.Source == GatewayPatchSource.ControlledFixture) == (root.SourceProfile == "controlled-fixture"),
@@ -70,7 +70,13 @@ internal sealed class GatewayPatchTrial(IGatewayPatchObserver source, GatewayPat
         busy = false;
     }
 
-    internal async ValueTask CompleteAsync(DispatchEvidence receipt, CancellationToken token)
+    internal ValueTask CompleteSeedAsync(string acknowledgedId, CancellationToken token) =>
+        CompleteAsync(DispatchEvidence.Applied, acknowledgedId, token);
+
+    internal ValueTask CompleteAsync(DispatchEvidence receipt, CancellationToken token) =>
+        CompleteAsync(receipt, null, token);
+
+    private async ValueTask CompleteAsync(DispatchEvidence receipt, string? acknowledgedId, CancellationToken token)
     {
         Require(!closed && !busy && arm is not null);
         busy = true;
@@ -78,8 +84,9 @@ internal sealed class GatewayPatchTrial(IGatewayPatchObserver source, GatewayPat
         arm = null;
         using var deadline = Deadline(token);
         var facts = await source.CompleteAsync(original, receipt, deadline.Token);
-        Require(facts.Arm == original && facts.Disposition == receipt && Text(facts.GatewayId) &&
-            (original.GatewayId is null || facts.GatewayId == original.GatewayId) &&
+        string? expectedId = original.Operation == "Create" ? acknowledgedId : original.GatewayId;
+        Require(facts.Arm == original && facts.Disposition == receipt && Text(expectedId) &&
+            facts.GatewayId == expectedId &&
             Unique(events, facts.EventId) && Next(facts.Sequence, facts.SettledAt) &&
             facts.OriginalAttemptSettled && facts.ExcludesLateApplication);
         bool any = facts.AuthenticationApplied || facts.NameApplied;

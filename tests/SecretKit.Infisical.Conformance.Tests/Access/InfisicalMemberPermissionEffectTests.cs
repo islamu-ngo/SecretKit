@@ -55,6 +55,30 @@ public sealed class InfisicalMemberPermissionEffectTests
     }
 
     [Test]
+    [Arguments("")]
+    [Arguments("terminal-action-ingress")]
+    [Arguments("terminal-access-decision")]
+    [Arguments("terminal-policy-commit")]
+    [Arguments("terminal-storage-change")]
+    public async Task MemberCleanupRejectsUnmatchedTerminalActionEvidence(string fault)
+    {
+        await using var provider = new InfisicalMemberPermissionFixture(fault);
+        string operation = fault == "terminal-policy-commit" ? "CreateOrganizationRole" : "UpdateOrganizationRole";
+        var result = await RunAsync(provider, "i.management.RoleChangeOperations." + operation,
+            "permission.Member.read", "independent-effect");
+
+        bool clean = fault.Length == 0;
+        await Assert.That(result.ReasonCode).IsEqualTo(clean ? "observed" : "cleanup-incomplete");
+        await Assert.That(result.Passed).IsEqualTo(clean);
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!clean);
+        await Assert.That(provider.Originals).IsEqualTo(1);
+        await Assert.That(provider.Closes).IsEqualTo(1);
+        await Assert.That(provider.Registrations).IsEqualTo(0);
+        await Clean(provider);
+    }
+
+    [Test]
     [Arguments("i.management.ProjectTemplateOperations.CreateProjectTemplate", "template-echo")]
     [Arguments("i.management.ProjectTemplateOperations.UpdateProjectTemplate", "template-echo")]
     [Arguments("i.management.RoleChangeOperations.CreateProjectRole", "assignment-echo")]

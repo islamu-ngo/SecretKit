@@ -15,10 +15,14 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
     private AuditPermissionPolicy[] policies = [];
     private AuditPermissionState[] census = [];
     private readonly HashSet<string> observedReadRequests = new(StringComparer.Ordinal);
-    private int stage, reads, seedCount;
+    private readonly List<AuditPermissionSeedAttempt> seeds = [];
+    private readonly List<AuditPermissionWriteAttempt> policyWrites = [];
+    private AuditPermissionPolicy[] armedPolicies = [];
+    private string? settledCommitHistory, activatedCommitHistory, membershipBeforeActivation;
+    private int stage, reads;
     private string? observedAccessHash;
     private string revision = "policy-1";
-    private bool closed, failed, busy, finalAccessObserved;
+    private bool closed, released, failed, busy, finalAccessObserved;
     private AuditPermissionReceipt? activation;
     internal AuditPermissionPlan Plan { get; }
     internal AuditPermissionIssued Issued => issued ?? throw new NativeCaseFailureException("observer-unavailable");
@@ -80,36 +84,59 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
             policies = AuditPermissionContract.Template(root.Operation) ? [.. policies, commits[0].Policy] : [commits[0].Policy];
         }
         CheckPolicies(packet); CheckJoins(packet, after);
+        if (activate) activatedCommitHistory = AuditPermissionContract.Hash(packet.Policy.Payload.Content.Commits);
     }
-    internal async ValueTask PublishedAsync(bool after, AuditPermissionSeedReceipt[] receipts, CancellationToken token)
+    internal async ValueTask SeedAsync(NativeEnvironment env, AuditPermissionSeed seed, CancellationToken token)
     {
-        Require(receipts.Select(r => r.Seed).SequenceEqual(Plan.WindowSeeds(after, Outcome)), "effect-mismatch");
+        Require(!closed && !busy && !failed && (stage == (int)AuditPermissionStep.PublishedBefore || stage == (int)AuditPermissionStep.PublishedAfter) &&
+            Plan.WindowSeeds(stage == (int)AuditPermissionStep.PublishedAfter, Outcome).Contains(seed) &&
+            seeds.All(a => a.Seed != seed));
+        busy = failed = true;
+        try { await AuditPermissionClient.SeedAsync(env, root, Issued, seed, seeds.Add, token); failed = false; }
+        finally { busy = false; }
+    }
+
+    internal async ValueTask PublishedAsync(bool after, CancellationToken token)
+    {
+        var window = Plan.WindowSeeds(after, Outcome);
+        Require(seeds.Where(a => a.Seed.Window == Plan.Window(after, Outcome)).Select(a => a.Seed).SequenceEqual(window) &&
+            seeds.All(a => a.Receipt.Evidence == DispatchEvidence.Applied && a.AcknowledgedId is not null), "effect-mismatch");
         var packet = await StepAsync(after ? AuditPermissionStep.PublishedAfter : AuditPermissionStep.PublishedBefore, null, token);
-        var seeds = packet.Storage.Payload.Content.Seeds;
-        Require(seeds.Length == seedCount + receipts.Length, "effect-mismatch");
-        foreach (var r in receipts)
-        {
-            var commit = seeds.SingleOrDefault(s => s.Seed == r.Seed.Key);
-            Require(commit is not null && r.Target == commit.Target && r.Receipt.IntentHash == commit.InputHash &&
-                r.Receipt.Evidence == DispatchEvidence.Applied && r.Receipt.Native.Evidence == r.Receipt.Evidence &&
-                r.Receipt.Status == SecretStatus.Success && !r.Receipt.Cancelled, "effect-mismatch");
-        }
-        seedCount = seeds.Length; census = packet.Storage.Payload.Content.Inventory.ToArray(); CheckPolicies(packet);
+        census = packet.Storage.Payload.Content.Inventory.ToArray(); CheckPolicies(packet);
     }
     internal async ValueTask BeginAsync(bool after, CancellationToken token)
     { var packet = await StepAsync(after ? AuditPermissionStep.After : AuditPermissionStep.Before, null, token); CheckCensus(packet); }
     internal async ValueTask ArmAsync(CancellationToken token)
-    { var packet = await StepAsync(AuditPermissionStep.Arm, null, token); CheckCensus(packet); CheckPolicies(packet); }
+    {
+        var packet = await StepAsync(AuditPermissionStep.Arm, null, token); CheckCensus(packet); CheckPolicies(packet);
+        CheckJoins(packet, false);
+        armedPolicies = policies.ToArray();
+        membershipBeforeActivation = AuditPermissionContract.Hash(packet.Membership.Payload.Content);
+    }
+    internal IDisposable RetainPolicy(AuditPermissionWriteAttempt attempt)
+    {
+        Require(!failed && !closed && !busy && policyWrites.All(a => a.Phase != attempt.Phase) &&
+            (attempt.Phase == "original" ? stage == (int)AuditPermissionStep.Settle :
+                attempt.Phase == "activation" && stage == (int)AuditPermissionStep.SeedAfter && Outcome == AuditPermissionOutcome.Applied));
+        policyWrites.Add(attempt);
+        busy = true;
+        return new PolicyDispatch(this);
+    }
+    private sealed class PolicyDispatch(AuditPermissionTrial trial) : IDisposable
+    {
+        public void Dispose() => trial.busy = false;
+    }
     internal async ValueTask SettleAsync(AuditPermissionReceipt receipt, CancellationToken token)
     {
-        Require(Original is null && receipt.Native.Evidence == receipt.Evidence, "effect-mismatch"); Original = receipt;
+        Require(Original is null && policyWrites.Any(a => a.Phase == "original" && ReferenceEquals(a.Receipt, receipt.Native) &&
+            a.Input == receipt.IntentHash) && receipt.Native.Evidence == receipt.Evidence, "effect-mismatch"); Original = receipt;
+        bool cancel = root.Boundary == "cancellation-boundary", denied = root.Boundary == "denied-authority", lost = root.Boundary == "lost-response-no-replay";
+        Require(receipt.Evidence == (cancel ? DispatchEvidence.NotDispatched : denied ? DispatchEvidence.Rejected : lost ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied) &&
+            receipt.Cancelled == (cancel || lost) && (receipt.Cancelled ? receipt.Status is null : receipt.Status == (denied ? SecretStatus.Denied : SecretStatus.Success)), "effect-mismatch");
         var packet = await StepAsync(AuditPermissionStep.Settle, null, token);
         var ingress = packet.Ingress.Payload.Content.Where(e => e.Phase == "original").ToArray();
         var commits = packet.Policy.Payload.Content.Commits;
-        bool cancel = root.Boundary == "cancellation-boundary", denied = root.Boundary == "denied-authority", lost = root.Boundary == "lost-response-no-replay";
-        Require(ingress.Length == (cancel ? 0 : 1) && commits.Length <= 1 && (!(cancel || denied) || commits.Length == 0) &&
-            receipt.Evidence == (cancel ? DispatchEvidence.NotDispatched : denied ? DispatchEvidence.Rejected : lost ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied) &&
-            receipt.Cancelled == (cancel || lost) && (receipt.Cancelled ? receipt.Status is null : receipt.Status == (denied ? SecretStatus.Denied : SecretStatus.Success)), "effect-mismatch");
+        Require(ingress.Length == (cancel ? 0 : 1) && commits.Length <= 1 && (!(cancel || denied) || commits.Length == 0), "effect-mismatch");
         foreach (var e in ingress)
             Require(e.Actor == (denied ? root.Authorities.Denied : root.Authorities.Administrative) && e.Kind == MemberPermissionActorKind.Machine &&
                 e.Organization == root.Organization && e.Authorized == !denied && e.IntentHash == receipt.IntentHash &&
@@ -125,10 +152,12 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
         }
         Require(lost || (cancel || denied ? Outcome == AuditPermissionOutcome.NonApplied : Outcome == AuditPermissionOutcome.Applied), "effect-mismatch");
         CheckCensus(packet); CheckPolicies(packet); Require(receipt.Native.Evidence == receipt.Evidence, "effect-mismatch");
+        settledCommitHistory = AuditPermissionContract.Hash(commits);
     }
     internal void Activated(AuditPermissionReceipt receipt)
     {
         Require(stage == (int)AuditPermissionStep.SeedAfter && !failed && activation is null && receipt.Evidence == DispatchEvidence.Applied &&
+            policyWrites.Any(a => a.Phase == "activation" && ReferenceEquals(a.Receipt, receipt.Native) && a.Input == receipt.IntentHash) &&
             receipt.Native.Evidence == receipt.Evidence && receipt.Status == SecretStatus.Success && !receipt.Cancelled, "effect-mismatch"); activation = receipt;
     }
     internal async ValueTask ObserveAsync(bool after, AuditPermissionAttempt[] attempts, CancellationToken token)
@@ -186,16 +215,18 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
     private void CheckCensus(AuditPermissionPacket p) => Require(p.Storage.Payload.Content.Inventory.SequenceEqual(census), "effect-mismatch");
     private void CheckPolicies(AuditPermissionPacket p) => Require(AuditPermissionContract.Hash(p.Policy.Payload.Content.Inventory.OrderBy(p => p.Resource)) ==
         AuditPermissionContract.Hash(policies.OrderBy(p => p.Resource)), "effect-mismatch");
-    private void CheckJoins(AuditPermissionPacket packet, bool after)
+    private void CheckJoins(AuditPermissionPacket packet, bool after, bool? applied = null)
     {
-        bool copy = after && AuditPermissionContract.Template(root.Operation) && Outcome == AuditPermissionOutcome.Applied;
-        bool assigned = !AuditPermissionContract.Create(root.Operation) || after && Outcome == AuditPermissionOutcome.Applied && !copy;
-        var expected = Issued.Actors.Select((actor, i) => new AuditPermissionJoin(actor.Principal,
+        var current = new AuditPermissionIssued(Issued.Actors, packet.Storage.Payload.Content.Bindings);
+        bool effect = applied ?? Outcome == AuditPermissionOutcome.Applied;
+        bool copy = after && AuditPermissionContract.Template(root.Operation) && effect;
+        bool assigned = !AuditPermissionContract.Create(root.Operation) || after && effect && !copy;
+        var expected = current.Actors.Select((actor, i) => new AuditPermissionJoin(actor.Principal,
             actor.Kind == MemberPermissionActorKind.User ? "user" : "machine", actor.Organization,
-            root.ScopeProfile == AuditPermissionScope.Project ? Issued.Id(AuditPermissionPlan.Project) : "", Issued.Id(Plan.ActorMembership(i)),
-            i == 0 && assigned, i == 0 && assigned ? Issued.Id(Plan.PolicyKey) : "", i == 0 && assigned ? Plan.Slug : "no-access", true, "accepted")).ToList();
-        if (copy) expected.Add(new(Issued.Actors[0].Principal, "user", root.Organization, Issued.Id(AuditPermissionPlan.CopyProject),
-            Issued.Id(Plan.ActorMembership(0, true)), true, Issued.Id(AuditPermissionPlan.CopiedRole), Plan.Slug, true, "accepted"));
+            root.ScopeProfile == AuditPermissionScope.Project ? current.Id(AuditPermissionPlan.Project) : "", current.Id(Plan.ActorMembership(i)),
+            i == 0 && assigned, i == 0 && assigned ? current.Id(Plan.PolicyKey) : "", i == 0 && assigned ? Plan.Slug : "no-access", true, "accepted")).ToList();
+        if (copy) expected.Add(new(current.Actors[0].Principal, "user", root.Organization, current.Id(AuditPermissionPlan.CopyProject),
+            current.Id(Plan.ActorMembership(0, true)), true, current.Id(AuditPermissionPlan.CopiedRole), Plan.Slug, true, "accepted"));
         var actual = packet.Membership.Payload.Content;
         Require(actual.Length == expected.Count && actual.Distinct().Count() == actual.Length && expected.All(actual.Contains), "effect-mismatch");
     }
@@ -206,7 +237,10 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
         {
             var packet = await source.StepAsync(root, step, capability, token);
             if (step == AuditPermissionStep.Open) issued = new(packet.Owner.Payload.Content.Actors, []);
-            verifier.Check(packet, step); CheckObservedAccess(packet); ownership.Check(packet, step);
+            verifier.Check(packet, step); CheckObservedAccess(packet);
+            if (step is AuditPermissionStep.PublishedBefore or AuditPermissionStep.PublishedAfter)
+                publication.CheckAttempts(packet, seeds);
+            ownership.Check(packet, step);
             publication.Check(packet, step is not (AuditPermissionStep.SeedBefore or AuditPermissionStep.SeedAfter));
             if (issued is not null) issued = issued with { Bindings = packet.Storage.Payload.Content.Bindings };
             if (step is not (AuditPermissionStep.Reserve or AuditPermissionStep.Open)) Require(packet.Issuer.Payload.Content.Credentials.SequenceEqual(credentials));
@@ -216,21 +250,56 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
     }
     public async ValueTask DisposeAsync()
     {
-        if (closed) return; closed = true;
+        if (closed) { Require(released, "cleanup-incomplete"); return; }
+        Require(!busy, "cleanup-incomplete"); closed = true;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         try
         {
-            var packet = await source.StepAsync(root, AuditPermissionStep.Close, null, deadline.Token);
-            verifier.Check(packet, AuditPermissionStep.Close);
+            string frozenHistory = History(await TerminalAsync(AuditPermissionStep.Recover, deadline.Token));
+            var terminal = await TerminalAsync(AuditPermissionStep.Release, deadline.Token);
+            Require(frozenHistory == History(terminal), "cleanup-incomplete");
+            released = true;
+        }
+        catch (NativeCaseFailureException) { throw new NativeCaseFailureException("cleanup-incomplete"); }
+        finally { issued?.Erase(); verifier.Dispose(); }
+
+        static string History(AuditPermissionPacket p) => AuditPermissionContract.Hash(new
+        {
+            p.Storage.Payload.Content,
+            Ingress = p.Ingress.Payload.Content,
+            Access = p.Access.Payload.Content,
+            p.Policy.Payload.Content.Commits,
+            Publisher = p.Publisher.Payload.Content,
+            p.Issuer.Payload.Content.History
+        });
+        async ValueTask<AuditPermissionPacket> TerminalAsync(AuditPermissionStep step, CancellationToken token)
+        {
+            var packet = await source.StepAsync(root, step, null, token);
+            verifier.Check(packet, step);
             CheckObservedAccess(packet, requireExact: finalAccessObserved);
             if (finalAccessObserved)
                 Require(observedReadRequests.SetEquals(packet.Ingress.Payload.Content
                     .Where(entry => entry.Phase == "read").Select(entry => entry.Request)), "effect-mismatch");
-            ownership.Check(packet, AuditPermissionStep.Close);
+            ownership.Check(packet, step);
             publication.Check(packet, true);
+            publication.CheckAttempts(packet, seeds);
+            if (step == AuditPermissionStep.Recover)
+            {
+                Require((Original is null || Original.Native.Evidence == Original.Evidence) &&
+                    (activation is null || activation.Native.Evidence == activation.Evidence) &&
+                    (activatedCommitHistory is null || activatedCommitHistory == AuditPermissionContract.Hash(packet.Policy.Payload.Content.Commits)));
+                publication.CheckPolicyWrites(packet, policyWrites, armedPolicies, settledCommitHistory, membershipBeforeActivation);
+                if (membershipBeforeActivation is not null)
+                {
+                    string phase = root.ScopeProfile == AuditPermissionScope.Project && root.ActorKind == MemberPermissionActorKind.Machine ?
+                        "original" : "activation";
+                    bool assigned = packet.Policy.Payload.Content.Commits.Any(commit =>
+                        packet.Ingress.Payload.Content.Any(entry => entry.Phase == phase && entry.Request == commit.Request));
+                    CheckJoins(packet, assigned, true);
+                }
+            }
+            return packet;
         }
-        catch (NativeCaseFailureException) { throw new NativeCaseFailureException("cleanup-incomplete"); }
-        finally { issued?.Erase(); verifier.Dispose(); }
     }
     private void CheckObservedAccess(AuditPermissionPacket packet, bool requireExact = false)
     {

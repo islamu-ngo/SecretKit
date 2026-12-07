@@ -1,3 +1,4 @@
+using SecretKit.Core;
 using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
@@ -25,7 +26,9 @@ public sealed class InfisicalSpiffeRefreshGateTests
         Console.WriteLine($"SPIFFE original registration {boundary}: {result.ReasonCode}, opens={fixture.Source.Opens}, requests={fixture.Requests.Count}");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(fixture.Source.Opens).IsEqualTo(1);
-        await Assert.That(fixture.Source.Closes).IsEqualTo(1);
+        await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Source.Releases).IsEqualTo(1);
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(0);
         await Assert.That(fixture.OwnedManagementResources).IsEqualTo(0);
     }
 
@@ -47,7 +50,9 @@ public sealed class InfisicalSpiffeRefreshGateTests
         Console.WriteLine($"SPIFFE original generic dispatch {boundary}: {result.ReasonCode}, opens={fixture.Source.Opens}, requests={fixture.Requests.Count}");
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(fixture.Source.Opens).IsEqualTo(1);
-        await Assert.That(fixture.Source.Closes).IsEqualTo(1);
+        await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Source.Releases).IsEqualTo(1);
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(0);
         await Assert.That(fixture.OwnedManagementResources).IsEqualTo(0);
     }
 
@@ -76,8 +81,213 @@ public sealed class InfisicalSpiffeRefreshGateTests
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
         await Assert.That(fixture.Source.Opens).IsEqualTo(1);
-        await Assert.That(fixture.Source.Closes).IsEqualTo(1);
+        await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Source.Releases).IsEqualTo(1);
         await Assert.That(fixture.Requests.Count).IsEqualTo(1);
         await Assert.That(fixture.OwnedManagementResources).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("ack-only", false)]
+    [Arguments("wrong-cache", false)]
+    [Arguments("ack-only", true)]
+    [Arguments("wrong-cache", true)]
+    public async Task RejectedSpiffeRecoveryRetainsPrimaryDiagnosisAndOwnedResources(string mode, bool generic)
+    {
+        await using var fixture = new InfisicalSpiffeRefreshFixture(mode) { SecondaryFault = "recover-foreign" };
+        fixture.RecordForeignIngress();
+        using var env = InfisicalSpiffeRefreshCalibrationTests.Environment(fixture);
+        string operation = generic ? "i.management.ManagementClient.ExecuteAsync" : InfisicalSpiffeRefreshEffects.Operation;
+        string variant = generic ? "factory." + InfisicalSpiffeRefreshEffects.Operation : "input.organizationId-identityId";
+        string member = generic ? InfisicalGovernanceFamilies.Bindings[operation].Member :
+            InfisicalIdentityAuthenticationFamilies.Bindings[operation].Member;
+        var row = new NativeCaseDefinition(new("Infisical", operation, variant, "local", "independent-effect"), member);
+        var registry = new NativeCaseRegistry();
+        if (generic)
+            InfisicalGovernanceFamilies.Register(registry, env, [row],
+                new GovernanceObservers { SpiffeRefresh = fixture.Source.Client() });
+        else
+            InfisicalIdentityAuthenticationFamilies.Register(registry, env, [row], spiffeRefresh: fixture.Source.Client());
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], deadline.Token)).Single();
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.OwnedAbsent).IsFalse();
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ForeignSpiffeIngressCannotAuthorizeCacheRemovalOrDropRegistration()
+    {
+        await using var fixture = new InfisicalSpiffeRefreshFixture();
+        fixture.RecordForeignIngress();
+        using var env = InfisicalSpiffeRefreshCalibrationTests.Environment(fixture);
+        const string operation = InfisicalSpiffeRefreshEffects.Operation;
+        var binding = InfisicalIdentityAuthenticationFamilies.Bindings[operation];
+        var row = new NativeCaseDefinition(new("Infisical", operation, "input.organizationId-identityId",
+            "local", "independent-effect"), binding.Member);
+        var registry = new NativeCaseRegistry();
+        InfisicalIdentityAuthenticationFamilies.Register(registry, env, [row],
+            spiffeRefresh: fixture.Source.Client());
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], deadline.Token)).Single();
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.OwnedAbsent).IsFalse();
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("undeclared")]
+    [Arguments("stale")]
+    [Arguments("other-deployment")]
+    [Arguments("other-scope")]
+    [Arguments("matching")]
+    public async Task NativeSpiffeRefreshChecksScopeBeforeCapabilityBearingOpen(string declaration)
+    {
+        await using var fixture = new InfisicalSpiffeRefreshFixture();
+        var nativeInput = fixture.Input(
+            source: SpiffeRefreshSourceKind.NativeProvider,
+            deployment: "owned-local",
+            revision: NativeEnvironment.AdmittedManagementRelease);
+        NativeProviderScope[] scopes = declaration switch
+        {
+            "matching" => [new("local", "Infisical", "owned-local", NativeEnvironment.AdmittedManagementRelease,
+                "runtime", "observer", "setup", "denied", "administrative")],
+            "stale" => [new("local", "Infisical", "owned-local", "v0.166.3",
+                "runtime", "observer", "setup", "denied", "administrative")],
+            "other-deployment" => [new("local", "Infisical", "other-deployment", NativeEnvironment.AdmittedManagementRelease,
+                "runtime", "observer", "setup", "denied", "administrative")],
+            "other-scope" => [new("other-scope", "Infisical", "owned-local", NativeEnvironment.AdmittedManagementRelease,
+                "runtime", "observer", "setup", "denied", "administrative")],
+            _ => []
+        };
+        using var env = InfisicalSpiffeRefreshCalibrationTests.Environment(fixture, nativeInput, scopes);
+        const string operation = InfisicalSpiffeRefreshEffects.Operation;
+        var binding = InfisicalIdentityAuthenticationFamilies.Bindings[operation];
+        var row = new NativeCaseDefinition(new("Infisical", operation, "input.organizationId-identityId",
+            "local", "independent-effect"), binding.Member);
+        var registry = new NativeCaseRegistry();
+        InfisicalIdentityAuthenticationFamilies.Register(registry, env, [row],
+            spiffeRefreshTransport: fixture.Source);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], deadline.Token)).Single();
+        if (declaration == "matching")
+        {
+            await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
+            await Assert.That(fixture.Source.Opens).IsEqualTo(1);
+            await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+            await Assert.That(fixture.Source.Releases).IsEqualTo(1);
+            await Assert.That(fixture.Source.Registrations).IsEqualTo(0);
+            await Assert.That(fixture.OwnedManagementResources).IsEqualTo(0);
+        }
+        else
+        {
+            await Assert.That(result.Passed).IsFalse();
+            await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
+            await Assert.That(fixture.Source.Opens).IsEqualTo(0);
+            await Assert.That(fixture.Source.Recoveries).IsEqualTo(0);
+            await Assert.That(fixture.OwnedManagementResources).IsEqualTo(0);
+            await Assert.That(fixture.Requests.Count).IsEqualTo(0);
+            await Assert.That(fixture.Bundles.Count).IsEqualTo(0);
+        }
+    }
+
+    [Test]
+    [Arguments("foreign-ingress")]
+    [Arguments("pending-work")]
+    public async Task ChangedSpiffeStateAfterRecoveryInvalidatesReleaseAtRemoval(string drift)
+    {
+        await using var fixture = new InfisicalSpiffeRefreshFixture();
+        fixture.Source.OnRecovered = _ =>
+        {
+            if (drift == "foreign-ingress") fixture.RecordForeignIngress();
+            else fixture.RecordPendingWork();
+        };
+        using var env = InfisicalSpiffeRefreshCalibrationTests.Environment(fixture);
+        const string operation = InfisicalSpiffeRefreshEffects.Operation;
+        var binding = InfisicalIdentityAuthenticationFamilies.Bindings[operation];
+        var row = new NativeCaseDefinition(new("Infisical", operation, "input.organizationId-identityId",
+            "local", "independent-effect"), binding.Member);
+        var registry = new NativeCaseRegistry();
+        InfisicalIdentityAuthenticationFamilies.Register(registry, env, [row],
+            spiffeRefresh: fixture.Source.Client());
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], deadline.Token)).Single();
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Source.ReleaseRequests).IsEqualTo(1);
+        await Assert.That(fixture.Source.Releases).IsEqualTo(0);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.OwnedAbsent).IsFalse();
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("requests")]
+    [Arguments("fetches")]
+    [Arguments("commits")]
+    [Arguments("window")]
+    [Arguments("registration")]
+    public async Task SpiffeRecoveryCannotRewriteSettledFactsOrContradictReceipt(string fault)
+    {
+        await using var fixture = new InfisicalSpiffeRefreshFixture();
+        using var env = InfisicalSpiffeRefreshCalibrationTests.Environment(fixture);
+        const string operation = InfisicalSpiffeRefreshEffects.Operation;
+        var binding = InfisicalIdentityAuthenticationFamilies.Bindings[operation];
+        var row = new NativeCaseDefinition(new("Infisical", operation, "input.organizationId-identityId",
+            "local", "independent-effect"), binding.Member);
+        var registry = new NativeCaseRegistry();
+        InfisicalIdentityAuthenticationFamilies.Register(registry, env, [row],
+            spiffeRefresh: new TamperedRecoverySource(fixture.Source.Client(), fault));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], deadline.Token)).Single();
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Source.ReleaseRequests).IsEqualTo(0);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.OwnedAbsent).IsFalse();
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(1);
+    }
+
+    private sealed class TamperedRecoverySource(IInfisicalSpiffeRefreshSource inner, string fault)
+        : IInfisicalSpiffeRefreshSource
+    {
+        public ValueTask<SpiffeRefreshBinding> OpenAsync(SpiffeRefreshRoot root, SecretMaterial capability, CancellationToken token) =>
+            inner.OpenAsync(root, capability, token);
+        public ValueTask<SpiffeRefreshArm> ArmAsync(SpiffeRefreshBinding binding, CancellationToken token) =>
+            inner.ArmAsync(binding, token);
+        public ValueTask<SpiffeRefreshSettlement> SettleAsync(SpiffeRefreshArm arm, SpiffeRefreshReceipt receipt, CancellationToken token) =>
+            inner.SettleAsync(arm, receipt, token);
+        public ValueTask<SpiffeRefreshProofFacts> ProofAsync(SpiffeRefreshBinding binding, SpiffeRefreshArm? arm,
+            string phase, string proof, SecretMaterial jwt, CancellationToken token) =>
+            inner.ProofAsync(binding, arm, phase, proof, jwt, token);
+        public async ValueTask<SpiffeRefreshRecovery> RecoverAsync(SpiffeRefreshRoot root, CancellationToken token)
+        {
+            var r = await inner.RecoverAsync(root, token);
+            return fault switch
+            {
+                "requests" => r with { Requests = 0 },
+                "fetches" => r with { Fetches = 0 },
+                "commits" => r with { CacheCommits = 0 },
+                "window" => r with { Window = "foreign-window" },
+                "registration" => r with { Registration = "foreign-registration" },
+                _ => r
+            };
+        }
+        public ValueTask<SpiffeRefreshCleanup> ReleaseAsync(SpiffeRefreshRoot root, SpiffeRefreshRelease release, CancellationToken token) =>
+            inner.ReleaseAsync(root, release, token);
     }
 }

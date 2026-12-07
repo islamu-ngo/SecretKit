@@ -71,13 +71,13 @@ public sealed class InfisicalGatewayInvocationTests
         NativeCaseResult result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None))[0];
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.Passed).IsEqualTo(reason == "observed");
-        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(mode == "replacement-id");
         if (mode == "replacement-id")
         {
             await Assert.That(backend.ReplacementReported).IsTrue();
             await Assert.That(backend.AuthenticationCalls).IsEqualTo(0);
         }
-        await Assert.That(backend.Exists).IsFalse();
+        await Assert.That(backend.Exists).IsEqualTo(mode == "replacement-id");
     }
 
     // The observer can replay credible agent facts (and even enrollment counters).
@@ -228,10 +228,16 @@ public sealed class InfisicalGatewayInvocationTests
         public ValueTask<GatewayEnrollmentFacts> ObserveEnrollmentAsync(string gatewayId, CancellationToken token) =>
             ValueTask.FromResult(new GatewayEnrollmentFacts(gatewayId, issued, enrolled));
 
-        public ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name,
+        public ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
             IInfisicalTokenSource setup, CancellationToken token)
         {
-            lock (gate) gateway = null;
+            lock (gate)
+            {
+                if (gateway is null) return ValueTask.FromResult(SecretStatus.Absent);
+                if (gateway["id"]!.GetValue<string>() != expectedGatewayId ||
+                    gateway["name"]!.GetValue<string>() != name) return ValueTask.FromResult(SecretStatus.Conflict);
+                gateway = null;
+            }
             return ValueTask.FromResult(SecretStatus.Success);
         }
 

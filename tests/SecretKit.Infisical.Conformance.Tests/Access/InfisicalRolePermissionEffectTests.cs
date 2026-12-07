@@ -63,6 +63,29 @@ public sealed class InfisicalRolePermissionEffectTests
     }
 
     [Test]
+    [Arguments("")]
+    [Arguments("terminal-action-ingress")]
+    [Arguments("terminal-access-decision")]
+    [Arguments("terminal-policy-commit")]
+    [Arguments("terminal-storage-change")]
+    public async Task RoleCleanupRejectsUnmatchedTerminalActionEvidence(string fault)
+    {
+        await using var provider = new InfisicalRolePermissionFixture(fault);
+        string operation = fault == "terminal-policy-commit" ? "CreateOrganizationRole" : "UpdateOrganizationRole";
+        var result = await RunAsync(provider, "i.management.RoleChangeOperations." + operation,
+            RolePermissionContract.Variant(RolePermissionAction.Read), "independent-effect");
+
+        bool clean = fault.Length == 0;
+        await Assert.That(result.Passed).IsEqualTo(clean);
+        await Assert.That(result.ReasonCode).IsEqualTo(clean ? "observed" : "cleanup-incomplete");
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!clean);
+        await Assert.That(provider.Originals).IsEqualTo(1);
+        await Assert.That(provider.Closes).IsEqualTo(1);
+        await Clean(provider);
+    }
+
+    [Test]
     [MethodDataSource(nameof(Configurations))]
     public async Task FullPersistedRoleCannotBeReplacedByMetadataEcho(string operation, int action, string fault, bool generic)
     {

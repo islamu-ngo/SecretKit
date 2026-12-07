@@ -26,7 +26,8 @@ internal static class PeriodicRenewalEffects
 
     // Parent routes here before legacy SessionInput execution only when Selected.
     internal static async ValueTask ExecuteAsync(NativeEnvironment env, NativeCaseDefinition row,
-        NativeCaseProbe probe, TimeProvider time, IInfisicalPeriodicRenewalSource? source, CancellationToken token)
+        NativeCaseProbe probe, TimeProvider time, IInfisicalPeriodicRenewalSource? source, CancellationToken token,
+        HttpMessageHandler? observerTransport = null)
     {
         InfisicalLifecycleFamilies.Admission(row, probe);
         probe.Contract(Supports(row), NativeFailure.ContractMismatch);
@@ -41,7 +42,9 @@ internal static class PeriodicRenewalEffects
             witness.Source == PeriodicRenewalSourceKind.ControlledFixture, NativeFailure.MissingInput);
         if (source is null)
         {
-            var channel = InfisicalLifecycleObservers.FromInputs(env, InfisicalPeriodicTokenSessionEffects.Family);
+            probe.Contract(env.DeclaresScope(row.Key.Scope, witness.Deployment, NativeEnvironment.AdmittedRuntimeRelease),
+                NativeFailure.MissingInput);
+            var channel = InfisicalLifecycleObservers.FromInputs(env, InfisicalPeriodicTokenSessionEffects.Family, observerTransport);
             if (channel is null) probe.Effect(NativeObservation.Unavailable);
             probe.Contract(env.RequireFamilyInput(InfisicalPeriodicTokenSessionEffects.Family).GetProperty("observer")
                 .GetProperty("identity").GetString() == witness.SourceIdentity, NativeFailure.MissingInput);
@@ -69,9 +72,32 @@ internal static class PeriodicRenewalEffects
         var selected = await env.Tokens(denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime).GetTokenAsync(token);
         probe.Contract(selected.IsSuccess, NativeFailure.MissingPrerequisite);
         using var borrowed = selected.Value;
-        await using var trial = await PeriodicRenewalTrial.OpenAsync(source!, witness, row, borrowed.Material,
-            input.Evidence!, dispatch, boundary, token);
-        await using var session = InfisicalPeriodicTokenSessionEffects.CreateSession(env, input, borrowed.Material, time);
+        var trial = await PeriodicRenewalTrial.OpenAsync(source!, witness, row, borrowed.Material,
+            input.Evidence!, dispatch, boundary, probe, token);
+        try
+        {
+            await ObserveAsync(env, probe, input, witness, time, borrowed.Material, trial,
+                renew, recovery, expired, denied, cancel, dispatch, boundary, token);
+        }
+        catch
+        {
+            try { await trial.DisposeAsync(); }
+            catch (Exception) { probe.MarkCleanupIncomplete(); }
+            throw;
+        }
+        try { await trial.DisposeAsync(); }
+        catch { probe.MarkCleanupIncomplete(); throw; }
+        probe.Effect(NativeObservation.Matched);
+    }
+
+    private static async ValueTask ObserveAsync(NativeEnvironment env,
+        NativeCaseProbe probe, InfisicalPeriodicTokenSessionEffects.SessionInput input, PeriodicRenewalInput witness,
+        TimeProvider time, SecretMaterial borrowed, PeriodicRenewalTrial trial,
+        bool renew, bool recovery, bool expired, bool denied, bool cancel, bool dispatch,
+        PeriodicRenewalBoundary boundary, CancellationToken token)
+    {
+        var session = InfisicalPeriodicTokenSessionEffects.CreateSession(env, input, borrowed, time);
+        trial.Attach(session);
         if (expired)
         {
             await trial.ExpireAsync(token);
@@ -87,21 +113,48 @@ internal static class PeriodicRenewalEffects
             {
                 // The private source subscription identifies this exact request.
                 // No System.Net.Http global event can cancel another request.
-                Task arrival = trial.AwaitBoundaryAsync(token);
-                Task<SecretOutcome<InfisicalTokenRenewal>> execution = session.RenewAsync(waiter.Token).AsTask();
+                using var arrivalCancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+                Task? arrival = null;
+                Task<SecretOutcome<InfisicalTokenRenewal>>? execution = null;
+                bool drained = false;
                 try
                 {
+                    arrival = trial.AwaitBoundaryAsync(arrivalCancel.Token);
+                    execution = session.RenewAsync(waiter.Token).AsTask();
                     await arrival;
                     waiter.Cancel();
                     await session.StopAsync();
-                    try { status = (await execution).Status; }
+                    try
+                    {
+                        status = (await execution).Status;
+                        trial.RecordStatus(status);
+                    }
                     catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+                    drained = true;
                 }
                 finally
                 {
-                    await session.StopAsync();
-                    try { await execution; }
-                    catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+                    if (!drained)
+                    {
+                        arrivalCancel.Cancel();
+                        waiter.Cancel();
+                        try { await session.StopAsync(); }
+                        catch (Exception) { }
+                        if (execution is not null)
+                        {
+                            try
+                            {
+                                var outcome = await execution;
+                                trial.RecordStatus(outcome.Status);
+                            }
+                            catch (Exception) { }
+                        }
+                        if (arrival is not null)
+                        {
+                            try { await arrival; }
+                            catch (Exception) { }
+                        }
+                    }
                 }
                 probe.Contract(session.LastRenewal?.Evidence == InfisicalRenewalEvidence.PossiblyDispatched &&
                     status == SecretStatus.Unknown, NativeFailure.ContractMismatch);
@@ -109,10 +162,21 @@ internal static class PeriodicRenewalEffects
             else if (renew)
             {
                 status = (await session.RenewAsync(token)).Status;
+                trial.RecordStatus(status);
                 probe.Contract(status == (recovery || expired ? SecretStatus.RecoveryRequired :
                     denied ? SecretStatus.Denied : SecretStatus.Success), NativeFailure.ContractMismatch);
-                if (status == SecretStatus.Success) actual = (await session.GetTokenAsync(token)).Value;
-                else probe.Contract(!(await session.GetTokenAsync(token)).IsSuccess, NativeFailure.ContractMismatch);
+                if (status == SecretStatus.Success)
+                {
+                    var renewed = await session.GetTokenAsync(token);
+                    probe.Contract(renewed.IsSuccess, NativeFailure.ContractMismatch);
+                    actual = renewed.Value;
+                }
+                else
+                {
+                    var rejected = await session.GetTokenAsync(token);
+                    if (rejected.IsSuccess) rejected.Value.Dispose();
+                    probe.Contract(!rejected.IsSuccess, NativeFailure.ContractMismatch);
+                }
             }
             else if (cancel)
             {
@@ -130,28 +194,22 @@ internal static class PeriodicRenewalEffects
             {
                 var result = await session.GetTokenAsync(token);
                 status = result.Status;
+                trial.RecordStatus(status);
                 if (result.IsSuccess) actual = result.Value;
                 probe.Contract(status == (recovery || expired ? SecretStatus.RecoveryRequired : SecretStatus.Success),
                     NativeFailure.ContractMismatch);
                 if (actual is not null)
                 {
-                    using var independent = (await session.GetTokenAsync(token)).Value;
-                    char[] expected = actual.Material.ExportCharacters();
-                    try
-                    {
-                        probe.Contract(independent.Material.Use(expected, static (value, reference) =>
-                            CryptographicOperations.FixedTimeEquals(MemoryMarshal.AsBytes(value),
-                                MemoryMarshal.AsBytes(reference.AsSpan()))), NativeFailure.ContractMismatch);
-                    }
-                    finally { Array.Clear(expected); }
+                    var second = await session.GetTokenAsync(token);
+                    probe.Contract(second.IsSuccess, NativeFailure.ContractMismatch);
+                    using var independent = second.Value;
+                    probe.Contract(FixedTimeEquals(actual.Material, independent.Material), NativeFailure.ContractMismatch);
                 }
             }
-            await session.StopAsync();
-            var original = session.LastRenewal;
-            var receipt = new PeriodicRenewalReceipt(original?.Evidence, status);
+            var receipt = await trial.StopAndSnapshotAsync(status);
             probe.Contract(dispatch ? receipt.Evidence == (boundary != PeriodicRenewalBoundary.None ?
                 InfisicalRenewalEvidence.PossiblyDispatched : denied ? InfisicalRenewalEvidence.Rejected :
-                InfisicalRenewalEvidence.Applied) : original is null, NativeFailure.ContractMismatch);
+                InfisicalRenewalEvidence.Applied) : receipt.Evidence is null, NativeFailure.ContractMismatch);
             await trial.SettleAsync(receipt, token);
             if (actual is not null)
             {
@@ -159,10 +217,6 @@ internal static class PeriodicRenewalEffects
                 await ProtectedUseAsync(env, input, witness, actual.Material, denied, token);
             }
             // Captured-but-inaccessible material is never called SDK-delivered.
-            await trial.DisposeAsync();
-            probe.Contract(ReferenceEquals(original, session.LastRenewal) && receipt.Evidence == original?.Evidence &&
-                session.State == InfisicalTokenSessionState.Stopped, NativeFailure.ContractMismatch);
-            probe.Effect(NativeObservation.Matched);
         }
         finally { actual?.Dispose(); }
     }
@@ -177,9 +231,11 @@ internal static class PeriodicRenewalEffects
         var action = await ReadAsync(actual, witness.DeniedKey);
         var recheck = await ReadAsync(actual, witness.AllowedKey);
         var deniedToken = await env.Tokens(NativeIdentityRole.Denied).GetTokenAsync(token);
+        PeriodicRenewalTrial.Require(deniedToken.IsSuccess, "missing-prerequisite");
         using var deniedMaterial = deniedToken.Value;
         var deniedRead = await ReadAsync(deniedMaterial.Material, witness.AllowedKey);
         var observerToken = await env.Tokens(NativeIdentityRole.Observer).GetTokenAsync(token);
+        PeriodicRenewalTrial.Require(observerToken.IsSuccess, "missing-prerequisite");
         using var observerMaterial = observerToken.Value;
         var independent = await ReadAsync(observerMaterial.Material, witness.AllowedKey);
         PeriodicRenewalTrial.Require(first == (denied ? SecretStatus.Denied : SecretStatus.Success) &&
@@ -201,6 +257,27 @@ internal static class PeriodicRenewalEffects
                         MemoryMarshal.AsBytes(expected.AsSpan()))), "effect-mismatch");
             }
             return result.Status;
+        }
+    }
+
+    private static bool FixedTimeEquals(SecretMaterial left, SecretMaterial right)
+    {
+        int leftLength = left.GetUtf8ByteCount();
+        int rightLength = right.GetUtf8ByteCount();
+        byte[]? leftPinned = leftLength > 256 ? GC.AllocateArray<byte>(leftLength, pinned: true) : null;
+        byte[]? rightPinned = rightLength > 256 ? GC.AllocateArray<byte>(rightLength, pinned: true) : null;
+        Span<byte> leftSpan = leftPinned is not null ? leftPinned : stackalloc byte[leftLength];
+        Span<byte> rightSpan = rightPinned is not null ? rightPinned : stackalloc byte[rightLength];
+        try
+        {
+            return left.TryCopyUtf8To(leftSpan, out int leftWritten) &&
+                right.TryCopyUtf8To(rightSpan, out int rightWritten) &&
+                CryptographicOperations.FixedTimeEquals(leftSpan[..leftWritten], rightSpan[..rightWritten]);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(leftSpan);
+            CryptographicOperations.ZeroMemory(rightSpan);
         }
     }
 

@@ -188,12 +188,35 @@ public sealed class InfisicalAuthenticationFamilyTests
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.Passed).IsEqualTo(reason == "observed");
         await Assert.That(result.CleanupIncomplete).IsEqualTo(mode == "cleanup");
+        if (mode == "cleanup")
+            await Assert.That(IdentityCleanupConfirmed(environment, definition)).IsFalse();
         if (mode is not ("observer" or "cleanup"))
             await Assert.That(backend.IdentityExists).IsFalse();
         if (mode == "lost")
             await Assert.That(family == "revoke" ? backend.RevocationCalls : backend.AuthenticationCalls).IsEqualTo(1);
         if (mode == "cancel")
             await Assert.That(family == "revoke" ? backend.RevocationCalls : backend.AuthenticationCalls).IsLessThanOrEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RevocationRequiresExactlyOneIssuedInventoryRow(bool duplicate)
+    {
+        await using var backend = new Backend(duplicate ? "duplicate-issued-inventory" : "good");
+        var definition = Definition("revoke", "input.token", "independent-effect");
+        using var environment = Environment(backend.Origin,
+            Family("revoke", definition, new { fixture = Fixture() }));
+
+        NativeCaseResult result = (await RunAsync(environment, [definition])).Single();
+
+        await Assert.That(backend.RevocationCalls).IsEqualTo(duplicate ? 0 : 1);
+        await Assert.That(backend.IdentityExists).IsFalse();
+        await Assert.That(IdentityCleanupConfirmed(environment, definition)).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(result.EffectObserved).IsEqualTo(!duplicate);
+        await Assert.That(result.Passed).IsEqualTo(!duplicate);
+        await Assert.That(result.ReasonCode).IsEqualTo(duplicate ? "effect-mismatch" : "observed");
     }
 
     [Test]
@@ -211,6 +234,57 @@ public sealed class InfisicalAuthenticationFamilyTests
         await Assert.That(result.CleanupIncomplete).IsFalse();
         await Assert.That(backend.IdentityExists).IsFalse();
         await Assert.That(backend.RevocationCalls).IsLessThanOrEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("omitted-slug", true)]
+    [Arguments("minimum-slug", true)]
+    [Arguments("maximum-slug", true)]
+    [Arguments("blank-slug", true)]
+    [Arguments("maximum-client-id", true)]
+    [Arguments("empty-slug", false)]
+    [Arguments("overlong-slug", false)]
+    [Arguments("control-slug", false)]
+    [Arguments("overlong-client-id", false)]
+    [Arguments("control-client-id", false)]
+    [Arguments("blank-client-id", false)]
+    public async Task UniversalLoginAdmitsCoordinatesBeforeFixtureSetup(string coordinates, bool valid)
+    {
+        await using var backend = new Backend("good");
+        string clientId = coordinates switch
+        {
+            "maximum-client-id" => new('i', 1024),
+            "overlong-client-id" => new('i', 1025),
+            "control-client-id" => "id\u001f",
+            "blank-client-id" => " ",
+            _ => "client"
+        };
+        string? slug = coordinates switch
+        {
+            "omitted-slug" => null,
+            "minimum-slug" => "s",
+            "maximum-slug" => new('s', 64),
+            "blank-slug" => " ",
+            "empty-slug" => "",
+            "overlong-slug" => new('s', 65),
+            "control-slug" => "slug\u0085",
+            _ => "slug"
+        };
+        var definition = Definition("universal", slug is null ? "organizationSlug.omitted" :
+            "organizationSlug.value", "denied-authority");
+        using var environment = Environment(backend.Origin, Family("universal", definition,
+            UniversalInput(clientId, slug)));
+
+        NativeCaseResult result = (await RunAsync(environment, [definition])).Single();
+
+        await Assert.That(result.ReasonCode).IsEqualTo(valid ? "observed" : "missing-input");
+        await Assert.That(result.Passed).IsEqualTo(valid);
+        await Assert.That(result.EffectObserved).IsEqualTo(valid);
+        await Assert.That(backend.LoginRequests).IsEqualTo(valid ? 1 : 0);
+        await Assert.That(backend.IdentityReads > 0).IsEqualTo(valid);
+        await Assert.That(backend.IdentityExists).IsEqualTo(!valid);
+        await Assert.That(IdentityCleanupConfirmed(environment, definition)).IsEqualTo(valid);
+        await Assert.That(result.CleanupIncomplete).IsFalse();
     }
 
     [Test]
@@ -276,6 +350,7 @@ public sealed class InfisicalAuthenticationFamilyTests
         await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
         await Assert.That(backend.AuthenticationCalls).IsEqualTo(0);
         await Assert.That(backend.IdentityExists).IsTrue();
+        await Assert.That(IdentityCleanupConfirmed(environment, definition)).IsFalse();
     }
 
     [Test]
@@ -314,6 +389,7 @@ public sealed class InfisicalAuthenticationFamilyTests
         await Assert.That(backend.RevocationCalls).IsEqualTo(0);
         await Assert.That(backend.IdentityExists).IsFalse();
         await AssertKeysClosedAsync(source);
+        await Assert.That(IdentityCleanupConfirmed(environment, definition)).IsTrue();
     }
 
     [Test]
@@ -339,6 +415,65 @@ public sealed class InfisicalAuthenticationFamilyTests
             .IsEqualTo(TimeSpan.FromSeconds(issuedSeconds));
         await Assert.That(backend.ExpiredAllowedReads).IsEqualTo(1);
         await AssertKeysClosedAsync(source);
+    }
+
+    [Test]
+    [Arguments("universal", "organizationSlug.omitted")]
+    [Arguments("proof", "proof.Jwt")]
+    public async Task RejectedExpiryCloseDoesNotMaskLostArm(string family, string variant)
+    {
+        await using var backend = new Backend("good");
+        var source = new ExpirySource(backend, "lost-arm-incomplete-close");
+        var definition = Definition(family, variant, "independent-effect");
+        using var environment = LifetimeEnvironment(backend, definition);
+        var result = (await RunAsync(environment, [definition], source)).Single();
+        await Assert.That((source.ArmCalls, source.RecoverCalls, source.ReleaseCalls)).IsEqualTo((1, 1, 0));
+        await Assert.That(source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(source.Registered).IsTrue();
+        await Assert.That(source.HostKey is { Length: 32 } && source.HostKey.All(b => b == 0)).IsTrue();
+        await Assert.That(backend.LoginRequests).IsEqualTo(0);
+        await Assert.That(backend.IdentityExists).IsFalse();
+        await Assert.That(result.Passed || result.EffectObserved).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        await Assert.That(IdentityCleanupConfirmed(environment, definition)).IsTrue();
+    }
+
+    [Test]
+    [Arguments("cleanup-delivery")]
+    [Arguments("cleanup-incomplete-inventory")]
+    public async Task IneligibleExpiryRecoveryCannotDestroyKeyOrDropRegistration(string fault)
+    {
+        await using var backend = new Backend("good");
+        var source = new ExpirySource(backend, fault);
+        var definition = Definition("universal", "organizationSlug.omitted", "independent-effect");
+        using var environment = LifetimeEnvironment(backend, definition);
+        var result = (await RunAsync(environment, [definition], source)).Single();
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(source.Registered).IsTrue();
+    }
+
+    [Test]
+    [Arguments("wrong-mac", "observer-unavailable")]
+    [Arguments("ignored-expiry", "effect-mismatch")]
+    public async Task RejectedExpiryRecoveryAfterObserveFailureRetainsPrimaryDiagnosisAndRegistration(
+        string fault, string expectedReason)
+    {
+        await using var backend = new Backend("good");
+        var source = new ExpirySource(backend, fault) { SecondaryFault = "recover-pending" };
+        var definition = Definition("universal", "organizationSlug.omitted", "independent-effect");
+        using var environment = LifetimeEnvironment(backend, definition);
+        var result = (await RunAsync(environment, [definition], source)).Single();
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(source.Registered).IsTrue();
     }
 
     [Test]
@@ -383,12 +518,33 @@ public sealed class InfisicalAuthenticationFamilyTests
         await Assert.That(source.FaultReached).IsTrue();
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsNotEqualTo("observed");
-        await Assert.That(source.Closed).IsTrue();
         await Assert.That(source.HostKey is { Length: 32 } && source.HostKey.All(b => b == 0)).IsTrue();
-        if (fault != "cleanup-key")
-            await Assert.That(source.SourceKey is { Length: 32 } && source.SourceKey.All(b => b == 0)).IsTrue();
+        if (fault == "cleanup-delivery")
+        {
+            await Assert.That(source.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(source.Registered).IsTrue();
+        }
+        else
+        {
+            await Assert.That(source.Closed).IsTrue();
+            if (fault != "cleanup-key")
+                await Assert.That(source.SourceKey is { Length: 32 } && source.SourceKey.All(b => b == 0)).IsTrue();
+        }
+        if (fault == "lost-arm")
+        {
+            await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+            await Assert.That(result.CleanupIncomplete).IsFalse();
+            await Assert.That((source.ArmCalls, source.RecoverCalls, source.ReleaseCalls, backend.LoginRequests))
+                .IsEqualTo((1, 1, 1, 0));
+            await Assert.That(IdentityCleanupConfirmed(environment, definition)).IsTrue();
+        }
         if (fault.StartsWith("cleanup-", StringComparison.Ordinal))
+        {
             await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(result.EffectObserved).IsFalse();
+            await Assert.That(IdentityCleanupConfirmed(environment, definition)).IsTrue();
+        }
     }
 
     [Test]
@@ -421,6 +577,30 @@ public sealed class InfisicalAuthenticationFamilyTests
         await Assert.That(backend.IdentityReads).IsEqualTo(0);
         await Assert.That(backend.IdentityExists).IsTrue();
         await Assert.That(source.Armed).IsFalse();
+    }
+
+    [Test]
+    [Arguments("universal", "matching")]
+    [Arguments("proof", "matching")]
+    [Arguments("universal", "stale")]
+    [Arguments("proof", "other-deployment")]
+    [Arguments("universal", "other-scope")]
+    [Arguments("proof", "undeclared")]
+    public async Task NativeExpiryArmRequiresSelectedDeploymentRelease(string family, string mode)
+    {
+        await using var backend = new Backend("good");
+        var source = new ExpirySource(backend, "lost-arm");
+        var definition = Definition(family, family == "proof" ? "proof.Jwt" : "organizationSlug.omitted", "independent-effect");
+        var scope = new NativeProviderScope(mode == "other-scope" ? "other" : "local", "Infisical",
+            mode == "other-deployment" ? "other" : "offline-auth-deployment", mode == "stale" ? "v0.166.3" : "v0.167.14",
+            "runtime", "observer", "setup", "denied", "administrative");
+        using var environment = LifetimeEnvironment(backend, definition, sourceProfile: "NativeProvider",
+            declaredScopes: mode == "undeclared" ? [] : [scope]);
+        var result = (await RunAsync(environment, [definition], source)).Single();
+        await Assert.That(source.ArmCalls).IsEqualTo(mode == "matching" ? 1 : 0);
+        await Assert.That(source.Attempt?.ProviderVersion).IsEqualTo(mode == "matching" ? scope.ApiVersion : null);
+        await Assert.That(backend.LoginRequests).IsEqualTo(0);
+        await Assert.That(result.ReasonCode).IsEqualTo(mode == "matching" ? "observer-unavailable" : "missing-input");
     }
 
     [Test]
@@ -511,10 +691,11 @@ public sealed class InfisicalAuthenticationFamilyTests
             method == "universal" ? "organizationSlug.omitted" : method == "ldap" ? "proof.Ldap" : "proof.Jwt",
             "independent-effect");
         var attempt = new AuthenticationExpiryAttempt(Guid.NewGuid().ToString("N"), "offline-case",
-            definition.Key.Operation, definition.Member, "v0.166.3", "offline-auth-deployment",
+            definition.Key.Operation, definition.Member, NativeEnvironment.AdmittedRuntimeRelease, "offline-auth-deployment",
             Organization, Identity, method + "-auth", new(600, 1200, 0, 0), 600, 1200,
             AuthenticationExpirySource.ControlledFixture);
         byte[] key = RandomNumberGenerator.GetBytes(32);
+        DispatchEvidence? recordedReceipt = null;
         try
         {
             var arm = await source.ArmAsync(attempt, key, CancellationToken.None);
@@ -544,6 +725,7 @@ public sealed class InfisicalAuthenticationFamilyTests
                 issued = result.Value.Token;
                 receipt = dispatch.Evidence;
             }
+            recordedReceipt = receipt;
             using (login)
             {
                 var binding = await source.CompleteAsync(arm, receipt, CancellationToken.None);
@@ -614,7 +796,9 @@ public sealed class InfisicalAuthenticationFamilyTests
         }
         finally
         {
-            await source.CloseAsync(attempt, CancellationToken.None);
+            var recovered = await source.RecoverAsync(attempt, CancellationToken.None);
+            var release = AuthenticationExpiryRelease.Admit(attempt, recovered, recordedReceipt);
+            await source.ReleaseAsync(attempt, release, CancellationToken.None);
             CryptographicOperations.ZeroMemory(key);
         }
         await AssertKeysClosedAsync(source);
@@ -634,7 +818,8 @@ public sealed class InfisicalAuthenticationFamilyTests
         new(NativeRunProtocol.JsonOptions) { IgnoreReadOnlyProperties = false };
 
     private static NativeEnvironment LifetimeEnvironment(Backend backend, NativeCaseDefinition definition,
-        object? input = null, string? profileFault = null, string sourceProfile = "ControlledFixture")
+        object? input = null, string? profileFault = null, string sourceProfile = "ControlledFixture",
+        NativeProviderScope[]? declaredScopes = null)
     {
         string family = definition.Key.Operation == InfisicalProofAuthenticationEffects.Operation ? "proof" : "universal";
         input ??= family == "proof" ? ProofInput(definition.Key.Variant) : UniversalInput();
@@ -647,7 +832,7 @@ public sealed class InfisicalAuthenticationFamilyTests
         {
             ["deploymentId"] = "offline-auth-deployment",
             ["sourceProfile"] = sourceProfile,
-            ["caseTimeoutSeconds"] = 120
+            ["caseTimeoutSeconds"] = declaredScopes is null ? 120 : 720
         };
         var profile = scope["authLifetime"]!.AsObject();
         switch (profileFault)
@@ -670,7 +855,7 @@ public sealed class InfisicalAuthenticationFamilyTests
             case "timeout-fraction": profile["caseTimeoutSeconds"] = 1.5; break;
             case "timeout-excess": profile["caseTimeoutSeconds"] = 901; break;
         }
-        return Environment(backend.Origin, families);
+        return Environment(backend.Origin, families, declaredScopes);
     }
 
     private static async ValueTask<SecretStatus> ReadCanaryAsync(InfisicalConnection client, string key,
@@ -681,32 +866,36 @@ public sealed class InfisicalAuthenticationFamilyTests
         if (result.IsSuccess)
         {
             using var value = result.Value;
-            if (value.Material.Reveal() != "owned-material") return SecretStatus.Unavailable;
+            if (!value.Material.Use(static actual => actual.SequenceEqual("owned-material")))
+                return SecretStatus.Unavailable;
         }
         return result.Status;
     }
 
     private static byte[] Witness(ReadOnlySpan<byte> key, AuthenticationExpiryAttempt attempt, SecretMaterial material)
     {
-        char[] characters = material.ExportCharacters();
-        byte[] credential = new byte[Encoding.UTF8.GetByteCount(characters)];
         byte[] domain = Encoding.UTF8.GetBytes("secretkit-issued-token-v1\0" + attempt.Id + "\0" +
             attempt.Operation + "\0" + attempt.IdentityId + "\0");
+        byte[] keyCopy = key.ToArray();
         try
         {
-            Encoding.UTF8.GetBytes(characters, credential);
-            using var hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, key);
-            hmac.AppendData(domain);
-            hmac.AppendData(credential);
-            return hmac.GetHashAndReset();
+            return material.UseUtf8((Key: keyCopy, Domain: domain), static (credential, state) =>
+            {
+                using var hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, state.Key);
+                hmac.AppendData(state.Domain);
+                hmac.AppendData(credential);
+                return hmac.GetHashAndReset();
+            });
         }
         finally
         {
-            Array.Clear(characters);
-            CryptographicOperations.ZeroMemory(credential);
+            CryptographicOperations.ZeroMemory(keyCopy);
             CryptographicOperations.ZeroMemory(domain);
         }
     }
+
+    private static bool IdentityCleanupConfirmed(NativeEnvironment environment, NativeCaseDefinition definition) =>
+        environment.PrerequisiteResults([new("Infisical", definition.Key.Scope, "approved-sandbox-cleanup")]).Single().Confirmed;
 
     private static async Task AssertKeysClosedAsync(ExpirySource source)
     {
@@ -800,13 +989,13 @@ public sealed class InfisicalAuthenticationFamilyTests
             "owned-material", 600, maximum, 0, 600, maximum,
             AuthenticationApiRevision.AuthV1IdentitiesV1SecretsV4);
 
-    private static object UniversalInput() => new
+    private static object UniversalInput(string clientId = "client", string? organizationSlug = null) => new
     {
         fixture = Fixture(),
-        clientId = "client",
+        clientId,
         clientSecret = "allowed",
         deniedClientSecret = "denied-proof",
-        organizationSlug = (string?)null
+        organizationSlug
     };
 
     private static object ProofInput(string variant)
@@ -891,7 +1080,7 @@ public sealed class InfisicalAuthenticationFamilyTests
             }
         };
 
-    private static NativeEnvironment Environment(Uri origin, object families) =>
+    private static NativeEnvironment Environment(Uri origin, object families, NativeProviderScope[]? declaredScopes = null) =>
         NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
         {
             origin = origin.AbsoluteUri,
@@ -902,7 +1091,7 @@ public sealed class InfisicalAuthenticationFamilyTests
             administrative = "administrative",
             observer = "observer",
             families
-        }, new JsonSerializerOptions(NativeRunProtocol.JsonOptions) { IgnoreReadOnlyProperties = false }));
+        }, new JsonSerializerOptions(NativeRunProtocol.JsonOptions) { IgnoreReadOnlyProperties = false }), declaredScopes: declaredScopes);
 
     private static async Task<IReadOnlyList<NativeCaseResult>> RunAsync(NativeEnvironment environment,
         NativeCaseDefinition[] expected, IAuthenticationExpiryObserver? expiryObserver = null,
@@ -946,6 +1135,11 @@ public sealed class InfisicalAuthenticationFamilyTests
         internal byte[]? HostKey { get; private set; }
         internal byte[]? SourceKey { get; private set; }
         internal bool Armed { get; private set; }
+        internal int ArmCalls { get; private set; }
+        internal int RecoverCalls { get; private set; }
+        internal int ReleaseCalls { get; private set; }
+        internal int DestructiveCleanupEntries { get; private set; }
+        internal string SecondaryFault { get; set; } = "";
         internal bool Registered { get; private set; }
         internal bool Closed { get; private set; }
         internal bool FaultReached { get; private set; }
@@ -957,10 +1151,12 @@ public sealed class InfisicalAuthenticationFamilyTests
         private string? capturedMethod;
         private DateTimeOffset capturedAt;
         private long sequence;
+        private (string RecoveryId, string CensusHash)? grant;
 
         public ValueTask<AuthenticationExpiryArm> ArmAsync(AuthenticationExpiryAttempt attempt,
             ReadOnlyMemory<byte> correlationKey, CancellationToken token)
         {
+            ArmCalls++;
             token.ThrowIfCancellationRequested();
             if (Registered || correlationKey.Length != 32 ||
                 !MemoryMarshal.TryGetArray(correlationKey, out ArraySegment<byte> callerKey) ||
@@ -971,7 +1167,7 @@ public sealed class InfisicalAuthenticationFamilyTests
             SourceKey = correlationKey.ToArray();
             Armed = Registered = true;
             backend.Capture = Capture;
-            if (fault == "lost-arm")
+            if (fault is "lost-arm" or "lost-arm-incomplete-close")
             {
                 FaultReached = true;
                 throw new NativeCaseFailureException("observer-unavailable");
@@ -1125,18 +1321,47 @@ public sealed class InfisicalAuthenticationFamilyTests
             return new(window, sampled);
         }
 
-        public ValueTask<AuthenticationExpiryCleanup> CloseAsync(AuthenticationExpiryAttempt attempt,
+        public ValueTask<AuthenticationExpiryRecovery> RecoverAsync(AuthenticationExpiryAttempt attempt,
             CancellationToken token)
         {
-            if (attempt != Attempt) throw new NativeCaseFailureException("cleanup-incomplete");
+            RecoverCalls++;
+            if (attempt != Attempt || !Registered) throw new NativeCaseFailureException("cleanup-incomplete");
+            if (fault == "cleanup-delivery") FaultReached = true;
+            long recoverSeq = ++sequence;
+            DateTimeOffset recoverAt = backend.SourceClock;
+            string recoveryId = "recovery-" + recoverSeq;
+            var recovery = new AuthenticationExpiryRecovery(
+                attempt, recoveryId, recoverSeq, recoverAt,
+                true, true,
+                fault is not ("lost-arm-incomplete-close" or "cleanup-incomplete-inventory"),
+                true, capturedWitness is not null ? 1 : 0,
+                fault == "cleanup-delivery" || SecondaryFault == "recover-pending" ? 1 : 0,
+                Registered ? 1 : 0);
+            grant = recovery.Releasable
+                ? (recoveryId, AuthenticationExpiryRelease.Fingerprint(recovery))
+                : null;
+            return ValueTask.FromResult(recovery);
+        }
+
+        public ValueTask<AuthenticationExpiryCleanup> ReleaseAsync(AuthenticationExpiryAttempt attempt,
+            AuthenticationExpiryRelease release, CancellationToken token)
+        {
+            ReleaseCalls++;
+            var current = grant;
+            grant = null;
+            if (attempt != Attempt || current is null ||
+                current.Value.RecoveryId != release.RecoveryId ||
+                current.Value.CensusHash != release.CensusHash)
+                throw new NativeCaseFailureException("cleanup-incomplete");
+            DestructiveCleanupEntries++;
             if (fault != "cleanup-key" && SourceKey is not null) CryptographicOperations.ZeroMemory(SourceKey);
             backend.Capture = null;
             capturedWitness = null;
             Registered = fault == "cleanup-registration";
             Closed = true;
-            if (fault is "cleanup-key" or "cleanup-registration" or "cleanup-delivery") FaultReached = true;
+            if (fault is "cleanup-key" or "cleanup-registration") FaultReached = true;
             return ValueTask.FromResult(new AuthenticationExpiryCleanup(attempt, true, true, true, true,
-                fault != "cleanup-key", Registered ? 1 : 0, fault == "cleanup-delivery" ? 1 : 0));
+                fault != "cleanup-key", Registered ? 1 : 0, 0));
         }
     }
 
@@ -1161,6 +1386,8 @@ public sealed class InfisicalAuthenticationFamilyTests
         internal Uri Origin { get; }
         internal bool IdentityExists { get; private set; } = true;
         internal int AuthenticationCalls { get; private set; }
+        private int loginRequests;
+        internal int LoginRequests => Volatile.Read(ref loginRequests);
         internal int RevocationCalls { get; private set; }
         internal int IssuedAllowedReads { get; private set; }
         internal int IssuedDeniedReads { get; private set; }
@@ -1217,6 +1444,9 @@ public sealed class InfisicalAuthenticationFamilyTests
                     }
                     string[] lines = Encoding.ASCII.GetString(header.ToArray()).Split("\r\n");
                     string[] first = lines[0].Split(' ');
+                    string path = new Uri(Origin, first[1]).AbsolutePath;
+                    if (first[0] == "POST" && path.EndsWith("/login", StringComparison.Ordinal))
+                        Interlocked.Increment(ref loginRequests);
                     string role = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))
                         ?.Split(' ').Last() ?? "";
                     int length = int.Parse(lines.FirstOrDefault(l =>
@@ -1225,7 +1455,6 @@ public sealed class InfisicalAuthenticationFamilyTests
                     byte[] body = new byte[length];
                     await stream.ReadExactlyAsync(body, shutdown.Token);
                     using JsonDocument json = JsonDocument.Parse(length == 0 ? "{}"u8.ToArray() : body);
-                    string path = new Uri(Origin, first[1]).AbsolutePath;
                     (int Status, object Body) response = Handle(first[0], path, role, json.RootElement);
                     byte[] payload = JsonSerializer.SerializeToUtf8Bytes(response.Body);
                     byte[] headers = Encoding.ASCII.GetBytes($"HTTP/1.1 {response.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {payload.Length}\r\nConnection: close\r\n\r\n");
@@ -1324,7 +1553,9 @@ public sealed class InfisicalAuthenticationFamilyTests
                         accessTokenMaxTTL = maximum
                     });
                 }
-                return (200, new { tokens = issued ? new[] { TokenRow() } : Array.Empty<object>() });
+                object[] tokens = !issued ? [] :
+                    mode == "duplicate-issued-inventory" ? [TokenRow(), TokenRow()] : [TokenRow()];
+                return (200, new { tokens });
             }
             if (path.EndsWith("/login", StringComparison.Ordinal))
             {

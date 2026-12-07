@@ -10,6 +10,13 @@ internal static class ExternalIdentityAuthenticationEffects
     {
         if (d.Key.Operation.EndsWith(".RefreshSpiffeBundle", StringComparison.Ordinal)) return "issuer-key-rollover-event-observer-unavailable";
         if (d.Key.Variant.Contains("allowedFields", StringComparison.Ordinal)) return "primary-auth-response-shapes";
+        if (d.Key.Operation == "i.management.ExternalIdentityAuthenticationOperations.AttachSpiffeAuth" &&
+            d.Key.Case is ("cancellation-boundary" or "lost-response-no-replay") &&
+            d.Key.Variant is ("SpiffeAuthConfigurationInput.trustDomain.omitted.rejected" or
+                "SpiffeAuthConfigurationInput.allowedSpiffeIds.omitted.rejected" or
+                "SpiffeAuthConfigurationInput.allowedAudiences.omitted.rejected" or
+                "SpiffeAuthConfigurationInput.trustBundleDistribution.omitted.rejected"))
+            return "local-rejection-no-dispatch";
         return null;
     }
 

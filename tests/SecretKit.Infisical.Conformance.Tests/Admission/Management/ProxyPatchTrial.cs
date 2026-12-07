@@ -36,9 +36,8 @@ internal sealed class ProxyPatchTrial : IAsyncDisposable
     internal bool CanDeleteAcknowledgedService(string id) =>
         !closed && !unsettled && arm is null && settledCreationId == id && Fence?.ServiceId == id;
 
-    internal static async ValueTask<ProxyPatchTrial> OpenAsync(ProjectFamilyContext c,
-        string environment, string name, string renamed, IProxyPatchObserver? injected,
-        Action<ProxyPatchTrial> retain, CancellationToken token)
+    internal static (ProxyPatchWitnessInput Settings, IProxyPatchObserver Source, ProxyPatchSource Kind) Admit(
+        ProjectFamilyContext c, GovernanceObservers observers)
     {
         Require(c.Input.TryGetProperty("proxyPatchWitness", out var input), "missing-input");
         ProxyPatchWitnessInput settings;
@@ -51,21 +50,33 @@ internal sealed class ProxyPatchTrial : IAsyncDisposable
         Require(settings.CaseTimeoutSeconds is >= 1 and <= 900 &&
             Text(settings.DeploymentId) && Text(settings.SourceProfile) && Text(settings.RootNonce), "missing-input");
         bool controlled = settings.SourceProfile == "controlled-fixture";
+        var injected = observers.ProxyPatch;
         Require(injected is null || controlled, "missing-input");
         Require(!controlled || injected is not null);
-        var source = injected ?? InfisicalProxyPatchObserver.FromInputs(c.Environment);
-        Require(source is not null);
+        if (!controlled)
+            c.Probe.Contract(c.Environment.DeclaresScope(c.Definition.Key.Scope, settings.DeploymentId,
+                NativeEnvironment.AdmittedManagementRelease), NativeFailure.MissingInput);
+        var source = injected ?? InfisicalProxyPatchObserver.FromInputs(c.Environment, observers.ProxyPatchTransport) ??
+            throw new NativeCaseFailureException("observer-unavailable");
+        return (settings, source, controlled ? ProxyPatchSource.ControlledFixture : ProxyPatchSource.NativeProvider);
+    }
+
+    internal static async ValueTask<ProxyPatchTrial> OpenAsync(ProjectFamilyContext c,
+        string environment, string name, string renamed,
+        (ProxyPatchWitnessInput Settings, IProxyPatchObserver Source, ProxyPatchSource Kind) admission,
+        Action<ProxyPatchTrial> retain, CancellationToken token)
+    {
+        var (settings, source, kind) = admission;
         var root = new ProxyPatchRootAttempt(Guid.NewGuid().ToString("D"),
             c.Definition.Key.Operation + "/" + c.Variant + "/" + c.Definition.Key.Case,
-            "v0.166.3", settings.DeploymentId, settings.SourceProfile, settings.RootNonce,
-            c.OrganizationId, c.ProjectId, environment, name, renamed,
-            controlled ? ProxyPatchSource.ControlledFixture : ProxyPatchSource.NativeProvider);
-        var trial = new ProxyPatchTrial(source!, root, settings.CaseTimeoutSeconds);
+            NativeEnvironment.AdmittedManagementRelease, settings.DeploymentId, settings.SourceProfile, settings.RootNonce,
+            c.OrganizationId, c.ProjectId, environment, name, renamed, kind);
+        var trial = new ProxyPatchTrial(source, root, settings.CaseTimeoutSeconds);
         // Retain the original root before bootstrap, including a lost Open reply.
         // Its owner closes after context-owned project/resource cleanup.
         retain(trial);
         using var deadline = trial.Deadline(token);
-        var facts = await source!.OpenAsync(root, deadline.Token);
+        var facts = await source.OpenAsync(root, deadline.Token);
         Require(facts.Attempt == root && Unique(trial.registrations, facts.RegistrationId) &&
             Text(facts.SourceIdentity) &&
             facts.SourceIdentity is not ("setup" or "runtime" or "denied" or "administrative" or "observer") &&

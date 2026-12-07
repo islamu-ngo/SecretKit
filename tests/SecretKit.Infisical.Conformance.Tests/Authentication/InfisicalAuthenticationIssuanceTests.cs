@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.TestFixtures;
@@ -94,7 +97,7 @@ public sealed class InfisicalAuthenticationIssuanceTests
         catch (NativeCaseFailureException error) { reason = error.Message; }
         await Assert.That(reason).IsEqualTo("cleanup-incomplete");
         await Assert.That(fixture.FaultReached).IsTrue();
-        await Assert.That(fixture.OwnedBuffers.All(b => b.All(value => value == 0))).IsTrue();
+        await Assert.That(fixture.AllOwnedBuffersZeroed()).IsTrue();
     }
 
     [Test]
@@ -169,9 +172,188 @@ public sealed class InfisicalAuthenticationIssuanceTests
         Task closed = trial.DisposeAsync().AsTask();
         await fixture.DrainEntered.Task.WaitAsync(deadline.Token);
         await Assert.That(closed.IsCompleted).IsFalse();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
         fixture.DrainRelease.TrySetResult();
         await closed.WaitAsync(deadline.Token);
         await ReleasedAsync(fixture);
+    }
+
+    [Test]
+    [Arguments("recover-pending-issuer")]
+    [Arguments("recover-pending-capture")]
+    [Arguments("recover-pending-delivery")]
+    [Arguments("recover-pending-seal")]
+    [Arguments("recover-omitted-capture")]
+    [Arguments("recover-partial")]
+    [Arguments("recover-unexpected-access")]
+    public async Task IneligibleIssuanceRecoveryDoesNotIssueDestructiveAuthority(string fault)
+    {
+        await using var fixture = new InfisicalAuthenticationIssuanceFixture { Fault = fault };
+        var root = fixture.Root();
+        string? reason = null;
+        try { await ExerciseAsync(fixture, root, false); }
+        catch (NativeCaseFailureException error) { reason = error.Message; }
+        await Assert.That(reason).IsEqualTo("cleanup-incomplete");
+        await Assert.That(fixture.FaultReached).IsTrue();
+        await Assert.That(fixture.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.HasRecoveryGrant).IsFalse();
+        await Assert.That(fixture.Releases).IsEqualTo(0);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Server.Exists && !fixture.Server.Revoked && !fixture.Closed).IsTrue();
+        var rawStatus = await SendRawStepAsync(fixture, root, AuthenticationIssuanceStep.Release,
+            recoverEvent: "forged-event", censusHash: "forged-hash");
+        await Assert.That(rawStatus).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("late-login")]
+    [Arguments("borrowed-damage")]
+    public async Task ChangedIssuanceStateAfterRecoveryInvalidatesReleaseAtRemoval(string change)
+    {
+        await using var fixture = new InfisicalAuthenticationIssuanceFixture();
+        fixture.OnRecovered = () =>
+        {
+            if (change == "late-login") fixture.Server.RecordLateLogin();
+            else fixture.RecordBorrowedDamage();
+        };
+        string? reason = null;
+        try { await ExerciseAsync(fixture, fixture.Root(), false); }
+        catch (NativeCaseFailureException error) { reason = error.Message; }
+        await Assert.That(reason).IsEqualTo("cleanup-incomplete");
+        await Assert.That(fixture.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.ReleaseRequests).IsEqualTo(1);
+        await Assert.That(fixture.Releases).IsEqualTo(0);
+        await Assert.That(fixture.HasRecoveryGrant).IsFalse();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Server.Exists && !fixture.Server.Revoked && !fixture.Closed).IsTrue();
+    }
+
+    [Test]
+    [Arguments("recover-wrong-metadata")]
+    [Arguments("recover-wrong-disposition")]
+    [Arguments("recover-wrong-delivery")]
+    [Arguments("recover-wrong-remaining")]
+    [Arguments("recover-borrowed-damage")]
+    [Arguments("recover-bad-signature")]
+    [Arguments("recover-tampered-content")]
+    public async Task IssuanceRecoveryCannotRewriteSettledFactsOrContradictReceipt(string fault)
+    {
+        await using var fixture = new InfisicalAuthenticationIssuanceFixture { Fault = fault };
+        string? reason = null;
+        try { await ExerciseAsync(fixture, fixture.Root(), false); }
+        catch (NativeCaseFailureException error) { reason = error.Message; }
+        await Assert.That(reason).IsEqualTo("cleanup-incomplete");
+        await Assert.That(fixture.FaultReached).IsTrue();
+        await Assert.That(fixture.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.ReleaseRequests).IsEqualTo(0);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Server.Exists && !fixture.Server.Revoked && !fixture.Closed).IsTrue();
+    }
+
+    [Test]
+    public async Task FormerDestructiveIssuanceCloseCannotReleaseAnOpenedRoot()
+    {
+        await using var fixture = new InfisicalAuthenticationIssuanceFixture();
+        var root = fixture.Root();
+        using var capability = SecretMaterial.FromText("owned-capability");
+        var trial = await AuthenticationIssuanceTrial.OpenAsync(fixture.Source, root, capability,
+            _ => { }, CancellationToken.None);
+        try
+        {
+            var status = await SendRawStepAsync(fixture, root, AuthenticationIssuanceStep.Close);
+            await Assert.That(status).IsEqualTo(HttpStatusCode.Gone);
+            await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(fixture.Server.Exists && !fixture.Closed).IsTrue();
+        }
+        finally { await trial.DisposeAsync(); }
+        await ReleasedAsync(fixture);
+    }
+
+    [Test]
+    public async Task DirectIssuanceRecoveryAndReleaseHttpBoundariesEnforceSingleUse()
+    {
+        await using (var fixture = new InfisicalAuthenticationIssuanceFixture())
+        {
+            var root = fixture.Root();
+            using var capability = SecretMaterial.FromText("owned-capability");
+            await fixture.Source.StepAsync(root, AuthenticationIssuanceStep.Reserve, capability,
+                ReadOnlyMemory<byte>.Empty, CancellationToken.None);
+            await fixture.Source.StepAsync(root, AuthenticationIssuanceStep.Open, null,
+                ReadOnlyMemory<byte>.Empty, CancellationToken.None);
+            // Release before Recover must be rejected with 409 Conflict.
+            await Assert.That(await SendRawStepAsync(fixture, root, AuthenticationIssuanceStep.Release,
+                recoverEvent: "none", censusHash: "none")).IsEqualTo(HttpStatusCode.Conflict);
+            await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+
+            // Recover issues a single-use grant; double Recover on source is rejected.
+            var recovered = await fixture.Source.RecoverAsync(root, CancellationToken.None);
+            await Assert.That(fixture.HasRecoveryGrant).IsTrue();
+            string? doubleRecoverReason = null;
+            try { await fixture.Source.RecoverAsync(root, CancellationToken.None); }
+            catch (NativeCaseFailureException error) { doubleRecoverReason = error.Message; }
+            await Assert.That(doubleRecoverReason).IsEqualTo("cleanup-incomplete");
+
+            // Tampered censusHash consumes the single-use grant, so even the real hash afterwards returns 409.
+            await Assert.That(await SendRawStepAsync(fixture, root, AuthenticationIssuanceStep.Release,
+                recoverEvent: fixture.RecoveredEvent, censusHash: "tampered-hash")).IsEqualTo(HttpStatusCode.Conflict);
+            await Assert.That(fixture.HasRecoveryGrant).IsFalse();
+            await Assert.That(await SendRawStepAsync(fixture, root, AuthenticationIssuanceStep.Release,
+                recoverEvent: fixture.RecoveredEvent, censusHash: fixture.RecoveredCensusHash))
+                .IsEqualTo(HttpStatusCode.Conflict);
+            await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(fixture.Server.Exists && !fixture.Closed).IsTrue();
+
+            // Fresh raw Recover re-issues a grant; valid Release succeeds once; replaying Release returns 409.
+            await Assert.That(await SendRawStepAsync(fixture, root, AuthenticationIssuanceStep.Recover))
+                .IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(await SendRawStepAsync(fixture, root, AuthenticationIssuanceStep.Release,
+                recoverEvent: fixture.RecoveredEvent, censusHash: fixture.RecoveredCensusHash))
+                .IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(1);
+            await Assert.That(await SendRawStepAsync(fixture, root, AuthenticationIssuanceStep.Release,
+                recoverEvent: fixture.RecoveredEvent, censusHash: fixture.RecoveredCensusHash))
+                .IsEqualTo(HttpStatusCode.Conflict);
+            await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(1);
+            await Assert.That(fixture.Closed && !fixture.Server.Exists).IsTrue();
+        }
+
+        // Lost release transport fails closed with cleanup-incomplete and zero destructive entries.
+        await using (var lost = new InfisicalAuthenticationIssuanceFixture { Fault = "lost-release" })
+        {
+            string? reason = null;
+            try { await ExerciseAsync(lost, lost.Root(), false); }
+            catch (NativeCaseFailureException error) { reason = error.Message; }
+            await Assert.That(reason).IsEqualTo("cleanup-incomplete");
+            await Assert.That(lost.FaultReached).IsTrue();
+            await Assert.That(lost.Recoveries).IsEqualTo(1);
+            await Assert.That(lost.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(lost.Server.Exists && !lost.Closed).IsTrue();
+        }
+    }
+
+    private static async ValueTask<HttpStatusCode> SendRawStepAsync(InfisicalAuthenticationIssuanceFixture fixture,
+        AuthenticationIssuanceRoot root, AuthenticationIssuanceStep step,
+        string? recoverEvent = null, string? censusHash = null)
+    {
+        using var client = new HttpClient(fixture.Transport, disposeHandler: false);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://issuance.invalid/authentication-issuance/step");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "private-channel");
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("nonce", Guid.NewGuid().ToString("N"));
+            writer.WritePropertyName("root");
+            JsonSerializer.Serialize(writer, root, AuthenticationIssuanceContract.Options);
+            writer.WriteNumber("step", (int)step);
+            if (recoverEvent is not null) writer.WriteString("recoverEvent", recoverEvent);
+            if (censusHash is not null) writer.WriteString("censusHash", censusHash);
+            writer.WriteEndObject();
+        }
+        request.Content = new StringContent(Encoding.UTF8.GetString(stream.ToArray()), Encoding.UTF8, "application/json");
+        using var response = await client.SendAsync(request);
+        return response.StatusCode;
     }
 
     [Test]
@@ -284,8 +466,9 @@ public sealed class InfisicalAuthenticationIssuanceTests
     internal static async Task ReleasedAsync(InfisicalAuthenticationIssuanceFixture fixture)
     {
         await Assert.That(fixture.Closed && !fixture.Server.Exists && fixture.BorrowedExists).IsTrue();
-        await Assert.That(fixture.CloseCalls).IsEqualTo(1);
-        await Assert.That(fixture.OwnedBuffers.All(b => b.All(value => value == 0))).IsTrue();
-        await Assert.That(fixture.OwnedCharacters.All(c => c.All(value => value == '\0'))).IsTrue();
+        await Assert.That(fixture.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Releases).IsEqualTo(1);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(1);
+        await Assert.That(fixture.AllOwnedBuffersZeroed()).IsTrue();
     }
 }

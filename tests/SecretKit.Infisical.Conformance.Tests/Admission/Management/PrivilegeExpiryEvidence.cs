@@ -14,6 +14,8 @@ internal sealed record PrivilegeExpiryAttempt(
     [property: JsonRequired] string CaseIdentity,
     [property: JsonRequired] string Operation,
     [property: JsonRequired] PrivilegeExpiryVersion Version,
+    [property: JsonRequired] string ProviderVersion,
+    [property: JsonRequired] string DeploymentId,
     [property: JsonRequired] string OrganizationId,
     [property: JsonRequired] string ProjectId,
     [property: JsonRequired] string ProjectSlug,

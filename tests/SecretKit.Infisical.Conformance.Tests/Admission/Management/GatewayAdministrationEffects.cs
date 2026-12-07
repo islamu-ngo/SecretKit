@@ -17,7 +17,8 @@ internal interface IGatewayAgentObserver
     ValueTask<GatewayAgentFacts> EnrollAsync(string organizationId, GatewaySummary gateway,
         SecretMaterial enrollmentToken, IInfisicalTokenSource runtime, CancellationToken token);
     ValueTask<GatewayEnrollmentFacts> ObserveEnrollmentAsync(string gatewayId, CancellationToken token);
-    ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name,
+    // Must atomically bind the destructive operation to this ID and name.
+    ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
         IInfisicalTokenSource setup, CancellationToken token);
 }
 
@@ -50,111 +51,143 @@ internal static class GatewayAdministrationEffects
         string name = ProjectFamilyContext.FreshName();
         string originalName = name;
         string renamed = ProjectFamilyContext.FreshName();
-        c.Cleanup(async ct =>
-        {
-            SecretStatus removed = await observer.RemoveOwnedAsync(c.OrganizationId, originalName,
-                c.Environment.Tokens(NativeIdentityRole.Setup), ct);
-            SecretOutcome<GatewaySummary> found = await observer.FindOwnedAsync(c.OrganizationId, originalName,
-                c.Environment.Tokens(NativeIdentityRole.Observer), ct);
-            return removed is SecretStatus.Success or SecretStatus.Absent && found.Status == SecretStatus.Absent;
-        });
-        if (c.Operation == "Update")
-            c.Cleanup(async ct =>
-            {
-                SecretStatus removed = await observer.RemoveOwnedAsync(c.OrganizationId, renamed,
-                    c.Environment.Tokens(NativeIdentityRole.Setup), ct);
-                SecretOutcome<GatewaySummary> found = await observer.FindOwnedAsync(c.OrganizationId, renamed,
-                    c.Environment.Tokens(NativeIdentityRole.Observer), ct);
-                return removed is SecretStatus.Success or SecretStatus.Absent && found.Status == SecretStatus.Absent;
-            });
+        string[] candidates = c.Operation == "Update" ? [originalName, renamed] : [originalName];
+        string? expectedId = null;
+        bool noCreate = false;
         using GatewayAuthenticationInput authentication = Authentication(c);
         var creation = new GatewayCreation(name, authentication);
-        GatewaySummary? seeded = null;
-        if (c.Operation != "Create")
-            seeded = await c.NeedAsync(() => GatewayAdministrationOperations.Create(c.OrganizationId, creation),
-                NativeIdentityRole.Setup, token);
-        string? expectedId = seeded?.Id;
+        try { await ExecuteOwnedAsync(); }
+        finally
+        {
+            if (!noCreate)
+            {
+                string? acknowledgedId = expectedId;
+                c.Cleanup(ct => CleanupOwnedAsync(c, observer, candidates, acknowledgedId, ct));
+            }
+        }
 
-        bool Match(GatewaySummary gateway) => gateway.Name == name && AuthenticationMatches(c, gateway.Authentication);
-        async ValueTask<bool> Observe(bool applied, CancellationToken ct)
+        async ValueTask ExecuteOwnedAsync()
         {
-            name = c.Operation == "Update" && applied ? renamed : originalName;
-            SecretOutcome<GatewaySummary> found = await observer.FindOwnedAsync(c.OrganizationId, name,
-                c.Environment.Tokens(NativeIdentityRole.Observer), ct);
-            if (!applied && c.Operation == "Create") return found.Status == SecretStatus.Absent;
-            if (expectedId is null) throw new NativeCaseFailureException("observer-unavailable");
-            if (!found.IsSuccess || found.Value.Id != expectedId || !Match(found.Value)) return false;
-            GatewaySummary native = await c.NeedAsync(() => GatewayAdministrationOperations.Get(c.OrganizationId,
-                expectedId), NativeIdentityRole.Observer, ct);
-            if (!SameMetadata(native, found.Value)) return false;
-            GatewayAgentFacts facts = await observer.AuthenticateAsync(c.OrganizationId, native,
-                c.Environment.Tokens(NativeIdentityRole.Runtime), ct);
-            GatewaySummary heartbeat = await c.NeedAsync(() => GatewayAdministrationOperations.Get(
-                c.OrganizationId, native.Id), NativeIdentityRole.Observer, ct);
-            bool matched = AgentMatches(native, facts) && HeartbeatAdvanced(native, heartbeat, facts);
-            if (matched) ConfirmAgent(c);
-            return matched;
+            GatewaySummary? seeded = null;
+            if (c.Operation != "Create")
+            {
+                seeded = await c.NeedAsync(() => GatewayAdministrationOperations.Create(c.OrganizationId, creation),
+                    NativeIdentityRole.Setup, token);
+                expectedId = seeded.Id;
+            }
+
+            bool Match(GatewaySummary gateway) => gateway.Name == name && AuthenticationMatches(c, gateway.Authentication);
+            async ValueTask<bool> Observe(bool applied, CancellationToken ct)
+            {
+                name = c.Operation == "Update" && applied ? renamed : originalName;
+                SecretOutcome<GatewaySummary> found = await observer.FindOwnedAsync(c.OrganizationId, name,
+                    c.Environment.Tokens(NativeIdentityRole.Observer), ct);
+                if (!applied && c.Operation == "Create")
+                    return noCreate = found.Status == SecretStatus.Absent;
+                if (expectedId is null) throw new NativeCaseFailureException("observer-unavailable");
+                if (!found.IsSuccess || found.Value.Id != expectedId || !Match(found.Value)) return false;
+                GatewaySummary native = await c.NeedAsync(() => GatewayAdministrationOperations.Get(c.OrganizationId,
+                    expectedId), NativeIdentityRole.Observer, ct);
+                if (!SameMetadata(native, found.Value)) return false;
+                GatewayAgentFacts facts = await observer.AuthenticateAsync(c.OrganizationId, native,
+                    c.Environment.Tokens(NativeIdentityRole.Runtime), ct);
+                GatewaySummary heartbeat = await c.NeedAsync(() => GatewayAdministrationOperations.Get(
+                    c.OrganizationId, native.Id), NativeIdentityRole.Observer, ct);
+                bool matched = AgentMatches(native, facts) && HeartbeatAdvanced(native, heartbeat, facts);
+                if (matched) ConfirmAgent(c);
+                return matched;
+            }
+            switch (c.Operation)
+            {
+                case "Create":
+                    await c.CaseAsync(() => GatewayAdministrationOperations.Create(c.OrganizationId, creation),
+                        gateway =>
+                        {
+                            expectedId = gateway.Id;
+                            return Match(gateway);
+                        }, Observe, token);
+                    break;
+                case "Get":
+                    string selectedId = (seeded ?? throw new NativeCaseFailureException("missing-prerequisite")).Id;
+                    await c.CaseAsync(() => GatewayAdministrationOperations.Get(c.OrganizationId, selectedId),
+                        g => Match(g) && g.Id == selectedId, Observe, token);
+                    break;
+                case "Update":
+                    var update = new GatewayUpdate(renamed, authentication);
+                    await c.CaseAsync(() => GatewayAdministrationOperations.Update(c.OrganizationId, seeded!.Id, update),
+                        gateway => gateway.Id == seeded!.Id && gateway.Name == renamed &&
+                            AuthenticationMatches(c, gateway.Authentication), Observe, token);
+                    break;
+                case "GenerateEnrollmentToken":
+                    GatewaySummary selected = seeded ?? throw new NativeCaseFailureException("missing-prerequisite");
+                    GatewayEnrollmentFacts before = await observer.ObserveEnrollmentAsync(selected.Id, token);
+                    SecretMaterial? enrollment = null;
+                    try
+                    {
+                        await c.CaseAsync(() => GatewayAdministrationOperations.GenerateEnrollmentToken(c.OrganizationId, selected.Id),
+                        issued =>
+                        {
+                            enrollment = issued.Material.Copy();
+                            return DateTimeOffset.Parse(issued.ExpiresAt, CultureInfo.InvariantCulture) > DateTimeOffset.UtcNow;
+                        },
+                        async (applied, ct) =>
+                        {
+                            GatewaySummary? baseline = applied && enrollment is not null ?
+                                await c.NeedAsync(() => GatewayAdministrationOperations.Get(c.OrganizationId, selected.Id),
+                                    NativeIdentityRole.Observer, ct) : null;
+                            GatewayAgentFacts? enrolled = applied && enrollment is not null ?
+                                await observer.EnrollAsync(c.OrganizationId, selected, enrollment,
+                                    c.Environment.Tokens(NativeIdentityRole.Runtime), ct) : null;
+                            GatewayEnrollmentFacts after = await observer.ObserveEnrollmentAsync(selected.Id, ct);
+                            // The selected token must be issued exactly once, including response loss.
+                            if (after.GatewayId != selected.Id || after.IssuedTokens != before.IssuedTokens + (applied ? 1 : 0))
+                                return false;
+                            if (!applied) return after.EnrolledAgents == before.EnrolledAgents;
+                            if (enrolled is null || !AgentMatches(selected, enrolled) ||
+                                after.EnrolledAgents != before.EnrolledAgents + 1) return false;
+                            GatewaySummary native = await c.NeedAsync(() => GatewayAdministrationOperations.Get(
+                                c.OrganizationId, selected.Id), NativeIdentityRole.Observer, ct);
+                            bool matched = baseline is not null && HeartbeatAdvanced(baseline, native, enrolled);
+                            if (matched) ConfirmAgent(c);
+                            return matched;
+                        }, token);
+                    }
+                    finally { enrollment?.Dispose(); }
+                    break;
+                default: throw new NativeCaseFailureException("contract-mismatch");
+            }
         }
-        switch (c.Operation)
+    }
+
+    internal static async ValueTask<bool> CleanupOwnedAsync(ProjectFamilyContext c, IGatewayAgentObserver observer,
+        IReadOnlyList<string> candidates, string? acknowledgedId, CancellationToken token)
+    {
+        if (acknowledgedId is null) return false;
+        var readAuthority = c.Environment.Tokens(NativeIdentityRole.Observer);
+        string? matchedName = null;
+        foreach (string candidate in candidates)
         {
-            case "Create":
-                await c.CaseAsync(() => GatewayAdministrationOperations.Create(c.OrganizationId, creation),
-                    gateway =>
-                    {
-                        if (!Match(gateway)) return false;
-                        expectedId = gateway.Id;
-                        return true;
-                    }, Observe, token);
-                break;
-            case "Get":
-                string selectedId = (seeded ?? throw new NativeCaseFailureException("missing-prerequisite")).Id;
-                await c.CaseAsync(() => GatewayAdministrationOperations.Get(c.OrganizationId, selectedId),
-                    g => Match(g) && g.Id == selectedId, Observe, token);
-                break;
-            case "Update":
-                var update = new GatewayUpdate(renamed, authentication);
-                await c.CaseAsync(() => GatewayAdministrationOperations.Update(c.OrganizationId, seeded!.Id, update),
-                    gateway => gateway.Id == seeded!.Id && gateway.Name == renamed &&
-                        AuthenticationMatches(c, gateway.Authentication), Observe, token);
-                break;
-            case "GenerateEnrollmentToken":
-                GatewaySummary selected = seeded ?? throw new NativeCaseFailureException("missing-prerequisite");
-                GatewayEnrollmentFacts before = await observer.ObserveEnrollmentAsync(selected.Id, token);
-                SecretMaterial? enrollment = null;
-                try
-                {
-                    await c.CaseAsync(() => GatewayAdministrationOperations.GenerateEnrollmentToken(c.OrganizationId, selected.Id),
-                    issued =>
-                    {
-                        enrollment = issued.Material.Copy();
-                        return DateTimeOffset.Parse(issued.ExpiresAt, CultureInfo.InvariantCulture) > DateTimeOffset.UtcNow;
-                    },
-                    async (applied, ct) =>
-                    {
-                        GatewaySummary? baseline = applied && enrollment is not null ?
-                            await c.NeedAsync(() => GatewayAdministrationOperations.Get(c.OrganizationId, selected.Id),
-                                NativeIdentityRole.Observer, ct) : null;
-                        GatewayAgentFacts? enrolled = applied && enrollment is not null ?
-                            await observer.EnrollAsync(c.OrganizationId, selected, enrollment,
-                                c.Environment.Tokens(NativeIdentityRole.Runtime), ct) : null;
-                        GatewayEnrollmentFacts after = await observer.ObserveEnrollmentAsync(selected.Id, ct);
-                        // The selected token must be issued exactly once, including response loss.
-                        if (after.GatewayId != selected.Id || after.IssuedTokens != before.IssuedTokens + (applied ? 1 : 0))
-                            return false;
-                        if (!applied) return after.EnrolledAgents == before.EnrolledAgents;
-                        if (enrolled is null || !AgentMatches(selected, enrolled) ||
-                            after.EnrolledAgents != before.EnrolledAgents + 1) return false;
-                        GatewaySummary native = await c.NeedAsync(() => GatewayAdministrationOperations.Get(
-                            c.OrganizationId, selected.Id), NativeIdentityRole.Observer, ct);
-                        bool matched = baseline is not null && HeartbeatAdvanced(baseline, native, enrolled);
-                        if (matched) ConfirmAgent(c);
-                        return matched;
-                    }, token);
-                }
-                finally { enrollment?.Dispose(); }
-                break;
-            default: throw new NativeCaseFailureException("contract-mismatch");
+            var found = await observer.FindOwnedAsync(c.OrganizationId, candidate, readAuthority, token);
+            if (found.Status == SecretStatus.Absent) continue;
+            if (!found.IsSuccess || found.Value.Id != acknowledgedId || found.Value.Name != candidate ||
+                matchedName is not null) return false;
+            matchedName = candidate;
         }
+        if (matchedName is null) return false;
+        var exact = await c.ExecuteAsync(() => GatewayAdministrationOperations.Get(c.OrganizationId, acknowledgedId),
+            NativeIdentityRole.Observer, token);
+        if (!exact.IsSuccess || exact.Value.Id != acknowledgedId || exact.Value.Name != matchedName) return false;
+
+        SecretStatus removed = await observer.RemoveOwnedAsync(c.OrganizationId, matchedName, acknowledgedId,
+            c.Environment.Tokens(NativeIdentityRole.Setup), token);
+        if (removed is not (SecretStatus.Success or SecretStatus.Absent)) return false;
+        var remaining = await c.ExecuteAsync(() => GatewayAdministrationOperations.Get(c.OrganizationId, acknowledgedId),
+            NativeIdentityRole.Observer, token);
+        if (!AbsenceWitness.Concealed(remaining)) return false;
+        foreach (string candidate in candidates)
+            if ((await observer.FindOwnedAsync(c.OrganizationId, candidate, readAuthority, token)).Status != SecretStatus.Absent)
+                return false;
+        return true;
     }
 
     internal static bool AgentMatches(GatewaySummary gateway, GatewayAgentFacts facts) =>

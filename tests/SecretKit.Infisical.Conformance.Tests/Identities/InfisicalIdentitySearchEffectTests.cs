@@ -61,6 +61,33 @@ public sealed class InfisicalIdentitySearchEffectTests
         await Assert.That(fixture.Source.SuccessfulIdentityCount >= 1).IsTrue();
     }
 
+    [Test]
+    [Arguments(100, 101, "contract-mismatch")]
+    [Arguments(100, 100, "observed")]
+    [Arguments(101, 101, "observed")]
+    public async Task LdapLastLoginSelectedPageMatchesIndependentEnd(int matching, int reported, string reason)
+    {
+        await using var fixture = new LdapIdentityFixture("good", (matching, reported));
+        var result = await fixture.RunAsync("SearchIdentities", "order.LastLogin", "selected-contract");
+        await Assert.That(fixture.SelectedPage).IsEqualTo((matching, 100, reported))
+            .Because($"case={result.ReasonCode}, successful logins={fixture.Source.SuccessfulIdentityCount}, sealed={fixture.Source.Sealed}");
+        await Assert.That(fixture.Source.SuccessfulIdentityCount).IsEqualTo(2);
+        await Assert.That(fixture.Source.Sealed).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.Passed).IsEqualTo(reason == "observed");
+        if (result.Passed)
+        {
+            int[] expectedOffsets = [0, matching - 1];
+            foreach (string direction in new[] { "asc", "desc" })
+            {
+                int[] actualOffsets = fixture.ObserverLastLoginOffsets(direction);
+                await Assert.That(actualOffsets.SequenceEqual(expectedOffsets)).IsTrue()
+                    .Because($"{direction} observer offsets: [{string.Join(", ", actualOffsets)}]");
+            }
+        }
+        await Assert.That(fixture.ResidualCount).IsEqualTo(0);
+    }
+
     private const string Org = "00000000-0000-0000-0000-000000000001";
     private const string Date = "2026-10-12T00:00:00.000Z";
 
@@ -106,7 +133,6 @@ public sealed class InfisicalIdentitySearchEffectTests
     [Arguments("duplicate-role", "scope.Projects")]
     [Arguments("search-incomplete", "scope.Organization")]
     [Arguments("search-incomplete", "scope.Projects")]
-    [Arguments("read-name", "name.eq")]
     [Arguments("ignore-role-update", "order.Role")]
     [Arguments("contains-as-eq", "name.contains")]
     [Arguments("contains-as-eq", "role.contains")]
@@ -118,6 +144,41 @@ public sealed class InfisicalIdentitySearchEffectTests
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode is "effect-mismatch" or "contract-mismatch").IsTrue();
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("read-name-transient")]
+    [Arguments("read-name-persistent")]
+    public async Task CorruptExactIdentityReadPreservesSearchDiagnosisAndCleanupBoundary(string mode)
+    {
+        await using var backend = new Backend(mode);
+        using var environment = Environment(backend.Origin);
+        var result = await RunAsync(environment, "SearchIdentities", "name.eq");
+        bool persistent = mode == "read-name-persistent";
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(persistent);
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(!persistent);
+        await Assert.That(backend.CreatedIdentities.Count).IsEqualTo(3);
+        await Assert.That(backend.ProjectsRemaining).IsEqualTo(0);
+        await Assert.That(backend.UnownedPresent).IsTrue();
+        if (persistent)
+        {
+            await Assert.That(backend.OwnedIdentities).IsEquivalentTo(backend.CreatedIdentities);
+            await Assert.That(backend.CorruptedIdentityReads.Distinct())
+                .IsEquivalentTo(backend.CreatedIdentities.Select(identity => identity.Id));
+            await Assert.That(backend.IdentityMutations.Count).IsEqualTo(0);
+            await Assert.That(backend.OwnedCount).IsEqualTo(3);
+        }
+        else
+        {
+            await Assert.That(backend.CorruptedIdentityReads.Count).IsEqualTo(1);
+            await Assert.That(backend.OwnedCount).IsEqualTo(0);
+            var expected = backend.CreatedIdentities.AsEnumerable().Reverse().SelectMany(identity =>
+                new[] { (identity.Id, "PATCH", (bool?)false), (identity.Id, "DELETE", (bool?)null) });
+            await Assert.That(backend.IdentityMutations).IsEquivalentTo(expected);
+        }
     }
 
     [Test]
@@ -287,14 +348,39 @@ public sealed class InfisicalIdentitySearchEffectTests
         private readonly Task accept;
         private bool searched;
         private bool inventoryPoisoned;
+        private bool CorruptsIdentityReads => mode is "read-name-transient" or "read-name-persistent";
+        internal List<(string Id, string Name)> CreatedIdentities { get; } = [];
+        internal List<string> CorruptedIdentityReads { get; } = [];
+        internal List<(string Id, string Method, bool? DeleteProtection)> IdentityMutations { get; } = [];
+        internal (string Id, string Name)[] OwnedIdentities
+        {
+            get
+            {
+                lock (identities)
+                    return identities.Where(pair => pair.Key != Unowned)
+                        .Select(pair => (pair.Key, Text(pair.Value, "name"))).ToArray();
+            }
+        }
+        internal int ProjectsRemaining { get { lock (identities) return projects.Count; } }
         private const string Unowned = "00000000-0000-0000-0000-000000000099";
         internal Uri Origin { get; }
+        internal (int Matching, int Reported)? LastLoginBoundary { get; init; }
+        internal (int Matching, int Returned, int Reported) SelectedPage { get; private set; }
+        private readonly List<(string Direction, int Offset)> observerLastLoginRequests = [];
+        internal int[] ObserverLastLoginOffsets(string direction)
+        {
+            lock (identities)
+                return observerLastLoginRequests.Where(request => request.Direction == direction)
+                    .Select(request => request.Offset).ToArray();
+        }
+        private readonly HashSet<string> extraProjects = [];
         internal int OwnedCount
         {
             get
             {
                 lock (identities) return identities.Count - 1 +
-                    projects.Keys.Count(p => Ldap?.IsPreprovisionedCanaryProject(p) != true);
+                    projects.Keys.Count(p => !extraProjects.Contains(p) && Ldap?.IsPreprovisionedCanaryProject(p) != true) +
+                    memberships.Keys.Count(m => extraProjects.Contains(m.Project));
             }
         }
         internal bool UnownedPresent { get { lock (identities) return identities.ContainsKey(Unowned); } }
@@ -357,7 +443,7 @@ public sealed class InfisicalIdentitySearchEffectTests
             if (Ldap?.Handle(method, uri, role, body) is { } ldapResponse) return ldapResponse;
             if (role == "denied") return (403, new JsonObject());
             string[] path = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            if (path[1] == "v2") return Search(path[^1] == "count", body);
+            if (path[1] == "v2") return Search(path[^1] == "count", body, role);
             if (path[2] == "identities")
             {
                 if (path.Length == 3 && method == "GET")
@@ -374,7 +460,30 @@ public sealed class InfisicalIdentitySearchEffectTests
                     return Page("identities", rows);
                 }
                 string id = path.Length == 3 ? Guid.NewGuid().ToString() : path[^1];
-                if (method == "POST") identities[id] = Identity(id, Text(body, "name"), Text(body, "role"));
+                if (method == "POST")
+                {
+                    identities[id] = Identity(id, Text(body, "name"), Text(body, "role"));
+                    if (CorruptsIdentityReads) CreatedIdentities.Add((id, Text(body, "name")));
+                    if (LastLoginBoundary is { } boundary && extraProjects.Count == 0)
+                    {
+                        // Each owned identity contributes its organization, trial project and canary project rows.
+                        var projectShape = projects.Values.First();
+                        for (int i = 0; i < boundary.Matching - 9; i++)
+                        {
+                            string extra = Guid.NewGuid().ToString();
+                            var extraProject = projectShape.DeepClone().AsObject();
+                            extraProject["id"] = extra;
+                            extraProject["_id"] = extra;
+                            extraProject["name"] = "page-fixture-" + extra;
+                            extraProject["slug"] = "page-fixture-" + extra;
+                            projects.Add(extra, extraProject);
+                            extraProjects.Add(extra);
+                            memberships.Add((extra, id), NewMembership(extra, id, ["viewer"]));
+                        }
+                    }
+                }
+                if (CorruptsIdentityReads && method is ("PATCH" or "DELETE"))
+                    IdentityMutations.Add((id, method, body["hasDeleteProtection"]?.GetValue<bool>()));
                 if (!identities.TryGetValue(id, out var identity)) return (404, new JsonObject());
                 if (method == "PATCH")
                 {
@@ -388,7 +497,12 @@ public sealed class InfisicalIdentitySearchEffectTests
                     foreach (var key in memberships.Keys.Where(k => k.Identity == id).ToArray()) memberships.Remove(key);
                 }
                 var returnedIdentity = method == "GET" ? OrganizationMembership(identity) : PublicIdentity(identity);
-                if (method == "GET" && mode == "read-name") returnedIdentity["identity"]!["name"] = "mismatched";
+                if (method == "GET" && role == "observer" && id != Unowned &&
+                    (mode == "read-name-persistent" || mode == "read-name-transient" && CorruptedIdentityReads.Count == 0))
+                {
+                    CorruptedIdentityReads.Add(id);
+                    returnedIdentity["identity"]!["name"] = "mismatched";
+                }
                 if (method != "GET")
                 {
                     returnedIdentity.Remove("activeLockoutAuthMethods");
@@ -433,21 +547,8 @@ public sealed class InfisicalIdentitySearchEffectTests
                 string identityId = path[^1];
                 var key = (projectId, identityId);
                 if (method == "POST")
-                    memberships[key] = new()
-                    {
-                        ["id"] = Guid.NewGuid().ToString(),
-                        ["identityId"] = identityId,
-                        ["projectId"] = projectId,
-                        ["orgId"] = Org,
-                        ["createdAt"] = Date,
-                        ["updatedAt"] = Date,
-                        ["roles"] = new JsonArray(body["roles"]!.AsArray().Select(r => (JsonNode)new JsonObject
-                        {
-                            ["id"] = Guid.NewGuid().ToString(),
-                            ["role"] = r!["role"]!.DeepClone(),
-                            ["isTemporary"] = false
-                        }).ToArray())
-                    };
+                    memberships[key] = NewMembership(projectId, identityId,
+                        body["roles"]!.AsArray().Select(r => r!["role"]!.GetValue<string>()));
                 if (!memberships.TryGetValue(key, out var member)) return (404, new JsonObject());
                 var returnedMember = method == "GET" ? MembershipRead(member) : (JsonObject)member.DeepClone();
                 if (method != "GET")
@@ -467,6 +568,22 @@ public sealed class InfisicalIdentitySearchEffectTests
                 foreach (string field in new[] { "_id", "environments", "deletedEnvironments" }) returned.Remove(field);
             return (200, path[3] == "slug" ? returned : new JsonObject { ["project"] = returned });
         }
+
+        private static JsonObject NewMembership(string project, string identity, IEnumerable<string> roles) => new()
+        {
+            ["id"] = Guid.NewGuid().ToString(),
+            ["identityId"] = identity,
+            ["projectId"] = project,
+            ["orgId"] = Org,
+            ["createdAt"] = Date,
+            ["updatedAt"] = Date,
+            ["roles"] = new JsonArray(roles.Select(role => (JsonNode)new JsonObject
+            {
+                ["id"] = Guid.NewGuid().ToString(),
+                ["role"] = role,
+                ["isTemporary"] = false
+            }).ToArray())
+        };
 
         private static JsonObject Identity(string id, string name, string role) => new()
         {
@@ -518,7 +635,7 @@ public sealed class InfisicalIdentitySearchEffectTests
             return value;
         }
 
-        private (int, JsonNode) Search(bool count, JsonObject body)
+        private (int, JsonNode) Search(bool count, JsonObject body, string role)
         {
             searched = true;
             var rows = new List<JsonObject>();
@@ -556,8 +673,19 @@ public sealed class InfisicalIdentitySearchEffectTests
             if (Text(body, "orderDirection") == "desc") rows.Reverse();
             if (Ldap is not null) rows = Ldap.SearchRows(rows, body);
             if (Ldap is not null)
-                return Page("identities", rows.Skip(body["offset"]!.GetValue<int>())
-                    .Take(body["limit"]!.GetValue<int>()).ToList(), rows.Count);
+            {
+                int offset = body["offset"]!.GetValue<int>();
+                if (role == "observer" && Text(body, "orderBy") == "lastLogin")
+                    observerLastLoginRequests.Add((Text(body, "orderDirection"), offset));
+                var page = rows.Skip(offset).Take(body["limit"]!.GetValue<int>()).ToList();
+                int total = rows.Count;
+                if (role == "administrative" && LastLoginBoundary is { } boundary)
+                {
+                    total = boundary.Reported;
+                    SelectedPage = (rows.Count, page.Count, total);
+                }
+                return Page("identities", page, total);
+            }
             return Page("identities", rows, rows.Count + (mode == "search-incomplete" ? 1 : 0));
         }
 

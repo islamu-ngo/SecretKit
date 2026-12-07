@@ -29,7 +29,8 @@ internal sealed class InfisicalNonSqlInputObserver : IInfisicalNonSqlInputObserv
         this.source = source;
     }
 
-    internal static InfisicalNonSqlInputObserver? FromInputs(NativeEnvironment environment, string family)
+    internal static InfisicalNonSqlInputObserver? FromInputs(NativeEnvironment environment, string family,
+        HttpMessageHandler? transport = null)
     {
         var input = environment.RequireFamilyInput(family);
         if (!input.TryGetProperty("observer", out var settings)) return null;
@@ -51,7 +52,7 @@ internal sealed class InfisicalNonSqlInputObserver : IInfisicalNonSqlInputObserv
             string labelValue = settings.GetProperty("identity").GetString()!;
             return new(new(new(new(settings.GetProperty("endpoint").GetString()!),
                 settings.GetProperty("token").GetString()!, labelValue,
-                settings.GetProperty("timeoutSeconds").GetInt32())), labelValue);
+                settings.GetProperty("timeoutSeconds").GetInt32()), transport), labelValue);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException)
         { throw new NativeCaseFailureException("missing-input"); }
@@ -149,17 +150,42 @@ internal sealed class InfisicalNonSqlInputObserver : IInfisicalNonSqlInputObserv
         finally { Release(); }
     }
 
-    public async ValueTask<NonSqlInputCleanup> CloseAsync(NonSqlInputRootAttempt attempt, CancellationToken token)
+    public async ValueTask<NonSqlInputRecovery> RecoverAsync(NonSqlInputRootAttempt attempt, CancellationToken token)
     {
-        var session = Acquire(attempt, cleanup: true);
-        session.Closed = true;
+        var session = AcquireCleanup(attempt, release: false, releaseToken: null);
         try
         {
             // Original-root journal recovery never inherits a cancelled operation token.
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var facts = await Post<NonSqlInputCleanup>(session, "close",
+            var facts = await Post<NonSqlInputRecovery>(session, "recover",
                 writer => Write(writer, "attempt", attempt), cleanup.Token);
+            session.Guard.CheckRecovery(facts);
+            Unique(events, facts.RecoveryId);
+            if (facts.Releasable)
+                session.PendingFence = (facts.RecoveryId, NonSqlInputRelease.Fingerprint(facts));
+            return facts;
+        }
+        catch (Exception error) when (error is NativeCaseFailureException or OperationCanceledException)
+        { throw new NativeCaseFailureException("cleanup-incomplete"); }
+        finally { Release(); }
+    }
+
+    public async ValueTask<NonSqlInputCleanup> ReleaseAsync(NonSqlInputRootAttempt attempt, NonSqlInputRelease release,
+        CancellationToken token)
+    {
+        if (release is null) throw new NativeCaseFailureException("cleanup-incomplete");
+        var session = AcquireCleanup(attempt, release: true, releaseToken: release);
+        try
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var facts = await Post<NonSqlInputCleanup>(session, "release", writer =>
+            {
+                Write(writer, "attempt", attempt);
+                writer.WriteString("recoveryId", release.RecoveryId);
+                writer.WriteString("censusHash", release.CensusHash);
+            }, cleanup.Token);
             NonSqlInputEvidenceGuard.Cleanup(attempt, facts);
+            session.Unsettled = false;
             return facts;
         }
         catch (Exception error) when (error is NativeCaseFailureException or OperationCanceledException)
@@ -174,13 +200,39 @@ internal sealed class InfisicalNonSqlInputObserver : IInfisicalNonSqlInputObserv
         Release();
         throw new NativeCaseFailureException("observer-unavailable");
     }
-    private Session Acquire(NonSqlInputRootAttempt attempt, bool cleanup = false)
+    private Session Acquire(NonSqlInputRootAttempt attempt)
     {
         lock (sessions)
         {
             NonSqlInputEvidenceGuard.Require(sessions.TryGetValue(attempt.Id, out var session) &&
-                ReferenceEquals(attempt, session.Attempt) && !busy && !session.Closed &&
-                (cleanup || !session.Unsettled && session.Guard.Binding is not null));
+                ReferenceEquals(attempt, session.Attempt) && !busy && !session.Released && !session.Recovering &&
+                !session.Unsettled && session.Guard.Binding is not null);
+            busy = true;
+            return session!;
+        }
+    }
+    private Session AcquireCleanup(NonSqlInputRootAttempt attempt, bool release, NonSqlInputRelease? releaseToken)
+    {
+        lock (sessions)
+        {
+            NonSqlInputEvidenceGuard.Require(sessions.TryGetValue(attempt.Id, out var session) &&
+                ReferenceEquals(attempt, session.Attempt) && !busy && !session.Released, "cleanup-incomplete");
+            if (!release)
+            {
+                NonSqlInputEvidenceGuard.Require(!session!.Recovering, "cleanup-incomplete");
+                session.Recovering = true;
+                session.PendingFence = null;
+            }
+            else
+            {
+                NonSqlInputEvidenceGuard.Require(session!.Recovering && releaseToken is not null &&
+                    session.PendingFence is { } fence &&
+                    fence.RecoveryId == releaseToken.RecoveryId &&
+                    fence.CensusHash == releaseToken.CensusHash, "cleanup-incomplete");
+                // Single-use fence consumed unconditionally before dispatching destructive release.
+                session.PendingFence = null;
+                session.Released = true;
+            }
             busy = true;
             return session!;
         }
@@ -207,7 +259,9 @@ internal sealed class InfisicalNonSqlInputObserver : IInfisicalNonSqlInputObserv
         internal NonSqlInputEvidenceGuard Guard { get; } = new(attempt, profiles);
         internal NonSqlInputArm? Arm { get; set; }
         internal bool Unsettled { get; set; } = true;
-        internal bool Closed { get; set; }
+        internal bool Recovering { get; set; }
+        internal bool Released { get; set; }
+        internal (string RecoveryId, string CensusHash)? PendingFence { get; set; }
         public override string ToString() => "[NonSqlInputSourceSession]";
     }
 }

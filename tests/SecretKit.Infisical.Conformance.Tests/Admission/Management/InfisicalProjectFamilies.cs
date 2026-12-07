@@ -127,12 +127,13 @@ internal static class InfisicalProjectFamilies
         IRotationPermissionSource? rotationPermissions = null, RotationPermissionRuntime? rotationPermissionRuntime = null,
         IMemberPermissionSource? memberPermissions = null, IGroupPermissionSource? groupPermissions = null,
         IIdentityPermissionSource? identityPermissions = null, IProjectTemplatePermissionSource? projectTemplatePermissions = null,
-        IRolePermissionSource? rolePermissions = null, IEnvironmentPermissionSource? environmentPermissions = null, IAuditPermissionSource? auditPermissions = null, IWorkspacePermissionSource? workspacePermissions = null, IGatewayPermissionSource? gatewayPermissions = null, IProxyPermissionSource? proxyPermissions = null, IValidationPermissionSource? validationPermissions = null, IIntegrationPermissionSource? integrationPermissions = null, ISettingsPermissionSource? settingsPermissions = null)
+        IRolePermissionSource? rolePermissions = null, IEnvironmentPermissionSource? environmentPermissions = null, IAuditPermissionSource? auditPermissions = null, IWorkspacePermissionSource? workspacePermissions = null, IGatewayPermissionSource? gatewayPermissions = null, IProxyPermissionSource? proxyPermissions = null, IValidationPermissionSource? validationPermissions = null, IIntegrationPermissionSource? integrationPermissions = null, ISettingsPermissionSource? settingsPermissions = null,
+        HttpMessageHandler? organizationExpiryTransport = null, HttpMessageHandler? membershipExpiryTransport = null)
     {
         foreach (NativeCaseDefinition definition in expected)
         {
             if (!Owns(definition.Key.Operation)) continue;
-            registry.Add(new(definition, (probe, token) => RunAsync(environment, definition, probe, expiryObserver, organizationExpiryObserver, organizationUsers, projectTypes, metadataPermissions, templatePrincipals, dynamicPermissions, folderPermissions, tagPermissions, importPermissions, rotationPermissions, rotationPermissionRuntime, memberPermissions, groupPermissions, identityPermissions, projectTemplatePermissions, rolePermissions, environmentPermissions, auditPermissions, workspacePermissions, gatewayPermissions, proxyPermissions, validationPermissions, integrationPermissions, settingsPermissions, token)));
+            registry.Add(new(definition, (probe, token) => RunAsync(environment, definition, probe, expiryObserver, organizationExpiryObserver, organizationUsers, projectTypes, metadataPermissions, templatePrincipals, dynamicPermissions, folderPermissions, tagPermissions, importPermissions, rotationPermissions, rotationPermissionRuntime, memberPermissions, groupPermissions, identityPermissions, projectTemplatePermissions, rolePermissions, environmentPermissions, auditPermissions, workspacePermissions, gatewayPermissions, proxyPermissions, validationPermissions, integrationPermissions, settingsPermissions, token, organizationExpiryTransport, membershipExpiryTransport)));
         }
     }
 
@@ -180,7 +181,8 @@ internal static class InfisicalProjectFamilies
         IImportPermissionSource? importPermissions, IRotationPermissionSource? rotationPermissions,
         RotationPermissionRuntime? rotationPermissionRuntime, IMemberPermissionSource? memberPermissions,
         IGroupPermissionSource? groupPermissions, IIdentityPermissionSource? identityPermissions,
-        IProjectTemplatePermissionSource? projectTemplatePermissions, IRolePermissionSource? rolePermissions, IEnvironmentPermissionSource? environmentPermissions, IAuditPermissionSource? auditPermissions, IWorkspacePermissionSource? workspacePermissions, IGatewayPermissionSource? gatewayPermissions, IProxyPermissionSource? proxyPermissions, IValidationPermissionSource? validationPermissions, IIntegrationPermissionSource? integrationPermissions, ISettingsPermissionSource? settingsPermissions, CancellationToken token)
+        IProjectTemplatePermissionSource? projectTemplatePermissions, IRolePermissionSource? rolePermissions, IEnvironmentPermissionSource? environmentPermissions, IAuditPermissionSource? auditPermissions, IWorkspacePermissionSource? workspacePermissions, IGatewayPermissionSource? gatewayPermissions, IProxyPermissionSource? proxyPermissions, IValidationPermissionSource? validationPermissions, IIntegrationPermissionSource? integrationPermissions, ISettingsPermissionSource? settingsPermissions, CancellationToken token,
+        HttpMessageHandler? organizationExpiryTransport, HttpMessageHandler? membershipExpiryTransport)
     {
         probe.Contract(Valid(definition), NativeFailure.ContractMismatch);
         bool organizationUserSelected = OrganizationUserInput.Selected(environment, "C08-IM-" + Family(definition.Key.Operation), definition);
@@ -331,9 +333,10 @@ internal static class InfisicalProjectFamilies
             if (definition.Key.Variant == "roles.relative-time")
             {
                 if (definition.Key.Operation.Contains("Organization", StringComparison.Ordinal))
-                    await TemporalOrganizationGroupEffects.ExecuteAsync(context, organizationExpiryObserver, deadline.Token);
+                    await TemporalOrganizationGroupEffects.ExecuteAsync(context, organizationExpiryObserver, deadline.Token,
+                        organizationExpiryTransport);
                 else
-                    await TemporalMembershipEffects.ExecuteAsync(context, expiryObserver, deadline.Token);
+                    await TemporalMembershipEffects.ExecuteAsync(context, expiryObserver, deadline.Token, membershipExpiryTransport);
                 return;
             }
             switch (family)
@@ -378,12 +381,12 @@ internal sealed class ProjectFamilyContext
 {
     private readonly ManagementClient client;
     private readonly Stack<Func<CancellationToken, ValueTask<bool>>> cleanup = new();
-    private readonly Dictionary<string, (string? Id, NativeIdentityRole Owner)> ownedProjects = new(StringComparer.Ordinal);
     private readonly HashSet<(string Project, string Identity)> enrolledProjectIdentities = [];
     public NativeEnvironment Environment { get; }
     public NativeCaseDefinition Definition { get; }
     public NativeCaseProbe Probe { get; }
     internal ILdapLoginObserver? LdapObserver { get; init; }
+    internal HttpMessageHandler? LdapObserverTransport { get; init; }
     internal bool LdapWitnessObserved { get; set; }
     public JsonElement Input { get; }
     public string OrganizationId { get; }
@@ -420,7 +423,7 @@ internal sealed class ProjectFamilyContext
     public void Cleanup(Func<CancellationToken, ValueTask<bool>> action) => cleanup.Push(action);
 
     public async ValueTask<SecretOutcome<T>> ExecuteAsync<T>(Func<ManagementRequest<T>> factory,
-        NativeIdentityRole role, CancellationToken token) where T : notnull
+        NativeIdentityRole role, CancellationToken token, Action<ManagementReceipt>? captureReceipt = null) where T : notnull
     {
         // Both requests are built from the locally owned scenario, not an incoming target.
         using ManagementRequest<T> intent = factory();
@@ -429,15 +432,14 @@ internal sealed class ProjectFamilyContext
             intent.Target.OrganizationId, intent.Target.ProjectId);
         ManagementGrant grant = authority.IssueGrant(intent.OperationId, intent.Target);
         ManagementReceipt? receipt = request.IsMutation ? client.CreateReceipt(request) : null;
-        SecretOutcome<T> result = await client.ExecuteAsync(request, authority, grant, receipt, token);
-        if (request.IsMutation && result.IsSuccess) RememberProject(result.Value);
-        return result;
+        if (receipt is not null) captureReceipt?.Invoke(receipt);
+        return await client.ExecuteAsync(request, authority, grant, receipt, token);
     }
 
     public async ValueTask<T> NeedAsync<T>(Func<ManagementRequest<T>> factory,
-        NativeIdentityRole role, CancellationToken token) where T : notnull
+        NativeIdentityRole role, CancellationToken token, Action<ManagementReceipt>? captureReceipt = null) where T : notnull
     {
-        SecretOutcome<T> result = await ExecuteAsync(factory, role, token);
+        SecretOutcome<T> result = await ExecuteAsync(factory, role, token, captureReceipt);
         Probe.Contract(result.IsSuccess, NativeFailure.MissingPrerequisite);
         return result.Value;
     }
@@ -450,7 +452,8 @@ internal sealed class ProjectFamilyContext
 
     public async ValueTask CaseAsync<T>(Func<ManagementRequest<T>> factory, Func<T, bool> match,
         Func<bool, CancellationToken, ValueTask<bool>> observe, CancellationToken token,
-        Func<DispatchEvidence, CancellationToken, ValueTask>? complete = null) where T : notnull
+        Func<DispatchEvidence, CancellationToken, ValueTask>? complete = null,
+        Action<ManagementReceipt>? captureReceipt = null) where T : notnull
     {
         using ManagementRequest<T> intent = factory();
         using ManagementRequest<T> request = factory();
@@ -463,6 +466,7 @@ internal sealed class ProjectFamilyContext
             var authority = new ManagementAuthority(client.Authority, barrier,
                 intent.Target.OrganizationId, intent.Target.ProjectId);
             ManagementReceipt? receipt = request.IsMutation ? client.CreateReceipt(request) : null;
+            if (receipt is not null) captureReceipt?.Invoke(receipt);
             // Subscribe before execution. The barrier is a token-acquisition state event,
             // before dispatch, and never masquerades as a post-send cancellation.
             Task entered = barrier.Entered;
@@ -497,6 +501,7 @@ internal sealed class ProjectFamilyContext
             ManagementAuthority authority = Environment.CreateManagementAuthority(client, NativeIdentityRole.Administrative,
                 intent.Target.OrganizationId, intent.Target.ProjectId);
             ManagementReceipt receipt = client.CreateReceipt(request);
+            captureReceipt?.Invoke(receipt);
             using var boundary = new ProjectResponseBoundary(Environment.Origin, cancellation);
             bool cancelled = false;
             // With ResponseHeadersRead, HttpClient's correlated RequestStop event
@@ -531,19 +536,15 @@ internal sealed class ProjectFamilyContext
             ManagementAuthority authority = Environment.CreateManagementAuthority(client, role,
                 intent.Target.OrganizationId, intent.Target.ProjectId);
             ManagementReceipt? receipt = request.IsMutation ? client.CreateReceipt(request) : null;
+            if (receipt is not null) captureReceipt?.Invoke(receipt);
             SecretOutcome<T> result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(intent.OperationId, intent.Target), receipt, token);
-            if (request.IsMutation && result.IsSuccess) RememberProject(result.Value);
             try
             {
                 Probe.Contract(applied ? result.IsSuccess && match(result.Value) &&
                     (receipt is null || receipt.Evidence == DispatchEvidence.Applied) :
                     result.Status == SecretStatus.Denied && (receipt is null || receipt.Evidence == DispatchEvidence.Rejected),
                     NativeFailure.ContractMismatch);
-                if (applied)
-                {
-                    Environment.ConfirmPrerequisite(Definition.Key.Scope, "scoped-administrative-rights", NativeObservation.Matched);
-                }
             }
             finally { if (result.IsSuccess && result.Value is IDisposable owned) owned.Dispose(); }
             evidence = receipt?.Evidence ?? DispatchEvidence.NotDispatched;
@@ -556,15 +557,25 @@ internal sealed class ProjectFamilyContext
         Func<bool>? mayRemove = null)
     {
         ProjectSlug = FreshName();
-        OwnProject(ProjectSlug, mayRemove: mayRemove);
-        ProjectSummary project = await NeedAsync(() => ProjectOperations.CreateProject(OrganizationId,
-            ProjectSlug, ProjectSlug, createDefaultEnvironments: false), NativeIdentityRole.Setup, token);
-        ProjectId = project.Id;
+        ProjectId = await CreateOwnedSetupProjectAsync(ProjectSlug, token, mayRemove);
         await AddObserversAsync(ProjectId, token);
         if (runtimeMember)
             await NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(OrganizationId, ProjectId,
                 Required("runtimeIdentityId"), new MembershipRoleSelection(roles: [new("viewer")])),
                 NativeIdentityRole.Setup, token);
+    }
+
+    internal async ValueTask<string> CreateOwnedSetupProjectAsync(string slug, CancellationToken token,
+        Func<bool>? mayRemove = null)
+    {
+        var owned = OwnProjectCreate(slug, NativeIdentityRole.Setup, mayRemove);
+        ProjectSummary project = await NeedAsync(() => ProjectOperations.CreateProject(OrganizationId,
+            slug, slug, createDefaultEnvironments: false), NativeIdentityRole.Setup, token, owned.Capture);
+        Probe.Contract(project.Name == slug, NativeFailure.MissingPrerequisite);
+        ProjectSummary corroborated = await NeedAsync(() => ProjectOperations.GetProjectBySlug(
+            OrganizationId, slug), NativeIdentityRole.Setup, token);
+        Probe.Contract(corroborated.Id == project.Id && owned.Acknowledge(project), NativeFailure.MissingPrerequisite);
+        return project.Id;
     }
 
     public async ValueTask AddObserversAsync(string projectId, CancellationToken token,
@@ -588,63 +599,76 @@ internal sealed class ProjectFamilyContext
         }
     }
 
-    internal void RememberProject<T>(T value) where T : notnull
+    internal sealed class ProjectCreateOwnership(string slug)
     {
-        if (value is ProjectSummary project && ownedProjects.TryGetValue(project.Slug, out var owned) && owned.Id is null)
-            ownedProjects[project.Slug] = (project.Id, owned.Owner);
-    }
+        private ManagementReceipt? receipt;
+        internal string? Id { get; private set; }
+        internal bool DefinitivelyNotCreated =>
+            receipt?.Evidence is DispatchEvidence.NotDispatched or DispatchEvidence.Rejected;
 
-    public async ValueTask<SecretOutcome<ProjectSummary>> FindOwnedProjectAsync(string slug, CancellationToken token)
-    {
-        var owned = ownedProjects[slug];
-        SecretOutcome<ProjectSummary> found = await ExecuteAsync(
-            () => ProjectOperations.GetProjectBySlug(OrganizationId, slug), owned.Owner, token);
-        if (found.IsSuccess)
+        internal void Capture(ManagementReceipt value) => receipt = value;
+
+        internal bool Acknowledge(ProjectSummary project)
         {
-            if (found.Value.Slug != slug || owned.Id is { } expected && found.Value.Id != expected)
-                throw new NativeCaseFailureException("contract-mismatch");
-            ownedProjects[slug] = (found.Value.Id, owned.Owner);
+            if (receipt?.Evidence != DispatchEvidence.Applied || project.Slug != slug ||
+                string.IsNullOrWhiteSpace(project.Id)) return false;
+            Id = project.Id;
+            return true;
         }
-        return found;
     }
 
-    public void OwnProject(string slug, string? acknowledgedId = null,
-        NativeIdentityRole owner = NativeIdentityRole.Setup, Func<bool>? mayRemove = null)
+    internal ProjectCreateOwnership OwnProjectCreate(string slug, NativeIdentityRole owner, Func<bool>? mayRemove = null)
     {
-        ownedProjects.Add(slug, (acknowledgedId, owner));
-        // Register the selector and dispatch authority before a possibly lost acknowledgement.
+        var owned = new ProjectCreateOwnership(slug);
         Cleanup(async token =>
         {
             if (mayRemove is not null && !mayRemove()) return false;
-            ValueTask<bool> Absent(SecretOutcome<ProjectSummary> exact) => AbsentAsync(exact,
-                () => ProjectOperations.ListProjects(OrganizationId),
-                new AbsenceTarget<ProjectSummary>(ownedProjects[slug].Id, slug, p => p.Id, p => p.Slug), token);
-            SecretOutcome<ProjectSummary> found = await FindOwnedProjectAsync(slug, token);
-            if (AbsenceWitness.Concealed(found))
-            {
-                SecretOutcome<ProjectSummary> absent = await ExecuteAsync(
-                    () => ownedProjects[slug].Id is { } knownId ?
-                        ProjectOperations.GetProject(OrganizationId, knownId) :
-                        ProjectOperations.GetProjectBySlug(OrganizationId, slug), NativeIdentityRole.Observer, token);
-                return await Absent(absent);
-            }
-            if (!found.IsSuccess) return false;
-            string id = found.Value.Id;
-            await AddObserversAsync(id, token, owner);
-            if (found.Value.HasDeleteProtection.IsPresent && !found.Value.HasDeleteProtection.IsNull &&
-                found.Value.HasDeleteProtection.Value)
-            {
-                SecretOutcome<ProjectSummary> cleared = await ExecuteAsync(
-                    () => ProjectOperations.UpdateProject(OrganizationId, id, deleteProtection: false),
-                    owner, token);
-                if (!cleared.IsSuccess) return false;
-            }
-            SecretOutcome<ProjectSummary> deleted = await ExecuteAsync(
-                () => ProjectOperations.DeleteProject(OrganizationId, id), owner, token);
-            SecretOutcome<ProjectSummary> observed = await ExecuteAsync(
-                () => ProjectOperations.GetProject(OrganizationId, id), NativeIdentityRole.Observer, token);
-            return deleted.IsSuccess && await Absent(observed);
+            string? id = owned.Id;
+            if (id is null && !owned.DefinitivelyNotCreated) return false;
+            SecretOutcome<ProjectSummary> found = await ExecuteAsync(
+                () => ProjectOperations.GetProjectBySlug(OrganizationId, slug), owner, token);
+            return await CleanProjectAsync(found, id, slug, owner, token);
         });
+        return owned;
+    }
+
+    internal void OwnProjectAlias(string slug, string acknowledgedId)
+    {
+        Cleanup(async token =>
+        {
+            SecretOutcome<ProjectSummary> found = await ExecuteAsync(
+                () => ProjectOperations.GetProjectBySlug(OrganizationId, slug), NativeIdentityRole.Setup, token);
+            return await CleanProjectAsync(found, acknowledgedId, slug, NativeIdentityRole.Setup, token);
+        });
+    }
+
+    private async ValueTask<bool> CleanProjectAsync(SecretOutcome<ProjectSummary> found, string? id, string slug,
+        NativeIdentityRole owner, CancellationToken token)
+    {
+        ValueTask<bool> Absent(SecretOutcome<ProjectSummary> exact) => AbsentAsync(exact,
+            () => ProjectOperations.ListProjects(OrganizationId),
+            new AbsenceTarget<ProjectSummary>(id, slug, p => p.Id, p => p.Slug), token);
+        if (AbsenceWitness.Concealed(found))
+        {
+            SecretOutcome<ProjectSummary> absent = await ExecuteAsync(
+                () => id is not null ? ProjectOperations.GetProject(OrganizationId, id) :
+                    ProjectOperations.GetProjectBySlug(OrganizationId, slug), NativeIdentityRole.Observer, token);
+            return await Absent(absent);
+        }
+        if (!found.IsSuccess || id is null || found.Value.Id != id) return false;
+        await AddObserversAsync(id, token, owner);
+        if (found.Value.HasDeleteProtection.IsPresent && !found.Value.HasDeleteProtection.IsNull &&
+            found.Value.HasDeleteProtection.Value)
+        {
+            SecretOutcome<ProjectSummary> cleared = await ExecuteAsync(
+                () => ProjectOperations.UpdateProject(OrganizationId, id, deleteProtection: false), owner, token);
+            if (!cleared.IsSuccess) return false;
+        }
+        SecretOutcome<ProjectSummary> deleted = await ExecuteAsync(
+            () => ProjectOperations.DeleteProject(OrganizationId, id), owner, token);
+        SecretOutcome<ProjectSummary> observed = await ExecuteAsync(
+            () => ProjectOperations.GetProject(OrganizationId, id), NativeIdentityRole.Observer, token);
+        return deleted.IsSuccess && await Absent(observed);
     }
 
     public async ValueTask CleanupAsync()
@@ -658,9 +682,15 @@ internal sealed class ProjectFamilyContext
             try { complete &= await action(deadline.Token); }
             catch (Exception) { complete = false; }
         }
-        Probe.Contract(complete, NativeFailure.CleanupIncomplete);
-        if (complete && observed)
+        if (!complete)
+        {
+            Probe.MarkCleanupIncomplete();
+            Environment.ConfirmPrerequisite(Definition.Key.Scope, "approved-sandbox-cleanup", NativeObservation.Mismatched);
+        }
+        else if (observed)
+        {
             Environment.ConfirmPrerequisite(Definition.Key.Scope, "approved-sandbox-cleanup", NativeObservation.Matched);
+        }
     }
 }
 

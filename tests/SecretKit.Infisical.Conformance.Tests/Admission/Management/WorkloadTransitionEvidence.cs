@@ -57,14 +57,22 @@ internal sealed record WorkloadTransitionRoot(string Id, string Nonce, string Or
 {
     public override string ToString() => "[WorkloadTransitionRoot]";
 }
-internal sealed record WorkloadTransitionStamp(WorkloadTransitionRoot Root, string Registration,
-    string Event, long Sequence, DateTimeOffset At);
+internal sealed record WorkloadTransitionStamp(
+    [property: JsonRequired] WorkloadTransitionRoot Root,
+    [property: JsonRequired] string Registration,
+    [property: JsonRequired] string Event,
+    [property: JsonRequired] long Sequence,
+    [property: JsonRequired] DateTimeOffset At);
 internal sealed record WorkloadTransitionEvent(string Root, string Nonce, string Deployment, string Epoch,
     string ProviderRevision, string Journal, string Writer, string Schema, string Id, long Sequence, string Window);
 internal sealed record WorkloadTransitionResource(string Root, string Nonce, string Kind, string Id);
 internal sealed record WorkloadTransitionBorrowed(string Kind, string Id, string Revision);
-internal sealed record WorkloadTransitionReservation(WorkloadTransitionStamp Stamp, bool CollisionChecked,
-    bool Exclusive, bool EnrolledBeforeCreation, WorkloadTransitionBorrowed[] Borrowed);
+internal sealed record WorkloadTransitionReservation(
+    [property: JsonRequired] WorkloadTransitionStamp Stamp,
+    [property: JsonRequired] bool CollisionChecked,
+    [property: JsonRequired] bool Exclusive,
+    [property: JsonRequired] bool EnrolledBeforeCreation,
+    [property: JsonRequired] WorkloadTransitionBorrowed[] Borrowed);
 
 // Semantic storage, not encrypted GET fields. Public keys identify real proof
 // verification; reviewer identity is measured from authenticated TokenReview.
@@ -82,22 +90,40 @@ internal sealed record WorkloadTransitionProof(string Name, string Jwt, string P
 {
     public override string ToString() => "[WorkloadTransitionProof]";
 }
-internal sealed record WorkloadTransitionIssuance(WorkloadTransitionStamp Stamp, bool Complete,
-    WorkloadTransitionPrincipal Target, WorkloadTransitionPrincipal Control,
-    string TemplateA, string TemplateB, string ReviewerA, string ReviewerB,
-    string ReviewerCredentialB, string ReviewerHashA, string ReviewerHashB, string Issuer, string Audience,
-    WorkloadTransitionConfiguration Baseline, WorkloadTransitionConfiguration TemplateConfigurationA,
-    WorkloadTransitionConfiguration TemplateConfigurationB, WorkloadTransitionProof[] Proofs,
-    WorkloadTransitionResource[] Inventory)
+internal sealed record WorkloadTransitionIssuance(
+    [property: JsonRequired] WorkloadTransitionStamp Stamp,
+    [property: JsonRequired] bool Complete,
+    [property: JsonRequired] WorkloadTransitionPrincipal Target,
+    [property: JsonRequired] WorkloadTransitionPrincipal Control,
+    [property: JsonRequired] string TemplateA,
+    [property: JsonRequired] string TemplateB,
+    [property: JsonRequired] string ReviewerA,
+    [property: JsonRequired] string ReviewerB,
+    [property: JsonRequired] string ReviewerCredentialB,
+    [property: JsonRequired] string ReviewerHashA,
+    [property: JsonRequired] string ReviewerHashB,
+    [property: JsonRequired] string Issuer,
+    [property: JsonRequired] string Audience,
+    [property: JsonRequired] WorkloadTransitionConfiguration Baseline,
+    [property: JsonRequired] WorkloadTransitionConfiguration TemplateConfigurationA,
+    [property: JsonRequired] WorkloadTransitionConfiguration TemplateConfigurationB,
+    [property: JsonRequired] WorkloadTransitionProof[] Proofs,
+    [property: JsonRequired] WorkloadTransitionResource[] Inventory)
 {
     public override string ToString() => "[WorkloadTransitionIssuance]";
 }
 internal sealed record WorkloadTransitionIntent(string Method, string Path, WorkloadTransitionField Template,
     string? TemplateId, WorkloadTransitionField Reviewer, string? ReviewerHash, bool EmptyKeys);
-internal sealed record WorkloadTransitionWindow(WorkloadTransitionStamp Stamp, string Phase, bool Exclusive,
-    bool StateHeld);
-internal sealed record WorkloadTransitionArm(WorkloadTransitionStamp Stamp, WorkloadTransitionIntent Intent,
-    bool Exclusive, int MaximumRequests);
+internal sealed record WorkloadTransitionWindow(
+    [property: JsonRequired] WorkloadTransitionStamp Stamp,
+    [property: JsonRequired] string Phase,
+    [property: JsonRequired] bool Exclusive,
+    [property: JsonRequired] bool StateHeld);
+internal sealed record WorkloadTransitionArm(
+    [property: JsonRequired] WorkloadTransitionStamp Stamp,
+    [property: JsonRequired] WorkloadTransitionIntent Intent,
+    [property: JsonRequired] bool Exclusive,
+    [property: JsonRequired] int MaximumRequests);
 internal sealed record WorkloadTransitionIngress(WorkloadTransitionEvent Event, string RequestId,
     string Actor, string Identity, string Method, string Path, WorkloadTransitionIntent? Intent,
     string? ProofHash, string? ConfigurationRevision, bool Authorized, string? SdkIntentHash = null);
@@ -110,20 +136,140 @@ internal sealed record WorkloadTransitionToken(WorkloadTransitionEvent Event, st
     string ReviewEvent, string Identity, string ConfigurationRevision, string TokenHash, string TokenId);
 internal sealed record WorkloadTransitionAccess(WorkloadTransitionEvent Event, string RequestId,
     string TokenHash, string Identity, string Project, string Key, bool Allowed);
-internal sealed record WorkloadTransitionObservation(WorkloadTransitionStamp Stamp, string Window,
-    string Phase, bool Complete, WorkloadTransitionConfiguration Target,
-    WorkloadTransitionConfiguration Control, WorkloadTransitionStorage[] Snapshots, WorkloadTransitionIngress[] Logins,
-    WorkloadTransitionReview[] Reviews, WorkloadTransitionToken[] Tokens, WorkloadTransitionAccess[] Access,
-    WorkloadTransitionBorrowed[] Borrowed);
+internal sealed record WorkloadTransitionObservation(
+    [property: JsonRequired] WorkloadTransitionStamp Stamp,
+    [property: JsonRequired] string Window,
+    [property: JsonRequired] string Phase,
+    [property: JsonRequired] bool Complete,
+    [property: JsonRequired] WorkloadTransitionConfiguration Target,
+    [property: JsonRequired] WorkloadTransitionConfiguration Control,
+    [property: JsonRequired] WorkloadTransitionStorage[] Snapshots,
+    [property: JsonRequired] WorkloadTransitionIngress[] Logins,
+    [property: JsonRequired] WorkloadTransitionReview[] Reviews,
+    [property: JsonRequired] WorkloadTransitionToken[] Tokens,
+    [property: JsonRequired] WorkloadTransitionAccess[] Access,
+    [property: JsonRequired] WorkloadTransitionBorrowed[] Borrowed);
 internal sealed record WorkloadTransitionReceipt(DispatchEvidence Evidence, SecretStatus? Status, bool Cancelled,
     string? IntentHash = null);
-internal sealed record WorkloadTransitionFence(WorkloadTransitionStamp Stamp, string Arm,
-    bool Terminal, bool Exclusive, bool NoReplay, int PendingWork,
-    WorkloadTransitionIngress[] Requests, WorkloadTransitionStorage[] Commits);
-internal sealed record WorkloadTransitionCleanup(WorkloadTransitionStamp Stamp, bool CreationFence,
-    bool DispatchFence, bool CompleteInventory, int PendingWork, int Registrations,
-    WorkloadTransitionResource[] Enrolled, WorkloadTransitionResource[] Remaining,
-    WorkloadTransitionBorrowed[] Borrowed);
+internal sealed record WorkloadTransitionFence(
+    [property: JsonRequired] WorkloadTransitionStamp Stamp,
+    [property: JsonRequired] string Arm,
+    [property: JsonRequired] bool Terminal,
+    [property: JsonRequired] bool Exclusive,
+    [property: JsonRequired] bool NoReplay,
+    [property: JsonRequired] int PendingWork,
+    [property: JsonRequired] WorkloadTransitionIngress[] Requests,
+    [property: JsonRequired] WorkloadTransitionStorage[] Commits);
+
+internal sealed record WorkloadTransitionRecovery(
+    [property: JsonRequired] WorkloadTransitionStamp Stamp,
+    [property: JsonRequired] bool CreationFence,
+    [property: JsonRequired] bool DispatchFence,
+    [property: JsonRequired] bool CompleteInventory,
+    [property: JsonRequired] bool OriginalTerminal,
+    [property: JsonRequired] bool NoReplay,
+    [property: JsonRequired] int Originals,
+    [property: JsonRequired] int Commits,
+    [property: JsonRequired] int PendingWork,
+    [property: JsonRequired] int Registrations,
+    [property: JsonRequired] WorkloadTransitionResource[] Enrolled,
+    [property: JsonRequired] WorkloadTransitionResource[] Remaining,
+    [property: JsonRequired] WorkloadTransitionBorrowed[] Borrowed)
+{
+    internal static bool Releasable(WorkloadTransitionRoot root, WorkloadTransitionRecovery recovery)
+    {
+        if (recovery is null || recovery.Stamp is null ||
+            !WorkloadTransitionContract.SameRoot(recovery.Stamp.Root, root) ||
+            !WorkloadTransitionContract.Text(recovery.Stamp.Registration) ||
+            !WorkloadTransitionContract.Text(recovery.Stamp.Event) ||
+            recovery.Stamp.Sequence < 0 || recovery.Stamp.At == default ||
+            recovery.Stamp.At.Offset != TimeSpan.Zero ||
+            !recovery.CreationFence || !recovery.DispatchFence || !recovery.CompleteInventory ||
+            !recovery.OriginalTerminal || !recovery.NoReplay ||
+            recovery.PendingWork != 0 || recovery.Registrations != 1 ||
+            recovery.Originals is < 0 or > 1 || recovery.Commits is < 0 or > 1 ||
+            (recovery.Originals == 0 && recovery.Commits != 0) ||
+            recovery.Enrolled is null || recovery.Remaining is null || recovery.Borrowed is null ||
+            !WorkloadTransitionContract.Inventory(root, recovery.Enrolled) ||
+            !WorkloadTransitionContract.Inventory(root, recovery.Remaining) ||
+            !recovery.Remaining.All(r => recovery.Enrolled.Contains(r)) ||
+            !WorkloadTransitionContract.Borrowed(recovery.Borrowed, recovery.Borrowed))
+            return false;
+        return true;
+    }
+
+    internal string Fingerprint() => WorkloadTransitionContract.HashValue(this with
+    {
+        Enrolled = Enrolled.OrderBy(r => r.Kind, StringComparer.Ordinal)
+            .ThenBy(r => r.Id, StringComparer.Ordinal).ToArray(),
+        Remaining = Remaining.OrderBy(r => r.Kind, StringComparer.Ordinal)
+            .ThenBy(r => r.Id, StringComparer.Ordinal).ToArray(),
+        Borrowed = Borrowed.OrderBy(b => b.Kind, StringComparer.Ordinal)
+            .ThenBy(b => b.Id, StringComparer.Ordinal).ToArray()
+    });
+
+    public override string ToString() => "[WorkloadTransitionRecovery]";
+}
+
+internal sealed class WorkloadTransitionRelease
+{
+    internal string RecoverEvent { get; }
+    internal string CensusHash { get; }
+    private WorkloadTransitionRelease(string recoverEvent, string censusHash) =>
+        (RecoverEvent, CensusHash) = (recoverEvent, censusHash);
+
+    internal static WorkloadTransitionRelease Admit(
+        WorkloadTransitionRoot root,
+        WorkloadTransitionRecovery recovery,
+        string? registration,
+        long sequence,
+        DateTimeOffset at,
+        WorkloadTransitionReservation? reservation,
+        WorkloadTransitionIssuance? issuance,
+        DispatchEvidence? liveReceipt,
+        WorkloadTransitionFence? fence,
+        IReadOnlyCollection<string>? tokenIds)
+    {
+        WorkloadTransitionContract.Require(WorkloadTransitionRecovery.Releasable(root, recovery), "cleanup-incomplete");
+        if (registration is not null)
+            WorkloadTransitionContract.Require(recovery.Stamp.Registration == registration &&
+                recovery.Stamp.Sequence > sequence && recovery.Stamp.At >= at, "cleanup-incomplete");
+        if (reservation is not null)
+            WorkloadTransitionContract.Require(WorkloadTransitionContract.Borrowed(recovery.Borrowed, reservation.Borrowed),
+                "cleanup-incomplete");
+        if (issuance is not null)
+            WorkloadTransitionContract.Require(issuance.Inventory.All(recovery.Enrolled.Contains), "cleanup-incomplete");
+        if (tokenIds is not null)
+            WorkloadTransitionContract.Require(tokenIds.All(id =>
+                recovery.Enrolled.Any(r => r.Kind == "token" && r.Id == id)), "cleanup-incomplete");
+        if (liveReceipt is null or DispatchEvidence.NotDispatched)
+            WorkloadTransitionContract.Require(recovery.Originals == 0 && recovery.Commits == 0, "cleanup-incomplete");
+        else if (liveReceipt == DispatchEvidence.Rejected)
+            WorkloadTransitionContract.Require(recovery.Commits == 0, "cleanup-incomplete");
+        else if (liveReceipt == DispatchEvidence.Applied)
+            WorkloadTransitionContract.Require(recovery.Originals == 1, "cleanup-incomplete");
+        if (fence is not null)
+        {
+            WorkloadTransitionContract.Require(
+                recovery.Originals == fence.Requests.Length &&
+                recovery.Commits == fence.Commits.Length, "cleanup-incomplete");
+        }
+        return new(recovery.Stamp.Event, recovery.Fingerprint());
+    }
+
+    public override string ToString() => "[WorkloadTransitionRelease]";
+}
+
+internal sealed record WorkloadTransitionCleanup(
+    [property: JsonRequired] WorkloadTransitionStamp Stamp,
+    [property: JsonRequired] bool CreationFence,
+    [property: JsonRequired] bool DispatchFence,
+    [property: JsonRequired] bool CompleteInventory,
+    [property: JsonRequired] int PendingWork,
+    [property: JsonRequired] int Registrations,
+    [property: JsonRequired] WorkloadTransitionResource[] Enrolled,
+    [property: JsonRequired] WorkloadTransitionResource[] Remaining,
+    [property: JsonRequired] WorkloadTransitionBorrowed[] Borrowed);
 internal sealed record WorkloadTransitionAttempt(string Identity, string ProofHash, bool Allowed,
     string? TokenHash, WorkloadTransitionRead[] Reads);
 internal sealed record WorkloadTransitionRead(string TokenHash, string Identity, string Project, string Key, bool Allowed);
@@ -138,7 +284,8 @@ internal interface IWorkloadTransitionSource
     ValueTask<WorkloadTransitionObservation> ObserveAsync(WorkloadTransitionRoot root, string phase, CancellationToken token);
     ValueTask<WorkloadTransitionArm> ArmAsync(WorkloadTransitionRoot root, CancellationToken token);
     ValueTask<WorkloadTransitionFence> SettleAsync(WorkloadTransitionRoot root, CancellationToken token);
-    ValueTask<WorkloadTransitionCleanup> CloseAsync(WorkloadTransitionRoot root, CancellationToken token);
+    ValueTask<WorkloadTransitionRecovery> RecoverAsync(WorkloadTransitionRoot root, CancellationToken token);
+    ValueTask<WorkloadTransitionCleanup> ReleaseAsync(WorkloadTransitionRoot root, WorkloadTransitionRelease release, CancellationToken token);
 }
 
 internal sealed record WorkloadTransitionInput(InfisicalLifecycleObservers.Settings Observer,
@@ -239,6 +386,28 @@ internal static class WorkloadTransitionContract
         try { return Convert.ToHexString(SHA256.HashData(bytes)); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
+    internal static string HashMaterial(SecretMaterial material) =>
+        material.UseUtf8(static bytes => Convert.ToHexString(SHA256.HashData(bytes)));
+    internal static bool SameMaterial(SecretMaterial material, string expected)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(expected);
+        try
+        {
+            return material.UseUtf8(bytes,
+                static (left, right) => CryptographicOperations.FixedTimeEquals(left, right));
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+    internal static string HashValue<T>(T value)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value, Options);
+        try { return Convert.ToHexString(SHA256.HashData(bytes)); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+    internal static bool Inventory(WorkloadTransitionRoot root, WorkloadTransitionResource[] rows) =>
+        rows.All(r => r.Root == root.Id && r.Nonce == root.Nonce && Text(r.Id) &&
+            r.Kind is "identity" or "project" or "secret" or "template" or "proof" or "reviewer" or "issuer-key" or "issuer-work" or "token") &&
+        rows.Select(r => (r.Kind, r.Id)).Distinct().Count() == rows.Length;
     internal static bool Borrowed(WorkloadTransitionBorrowed[] a, WorkloadTransitionBorrowed[] b) =>
         a.Length == b.Length && a.Select(x => (x.Kind, x.Id)).Distinct().Count() == a.Length && a.All(b.Contains);
 }

@@ -16,6 +16,44 @@ public sealed class InfisicalGatewayPatchEffectTests
             .SelectMany(v => Boundaries.Select(b => (v, b)));
 
     [Test]
+    public async Task RejectedIdentitySeedCannotAuthorizeGatewayRemoval()
+    {
+        await using var fixture = new InfisicalGatewayPatchEffectFixture("identity-seed-replaced");
+        var result = await Calibrate(fixture, "response.auth.Identity", "independent-effect");
+
+        await Assert.That(fixture.ReplacementId).IsNotNull();
+        await Assert.That(fixture.Requests.Count).IsEqualTo(0);
+        await Assert.That(fixture.RemovalRequests).IsEqualTo(0);
+        await Assert.That(fixture.Storage(fixture.ReplacementId!)).IsNotNull();
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+    }
+
+    [Test]
+    public async Task GatewaySeedAcknowledgementMustMatchOriginalSettlement()
+    {
+        await using var fixture = new InfisicalGatewayPatchEffectFixture("seed-acknowledgement-id");
+        using var environment = fixture.Environment("patch.persistence-unestablished");
+        var definition = Definition("patch.persistence-unestablished", "independent-effect");
+        var registry = new NativeCaseRegistry();
+        InfisicalGovernanceFamilies.Register(registry, environment, [definition], new() { Gateway = fixture });
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None))[0];
+
+        await Assert.That(fixture.Requests.Count).IsEqualTo(1);
+        var seed = fixture.Requests.Single();
+        await Assert.That(seed.Status).IsEqualTo(200);
+        await Assert.That(fixture.Source.Fences.Single().GatewayId).IsEqualTo(seed.GatewayId);
+        await Assert.That(fixture.Source.Observations).IsEqualTo(0);
+        await Assert.That(fixture.RemovalRequests).IsEqualTo(0);
+        await Assert.That(fixture.GatewayCount).IsEqualTo(1);
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(0);
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+    }
+
+    [Test]
     [MethodDataSource(nameof(Cases))]
     public async Task IndependentCalibrationUsesSdkStorageAuthenticationAndOriginalFences(string variant, string boundary)
     {
@@ -106,7 +144,8 @@ public sealed class InfisicalGatewayPatchEffectTests
             await Assert.That(fixture.GatewayCount).IsEqualTo(1);
             var original = fixture.Source.Fences[^1];
             await Assert.That(fixture.Storage(original.GatewayId)).IsNotNull();
-            await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+            await Assert.That(result.ReasonCode).IsEqualTo(
+                fault == "request-count" ? "effect-mismatch" : "observer-unavailable");
             await Assert.That(result.CleanupIncomplete).IsTrue();
             await Assert.That(fixture.Destroyed && fixture.BorrowedPreserved).IsTrue();
         }
@@ -165,7 +204,7 @@ public sealed class InfisicalGatewayPatchEffectTests
             var created = await Execute(fixture.Client, environment, create, receipt);
             await Assert.That(created.IsSuccess).IsTrue();
             id = created.Value.Id;
-            await trial.CompleteAsync(receipt.Evidence, CancellationToken.None);
+            await trial.CompleteSeedAsync(id, CancellationToken.None);
             await trial.ObserveAsync(CancellationToken.None);
             using var changed = selected.Create();
             await trial.ArmAsync("Update", "name.omitted", "selected-contract", id, CancellationToken.None);
@@ -183,7 +222,9 @@ public sealed class InfisicalGatewayPatchEffectTests
         }
         finally
         {
-            await fixture.RemoveOwnedAsync(root.OrganizationId, root.OriginalName, environment.Tokens(NativeIdentityRole.Setup), CancellationToken.None);
+            if (id is not null)
+                await fixture.RemoveOwnedAsync(root.OrganizationId, root.OriginalName, id,
+                    environment.Tokens(NativeIdentityRole.Setup), CancellationToken.None);
             if (retained is not null) await retained.DisposeAsync();
         }
         await Assert.That(buffers.Count > 0 && buffers.All(b => b.All(value => value == 0))).IsTrue();
@@ -244,7 +285,7 @@ public sealed class InfisicalGatewayPatchEffectTests
         new("Infisical", GatewayPatchEffects.Operation, v, "local", b),
         InfisicalGovernanceFamilies.Bindings[GatewayPatchEffects.Operation].Member);
     private static GatewayPatchRootAttempt Root(string variant) => new(Guid.NewGuid().ToString("D"),
-        GatewayPatchEffects.Operation + "/" + variant + "/selected-contract", "v0.166.3",
+        GatewayPatchEffects.Operation + "/" + variant + "/selected-contract", NativeEnvironment.AdmittedManagementRelease,
         "controlled-gateway", "controlled-fixture", Guid.NewGuid().ToString("D"),
         InfisicalGatewayPatchEffectFixture.Organization, "sk" + Guid.NewGuid().ToString("N"),
         "sk" + Guid.NewGuid().ToString("N"), GatewayPatchSource.ControlledFixture);

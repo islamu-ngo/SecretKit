@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -97,12 +98,116 @@ public sealed class InfisicalSqlInputEffectTests
         await CalibrateAsync(fixture, variant);
     }
 
+    public static IEnumerable<(NativeSqlEngine Engine, string Boundary, string Observation, bool Expected)> RetainedProfileCases()
+    {
+        foreach (var engine in Enum.GetValues<NativeSqlEngine>())
+        {
+            foreach (string observation in new[] { "exact", "changed", "foreign", "stale" })
+                yield return (engine, "independent-effect", observation, observation == "exact");
+            foreach (string observation in new[] { "exact", "foreign", "new-revision" })
+                yield return (engine, "denied-authority", observation, observation == "exact");
+        }
+    }
+
+    [Test]
+    [MethodDataSource(nameof(RetainedProfileCases))]
+    public async Task OmittedSqlInputsRequireTheOriginalCommittedUpdate(
+        NativeSqlEngine engine, string boundary, string observation, bool expected)
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(engine);
+        JsonObject? seed = null;
+        int reads = 0;
+        fixture.Source.ReadCommitted = id =>
+        {
+            var stored = fixture.Snapshot(id);
+            reads++;
+            if (seed is null) seed = stored.DeepClone().AsObject();
+            else if (observation == "stale") return seed.DeepClone().AsObject();
+            else if (observation == "foreign") stored["committedDefinitionId"] = Guid.NewGuid();
+            else if (observation == "new-revision") stored["commitSequence"] = seed["commitSequence"]!.GetValue<long>() + 1;
+            else if (observation == "changed") stored["committedInputs"]!["creationStatement"] = "different";
+            return stored;
+        };
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "inputs.omitted", boundary);
+        await Assert.That(reads).IsEqualTo(2);
+        await Assert.That(fixture.ResidualCount).IsEqualTo(0);
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(result.Passed).IsEqualTo(expected);
+        await Assert.That(result.EffectObserved).IsEqualTo(expected);
+        await Assert.That(result.ReasonCode).IsEqualTo(expected ? "observed" : "effect-mismatch");
+    }
+
+    [Test]
+    [Arguments("matching")]
+    [Arguments("stale")]
+    [Arguments("other-deployment")]
+    [Arguments("other-scope")]
+    [Arguments("missing")]
+    public async Task NativeSqlDefinitionChecksScopeBeforeSendingProfiles(string mode)
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "lost-open-incomplete-close");
+        var admission = InfisicalLifecycleFamilies.Catalog.Single(a => a.Operation == "i.runtime.InfisicalDynamicClient.UpdateDefinitionAsync");
+        var row = new NativeCaseDefinition(new("Infisical", admission.Operation, "sql.ca.value", "offline", "independent-effect"), admission.Member);
+        var input = fixture.Input();
+        input["sqlInputWitness"]!["sourceProfile"] = "sql-profile";
+        var scope = new NativeProviderScope(mode == "other-scope" ? "other" : "offline", "Infisical",
+            mode == "other-deployment" ? "other" : "controlled-sql", mode == "stale" ? "v0.166.3" : "v0.167.14",
+            "runtime", "observer", "setup", "denied", "administrative");
+        var families = new JsonObject
+        {
+            [InfisicalDynamicClientEffects.Family] = new JsonObject
+            {
+                ["observer"] = JsonSerializer.SerializeToNode(new InfisicalLifecycleObservers.Settings(
+                    new("https://controlled.invalid/private/"), "controlled-source-token", "sql-source", 15), Options),
+                ["scopes"] = new JsonObject
+                {
+                    [row.Key.Scope] = new JsonObject
+                    {
+                        [row.Key.Operation] = new JsonObject { [row.Key.Variant] = new JsonObject { [row.Key.Case] = input } }
+                    }
+                }
+            }
+        };
+        using var env = Environment(fixture, families, mode == "missing" ? [] : [scope]);
+        var registry = new NativeCaseRegistry();
+        InfisicalDynamicClientEffects.Register(registry, env, [row], definitionObserverTransport: fixture.Source);
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
+        bool matching = mode == "matching";
+        await Assert.That((fixture.Source.Opens, fixture.Source.Arms, fixture.Source.Recoveries, fixture.Source.Releases))
+            .IsEqualTo(matching ? (1, 0, 1, 0) : (0, 0, 0, 0));
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OpenedRelease).IsEqualTo(matching ? scope.ApiVersion : null);
+        await Assert.That(fixture.ProviderMutationRequests).IsEqualTo(0);
+        await Assert.That(result.ReasonCode).IsEqualTo(matching ? "observer-unavailable" : "missing-input");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(matching);
+    }
+
+    [Test]
+    public async Task RejectedSqlCloseDoesNotMaskLostOpen()
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "lost-open-incomplete-close");
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+        await Assert.That((fixture.Source.Opens, fixture.Source.Arms, fixture.Source.Recoveries, fixture.Source.Releases))
+            .IsEqualTo((1, 0, 1, 0));
+        await Assert.That(fixture.Source.RecoveredOriginalRoot).IsTrue();
+        await Assert.That(fixture.Source.ClosedOriginalRoot).IsFalse();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
+        await Assert.That(fixture.Source.Registrations).IsGreaterThan(0);
+        await Assert.That(fixture.ProviderMutationRequests).IsEqualTo(0);
+        await Assert.That(fixture.Mutations.Count).IsEqualTo(0);
+        await Assert.That((fixture.LeaseDeleteRequests, fixture.DefinitionDeleteRequests, fixture.FolderDeleteRequests)).IsEqualTo((0, 0, 0));
+        await Assert.That(result.Passed || result.EffectObserved).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+    }
+
     [Test]
     [Arguments("echo-only", "effect-mismatch")]
     [Arguments("ignored-patch", "effect-mismatch")]
     [Arguments("admin-path-wrong", "effect-mismatch")]
     [Arguments("borrowed-root-damage", "cleanup-incomplete")]
-    [Arguments("unsettled", "cleanup-incomplete")]
+    [Arguments("unsettled", "observer-unavailable")]
     [Arguments("replay", "effect-mismatch")]
     [Arguments("cleanup-orphan", "cleanup-incomplete")]
     public async Task IndependentSourceFaultsCannotBeCertified(string mode, string reason)
@@ -112,16 +217,19 @@ public sealed class InfisicalSqlInputEffectTests
             mode == "unsettled" ? "lost-response-no-replay" : "independent-effect");
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
-        if (mode == "replay")
+        if (mode is "borrowed-root-damage" or "unsettled" or "replay" or "cleanup-orphan")
         {
             await Assert.That(result.CleanupIncomplete).IsTrue();
-            await Assert.That((fixture.DefinitionDeleteRequests, fixture.FolderDeleteRequests)).IsEqualTo((0, 0));
+            await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
         }
+        if (mode == "replay")
+            await Assert.That((fixture.DefinitionDeleteRequests, fixture.FolderDeleteRequests)).IsEqualTo((0, 0));
     }
 
     [Test]
     [Arguments("lost-seed", "missing-prerequisite")]
-    [Arguments("unsettled", "cleanup-incomplete")]
+    [Arguments("unsettled", "observer-unavailable")]
     public async Task SqlSeedWithoutTerminalSettlementRetainsDefinitionAndFolder(string mode, string reason)
     {
         await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, mode);
@@ -133,6 +241,8 @@ public sealed class InfisicalSqlInputEffectTests
         await Assert.That((fixture.DefinitionDeleteRequests, fixture.FolderDeleteRequests)).IsEqualTo((0, 0));
         await Assert.That(fixture.DefinitionCount).IsEqualTo(1);
         await Assert.That(fixture.Snapshot(Guid.Parse(seed.Definition))["settled"]!.GetValue<bool>()).IsFalse();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
@@ -153,8 +263,49 @@ public sealed class InfisicalSqlInputEffectTests
         await Assert.That(fixture.DefinitionCount).IsEqualTo(1);
         await Assert.That(fixture.LeaseCount).IsEqualTo(1);
         await Assert.That(fixture.Snapshot(Guid.Parse(update.Definition))["settled"]!.GetValue<bool>()).IsFalse();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
         await Assert.That(result.Passed).IsFalse();
-        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+    }
+
+    [Test]
+    [Arguments("CreateDefinitionAsync")]
+    [Arguments("UpdateDefinitionAsync")]
+    public async Task SqlAppliedButAbsentFenceCannotAuthorizeCleanup(string method)
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "contradictory-applied-absent");
+
+        var result = await RunAsync(fixture, method, "sql.ca.value", "independent-effect");
+
+        var selected = fixture.Mutations.Single(m => m.Role == "runtime");
+        await Assert.That(selected.Applied).IsTrue();
+        await Assert.That((fixture.LeaseDeleteRequests, fixture.DefinitionDeleteRequests,
+            fixture.FolderDeleteRequests)).IsEqualTo((0, 0, 0));
+        await Assert.That(fixture.Snapshot(Guid.Parse(selected.Definition))["settled"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+    }
+
+    [Test]
+    public async Task SqlCleanupRefusesAnInventoryContainingAnUnownedLease()
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, "cleanup-unowned-lease");
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+
+        var selected = fixture.Mutations.Single(m => m.Role == "runtime");
+        await Assert.That(selected.Applied && result.EffectObserved).IsTrue();
+        await Assert.That(fixture.UnownedLeaseId.HasValue &&
+            fixture.Issuances.All(issued => issued.Id != fixture.UnownedLeaseId)).IsTrue();
+        await Assert.That((fixture.LeaseDeleteRequests, fixture.DefinitionDeleteRequests,
+            fixture.FolderDeleteRequests)).IsEqualTo((0, 0, 0));
+        await Assert.That(fixture.OwnsLease(Guid.Parse(selected.Definition), fixture.UnownedLeaseId!.Value)).IsTrue();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
     }
 
     [Test]
@@ -172,6 +323,8 @@ public sealed class InfisicalSqlInputEffectTests
             fixture.FolderDeleteRequests)).IsEqualTo((0, 0, 0));
         await Assert.That(fixture.CleanupReplacementLeaseId is { } lease &&
             fixture.OwnsLease(fixture.CleanupReplacementId!.Value, lease)).IsTrue();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
         await Assert.That(result.CleanupIncomplete).IsTrue();
     }
 
@@ -188,6 +341,8 @@ public sealed class InfisicalSqlInputEffectTests
         await Assert.That((fixture.LeaseDeleteRequests, fixture.DefinitionDeleteRequests,
             fixture.FolderDeleteRequests)).IsEqualTo((0, 0, 0));
         await Assert.That((fixture.LeaseCount, fixture.DefinitionCount)).IsEqualTo((2, 1));
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.Passed).IsFalse();
     }
@@ -205,6 +360,8 @@ public sealed class InfisicalSqlInputEffectTests
         await Assert.That(fixture.LeaseDeleteRequests).IsEqualTo(2);
         await Assert.That((fixture.DefinitionDeleteRequests, fixture.FolderDeleteRequests)).IsEqualTo((0, 0));
         await Assert.That((fixture.LeaseCount, fixture.DefinitionCount)).IsEqualTo((2, 1));
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
     }
@@ -232,6 +389,156 @@ public sealed class InfisicalSqlInputEffectTests
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(fixture.ResidualCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("unsettled")]
+    [Arguments("borrowed-root-damage")]
+    [Arguments("cleanup-orphan")]
+    [Arguments("cleanup-unowned-lease")]
+    public async Task IneligibleSqlRecoveryCannotRemoveRootOrDropRegistration(string mode)
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, mode);
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value",
+            mode == "unsettled" ? "lost-response-no-replay" : "independent-effect");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo(mode == "unsettled" ? "observer-unavailable" : "cleanup-incomplete");
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
+        await Assert.That(fixture.Source.Registrations).IsGreaterThan(0);
+    }
+
+    [Test]
+    [Arguments("echo-only")]
+    [Arguments("ignored-patch")]
+    public async Task RejectedSqlRecoveryAfterObserveFailureRetainsPrimaryDiagnosisAndRoot(string mode)
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres, mode);
+        fixture.Source.SecondaryFault = "recover-pending";
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
+        await Assert.That(fixture.Source.Registrations).IsGreaterThan(0);
+    }
+
+    [Test]
+    public async Task FormerDestructiveSqlCloseCannotRemoveOwnedRoot()
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres);
+        var observer = fixture.Source.CreateObserver();
+        var root = new SqlInputRootAttempt(Guid.NewGuid().ToString("D"), "direct-close",
+            NativeEnvironment.AdmittedRuntimeRelease, "controlled-sql", "controlled-fixture",
+            Guid.NewGuid().ToString("N"), NativeSqlEngine.Postgres,
+            InfisicalSqlInputEffectFixture.ProjectId, "env", "/borrowed/direct-close",
+            SqlInputSource.ControlledFixture);
+        using var profiles = new SqlInputPrivateProfiles(fixture.Baseline, fixture.Selected,
+            "UpdateDefinitionAsync", "sql.ca.value");
+        await observer.OpenAsync(root, profiles, CancellationToken.None);
+
+        using var client = new HttpClient(fixture.Source, disposeHandler: false);
+        using var response = await client.PostAsJsonAsync("https://controlled.invalid/private/sql-input/close",
+            new { nonce = Guid.NewGuid().ToString("N"), attempt = root }, Options);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Gone);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.Registrations).IsGreaterThan(0);
+
+        var recovery = await observer.RecoverAsync(root, CancellationToken.None);
+        var release = SqlInputRelease.Admit(root, recovery);
+        await observer.ReleaseAsync(root, release, CancellationToken.None);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsFalse();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task DirectSqlRecoveryAndReleaseHttpBoundariesEnforceSingleUse()
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres);
+        var observer = fixture.Source.CreateObserver();
+        var root = new SqlInputRootAttempt(Guid.NewGuid().ToString("D"), "direct-boundaries",
+            NativeEnvironment.AdmittedRuntimeRelease, "controlled-sql", "controlled-fixture",
+            Guid.NewGuid().ToString("N"), NativeSqlEngine.Postgres,
+            InfisicalSqlInputEffectFixture.ProjectId, "env", "/borrowed/direct-boundaries",
+            SqlInputSource.ControlledFixture);
+        using var profiles = new SqlInputPrivateProfiles(fixture.Baseline, fixture.Selected,
+            "UpdateDefinitionAsync", "sql.ca.value");
+        await observer.OpenAsync(root, profiles, CancellationToken.None);
+
+        using var client = new HttpClient(fixture.Source, disposeHandler: false);
+        using var beforeRecover = await client.PostAsJsonAsync("https://controlled.invalid/private/sql-input/release",
+            new { nonce = Guid.NewGuid().ToString("N"), attempt = root, recoveryId = "missing", censusHash = "missing" }, Options);
+        await Assert.That(beforeRecover.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+
+        var recovery = await observer.RecoverAsync(root, CancellationToken.None);
+        var release = SqlInputRelease.Admit(root, recovery);
+
+        using var forgedHash = await client.PostAsJsonAsync("https://controlled.invalid/private/sql-input/release",
+            new { nonce = Guid.NewGuid().ToString("N"), attempt = root, recoveryId = release.RecoveryId, censusHash = "forged" }, Options);
+        await Assert.That(forgedHash.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
+
+        // Single-use grant was already consumed by the rejected forged attempt.
+        using var consumedAfterForged = await client.PostAsJsonAsync("https://controlled.invalid/private/sql-input/release",
+            new { nonce = Guid.NewGuid().ToString("N"), attempt = root, recoveryId = release.RecoveryId, censusHash = release.CensusHash }, Options);
+        await Assert.That(consumedAfterForged.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+
+        // Fresh direct recover produces a single-use grant that succeeds once and rejects replay.
+        using var freshRecover = await client.PostAsJsonAsync("https://controlled.invalid/private/sql-input/recover",
+            new { nonce = Guid.NewGuid().ToString("N"), attempt = root }, Options);
+        await Assert.That(freshRecover.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        using var envelope = await JsonDocument.ParseAsync(await freshRecover.Content.ReadAsStreamAsync());
+        var freshFacts = envelope.RootElement.GetProperty("facts").Deserialize<SqlInputRecovery>(Options)!;
+        var freshRelease = SqlInputRelease.Admit(root, freshFacts);
+
+        using var validRelease = await client.PostAsJsonAsync("https://controlled.invalid/private/sql-input/release",
+            new { nonce = Guid.NewGuid().ToString("N"), attempt = root, recoveryId = freshRelease.RecoveryId, censusHash = freshRelease.CensusHash }, Options);
+        await Assert.That(validRelease.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(1);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsFalse();
+
+        using (var replayRelease = await client.PostAsJsonAsync("https://controlled.invalid/private/sql-input/release",
+            new { nonce = Guid.NewGuid().ToString("N"), attempt = root, recoveryId = freshRelease.RecoveryId, censusHash = freshRelease.CensusHash }, Options))
+        {
+            await Assert.That(replayRelease.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        }
+        beforeRecover.Dispose();
+        forgedHash.Dispose();
+        consumedAfterForged.Dispose();
+        freshRecover.Dispose();
+        validRelease.Dispose();
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(1);
+        await Assert.That(fixture.Source.Buffers.All(buffer => buffer.All(value => value == 0))).IsTrue();
+    }
+
+    [Test]
+    [Arguments("pending-delivery")]
+    [Arguments("borrowed-damage")]
+    public async Task ChangedSqlStateAfterRecoveryInvalidatesReleaseAtRemoval(string drift)
+    {
+        await using var fixture = new InfisicalSqlInputEffectFixture(NativeSqlEngine.Postgres);
+        fixture.Source.OnRecovered = () =>
+        {
+            if (drift == "pending-delivery") fixture.Source.RecordPendingDelivery();
+            else fixture.Source.RecordBorrowedDamage();
+        };
+        var result = await RunAsync(fixture, "UpdateDefinitionAsync", "sql.ca.value", "independent-effect");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Source.ReleaseRequests).IsEqualTo(1);
+        await Assert.That(fixture.Source.Releases).IsEqualTo(0);
+        await Assert.That(fixture.Source.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.OwnedRootPresent).IsTrue();
+        await Assert.That(fixture.Source.Registrations).IsGreaterThan(0);
     }
 
     private static async Task<NativeCaseResult> RunAsync(InfisicalSqlInputEffectFixture fixture,
@@ -265,7 +572,8 @@ public sealed class InfisicalSqlInputEffectTests
         return (await NativeCaseRunner.RunAsync(registry, [row], deadline.Token)).Single();
     }
 
-    private static NativeEnvironment Environment(InfisicalSqlInputEffectFixture fixture, JsonObject families) =>
+    private static NativeEnvironment Environment(InfisicalSqlInputEffectFixture fixture, JsonObject families,
+        NativeProviderScope[]? scopes = null) =>
         NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
         {
             origin = fixture.Origin.AbsoluteUri,
@@ -276,7 +584,7 @@ public sealed class InfisicalSqlInputEffectTests
             administrative = "administrative",
             observer = "observer",
             families
-        }, Options));
+        }, Options), declaredScopes: scopes);
 
     private static async Task CalibrateAsync(InfisicalSqlInputEffectFixture fixture, string patchVariant = "full")
     {
@@ -287,7 +595,7 @@ public sealed class InfisicalSqlInputEffectTests
         var nativePolicy = new InfisicalPolicyClient(native);
         string name = "calibration-" + Guid.NewGuid().ToString("N");
         InfisicalSqlInputObserver? sourceObserver = patchVariant == "full" ? fixture.Source.CreateObserver() : null;
-        var root = new SqlInputRootAttempt(Guid.NewGuid().ToString(), "calibration", "v0.166.3",
+        var root = new SqlInputRootAttempt(Guid.NewGuid().ToString(), "calibration", NativeEnvironment.AdmittedRuntimeRelease,
             "controlled-sql", "controlled-fixture", Guid.NewGuid().ToString(), fixture.Engine,
             InfisicalSqlInputEffectFixture.ProjectId, "env", "/borrowed/" + name, SqlInputSource.ControlledFixture);
         SqlInputBinding? binding = null;
@@ -417,9 +725,12 @@ public sealed class InfisicalSqlInputEffectTests
             await Assert.That(fixture.BorrowedRootIntact).IsTrue();
             if (sourceObserver is not null)
             {
-                await sourceObserver.CloseAsync(root, token);
+                var recovery = await sourceObserver.RecoverAsync(root, token);
+                var release = SqlInputRelease.Admit(root, recovery);
+                await sourceObserver.ReleaseAsync(root, release, token);
                 await Assert.That(fixture.Source.Observations).IsEqualTo(2);
-                await Assert.That(fixture.Source.Closes).IsEqualTo(1);
+                await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+                await Assert.That(fixture.Source.Releases).IsEqualTo(1);
             }
         }
 
@@ -432,8 +743,8 @@ public sealed class InfisicalSqlInputEffectTests
             using var credentials = lease.CopyCredentials().Value;
             var coordinate = new DynamicBackendCoordinate(fixture.Engine, profile.Host, profile.Port,
                 profile.Database, definition.Id, lease.Reference.Id);
-            var user = SecretMaterial.FromText(credentials.RevealUsername());
-            var password = SecretMaterial.FromText(credentials.RevealPassword());
+            var user = credentials.UseUsernameUtf8(SecretMaterial.FromUtf8);
+            var password = credentials.UsePasswordUtf8(SecretMaterial.FromUtf8);
             retained.Add((coordinate, user, password));
             await Assert.That(await fixture.QueryAsync(coordinate, user, password, "select", token))
                 .IsEqualTo(SecretStatus.Success);

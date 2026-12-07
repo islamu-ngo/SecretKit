@@ -178,6 +178,14 @@ internal static class ProjectTemplatesEffects
                     })))));
 
         ProjectCanary? retained = null, retainedOutside = null;
+        async ValueTask<bool> CorroborateAsync(string slug, ProjectSummary project,
+            ProjectFamilyContext.ProjectCreateOwnership ownership, CancellationToken ct)
+        {
+            if (project.Name != slug) return false;
+            SecretOutcome<ProjectSummary> found = await c.ExecuteAsync(
+                () => ProjectOperations.GetProjectBySlug(c.OrganizationId, slug), NativeIdentityRole.Setup, ct);
+            return found.IsSuccess && found.Value.Id == project.Id && ownership.Acknowledge(project);
+        }
         async ValueTask<bool> Observe(bool applied, CancellationToken ct)
         {
             bool baseline = configurationUpdate && !applied;
@@ -193,14 +201,22 @@ internal static class ProjectTemplatesEffects
                 // The template is absent; a fresh creation naming it must not apply
                 // the removed policy. No existing project is claimed to lose access.
                 string rejectedSlug = ProjectFamilyContext.FreshName();
-                c.OwnProject(rejectedSlug);
+                var rejectionOwnership = c.OwnProjectCreate(rejectedSlug, NativeIdentityRole.Setup);
                 SecretOutcome<ProjectSummary> rejected = await c.ExecuteAsync(
                     () => ProjectOperations.CreateProject(c.OrganizationId, rejectedSlug, rejectedSlug,
-                        template: before!.Id), NativeIdentityRole.Setup, ct);
+                         template: before!.Id), NativeIdentityRole.Setup, ct, rejectionOwnership.Capture);
+                if (rejected.IsSuccess)
+                {
+                    // This disproves rejection, but corroborated ownership still permits cleanup.
+                    await CorroborateAsync(rejectedSlug, rejected.Value, rejectionOwnership, ct);
+                    return false;
+                }
+                if (!rejectionOwnership.DefinitivelyNotCreated ||
+                    !(AbsenceWitness.Concealed(rejected) || rejected.Status == SecretStatus.Invalid))
+                    return false;
                 SecretOutcome<ProjectSummary> absent = await c.ExecuteAsync(
                     () => ProjectOperations.GetProjectBySlug(c.OrganizationId, rejectedSlug), NativeIdentityRole.Observer, ct);
-                return (AbsenceWitness.Concealed(rejected) || rejected.Status == SecretStatus.Invalid) &&
-                    await c.AbsentAsync(absent, () => ProjectOperations.ListProjects(c.OrganizationId),
+                return await c.AbsentAsync(absent, () => ProjectOperations.ListProjects(c.OrganizationId),
                         new AbsenceTarget<ProjectSummary>(null, rejectedSlug, p => p.Id, p => p.Slug), ct) &&
                     retained is not null && retainedOutside is not null &&
                     await retained.ReadAsync(NativeIdentityRole.Runtime, true, ct) &&
@@ -211,9 +227,12 @@ internal static class ProjectTemplatesEffects
                 () => ProjectTemplateOperations.GetProjectTemplate(c.OrganizationId, current.Id), NativeIdentityRole.Observer, ct);
             if (!observed.IsSuccess || !Match(observed.Value, applied)) return false;
             string projectName = ProjectFamilyContext.FreshName();
-            c.OwnProject(projectName);
+            var witnessOwnership = c.OwnProjectCreate(projectName, NativeIdentityRole.Setup);
             ProjectSummary project = await c.NeedAsync(() => ProjectOperations.CreateProject(c.OrganizationId,
-                projectName, projectName, createDefaultEnvironments: false, template: current.Id), NativeIdentityRole.Setup, ct);
+                 projectName, projectName, createDefaultEnvironments: false, template: current.Id),
+                NativeIdentityRole.Setup, ct, witnessOwnership.Capture);
+            c.Probe.Contract(await CorroborateAsync(projectName, project, witnessOwnership, ct),
+                NativeFailure.MissingPrerequisite);
             await c.AddObserversAsync(project.Id, ct);
             ProjectSummary state = await c.NeedAsync(() => ProjectOperations.GetProject(c.OrganizationId, project.Id),
                 NativeIdentityRole.Observer, ct);

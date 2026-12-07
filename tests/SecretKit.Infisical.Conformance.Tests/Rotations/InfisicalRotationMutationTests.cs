@@ -97,7 +97,7 @@ public sealed class InfisicalRotationMutationTests
         var action = method == "RotateSecretsAsync" ? InfisicalRotationAction.RotateSecrets :
             enabled ? InfisicalRotationAction.EnableAutomaticRotation : InfisicalRotationAction.DisableAutomaticRotation;
         var root = new RotationMutationRoot(new(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, "v0.166.3", m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
+            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
             m.ProjectId, m.Environment, m.Folder, m.RotationId, m.Profile, m.Kind, m.Generation),
             Guid.NewGuid().ToString("N"), action, InfisicalRotationPrecondition.None);
         var source = fixture.Source.Client();
@@ -105,9 +105,13 @@ public sealed class InfisicalRotationMutationTests
         using var capability = SecretMaterial.FromText(m.SetupCapability);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         // The local root and cleanup owner precede Open.
+        InfisicalRotationReceipt? live = null;
+        SecretStatus status = SecretStatus.Unknown;
+        RotationMutationSettlement? accepted = null;
+        RotationMutationBinding? opened = null;
         try
         {
-            var binding = await source.OpenAsync(root, baseline, capability, deadline.Token);
+            var binding = opened = await source.OpenAsync(root, baseline, capability, deadline.Token);
             await Assert.That(binding.OwnedSetup && binding.SetupSettled && binding.ExactMaterialKnown &&
                 binding.IndependentJournals && binding.CompleteBackendInventory).IsTrue();
             var arm = await source.ArmAsync(binding, deadline.Token);
@@ -119,10 +123,11 @@ public sealed class InfisicalRotationMutationTests
             var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, m.ProjectId));
             var target = new SecretReference(authority, new InfisicalRotationAddress(m.ProjectId,
                 m.Environment, m.Folder, profile, m.RotationId));
-            var receipt = new InfisicalRotationReceipt(target, action);
+            var receipt = live = new InfisicalRotationReceipt(target, action);
             var result = method == "RotateSecretsAsync" ?
                 await client.RotateSecretsAsync(target, receipt, cancellationToken: deadline.Token) :
                 await client.SetAutomaticRotationAsync(target, enabled, receipt, cancellationToken: deadline.Token);
+            status = result.Status;
             await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
             var original = RotationMutationReceipt.Capture(root, receipt, result.Status);
             var settlement = await source.SettleAsync(arm, original, deadline.Token);
@@ -162,6 +167,7 @@ public sealed class InfisicalRotationMutationTests
             await Assert.That(auth.AllowedActions.SequenceEqual(m.AllowedActions) &&
                 auth.DeniedActions.SequenceEqual(m.DeniedActions)).IsTrue();
             await Assert.That(RotationMutationReceipt.Capture(root, receipt, result.Status)).IsEqualTo(original);
+            accepted = settlement;
             var replay = method == "RotateSecretsAsync" ?
                 await client.RotateSecretsAsync(target, receipt, cancellationToken: deadline.Token) :
                 await client.SetAutomaticRotationAsync(target, enabled, receipt, cancellationToken: deadline.Token);
@@ -171,7 +177,9 @@ public sealed class InfisicalRotationMutationTests
         }
         finally
         {
-            var cleanup = await source.CloseAsync(root, deadline.Token);
+            var recovery = await source.RecoverAsync(root, deadline.Token);
+            var cleanup = await source.ReleaseAsync(RotationMutationRelease.Admit(root, input, recovery,
+                live is null ? null : RotationMutationReceipt.Capture(root, live, status), accepted, opened), deadline.Token);
             await Assert.That(cleanup.Root == root && cleanup.OriginalTerminal && cleanup.ExcludesLateWork &&
                 cleanup.CompleteInventory && cleanup.CapturedSetsRetired && cleanup.OwnedIdentitiesAbsent &&
                 cleanup.OwnedResourcesAbsent && cleanup.NativeSetupAbsent && cleanup.MappedSecretsAbsent &&
@@ -192,8 +200,8 @@ public sealed class InfisicalRotationMutationTests
         await Assert.That(fixture.RequestJournal.Count).IsEqualTo(precondition ? 0 : 1);
         await Assert.That(fixture.Source.Opens).IsEqualTo(1);
         await Assert.That(fixture.Source.Arms).IsEqualTo(1);
-        await Assert.That(fixture.Source.Closes).IsEqualTo(1);
-        await Assert.That(fixture.Source.OriginalRoot == fixture.Source.ClosedRoot).IsTrue();
+        await Assert.That((fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, 1));
+        await Assert.That(fixture.Source.OriginalRoot == fixture.Source.RecoveredStamp!.Root).IsTrue();
         await Assert.That(fixture.ReadJournal.Count).IsEqualTo(fixture.NativeFields.Length * 2);
         await Assert.That(fixture.AuthenticationJournal.Select(a => a.Accepted).ToArray())
             .IsEquivalentTo(new[] { true, false, true, true, false });
@@ -201,6 +209,328 @@ public sealed class InfisicalRotationMutationTests
         await Assert.That(fixture.BorrowedPreserved && fixture.PrivateDestroyed).IsTrue();
         await Assert.That(fixture.Source.Registrations).IsEqualTo(0);
         await Assert.That(fixture.Source.Buffers.All(b => b.All(v => v == 0))).IsTrue();
+    }
+
+    [Test]
+    public async Task LateOriginalDeliveryCannotAuthorizeRotationRemoval()
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials, "late-work");
+        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+
+        await Assert.That(fixture.SelectedSends).IsEqualTo(1);
+        await Assert.That(fixture.OriginalDeliveries).IsEqualTo(2);
+        await Assert.That(fixture.ExcludesLateWork).IsFalse();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.OwnedInventory).IsEqualTo((true, fixture.NativeFields.Length, 2, 1));
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(2);
+        await Assert.That(result.Passed || result.EffectObserved).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+    }
+
+    [Test]
+    public async Task RejectedRecoveryCannotMaskLostSettlementOrRemoveRotation()
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials, "lost-settle");
+        fixture.Source.Change = (route, facts) =>
+        {
+            if (route == "recover") facts["completeInventory"] = false;
+        };
+        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+
+        await Assert.That(fixture.SelectedSends).IsEqualTo(1);
+        await Assert.That(fixture.RequestJournal.Single().Attempt).IsEqualTo(fixture.Source.OriginalRoot!.AttemptId);
+        await Assert.That(fixture.OriginalCommits).IsEqualTo(1);
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.Passed || result.EffectObserved).IsFalse();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.OwnedInventory).IsEqualTo((true, fixture.NativeFields.Length, 2, 1));
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(2);
+    }
+
+    [Test]
+    [Arguments("lost-open", false, 0, "observer-unavailable")]
+    [Arguments("lost-open", true, 0, "observer-unavailable")]
+    [Arguments("lost-arm", false, 0, "observer-unavailable")]
+    [Arguments("throw-after-ingress", false, 1, "observer-unavailable")]
+    [Arguments("throw-after-ingress", true, 1, "observer-unavailable")]
+    [Arguments("undecodable-original", false, 1, "contract-mismatch")]
+    [Arguments("lost-settle", false, 1, "observer-unavailable")]
+    public async Task OriginalReceiptAndRecoveryCensusMustAgreeBeforeRelease(string mode, bool contradict,
+        int sends, string originalReason)
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials, mode);
+        fixture.Source.Change = (route, facts) =>
+        {
+            if (!contradict || route != "recover") return;
+            facts["requests"] = sends == 0 ? new JsonArray(JsonValue.Create(fixture.Source.OriginalRoot!.AttemptId)) : new JsonArray();
+        };
+        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        await Assert.That(result.ReasonCode).IsEqualTo(originalReason);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(contradict);
+        await Assert.That(fixture.SelectedSends).IsEqualTo(sends);
+        await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(contradict ? 0 : 1);
+        await Assert.That(fixture.Residual > 0).IsEqualTo(contradict);
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(contradict ? (mode == "lost-open" ? 1 : 2) : 0);
+    }
+
+    [Test]
+    [Arguments("identity")]
+    [Arguments("mapping")]
+    [Arguments("history")]
+    [Arguments("delivery")]
+    [Arguments("scheduler")]
+    [Arguments("coordinated-identity")]
+    [Arguments("coordinated-resource")]
+    public async Task RecoveryCannotRewriteAnAcceptedRotationSettlement(string field)
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials);
+        fixture.Source.Change = (route, facts) =>
+        {
+            if (route != "recover") return;
+            switch (field)
+            {
+                case "coordinated-identity":
+                case "coordinated-resource":
+                    bool identity = field == "coordinated-identity";
+                    string member = identity ? "identity" : "resource";
+                    var ids = facts[identity ? "ownedIdentities" : "ownedResources"]!.AsArray();
+                    string old = ids[0]!.GetValue<string>(), replacement = "replacement-" + member;
+                    ids[0] = replacement;
+                    foreach (var generation in facts["capturedGenerations"]!.AsArray())
+                        if (generation![member]!.GetValue<string>() == old) generation[member] = replacement;
+                    if (!identity && facts["setupResource"]!.GetValue<string>() == old) facts["setupResource"] = replacement;
+                    break;
+                case "identity": facts["ownedIdentities"] = new JsonArray(); break;
+                case "mapping": facts["mappings"]![0]!["value"] = "different-material"; break;
+                case "history": facts["capturedGenerations"]![0]!["accepted"] = true; break;
+                case "delivery": facts["deliveries"]![0] = "unrelated-attempt"; break;
+                case "scheduler": facts["enabled"] = !facts["enabled"]!.GetValue<bool>(); break;
+            }
+        };
+        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(2);
+        await Assert.That(fixture.Residual).IsGreaterThan(0);
+    }
+
+    [Test]
+    [Arguments("missing-retirement", 0)]
+    [Arguments("foreign-retirement", 0)]
+    [Arguments("different-host-census", 1)]
+    public async Task LostSettleCannotReleaseAnIdentityOmittedFromRecovery(string fault, int releaseRequests)
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials, "lost-settle");
+        fixture.Source.Change = (route, facts) =>
+        {
+            if (route != "recover") return;
+            // Generation 7's account is distinct from the current generation 8
+            // account. Leave its canonical coordinates intact, but omit ownership.
+            var history = facts["capturedGenerations"]!.AsArray();
+            var previous = history[^2]!;
+            string identity = previous["identity"]!.GetValue<string>();
+            var ids = facts["ownedIdentities"]!.AsArray();
+            ids.Remove(ids.Single(n => n!.GetValue<string>() == identity));
+            previous["identityOwned"] = false;
+            previous["accepted"] = false;
+            if (fault == "missing-retirement") return;
+            var row = new RotationMutationRetirement(fault == "foreign-retirement" ? "other-attempt" :
+                fixture.Source.OriginalRoot!.AttemptId, facts["generation"]!.GetValue<long>(), false,
+                previous["generation"]!.GetValue<long>(), RotationMutationObject.Identity, identity);
+            facts["retirements"]!.AsArray().Add(JsonSerializer.SerializeToNode(row, InfisicalRotationMutationFixture.Json));
+        };
+        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "lost-response-no-replay"));
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.SelectedSends).IsEqualTo(1);
+        await Assert.That(fixture.Source.ReleaseRequests).IsEqualTo(releaseRequests);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.OwnedInventory).IsEqualTo((true, fixture.NativeFields.Length, 2, 1));
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task LostSettleCanReleaseAfterJournaledIdentityAndResourceRetirement()
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.RedisCredentials, "lost-settle");
+        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "lost-response-no-replay"));
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        var retired = fixture.Source.Settlement!.Ownership.Retirements;
+        await Assert.That(retired.Select(r => r.Kind)).IsEquivalentTo(new[] { RotationMutationObject.Identity, RotationMutationObject.Resource });
+        await Assert.That(retired.All(r => r.AttemptId == fixture.Source.OriginalRoot!.AttemptId &&
+            r.CredentialGeneration == 6 && r.DeliveryGeneration == 8 && !r.Queued)).IsTrue();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(1);
+        await Assert.That(fixture.Residual).IsEqualTo(0);
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("ownedIdentities")]
+    [Arguments("ownedResources")]
+    public async Task OriginalRotationEvidencePinsCanonicalOwnershipBeforeRecovery(string inventory)
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials);
+        var priorIds = new HashSet<string>(StringComparer.Ordinal);
+        string[] recovered = [];
+        fixture.Source.Change = (route, facts) =>
+        {
+            if (route is "open" or "settle" && facts["ownership"]?[inventory] is JsonArray prior)
+                priorIds.UnionWith(prior.Select(id => id!.GetValue<string>()));
+            if (route == "recover") recovered = facts[inventory]!.AsArray().Select(id => id!.GetValue<string>()).ToArray();
+        };
+        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
+        await Assert.That(recovered.Length).IsEqualTo(inventory == "ownedIdentities" ? 2 : 1);
+        await Assert.That(priorIds.SetEquals(recovered)).IsTrue();
+    }
+
+    [Test]
+    [Arguments("pending-work")]
+    [Arguments("incomplete-inventory")]
+    public async Task IneligibleRecoveryDoesNotIssueDestructiveAuthority(string mode)
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials, mode);
+        string? measured = null;
+        fixture.Source.Change = (route, facts) =>
+        {
+            if (route == "recover") measured = facts.Deserialize<RotationMutationRecovery>(InfisicalRotationMutationFixture.Json)!.Fingerprint();
+        };
+        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(2);
+        await Assert.That(fixture.Residual).IsGreaterThan(0);
+        // The controlled HTTP handler, not typed host admission, must refuse this request.
+        using var handler = new HttpMessageInvoker(fixture.Source, disposeHandler: false);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://source.invalid/private/rotation-mutation/release")
+        { Content = new StringContent(JsonSerializer.Serialize(new { fence = fixture.Source.RecoveredStamp!, censusHash = measured }, InfisicalRotationMutationFixture.Json)) };
+        request.Headers.Authorization = new("Bearer", "mutation-source-token");
+        using var refused = await handler.SendAsync(request, CancellationToken.None);
+        await Assert.That(refused.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Conflict);
+        await Assert.That(fixture.Source.RecoveryFence).IsNull();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(2);
+        await Assert.That(fixture.Residual).IsGreaterThan(0);
+    }
+
+    [Test]
+    public async Task ChangedIngressAfterRecoveryInvalidatesReleaseAtRemoval()
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials);
+        bool granted = false;
+        fixture.Source.Change = (route, _) =>
+        {
+            if (route != "recover") return;
+            granted = fixture.Source.RecoveryFence is not null;
+            // After the source has measured and granted, a duplicate admission
+            // appears in its live journal. Do not alter the eligible wire reply.
+            fixture.RequestJournal.Add(fixture.RequestJournal.Single());
+        };
+        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        await Assert.That(granted).IsTrue();
+        await Assert.That(fixture.RequestJournal.Count).IsEqualTo(2);
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(2);
+        await Assert.That(fixture.Residual).IsGreaterThan(0);
+    }
+
+    [Test]
+    [Arguments(long.MaxValue, true)]
+    [Arguments(long.MinValue, false)]
+    public async Task RotationMaterialGenerationBoundaryCalibration(long generation, bool valid)
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials);
+        var m = fixture.Input().Material;
+        if (valid)
+        {
+            using var packet = new RotationMaterialPacket(m.Profile, m.Kind, generation, m.Fields);
+            await Assert.That(packet.Generation).IsEqualTo(generation);
+        }
+        else
+            await Assert.That(() =>
+            {
+                using var packet = new RotationMaterialPacket(m.Profile, m.Kind, generation, m.Fields);
+            }).Throws<NativeCaseFailureException>().WithMessage("missing-input");
+    }
+
+    [Test]
+    [Arguments(long.MaxValue - 1, long.MaxValue, true)]
+    [Arguments(long.MaxValue, long.MinValue, false)]
+    public async Task LostSettlementRejectsWrappedOriginalGeneration(long baseline, long final, bool releasable)
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials,
+            "lost-settle", initialGeneration: baseline);
+        RotationMutationRecovery? census = null;
+        fixture.Source.Change = (route, facts) =>
+        {
+            if (route == "recover") census = facts.Deserialize<RotationMutationRecovery>(InfisicalRotationMutationFixture.Json);
+        };
+        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "lost-response-no-replay"));
+        var recovery = census ?? throw new InvalidOperationException("missing-recovery");
+        await Assert.That(fixture.Source.Settlement!.Receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.ResponseUnknown);
+        await Assert.That(recovery.Requests.Single()).IsEqualTo(recovery.Stamp.Root.AttemptId);
+        await Assert.That(recovery.Deliveries.Single()).IsEqualTo(recovery.Requests[0]);
+        await Assert.That((recovery.OriginalCommits, recovery.QueuedDeliveries, recovery.Opportunity)).IsEqualTo((1, 0, false));
+        await Assert.That((recovery.Generation, recovery.OpportunityBaseline)).IsEqualTo((final, final));
+        await Assert.That(recovery.CapturedGenerations.Select(g => g.Generation).SequenceEqual(new[] { baseline - 1, baseline, final })).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!releasable);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(releasable ? 1 : 0);
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(releasable ? 0 : 2);
+        await Assert.That(fixture.Residual > 0).IsEqualTo(!releasable);
+    }
+
+    [Test]
+    public async Task FormerDestructiveCloseCannotReleaseAnOpenedRoot()
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials);
+        var input = fixture.Input();
+        var m = input.Material;
+        var row = Row("RotateSecretsAsync", "precondition.None", "independent-effect");
+        var root = new RotationMutationRoot(new(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
+            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
+            m.ProjectId, m.Environment, m.Folder, m.RotationId, m.Profile, m.Kind, m.Generation),
+            Guid.NewGuid().ToString("N"), InfisicalRotationAction.RotateSecrets, InfisicalRotationPrecondition.None);
+        using var baseline = new RotationMaterialPacket(m.Profile, m.Kind, m.Generation, m.Fields);
+        using var capability = SecretMaterial.FromText(m.SetupCapability);
+        var source = fixture.Source.Client();
+        var binding = await source.OpenAsync(root, baseline, capability, CancellationToken.None);
+        using var service = new HttpMessageInvoker(fixture.Source, disposeHandler: false);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://source.invalid/private/rotation-mutation/close")
+        { Content = new StringContent(JsonSerializer.Serialize(new { root }, InfisicalRotationMutationFixture.Json)) };
+        request.Headers.Authorization = new("Bearer", "mutation-source-token");
+        using var reply = await service.SendAsync(request, CancellationToken.None);
+        await Assert.That(reply.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Gone);
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Source.Registrations).IsEqualTo(1);
+        var recovered = await source.RecoverAsync(root, CancellationToken.None);
+        await source.ReleaseAsync(RotationMutationRelease.Admit(root, input, recovered, null, null, binding), CancellationToken.None);
+        await Assert.That(fixture.Residual).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task RejectedRotationCloseDoesNotMaskLostOpen()
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.PostgresCredentials, "lost-open");
+        fixture.Source.Change = (route, facts) =>
+        {
+            if (route == "release") facts["capturedSetsRetired"] = false;
+        };
+        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "independent-effect"));
+        await Assert.That((fixture.Source.Opens, fixture.Source.Arms, fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, 0, 1, 1));
+        await Assert.That(fixture.Source.OriginalRoot is not null && fixture.Source.OriginalRoot == fixture.Source.RecoveredStamp!.Root).IsTrue();
+        await Assert.That((fixture.SelectedSends, fixture.OriginalCommits, fixture.OriginalDeliveries,
+            fixture.QueuedDeliveries, fixture.SchedulerJournal.Count)).IsEqualTo((0, 0, 0, 0, 0));
+        await Assert.That(result.Passed || result.EffectObserved).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
     }
 
     [Test]
@@ -215,7 +545,7 @@ public sealed class InfisicalRotationMutationTests
     [Arguments("RotateSecretsAsync", "denied-material-accepted", "effect-mismatch")]
     [Arguments("RotateSecretsAsync", "echo-source", "observer-unavailable")]
     [Arguments("RotateSecretsAsync", "replay", "observer-unavailable")]
-    [Arguments("RotateSecretsAsync", "late-work", "cleanup-incomplete")]
+    [Arguments("RotateSecretsAsync", "late-work", "observer-unavailable")]
     [Arguments("RotateSecretsAsync", "pending-delivery", "cleanup-incomplete")]
     [Arguments("RotateSecretsAsync", "pending-work", "cleanup-incomplete")]
     [Arguments("RotateSecretsAsync", "incomplete-inventory", "cleanup-incomplete")]
@@ -225,7 +555,7 @@ public sealed class InfisicalRotationMutationTests
     [Arguments("RotateSecretsAsync", "lost-arm", "observer-unavailable")]
     [Arguments("RotateSecretsAsync", "lost-settle", "observer-unavailable")]
     [Arguments("RotateSecretsAsync", "lost-authenticate", "observer-unavailable")]
-    [Arguments("RotateSecretsAsync", "lost-close", "cleanup-incomplete")]
+    [Arguments("RotateSecretsAsync", "lost-release", "cleanup-incomplete")]
     [Arguments("SetAutomaticRotationAsync", "ignored-setting", "effect-mismatch")]
     [Arguments("SetAutomaticRotationAsync", "partial-setting", "effect-mismatch")]
     [Arguments("SetAutomaticRotationAsync", "no-backend-change", "effect-mismatch")]
@@ -239,10 +569,13 @@ public sealed class InfisicalRotationMutationTests
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(code);
         await Assert.That(fixture.Source.Opens).IsEqualTo(1);
-        await Assert.That(fixture.Source.Closes).IsEqualTo(1);
-        await Assert.That(fixture.Source.OriginalRoot == fixture.Source.ClosedRoot).IsTrue();
+        bool retained = mode is "late-work" or "pending-delivery" or "pending-work" or "incomplete-inventory" or "replay";
+        await Assert.That(fixture.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Source.Releases).IsEqualTo(retained ? 0 : 1);
+        await Assert.That(fixture.Source.OriginalRoot == fixture.Source.RecoveredStamp!.Root).IsTrue();
         await Assert.That(fixture.Source.Buffers.All(b => b.All(v => v == 0))).IsTrue();
-        if (mode != "incomplete-cleanup") await Assert.That(fixture.Residual).IsEqualTo(0);
+        if (retained) await Assert.That((fixture.DestructiveCleanupEntries, fixture.Source.Registrations, result.CleanupIncomplete)).IsEqualTo((0, 2, true));
+        if (!retained && mode != "incomplete-cleanup") await Assert.That(fixture.Residual).IsEqualTo(0);
         else await Assert.That(fixture.Residual).IsGreaterThan(0);
     }
 
@@ -314,6 +647,23 @@ public sealed class InfisicalRotationMutationTests
         var result = await Run(fixture, Row("SetAutomaticRotationAsync", "enabled.false", "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(fixture.Residual).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task PartialSettlementCannotClaimMoreQueuedRotationsThanGenerations()
+    {
+        await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.CloudflareApiToken, "unknown-partial");
+        bool authenticated = false;
+        fixture.Source.Change = (route, node) =>
+        {
+            if (route == "settle") node["queuedBackendDeliveries"] = 2;
+            if (route == "authenticate") authenticated = true;
+        };
+        var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "lost-response-no-replay"));
+        await Assert.That(result.ReasonCode).IsEqualTo("effect-mismatch");
+        await Assert.That(authenticated).IsFalse();
+        await Assert.That(fixture.RequestJournal.Count).IsEqualTo(1);
         await Assert.That(fixture.Residual).IsEqualTo(0);
     }
 
@@ -395,16 +745,26 @@ public sealed class InfisicalRotationMutationTests
         var row = Row("RotateSecretsAsync", "precondition.None", "independent-effect");
         using var environment = Environment(row, input);
         var root = new RotationMutationRoot(new(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, "v0.166.3", m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
+            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
             m.ProjectId, m.Environment, m.Folder, m.RotationId, m.Profile, m.Kind, m.Generation),
             Guid.NewGuid().ToString("N"), InfisicalRotationAction.RotateSecrets, InfisicalRotationPrecondition.None);
         var source = fixture.Source.Client();
         using var packet = new RotationMaterialPacket(m.Profile, m.Kind, m.Generation, m.Fields);
         using var capability = SecretMaterial.FromText(m.SetupCapability);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        InfisicalRotationReceipt? live = null;
+        SecretStatus status = SecretStatus.Unknown;
+        RotationMutationSettlement? accepted = null;
+        RotationMutationBinding? opened = null;
+        async ValueTask Release()
+        {
+            var recovery = await source.RecoverAsync(root, deadline.Token);
+            await source.ReleaseAsync(RotationMutationRelease.Admit(root, input, recovery,
+                live is null ? null : RotationMutationReceipt.Capture(root, live, status), accepted, opened), deadline.Token);
+        }
         try
         {
-            var binding = await source.OpenAsync(root, packet, capability, deadline.Token);
+            var binding = opened = await source.OpenAsync(root, packet, capability, deadline.Token);
             var arm = await source.ArmAsync(binding, deadline.Token);
             using var transport = new RotationMutationEffects.BoundaryTransport(boundary == "canceled", boundary == "lost", fixture.Transport);
             using var http = new HttpClient(transport);
@@ -414,13 +774,12 @@ public sealed class InfisicalRotationMutationTests
             var authority = clientConnection.Authority;
             var client = new InfisicalRotationClient(clientConnection, new(authority, clientTokens, m.ProjectId));
             var target = new SecretReference(authority, new InfisicalRotationAddress(m.ProjectId, m.Environment, m.Folder, m.Profile, m.RotationId));
-            var receipt = new InfisicalRotationReceipt(target, root.Action);
+            var receipt = live = new InfisicalRotationReceipt(target, root.Action);
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
             bool beforeSend = boundary == "before-send";
             if (beforeSend) cancellation.Cancel();
             Task? cancel = boundary == "canceled" ? transport.Reached.Task.ContinueWith(_ => cancellation.Cancel(),
                 CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default) : null;
-            SecretStatus status = SecretStatus.Unknown;
             bool canceled = false;
             try { status = (await client.RotateSecretsAsync(target, receipt, cancellationToken: cancellation.Token)).Status; }
             catch (OperationCanceledException) when (beforeSend ||
@@ -449,12 +808,13 @@ public sealed class InfisicalRotationMutationTests
             }
             await Assert.That(fixture.RequestJournal.Count).IsEqualTo(expectedRequests);
             await Assert.That(RotationMutationReceipt.Capture(root, receipt, status)).IsEqualTo(original);
-            await source.CloseAsync(root, deadline.Token);
+            accepted = settlement;
+            await Release();
             await Assert.That(RotationMutationReceipt.Capture(root, receipt, status)).IsEqualTo(original);
         }
         finally
         {
-            if (fixture.Source.Closes == 0) await source.CloseAsync(root, deadline.Token);
+            if (fixture.Source.Recoveries == 0) await Release();
         }
         await Assert.That(fixture.Residual).IsEqualTo(0);
         await Assert.That(fixture.Source.Buffers.All(b => b.All(v => v == 0))).IsTrue();
@@ -513,7 +873,7 @@ public sealed class InfisicalRotationMutationTests
         var result = await Run(fixture, Row("RotateSecretsAsync", "profile.LdapPassword", "independent-effect"));
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
-        await Assert.That(fixture.Source.Closes).IsEqualTo(1);
+        await Assert.That((fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, 1));
         await Assert.That(fixture.Residual).IsEqualTo(0);
     }
 
@@ -527,16 +887,21 @@ public sealed class InfisicalRotationMutationTests
     [Arguments("settle", "configurationMatchesOutcome")]
     [Arguments("settle", "completeCredentialHistory")]
     [Arguments("authenticate", "coherentGeneration")]
-    [Arguments("close", "capturedSetsRetired")]
-    [Arguments("close", "completeInventory")]
+    [Arguments("release", "capturedSetsRetired")]
+    [Arguments("recover", "completeInventory")]
     public async Task RequiredEvidenceCannotBeOmittedFromConcreteChannel(string stage, string field)
     {
         await using var fixture = new InfisicalRotationMutationFixture(InfisicalRotationProfile.SnowflakeUserKeyPair);
         fixture.Source.Change = (route, node) => { if (route == stage) node.Remove(field); };
         var result = await Run(fixture, Row("RotateSecretsAsync", "precondition.None", "selected-contract"));
         await Assert.That(result.Passed).IsFalse();
-        await Assert.That(result.ReasonCode).IsEqualTo(stage == "close" ? "cleanup-incomplete" : "observer-unavailable");
-        await Assert.That(fixture.Residual).IsEqualTo(0);
+        await Assert.That(result.ReasonCode).IsEqualTo(stage is "recover" or "release" ? "cleanup-incomplete" : "observer-unavailable");
+        if (stage == "recover")
+        {
+            await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(fixture.Residual).IsGreaterThan(0);
+        }
+        else await Assert.That(fixture.Residual).IsEqualTo(0);
         await Assert.That(fixture.Source.Buffers.All(b => b.All(v => v == 0))).IsTrue();
     }
 }

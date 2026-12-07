@@ -1,3 +1,7 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.TestFixtures;
 
@@ -28,7 +32,8 @@ public sealed class InfisicalAuthTemplatePermissionSourceTests
         var trial = await AuthTemplatePermissionTrial.OpenAsync(source, root, cap, t => retained = t, deadline.Token);
         await AuthTemplatePermissionEffects.WitnessAsync(env, trial, false, deadline.Token);
         await trial.ArmAsync(deadline.Token);
-        await trial.SettleAsync(await AuthTemplatePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token), deadline.Token);
+        await trial.SettleAsync(await AuthTemplatePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued,
+            deadline.Token, trial.AttachOriginalReceipt), deadline.Token);
         await AuthTemplatePermissionEffects.ActivateAsync(env, trial, deadline.Token);
         await trial.BeginAsync(true, deadline.Token);
         Task entered = provider.StorageEntered.Task, closing = provider.CloseEntered.Task;
@@ -100,7 +105,9 @@ public sealed class InfisicalAuthTemplatePermissionSourceTests
         }
         finally
         {
-            verify.Check(await source.StepAsync(root, AuthTemplatePermissionStep.Close, null, CancellationToken.None), AuthTemplatePermissionStep.Close);
+            var recovered = await source.StepAsync(root, AuthTemplatePermissionStep.Recover, null, CancellationToken.None);
+            var release = AuthTemplatePermissionRelease.Admit(verify, recovered);
+            verify.Check(await source.ReleaseAsync(root, release, CancellationToken.None), AuthTemplatePermissionStep.Release);
             foreach (var actor in opened.Actors) actor.Erase();
         }
         await InfisicalAuthTemplatePermissionEffectTests.Clean(provider);
@@ -199,11 +206,120 @@ public sealed class InfisicalAuthTemplatePermissionSourceTests
         await using var provider = new InfisicalAuthTemplatePermissionFixture(); var source = provider.Source.CreateClient();
         var root = provider.Root(AuthTemplatePermissionContract.Operations[0], AuthTemplatePermissionAction.Edit, "independent-effect");
         using var cap = SecretMaterial.FromText("auth-template-capability");
-        await source.StepAsync(root, AuthTemplatePermissionStep.Reserve, cap, CancellationToken.None);
+        using var verify = new AuthTemplatePermissionVerifier(root);
+        verify.Check(await source.StepAsync(root, AuthTemplatePermissionStep.Reserve, cap, CancellationToken.None), AuthTemplatePermissionStep.Reserve);
         await Rejected(() => source.StepAsync(root with { Nonce = "foreign" }, AuthTemplatePermissionStep.Open, null, CancellationToken.None).AsTask());
-        await source.StepAsync(root, AuthTemplatePermissionStep.Close, null, CancellationToken.None);
+        var recovered = await source.StepAsync(root, AuthTemplatePermissionStep.Recover, null, CancellationToken.None);
+        var release = AuthTemplatePermissionRelease.Admit(verify, recovered);
+        verify.Check(await source.ReleaseAsync(root, release, CancellationToken.None), AuthTemplatePermissionStep.Release);
         await Rejected(() => source.StepAsync(root, AuthTemplatePermissionStep.Open, null, CancellationToken.None).AsTask());
         await InfisicalAuthTemplatePermissionEffectTests.Clean(provider);
+    }
+    [Test]
+    public async Task FormerDestructiveAuthTemplateCloseCannotRemoveOwnedResources()
+    {
+        await using var provider = new InfisicalAuthTemplatePermissionFixture();
+        var source = provider.Source.CreateClient();
+        var root = provider.Root(AuthTemplatePermissionContract.Operations[0], AuthTemplatePermissionAction.Edit, "independent-effect");
+        using var cap = SecretMaterial.FromText("auth-template-capability");
+        using var verify = new AuthTemplatePermissionVerifier(root);
+        verify.Check(await source.StepAsync(root, AuthTemplatePermissionStep.Reserve, cap, CancellationToken.None), AuthTemplatePermissionStep.Reserve);
+        var opened = await source.StepAsync(root, AuthTemplatePermissionStep.Open, null, CancellationToken.None);
+        try
+        {
+            verify.Check(opened, AuthTemplatePermissionStep.Open);
+            await Rejected(() => source.StepAsync(root, AuthTemplatePermissionStep.Close, null, CancellationToken.None).AsTask());
+            using var http = new HttpClient(provider.Source, disposeHandler: false);
+            using var response = await PostDirectAsync(http, "auth-template-permission/step",
+                new { nonce = Guid.NewGuid().ToString("N"), root, step = (int)AuthTemplatePermissionStep.Close });
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Gone);
+            await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(provider.Remaining).IsGreaterThan(0);
+            await Assert.That(provider.Registrations).IsEqualTo(1);
+        }
+        finally
+        {
+            var recovered = await source.StepAsync(root, AuthTemplatePermissionStep.Recover, null, CancellationToken.None);
+            var release = AuthTemplatePermissionRelease.Admit(verify, recovered);
+            verify.Check(await source.ReleaseAsync(root, release, CancellationToken.None), AuthTemplatePermissionStep.Release);
+            foreach (var actor in opened.Actors) actor.Erase();
+        }
+        await InfisicalAuthTemplatePermissionEffectTests.Clean(provider);
+    }
+    [Test]
+    public async Task DirectAuthTemplateRecoveryAndReleaseHttpBoundariesEnforceSingleUse()
+    {
+        await using var provider = new InfisicalAuthTemplatePermissionFixture();
+        var source = provider.Source.CreateClient();
+        var root = provider.Root(AuthTemplatePermissionContract.Operations[0], AuthTemplatePermissionAction.Edit, "independent-effect");
+        using var cap = SecretMaterial.FromText("auth-template-capability");
+        using var verify = new AuthTemplatePermissionVerifier(root);
+        verify.Check(await source.StepAsync(root, AuthTemplatePermissionStep.Reserve, cap, CancellationToken.None), AuthTemplatePermissionStep.Reserve);
+        var opened = await source.StepAsync(root, AuthTemplatePermissionStep.Open, null, CancellationToken.None);
+        try
+        {
+            verify.Check(opened, AuthTemplatePermissionStep.Open);
+            using var http = new HttpClient(provider.Source, disposeHandler: false);
+            using (var premature = await PostDirectAsync(http, "auth-template-permission/release",
+                new { nonce = Guid.NewGuid().ToString("N"), root, recoverHead = "missing", censusHash = "missing" }))
+                await Assert.That(premature.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+            using (var stepRelease = await PostDirectAsync(http, "auth-template-permission/step",
+                new { nonce = Guid.NewGuid().ToString("N"), root, step = (int)AuthTemplatePermissionStep.Release }))
+                await Assert.That(stepRelease.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+            await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
+
+            var recovered = await source.StepAsync(root, AuthTemplatePermissionStep.Recover, null, CancellationToken.None);
+            var release = AuthTemplatePermissionRelease.Admit(verify, recovered);
+
+            using (var tampered = await PostDirectAsync(http, "auth-template-permission/release",
+                new { nonce = Guid.NewGuid().ToString("N"), root, recoverHead = release.RecoverHead, censusHash = "tampered" }))
+                await Assert.That(tampered.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+            await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(provider.Remaining).IsGreaterThan(0);
+
+            // The failed release attempt consumed the single-use grant; even the original release must now fail.
+            await Rejected(() => source.ReleaseAsync(root, release, CancellationToken.None).AsTask());
+            await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(provider.Remaining).IsGreaterThan(0);
+
+            // Re-recover directly and release once, then verify replay returns 409 Conflict.
+            AuthTemplatePermissionPacket freshRecovered;
+            using (var recoverResponse = await PostDirectAsync(http, "auth-template-permission/step",
+                new { nonce = Guid.NewGuid().ToString("N"), root, step = (int)AuthTemplatePermissionStep.Recover }))
+            {
+                await Assert.That(recoverResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                using var doc = JsonDocument.Parse(await recoverResponse.Content.ReadAsStringAsync());
+                freshRecovered = doc.RootElement.GetProperty("facts").Deserialize<AuthTemplatePermissionPacket>(AuthTemplatePermissionContract.Options)!;
+            }
+            var freshRelease = AuthTemplatePermissionRelease.Admit(verify, freshRecovered);
+            using (var ok = await PostDirectAsync(http, "auth-template-permission/release",
+                new { nonce = Guid.NewGuid().ToString("N"), root, recoverHead = freshRelease.RecoverHead, censusHash = freshRelease.CensusHash }))
+            {
+                await Assert.That(ok.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                using var doc = JsonDocument.Parse(await ok.Content.ReadAsStringAsync());
+                var released = doc.RootElement.GetProperty("facts").Deserialize<AuthTemplatePermissionPacket>(AuthTemplatePermissionContract.Options)!;
+                verify.Check(released, AuthTemplatePermissionStep.Release);
+            }
+            using (var replay = await PostDirectAsync(http, "auth-template-permission/release",
+                new { nonce = Guid.NewGuid().ToString("N"), root, recoverHead = freshRelease.RecoverHead, censusHash = freshRelease.CensusHash }))
+                await Assert.That(replay.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+            await Assert.That(provider.Releases).IsEqualTo(1);
+            await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(1);
+        }
+        finally
+        {
+            foreach (var actor in opened.Actors) actor.Erase();
+        }
+        await InfisicalAuthTemplatePermissionEffectTests.Clean(provider);
+    }
+    private static async Task<HttpResponseMessage> PostDirectAsync(HttpClient http, string path, object body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("https://auth-template-source.invalid/" + path))
+        {
+            Content = new StringContent(JsonSerializer.Serialize(body, AuthTemplatePermissionContract.Options), Encoding.UTF8, "application/json")
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "coordinator-token");
+        return await http.SendAsync(request, CancellationToken.None);
     }
     [Test]
     public async Task PatchWitnessUsesPooledTransportAndFreshOneUseTokens()

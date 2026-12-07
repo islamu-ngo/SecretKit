@@ -23,8 +23,9 @@ internal static class RoleChangesEffects
                 c.OrganizationId, c.ProjectId, scenario.Id, scenario.ProjectChange),
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
-        await c.CaseAsync(request, scenario.Match,
-            (applied, ct) => scenario.ObserveAsync(create ? applied : true, applied, ct), token);
+        await c.CaseAsync(request, role => (!create || scenario.Acknowledge(role)) && scenario.Match(role),
+            (applied, ct) => scenario.ObserveAsync(create ? applied : true, applied, ct), token,
+            captureReceipt: create ? scenario.CaptureCreate : null);
     }
 }
 
@@ -32,10 +33,12 @@ internal sealed class PermissionRoleScenario
 {
     private readonly ProjectFamilyContext context;
     private readonly bool organization;
-    private readonly PermissionWitness? witness;
+    private PermissionWitness? witness;
     private GroupMetadata? group;
     private bool assigned;
     private bool baselineGranted;
+    private bool roleClear = true;
+    private ManagementReceipt? createReceipt;
     internal string Id { get; private set; } = "";
     internal string Slug { get; } = ProjectFamilyContext.FreshName();
     internal string Name { get; } = ProjectFamilyContext.FreshName();
@@ -43,11 +46,10 @@ internal sealed class PermissionRoleScenario
     internal ProjectRoleChange ProjectChange { get; }
     private readonly RoleDescription? description;
 
-    private PermissionRoleScenario(ProjectFamilyContext c, bool organization, PermissionWitness? witness)
+    private PermissionRoleScenario(ProjectFamilyContext c, bool organization)
     {
         context = c;
         this.organization = organization;
-        this.witness = witness;
         description = c.Variant switch
         {
             "description.null" => new(null),
@@ -66,17 +68,17 @@ internal sealed class PermissionRoleScenario
     internal static async ValueTask<PermissionRoleScenario> CreateAsync(ProjectFamilyContext c,
         bool organization, bool seed, bool emptySeed, CancellationToken token)
     {
-        PermissionWitness? witness = null;
+        var scenario = new PermissionRoleScenario(c, organization);
         if (!organization)
         {
-            await c.EnsureProjectAsync(token);
+            await c.EnsureProjectAsync(token, mayRemove: () => scenario.roleClear);
             await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId, c.ProjectId,
                 c.Required("runtimeIdentityId"), new MembershipRoleSelection(roles: [new("no-access")])),
                 NativeIdentityRole.Setup, token);
-            witness = await PermissionWitness.CreateAsync(c, token);
+            var witness = await PermissionWitness.CreateAsync(c, token);
             c.Probe.Contract(await witness.ObserveAsync(false, token), NativeFailure.MissingPrerequisite);
+            scenario.witness = witness;
         }
-        var scenario = new PermissionRoleScenario(c, organization, witness);
         scenario.baselineGranted = seed && emptySeed && c.Variant == "permissions.empty";
         c.Cleanup(scenario.CleanupAsync);
         if (organization)
@@ -97,13 +99,29 @@ internal sealed class PermissionRoleScenario
                     scenario.baselineGranted ? new(scenario.Name, scenario.Slug, new("seed"),
                         PermissionWitness.Policy("condition.literal")) :
                     emptySeed ? new(scenario.Name, scenario.Slug, new("seed"), []) : scenario.ProjectChange),
-                NativeIdentityRole.Setup, token);
-            scenario.Id = role.Id;
-            await scenario.AssignAsync(token);
-            c.Probe.Contract(await scenario.ObserveAsync(true, !emptySeed, token), NativeFailure.MissingPrerequisite);
+                 NativeIdentityRole.Setup, token, scenario.CaptureCreate);
+            c.Probe.Contract(scenario.Acknowledge(role) &&
+                await scenario.ObserveAsync(true, !emptySeed, token), NativeFailure.MissingPrerequisite);
         }
         return scenario;
     }
+
+    internal void CaptureCreate(ManagementReceipt receipt)
+    {
+        roleClear = false;
+        createReceipt = receipt;
+    }
+
+    internal bool Acknowledge(RoleSummary role)
+    {
+        if (createReceipt?.Evidence != DispatchEvidence.Applied || role.Name != Name ||
+            role.Slug != Slug || string.IsNullOrWhiteSpace(role.Id)) return false;
+        Id = role.Id;
+        return true;
+    }
+
+    private bool DefinitivelyNotCreated =>
+        createReceipt?.Evidence is DispatchEvidence.Rejected or DispatchEvidence.NotDispatched;
 
     internal bool Match(RoleSummary role) => role.Slug == Slug && role.Name == Name &&
         (Id.Length == 0 || role.Id == Id) &&
@@ -145,26 +163,18 @@ internal sealed class PermissionRoleScenario
 
     internal async ValueTask<bool> ObserveAsync(bool present, bool changed, CancellationToken token)
     {
-        SecretOutcome<RoleSummary> observed = await context.ExecuteAsync(() => organization ?
-            ScopedAccessOperations.GetOrganizationRoleBySlug(context.OrganizationId, Slug) :
-            ProjectOperations.GetProjectRoleBySlug(context.OrganizationId, context.ProjectId, Slug),
-            NativeIdentityRole.Observer, token);
+        if (present && Id.Length == 0) throw new NativeCaseFailureException("observer-unavailable");
+        var observed = await ReadBySlugAsync(token);
         if (!present)
-            return await RoleAbsentAsync(observed, token) && (organization ?
+            return await ConfirmAbsentAsync(observed, token) && (organization ?
                 await ReadGroupAsync(false, token) : await witness!.ObserveAsync(false, token));
-        if (!observed.IsSuccess || Id.Length != 0 && observed.Value.Id != Id) return false;
-        Id = observed.Value.Id;
+        if (!await CorroboratesAsync(observed, token)) return false;
         bool metadata = changed ? Match(observed.Value) :
             observed.Value.Slug == Slug && observed.Value.Name == Name &&
             (organization ? OrganizationMetadata(observed.Value.Permissions, baselineGranted ? "permission.scalar-crud" : "permissions.empty") :
                 PermissionPrivilegeScenario.PermissionMetadata(observed.Value.Permissions, baselineGranted ? "permission.scalar-crud" : "permissions.empty")) &&
             observed.Value.Description == "seed";
         if (!metadata) return false;
-        SecretOutcome<RoleSummary> exact = await context.ExecuteAsync(() => organization ?
-            ScopedAccessOperations.GetOrganizationRole(context.OrganizationId, Id) :
-            ProjectOperations.GetProjectRole(context.OrganizationId, context.ProjectId, Id),
-            NativeIdentityRole.Observer, token);
-        if (!exact.IsSuccess || exact.Value.Slug != Slug || exact.Value.Id != Id) return false;
         await AssignAsync(token);
         bool access = changed ? context.Variant != "permissions.empty" : baselineGranted;
         return organization ? await ReadGroupAsync(access, token) : await witness!.ObserveAsync(access, token);
@@ -190,32 +200,49 @@ internal sealed class PermissionRoleScenario
 
     private async ValueTask<bool> CleanupAsync(CancellationToken token)
     {
-        // Fresh slug ownership also covers a lost creation response.
-        SecretOutcome<RoleSummary> found = await context.ExecuteAsync(() => organization ?
-            ScopedAccessOperations.GetOrganizationRoleBySlug(context.OrganizationId, Slug) :
-            ProjectOperations.GetProjectRoleBySlug(context.OrganizationId, context.ProjectId, Slug),
-            NativeIdentityRole.Observer, token);
-        if (await RoleAbsentAsync(found, token)) return true;
-        if (!found.IsSuccess || Id.Length != 0 && found.Value.Id != Id) return false;
+        if (roleClear) return true;
+        if (Id.Length == 0 && !DefinitivelyNotCreated) return false;
+        var found = await ReadBySlugAsync(token);
+        if (AbsenceWitness.Concealed(found)) return roleClear = await ConfirmAbsentAsync(found, token);
+        if (!await CorroboratesAsync(found, token)) return false;
         if (!organization && assigned)
             await context.NeedAsync(() => MembershipOperations.UpdateProjectIdentityRoles(context.OrganizationId,
                 context.ProjectId, context.Required("runtimeIdentityId"), [new("no-access")]),
                 NativeIdentityRole.Setup, token);
-        string id = found.Value.Id;
         SecretOutcome<RoleSummary> deleted = await context.ExecuteAsync(() => organization ?
-            ScopedAccessOperations.DeleteOrganizationRole(context.OrganizationId, id) :
-            ProjectOperations.DeleteProjectRole(context.OrganizationId, context.ProjectId, id),
+            ScopedAccessOperations.DeleteOrganizationRole(context.OrganizationId, Id) :
+            ProjectOperations.DeleteProjectRole(context.OrganizationId, context.ProjectId, Id),
             NativeIdentityRole.Setup, token);
-        SecretOutcome<RoleSummary> absent = await context.ExecuteAsync(() => organization ?
-            ScopedAccessOperations.GetOrganizationRole(context.OrganizationId, id) :
-            ProjectOperations.GetProjectRole(context.OrganizationId, context.ProjectId, id),
-            NativeIdentityRole.Observer, token);
-        return deleted.IsSuccess && await RoleAbsentAsync(absent, token);
+        return roleClear = deleted.IsSuccess && await ConfirmAbsentAsync(await ReadBySlugAsync(token), token);
     }
 
-    private ValueTask<bool> RoleAbsentAsync(SecretOutcome<RoleSummary> exact, CancellationToken token) =>
-        context.AbsentAsync(exact, () => organization ?
+    private ValueTask<SecretOutcome<RoleSummary>> ReadBySlugAsync(CancellationToken token) =>
+        context.ExecuteAsync(() => organization ?
+            ScopedAccessOperations.GetOrganizationRoleBySlug(context.OrganizationId, Slug) :
+            ProjectOperations.GetProjectRoleBySlug(context.OrganizationId, context.ProjectId, Slug),
+            NativeIdentityRole.Observer, token);
+
+    private ValueTask<SecretOutcome<RoleSummary>> ReadByIdAsync(CancellationToken token) =>
+        context.ExecuteAsync(() => organization ?
+            ScopedAccessOperations.GetOrganizationRole(context.OrganizationId, Id) :
+            ProjectOperations.GetProjectRole(context.OrganizationId, context.ProjectId, Id),
+            NativeIdentityRole.Observer, token);
+
+    private async ValueTask<bool> CorroboratesAsync(SecretOutcome<RoleSummary> named, CancellationToken token)
+    {
+        bool MatchesIdentity(RoleSummary role) => role.Id == Id && role.Name == Name && role.Slug == Slug;
+        if (Id.Length == 0 || !named.IsSuccess || !MatchesIdentity(named.Value)) return false;
+        var exact = await ReadByIdAsync(token);
+        return exact.IsSuccess && MatchesIdentity(exact.Value);
+    }
+
+    private async ValueTask<bool> ConfirmAbsentAsync(SecretOutcome<RoleSummary> named, CancellationToken token)
+    {
+        if (!AbsenceWitness.Concealed(named) || Id.Length == 0 && !DefinitivelyNotCreated) return false;
+        var exact = Id.Length == 0 ? named : await ReadByIdAsync(token);
+        return await context.AbsentAsync(exact, () => organization ?
             ScopedAccessOperations.ListOrganizationRoles(context.OrganizationId) :
             ProjectOperations.ListProjectRoles(context.OrganizationId, context.ProjectId),
-            new AbsenceTarget<RoleSummary>(Id, Slug, r => r.Id, r => r.Slug), token);
+            new AbsenceTarget<RoleSummary>(Id.Length == 0 ? null : Id, Slug, r => r.Id, r => r.Slug), token);
+    }
 }

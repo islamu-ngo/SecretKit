@@ -8,17 +8,19 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
 {
     public static IEnumerable<(string Operation, string Variant, string Boundary)> Cases() =>
         InfisicalWorkloadTransitionGateTests.Cases().Where(c => c.Variant != "publicKeys.empty");
-    internal static WorkloadTransitionProfile Profile() => new("controlled-workload-v1", "controlled-deployment",
+    internal static WorkloadTransitionProfile Profile(string revision = "controlled-workload-v1",
+        string deployment = "controlled-deployment") => new(revision, deployment,
         "controlled-epoch", WorkloadTransitionContract.Journals.Select(j => new WorkloadTransitionJournal(j,
             "controlled-" + j + "-writer", j + "-v1")).ToArray(), true, true, true);
-    internal static WorkloadTransitionInput Input() => new(new(new("https://workload-source.invalid/"),
-        "source-channel-token", "controlled-workload-source", 15), "workload-capability", Profile(), 15);
-    internal static object Families() => new Dictionary<string, object>
+    internal static WorkloadTransitionInput Input(string revision = "controlled-workload-v1",
+        string deployment = "controlled-deployment") => new(new(new("https://workload-source.invalid/"),
+        "source-channel-token", "controlled-workload-source", 15), "workload-capability", Profile(revision, deployment), 15);
+    internal static object Families(WorkloadTransitionInput? customInput = null) => new Dictionary<string, object>
     {
-        ["C08-IM-WorkloadIdentityAuthentication"] = Scope(),
-        ["C08-IM-ManagementClient"] = Scope()
+        ["C08-IM-WorkloadIdentityAuthentication"] = Scope(customInput),
+        ["C08-IM-ManagementClient"] = Scope(customInput)
     };
-    private static object Scope() => new
+    private static object Scope(WorkloadTransitionInput? customInput = null) => new
     {
         scopes = new
         {
@@ -31,7 +33,7 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                 deniedIdentityId = InfisicalWorkloadTransitionFixture.Authorities.Denied,
                 administrativeIdentityId = InfisicalWorkloadTransitionFixture.Authorities.Administrative,
                 observerIdentityId = InfisicalWorkloadTransitionFixture.Authorities.Observer,
-                workloadTransition = Input()
+                workloadTransition = customInput ?? Input()
             }
         }
     };
@@ -82,7 +84,8 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
         await DirectAsync(provider, env, operation, variant, boundary);
         await Assert.That(provider.Originals).IsEqualTo(boundary == "cancellation-boundary" ? 0 : 1);
         await Assert.That(provider.Source.Opens).IsEqualTo(1);
-        await Assert.That(provider.Source.Closes).IsEqualTo(1);
+        await Assert.That(provider.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(provider.Source.Releases).IsEqualTo(1);
         await Assert.That(provider.Remaining).IsEqualTo(0);
         await Assert.That(provider.BorrowedPreserved).IsTrue();
         await Assert.That(provider.Copies.All(b => b.All(v => v == 0))).IsTrue();
@@ -145,6 +148,7 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                 var client = env.CreateManagementClient();
                 using var request = factory();
                 var original = client.CreateReceipt(request);
+                trial.AttachReceipt(() => original.Evidence);
                 var role = boundary == "denied-authority" ? NativeIdentityRole.Denied : NativeIdentityRole.Administrative;
                 var barrier = boundary == "cancellation-boundary" ? new ProjectTokenBarrier(env.Tokens(role)) : null;
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
@@ -203,7 +207,7 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                     string? hash = null;
                     if (login is not null)
                     {
-                        hash = WorkloadTransitionContract.Hash(login.Token.Material.Reveal());
+                        hash = WorkloadTransitionContract.HashMaterial(login.Token.Material);
                         foreach (var canary in new[] { packet.Target, packet.Control })
                         {
                             bool readable = canary.Identity == principal.Identity;
@@ -220,7 +224,7 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                     using var credential = result.Value;
                     bool allowed = role == NativeIdentityRole.Observer;
                     await DirectRead(credential.Material, packet.Target, allowed);
-                    controls.Add(new(WorkloadTransitionContract.Hash(credential.Material.Reveal()),
+                    controls.Add(new(WorkloadTransitionContract.HashMaterial(credential.Material),
                         role == NativeIdentityRole.Runtime ? root.Authorities.Runtime :
                             role == NativeIdentityRole.Denied ? root.Authorities.Denied : root.Authorities.Observer,
                         packet.Target.Project, packet.Target.CanaryKey, allowed));
@@ -234,7 +238,7 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                 var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
                     new InfisicalSecretAddress(canary.Project, "witness", "/", canary.CanaryKey)), deadline.Token);
                 using var read = result.IsSuccess ? result.Value : null;
-                await Assert.That(allowed ? read?.Material.Reveal() == canary.CanaryValue : result.Status == SecretStatus.Denied).IsTrue();
+                await Assert.That(allowed ? read is not null && WorkloadTransitionContract.SameMaterial(read.Material, canary.CanaryValue) : result.Status == SecretStatus.Denied).IsTrue();
             }
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }

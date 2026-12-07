@@ -209,10 +209,10 @@ internal static class IdentitySearchEffects
             ? login.LastLoginAt : null;
         bool MatchesPage(ManagementPage<IdentitySearchSummary> page, ManagementListOrder direction, int offset = 0)
         {
-            if (offset < 0 || offset > expected.Length || page.Items.Count > expected.Length - offset ||
-                page.IsComplete && offset + page.Items.Count != expected.Length ||
-                !page.IsComplete && (page.Items.Count == 0 ||
-                    page.NextOffset != offset + page.Items.Count)) return false;
+            if (offset < 0 || offset > expected.Length || page.Items.Count > expected.Length - offset) return false;
+            int end = offset + page.Items.Count;
+            if (page.IsComplete != (end == expected.Length) ||
+                !page.IsComplete && (page.Items.Count == 0 || page.NextOffset != end)) return false;
             Witness[] ordered = direction == ManagementListOrder.Ascending
                 ? expected.OrderBy(w => Time(w) is null).ThenBy(Time)
                     .ThenBy(w => w.MembershipId, StringComparer.Ordinal).ToArray()

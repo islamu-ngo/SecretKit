@@ -56,9 +56,8 @@ internal static class IdentitiesEffects
                 c.Required("roleDuration"))],
             _ => [new(c.Required("projectIdentityRole"))]
         };
-        string? acknowledgedId = null;
-        Own(c, project, name, () => acknowledgedId);
-        if (update) Own(c, project, changed, () => acknowledgedId);
+        string? newName = update && c.Variant != "name.omitted" ? changed : null;
+        var owned = new OwnedIdentityCleanup(c, project ? c.ProjectId : null, name, newName);
         string id = "";
         bool baselineProtection = update && protection != true;
         if (!create)
@@ -68,11 +67,10 @@ internal static class IdentitiesEffects
                     deleteProtection: baselineProtection, metadata: baseline)
                 : IdentityOperations.CreateOrganizationIdentity(c.OrganizationId, name, role,
                     deleteProtection: baselineProtection, metadata: baseline),
-                NativeIdentityRole.Setup, token);
+                NativeIdentityRole.Setup, token, owned.Capture);
+            c.Probe.Contract(owned.Acknowledge(prepared), NativeFailure.MissingPrerequisite);
             id = prepared.Id;
-            acknowledgedId = prepared.Id;
         }
-        string? newName = update && c.Variant != "name.omitted" ? changed : null;
         string? newRole = update && !project && c.Variant == "role.value" ? c.Required("updatedIdentityRole") : null;
         Func<ManagementRequest<IdentitySummary>> read = () => project
             ? IdentityOperations.GetProjectIdentity(c.OrganizationId, c.ProjectId, id)
@@ -95,7 +93,7 @@ internal static class IdentitiesEffects
                 IdentitySummary[] found = page.Items.Where(x => x.Name == name).ToArray();
                 if (!applied) return found.Length == 0;
                 if (found.Length != 1) return false;
-                if (acknowledgedId is not null && found[0].Id != acknowledgedId) return false;
+                if (owned.AcknowledgedId is { } acknowledgedId && found[0].Id != acknowledgedId) return false;
                 id = found[0].Id;
             }
             SecretOutcome<IdentitySummary> result = await c.ExecuteAsync(read, NativeIdentityRole.Observer, t);
@@ -133,13 +131,12 @@ internal static class IdentitiesEffects
             var fixtures = new List<(string Id, string Name)> { (id, name) };
             foreach (string fixtureName in search ? new[] { name + "b", changed } : [name + "b"])
             {
-                string? fixtureId = null;
-                Own(c, project, fixtureName, () => fixtureId);
+                var fixture = new OwnedIdentityCleanup(c, project ? c.ProjectId : null, fixtureName);
                 var prepared = await c.NeedAsync(() => project
                     ? IdentityOperations.CreateProjectIdentity(c.OrganizationId, c.ProjectId, fixtureName)
                     : IdentityOperations.CreateOrganizationIdentity(c.OrganizationId, fixtureName, role),
-                    NativeIdentityRole.Setup, token);
-                fixtureId = prepared.Id;
+                    NativeIdentityRole.Setup, token, fixture.Capture);
+                c.Probe.Contract(fixture.Acknowledge(prepared), NativeFailure.MissingPrerequisite);
                 fixtures.Add((prepared.Id, fixtureName));
             }
             bool MatchesInventory(ManagementPage<IdentitySummary> page) =>
@@ -153,10 +150,16 @@ internal static class IdentitiesEffects
                 : IdentityOperations.ListOrganizationIdentities(c.OrganizationId);
             var independentlyExpected = await c.NeedAsync(list, NativeIdentityRole.Observer, token);
             c.Probe.Contract(MatchesInventory(independentlyExpected), NativeFailure.EffectMismatch);
-            await c.CaseAsync(list, page => MatchesInventory(page) && page.Items.OrderBy(x => x.Id)
-                .Select(x => (x.Id, x.Name, x.ProjectId)).SequenceEqual(independentlyExpected.Items.OrderBy(x => x.Id)
-                    .Select(x => (x.Id, x.Name, x.ProjectId))),
-                (_, t) => Observe(false, t), token);
+            static IEnumerable<(string Id, string Name, string? ProjectId)> Coordinates(ManagementPage<IdentitySummary> page) =>
+                page.Items.OrderBy(x => x.Id, StringComparer.Ordinal).Select(x => (x.Id, x.Name, x.ProjectId));
+            var baselineCoordinates = Coordinates(independentlyExpected).ToArray();
+            bool MatchesBaseline(ManagementPage<IdentitySummary> page) =>
+                MatchesInventory(page) && Coordinates(page).SequenceEqual(baselineCoordinates);
+            await c.CaseAsync(list, MatchesBaseline, async (_, t) =>
+            {
+                var observed = await c.ExecuteAsync(list, NativeIdentityRole.Observer, t);
+                return observed.IsSuccess && MatchesBaseline(observed.Value) && await Observe(false, t);
+            }, token);
         }
         else
         {
@@ -172,9 +175,9 @@ internal static class IdentitiesEffects
                 : read;
             await c.CaseAsync(request, value =>
             {
-                if (create) acknowledgedId = value.Id;
-                return value.Name == (update ? newName ?? name : name) && (create || value.Id == id);
-            }, Observe, token);
+                if (!create) return value.Name == (update ? newName ?? name : name) && value.Id == id;
+                return owned.Acknowledge(value);
+            }, Observe, token, captureReceipt: create ? owned.Capture : null);
         }
     }
 
@@ -188,43 +191,10 @@ internal static class IdentitiesEffects
     internal static async ValueTask<IdentitySummary> PrepareOrganizationAsync(ProjectFamilyContext c,
         string name, CancellationToken token)
     {
-        string? acknowledgedId = null;
-        Own(c, false, name, () => acknowledgedId);
+        var owned = new OwnedIdentityCleanup(c, null, name);
         var prepared = await c.NeedAsync(() => IdentityOperations.CreateOrganizationIdentity(c.OrganizationId,
-            name, c.Required("identityRole")), NativeIdentityRole.Setup, token);
-        acknowledgedId = prepared.Id;
+            name, c.Required("identityRole")), NativeIdentityRole.Setup, token, owned.Capture);
+        c.Probe.Contract(owned.Acknowledge(prepared), NativeFailure.MissingPrerequisite);
         return prepared;
     }
-
-    private static void Own(ProjectFamilyContext c, bool project, string name, Func<string?> acknowledgedId) => c.Cleanup(async token =>
-    {
-        var page = await c.ExecuteAsync(() => project
-            ? IdentityOperations.ListProjectIdentities(c.OrganizationId, c.ProjectId, search: name)
-            : IdentityOperations.ListOrganizationIdentities(c.OrganizationId), NativeIdentityRole.Observer, token);
-        if (!page.IsSuccess || !page.Value.IsComplete) return false;
-        IdentitySummary[] owned = page.Value.Items.Where(x => x.Name == name).ToArray();
-        if (owned.Length > 1) return false;
-        foreach (var identity in owned)
-        {
-            if (acknowledgedId() is { } expected && identity.Id != expected) return false;
-            // Always clear protection with a separate receipt before removing our exact owned identity.
-            var cleared = await c.ExecuteAsync(() => project
-                ? IdentityOperations.UpdateProjectIdentity(c.OrganizationId, c.ProjectId, identity.Id, deleteProtection: false)
-                : IdentityOperations.UpdateOrganizationIdentity(c.OrganizationId, identity.Id, deleteProtection: false),
-                NativeIdentityRole.Setup, token);
-            if (!cleared.IsSuccess) return false;
-            var deleted = await c.ExecuteAsync(() => project
-                ? IdentityOperations.DeleteProjectIdentity(c.OrganizationId, c.ProjectId, identity.Id)
-                : IdentityOperations.DeleteOrganizationIdentity(c.OrganizationId, identity.Id), NativeIdentityRole.Setup, token);
-            var observed = await c.ExecuteAsync(() => project
-                ? IdentityOperations.GetProjectIdentity(c.OrganizationId, c.ProjectId, identity.Id)
-                : IdentityOperations.GetOrganizationIdentity(c.OrganizationId, identity.Id), NativeIdentityRole.Observer, token);
-            if (!deleted.IsSuccess || !AbsenceWitness.Concealed(observed)) return false;
-        }
-        var absent = await c.ExecuteAsync(() => project
-            ? IdentityOperations.ListProjectIdentities(c.OrganizationId, c.ProjectId, search: name)
-            : IdentityOperations.ListOrganizationIdentities(c.OrganizationId), NativeIdentityRole.Observer, token);
-        return AbsenceWitness.Omits(absent,
-            new AbsenceTarget<IdentitySummary>(owned.SingleOrDefault()?.Id, name, x => x.Id, x => x.Name));
-    });
 }

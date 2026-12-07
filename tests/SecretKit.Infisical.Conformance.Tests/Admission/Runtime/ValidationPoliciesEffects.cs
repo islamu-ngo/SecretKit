@@ -189,10 +189,12 @@ internal static class ValidationPoliciesEffects
         string name = "sk-" + Guid.NewGuid().ToString("N");
         string? id = null;
         MutationReceipt? creationReceipt = null;
+        MutationReceipt? authorizedUpdateReceipt = null;
+        var originalScope = ScopeOf(create ? i.Change : i.Seed, name, f, null);
         bool appliedDeletion = delete && i.ExpectedApplied;
         var observer = new InfisicalPolicyClient(f.Observer);
         AbsenceTarget<InfisicalValidationRule> DeletedRule() =>
-            ScopedRule(id, name, f.Folder, i.Seed.SupplyEnvironment ? i.Fixture.Environment : null);
+            ScopedRule(id, f.Folder, originalScope);
         SecretReference Target(InfisicalConnection c, bool collection = false, bool newRule = false) =>
             new(c.Authority, new InfisicalValidationAddress(i.Fixture.ProjectId, i.Kind,
                 collection || newRule ? null : id, collection ? null :
@@ -259,6 +261,7 @@ internal static class ValidationPoliciesEffects
                 environment: i.Change.SupplyEnvironment ? i.Fixture.Environment : null, secretPath: f.Folder));
             var receipt = c.CreateReceipt(target);
             if (create) creationReceipt = receipt;
+            if (update && !denied) authorizedUpdateReceipt = receipt;
             var authority = Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime);
             string path = "/api/v1/secret-validation-rules" + (list && i.AllKinds ? "" : "/" + kindPath) +
                 (list || create ? "" : "/" + id);
@@ -278,18 +281,21 @@ internal static class ValidationPoliciesEffects
                     ct => create ? new InfisicalPolicyClient(c).CreateValidationRuleAsync(target, i.Change.Build(name, f, true), authority, receipt, ct) :
                         update ? new InfisicalPolicyClient(c).UpdateValidationRuleAsync(target, i.Change.Build(name, f, false), authority, receipt, ct) :
                         delete ? new InfisicalPolicyClient(c).DeleteValidationRuleAsync(target, authority, receipt, ct) : new InfisicalPolicyClient(c).GetValidationRuleAsync(target, ct), token);
+                if (create && receipt.Evidence == DispatchEvidence.Applied && dispatch.Outcome is { IsSuccess: true } result)
+                    id = result.Value.Id;
                 InfisicalImportPolicyFamilies.Result(dispatch, create || update || delete ? receipt : null,
                     denied ? SecretStatus.Denied : SecretStatus.Success,
                     InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
                         denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, p);
-                if (create && dispatch.Outcome is { IsSuccess: true } result) id = result.Value.Id;
                 if (!create && !update && !delete && dispatch.Outcome is { IsSuccess: true } read)
                     p.Contract(Matches(read.Value, i.Seed, name, f, null), NativeFailure.ContractMismatch);
             }
             var observed = await observer.ListValidationRulesAsync(Target(f.Observer, collection: true),
                 cancellationToken: token);
             p.Contract(observed.IsSuccess && observed.Value.IsComplete, NativeFailure.ObserverUnavailable);
-            var selected = observed.Value.Items.SingleOrDefault(rule => id is null ? rule.Name == name : rule.Id == id);
+            var candidates = observed.Value.Items.Where(rule => id is null ? rule.Name == name : rule.Id == id).Take(2).ToArray();
+            p.Contract(candidates.Length <= 1, NativeFailure.ObserverUnavailable);
+            var selected = candidates.SingleOrDefault();
             bool absent = create && !i.ExpectedApplied || appliedDeletion;
             if (appliedDeletion)
             {
@@ -347,47 +353,57 @@ internal static class ValidationPoliciesEffects
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             try
             {
-                p.Contract(id is not null || creationReceipt?.Evidence is null or DispatchEvidence.NotDispatched or DispatchEvidence.Rejected,
-                    NativeFailure.CleanupIncomplete);
-                var found = await new InfisicalPolicyClient(f.Observer).ListValidationRulesAsync(Target(f.Observer, collection: true),
-                    cancellationToken: cleanup.Token);
-                p.Contract(found.IsSuccess && found.Value.IsComplete, NativeFailure.CleanupIncomplete);
-                if (id is null)
-                    p.Contract(!found.Value.Items.Any(r => r.Name == name), NativeFailure.CleanupIncomplete);
-                foreach (var rule in found.Value.Items.Where(r => id is not null && r.Id == id))
-                {
-                    var owned = new SecretReference(f.Administrative.Authority, new InfisicalValidationAddress(
-                        i.Fixture.ProjectId, i.Kind, rule.Id, rule.Environment, rule.SecretPath));
-                    var removed = await new InfisicalPolicyClient(f.Administrative).DeleteValidationRuleAsync(owned,
-                        Authority(f.Administrative, NativeIdentityRole.Administrative), f.Administrative.CreateReceipt(owned), cleanup.Token);
-                    var gone = await new InfisicalPolicyClient(f.Observer).GetValidationRuleAsync(new(f.Observer.Authority, owned.Address), cleanup.Token);
-                    var remainingRules = await new InfisicalPolicyClient(f.Observer).ListValidationRulesAsync(Target(f.Observer, collection: true),
-                        cancellationToken: cleanup.Token);
-                    p.Contract((removed.IsSuccess || AbsenceWitness.Concealed(removed)) &&
-                        AbsenceWitness.Holds(gone, remainingRules,
-                            ScopedRule(rule.Id, rule.Name, rule.SecretPath, rule.Environment)),
-                        NativeFailure.CleanupIncomplete);
-                }
-                if (appliedDeletion && id is not null)
-                {
-                    var exact = await observer.GetValidationRuleAsync(Target(f.Observer), cleanup.Token);
-                    var remaining = await observer.ListValidationRulesAsync(Target(f.Observer, collection: true),
-                        cancellationToken: cleanup.Token);
-                    p.Contract(AbsenceWitness.Holds(exact, remaining, DeletedRule()), NativeFailure.CleanupIncomplete);
-                }
-                if (dynamic is not null || rotation is not null)
-                {
-                    var remaining = await new InfisicalPolicyClient(f.Observer).ListValidationRulesAsync(Target(f.Observer, collection: true),
-                        cancellationToken: cleanup.Token);
-                    p.Contract(remaining.IsSuccess && remaining.Value.IsComplete && remaining.Value.Items.Count == 0,
-                        NativeFailure.CleanupIncomplete);
-                }
+                if (!await CleanRuleAsync(cleanup.Token)) Retain();
             }
             catch (Exception)
             {
-                f.RetainForRecovery();
-                p.Contract(false, NativeFailure.CleanupIncomplete);
+                Retain();
             }
+        }
+
+        void Retain()
+        {
+            f.RetainForRecovery();
+            p.MarkCleanupIncomplete();
+        }
+
+        async ValueTask<bool> CleanRuleAsync(CancellationToken ct)
+        {
+            if (id is null && creationReceipt?.Evidence is not (null or DispatchEvidence.NotDispatched or DispatchEvidence.Rejected))
+                return false; // Never adopt a rule by name after an uncertain creation.
+
+            var inventory = Target(f.Observer, collection: true);
+            var found = await observer.ListValidationRulesAsync(inventory, cancellationToken: ct);
+            if (!found.IsSuccess || !found.Value.IsComplete) return false;
+            bool BackendIsClean() => (dynamic is null && rotation is null) || found.Value.Items.Count == 0;
+            if (id is null) return !found.Value.Items.Any(r => r.Name == name) && BackendIsClean();
+
+            RuleScope[] allowed = authorizedUpdateReceipt?.Evidence is DispatchEvidence.Applied or DispatchEvidence.PossiblyDispatched
+                ? [originalScope, ScopeOf(i.Change, name, f, i.Seed)] : [originalScope];
+            bool IsOwned(InfisicalValidationRule rule, RuleScope scope) =>
+                rule.Id == id && rule.ProjectId == i.Fixture.ProjectId && rule.Kind == i.Kind &&
+                rule.SecretPath == f.Folder && scope == new RuleScope(rule.Name, rule.Environment);
+            bool ConfirmsAbsence(SecretOutcome<InfisicalValidationRule> exact) =>
+                allowed.All(scope => AbsenceWitness.Holds(exact, found, ScopedRule(id, f.Folder, scope))) && BackendIsClean();
+
+            // An ID read admits both authorized environment states; scope equality below is explicit,
+            // including null, which the typed address itself treats as unconstrained.
+            var exactAddress = new InfisicalValidationAddress(i.Fixture.ProjectId, i.Kind, id, secretPath: f.Folder);
+            var exact = await observer.GetValidationRuleAsync(new(f.Observer.Authority, exactAddress), ct);
+            var rows = found.Value.Items.Where(rule => rule.Id == id).Take(2).ToArray();
+            if (rows.Length == 0) return ConfirmsAbsence(exact);
+            if (rows.Length != 1 || !exact.IsSuccess) return false;
+            var verified = new RuleScope(exact.Value.Name, exact.Value.Environment);
+            if (!allowed.Contains(verified) || !IsOwned(exact.Value, verified) || !IsOwned(rows[0], verified))
+                return false;
+
+            var ownedAddress = new InfisicalValidationAddress(i.Fixture.ProjectId, i.Kind, id, verified.Environment, f.Folder);
+            var owned = new SecretReference(f.Administrative.Authority, ownedAddress);
+            var removed = await new InfisicalPolicyClient(f.Administrative).DeleteValidationRuleAsync(owned,
+                Authority(f.Administrative, NativeIdentityRole.Administrative), f.Administrative.CreateReceipt(owned), ct);
+            var gone = await observer.GetValidationRuleAsync(new(f.Observer.Authority, ownedAddress), ct);
+            found = await observer.ListValidationRulesAsync(inventory, cancellationToken: ct);
+            return (removed.IsSuccess || AbsenceWitness.Concealed(removed)) && ConfirmsAbsence(gone);
         }
     }
 
@@ -442,18 +458,23 @@ internal static class ValidationPoliciesEffects
         }
     }
 
-    private static AbsenceTarget<InfisicalValidationRule> ScopedRule(string? id, string name,
-        string? path, string? environment) => new(id, name, rule => rule.Id,
-            rule => rule.SecretPath == path && rule.Environment == environment ? rule.Name : null);
+    private readonly record struct RuleScope(string Name, string? Environment);
+
+    private static RuleScope ScopeOf(RuleInput changed, string name, StaticOwnedFixture f, RuleInput? seed) =>
+        new(seed is null ? name : changed.Name ?? name,
+            changed.ClearEnvironment ? null : changed.SupplyEnvironment ||
+                seed?.SupplyEnvironment == true ? f.Input.Environment : null);
+
+    private static AbsenceTarget<InfisicalValidationRule> ScopedRule(string? id, string path, RuleScope scope) =>
+        new(id, scope.Name, rule => rule.Id,
+            rule => rule.SecretPath == path && rule.Environment == scope.Environment ? rule.Name : null);
 
     private static bool Matches(InfisicalValidationRule r, RuleInput changed, string name,
         StaticOwnedFixture f, RuleInput? seed)
     {
         return r.ProjectId == f.Input.ProjectId && r.SecretPath == f.Folder &&
-            r.Name == (seed is null ? name : changed.Name ?? name) &&
+            new RuleScope(r.Name, r.Environment) == ScopeOf(changed, name, f, seed) &&
             r.Description == (changed.ClearDescription ? null : changed.Description ?? seed?.Description) &&
-            r.Environment == (changed.ClearEnvironment ? null : changed.SupplyEnvironment ||
-                seed?.SupplyEnvironment == true ? f.Input.Environment : null) &&
             (changed.IsActive is null && seed?.IsActive is null || r.IsActive == (changed.IsActive ?? seed?.IsActive)) &&
             ConstraintsMatch(r.KeyConstraints, changed.ClearKeyConstraints ? null : changed.KeyConstraints ?? seed?.KeyConstraints) &&
             ConstraintsMatch(r.ValueConstraints, changed.ClearValueConstraints ? null : changed.ValueConstraints ?? seed?.ValueConstraints) &&

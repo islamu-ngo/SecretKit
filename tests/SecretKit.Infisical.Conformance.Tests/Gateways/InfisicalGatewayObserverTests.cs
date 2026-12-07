@@ -82,9 +82,15 @@ public sealed class InfisicalGatewayObserverTests
                     await Assert.That(body["observerToken"]!.GetValue<string>()).IsEqualTo("observer");
                     facts = Lookup(exists);
                 }
-                else if (action == "cleanup")
+                else if (action == "cleanup-capability")
+                {
+                    await Assert.That(body.ContainsKey("setupToken")).IsFalse();
+                    facts = Capability();
+                }
+                else if (action == "cleanup-by-id")
                 {
                     await Assert.That(body["setupToken"]!.GetValue<string>()).IsEqualTo("setup");
+                    await Assert.That(body["expectedGatewayId"]!.GetValue<string>()).IsEqualTo(Gateway);
                     exists = false;
                     facts = Cleanup();
                 }
@@ -125,7 +131,7 @@ public sealed class InfisicalGatewayObserverTests
         GatewayEnrollmentFacts after = await observer.ObserveEnrollmentAsync(Gateway, CancellationToken.None);
         await Assert.That(after.EnrolledAgents).IsEqualTo(before.EnrolledAgents + 1);
         await Assert.That(after.IssuedTokens).IsEqualTo(before.IssuedTokens);
-        await Assert.That(await observer.RemoveOwnedAsync("org", "owned", setup, CancellationToken.None))
+        await Assert.That(await observer.RemoveOwnedAsync("org", "owned", Gateway, setup, CancellationToken.None))
             .IsEqualTo(SecretStatus.Success);
         await Assert.That((await observer.FindOwnedAsync("org", "owned", measured, CancellationToken.None)).Status)
             .IsEqualTo(SecretStatus.Absent);
@@ -148,6 +154,7 @@ public sealed class InfisicalGatewayObserverTests
     [Arguments("enrollment-count")]
     [Arguments("cleanup-organization")]
     [Arguments("cleanup-name")]
+    [Arguments("cleanup-id")]
     [Arguments("cleanup-gateways")]
     [Arguments("cleanup-agents")]
     [Arguments("cleanup-tokens")]
@@ -166,6 +173,8 @@ public sealed class InfisicalGatewayObserverTests
         using var handler = new Handler(async (message, token) =>
         {
             JsonObject body = JsonNode.Parse(await message.Content!.ReadAsByteArrayAsync(token))!.AsObject();
+            if (message.RequestUri!.AbsolutePath.EndsWith("/cleanup-capability", StringComparison.Ordinal))
+                return Reply(body, Capability());
             JsonObject facts = JsonSerializer.SerializeToNode(mode.StartsWith("cleanup", StringComparison.Ordinal) ?
                 Cleanup() : mode.StartsWith("enrollment-", StringComparison.Ordinal) && mode != "enrollment-token" ?
                 new { gatewayId = Gateway, issuedTokens = 1, enrolledAgents = 1 } :
@@ -174,6 +183,7 @@ public sealed class InfisicalGatewayObserverTests
             {
                 case "organization": case "cleanup-organization": facts["organizationId"] = "other"; break;
                 case "name": case "cleanup-name": facts["ownedName"] = "other"; break;
+                case "cleanup-id": facts["gatewayId"] = Identity; break;
                 case "gateway": case "enrollment-gateway": facts["gatewayId"] = Identity; break;
                 case "identity": facts["identityId"] = Gateway; break;
                 case "authentication": facts["authentication"] = (int)GatewayAuthenticationMethod.Aws; break;
@@ -194,7 +204,7 @@ public sealed class InfisicalGatewayObserverTests
         await Assert.That(async () =>
         {
             if (mode.StartsWith("cleanup", StringComparison.Ordinal))
-                await observer.RemoveOwnedAsync("org", "owned", source, CancellationToken.None);
+                await observer.RemoveOwnedAsync("org", "owned", Gateway, source, CancellationToken.None);
             else if (mode == "enrollment-token")
                 await observer.EnrollAsync("org", found.Value, material, source, CancellationToken.None);
             else if (mode.StartsWith("enrollment-", StringComparison.Ordinal))
@@ -256,10 +266,41 @@ public sealed class InfisicalGatewayObserverTests
         acceptedAuthentications = 1,
         enrollmentFingerprint = fingerprint
     };
+    [Test]
+    [Arguments("legacy-name-only")]
+    [Arguments("atomic-id-and-name-v1")]
+    public async Task GatewayRemovesNothingWithoutScopedAtomicCapability(string contract)
+    {
+        await using var sdk = new SdkBackend("owned");
+        using var transport = new ManagementTransport(sdk.Origin, new() { AllowLoopbackDevelopmentHttp = true });
+        var source = new Source("setup");
+        var routes = new List<string>();
+        using var handler = new Handler(async (request, token) =>
+        {
+            string route = request.RequestUri!.AbsolutePath.Split('/').Last();
+            routes.Add(route);
+            JsonObject body = JsonNode.Parse(await request.Content!.ReadAsByteArrayAsync(token))!.AsObject();
+            return Reply(body, new
+            {
+                organizationId = contract == "legacy-name-only" ? "org" : "other",
+                ownedName = "owned",
+                contract
+            });
+        });
+        var observer = new InfisicalGatewayObserver(new(Settings, handler), new(transport));
+
+        await Assert.That(await observer.RemoveOwnedAsync("org", "owned", Gateway, source, CancellationToken.None))
+            .IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(routes.Single()).IsEqualTo("cleanup-capability");
+        await Assert.That(source.Issued).IsEmpty();
+    }
+
+    private static object Capability() => new { organizationId = "org", ownedName = "owned", contract = "atomic-id-and-name-v1" };
     private static object Cleanup() => new
     {
         organizationId = "org",
         ownedName = "owned",
+        gatewayId = Gateway,
         status = SecretStatus.Success,
         remainingGateways = 0,
         remainingAgents = 0,

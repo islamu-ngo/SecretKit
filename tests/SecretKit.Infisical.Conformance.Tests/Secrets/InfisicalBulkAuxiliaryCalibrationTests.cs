@@ -72,6 +72,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             using var material = SecretMaterial.FromText("pre-cancelled-material");
             InfisicalBulkSecret[] items = [new("ALPHA", material)];
             var receipt = new InfisicalBulkReceipt(client, target, items, InfisicalBulkOperation.Create);
+            trial.AttachReceipt(() => receipt.Evidence);
             using var cancel = new CancellationTokenSource();
             cancel.Cancel();
             bool cancelled = false;
@@ -158,6 +159,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
                 "PATCH" => InfisicalBulkOperation.Update,
                 _ => InfisicalBulkOperation.Delete
             }, root.Method == "PATCH" ? input.Bulk.Mode : InfisicalBulkUpdateMode.FailOnNotFound);
+            trial.AttachReceipt(() => receipt.Evidence);
             using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             bool interrupted = definition.Key.Case is "cancellation-boundary" or "lost-response-no-replay";
             provider.Source.LoseResponse = definition.Key.Case == "lost-response-no-replay";
@@ -209,9 +211,9 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             if (read.IsSuccess)
             {
                 using var material = read.Value;
-                byte[] bytes = BulkAuxiliaryContract.Bytes(material.Material.Reveal());
-                try { await Assert.That(expected is not null && bytes.AsSpan().SequenceEqual(expected.Material)).IsTrue(); }
-                finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
+                bool matched = expected is not null && material.Material.UseUtf8(expected.Material,
+                    static (actual, want) => System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(actual, want));
+                await Assert.That(matched).IsTrue();
             }
             // The complete exact inventory above corroborates concealment; a 404 alone is not absence.
             else await Assert.That(expected is null && AbsenceWitness.Concealed(read)).IsTrue();
@@ -304,24 +306,24 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             new("public", "old-unencrypted"u8.ToArray(), false, [], false)],
         ["tag-old", "tag-retained"], new() { ["source"] = "baseline", ["sourceId"] = "previous" },
         false, "old-reminder"u8.ToArray(), 30, 1);
-    internal static object Family(NativeCaseDefinition definition, BulkAuxiliaryInput input) =>
-        new Dictionary<string, object>
+    internal static object Family(NativeCaseDefinition definition, BulkAuxiliaryInput input,
+        object? observer = null)
+    {
+        var scopes = new Dictionary<string, object>
         {
-            ["C08-IR-NativeBulk"] = new
+            [definition.Key.Scope] = new Dictionary<string, object>
             {
-                scopes = new Dictionary<string, object>
+                [definition.Key.Operation] = new Dictionary<string, object>
                 {
-                    [definition.Key.Scope] = new Dictionary<string, object>
-                    {
-                        [definition.Key.Operation] = new Dictionary<string, object>
-                        {
-                            [definition.Key.Variant] = new Dictionary<string, object>
-                            { [definition.Key.Case] = CaseInput(input) }
-                        }
-                    }
+                    [definition.Key.Variant] = new Dictionary<string, object>
+                    { [definition.Key.Case] = CaseInput(input) }
                 }
             }
         };
+        var body = new Dictionary<string, object> { ["scopes"] = scopes };
+        if (observer is not null) body["bulkAuxiliaryObserver"] = observer;
+        return new Dictionary<string, object> { ["C08-IR-NativeBulk"] = body };
+    }
     private static Dictionary<string, object> CaseInput(BulkAuxiliaryInput input)
     {
         var legacy = input.Bulk with

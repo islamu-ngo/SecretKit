@@ -112,13 +112,26 @@ internal sealed class AuditPermissionOwnership(AuditPermissionRoot root, AuditPe
         var live = stored.Where(b => b.Kind != "audit-row").Select(b => new AuditPermissionResource(b.Intent, b.CanonicalId)).ToArray();
         AuditPermissionContract.Require(owner.Remaining.Select(r => r.Intent).Distinct().Count() == owner.Remaining.Length &&
             owner.Remaining.All(r => resolved.GetValueOrDefault(r.Intent) == r.CanonicalId));
-        if (step != AuditPermissionStep.Close)
+        if (step != AuditPermissionStep.Release)
             AuditPermissionContract.Require(owner.Remaining.OrderBy(r => r.Intent).SequenceEqual(live.OrderBy(r => r.Intent)));
         if (step == AuditPermissionStep.Reserve)
             AuditPermissionContract.Require(stored.Length == 0 && issuance.Credentials.Length == 0 && owner.Actors.Length == 0);
         if (step == AuditPermissionStep.Settle)
             AuditPermissionContract.Require(owner.IssuerFence && owner.IngressFence);
-        if (step == AuditPermissionStep.Close)
+        if (step == AuditPermissionStep.Recover)
+        {
+            bool Inventory(IEnumerable<string> ids, IEnumerable<string> canonical) =>
+                ids.Order(StringComparer.Ordinal).SequenceEqual(canonical.Order(StringComparer.Ordinal));
+            AuditPermissionContract.Require(owner.IssuerFence && owner.IngressFence && owner.ProducerFence && owner.PublicationFence &&
+                owner.Registrations == 1 && owner.RetainUntil == root.RetainUntil &&
+                owner.ResidueHash == AuditPermissionContract.Hash(packet.Storage.Payload.Content.Inventory) &&
+                issuance.Credentials.SequenceEqual(issuance.History) &&
+                Inventory(issuance.Credentials.Where(c => c.Owned).Select(c => c.Id), stored.Where(b => b.Kind == "credential").Select(b => b.CanonicalId)) &&
+                Inventory(packet.Membership.Payload.Content.Select(j => j.Membership), stored.Where(b => b.Kind == "membership").Select(b => b.CanonicalId)) &&
+                Inventory(packet.Policy.Payload.Content.Inventory.Select(p => p.Resource),
+                    stored.Where(b => b.Intent == plan.PolicyKey || b.Intent == AuditPermissionPlan.CopiedRole).Select(b => b.CanonicalId)), "cleanup-incomplete");
+        }
+        if (step == AuditPermissionStep.Release)
             AuditPermissionContract.Require(owner.IssuerFence && owner.IngressFence && owner.ProducerFence && owner.PublicationFence &&
                 owner.Registrations == 0 && owner.Remaining.Length == 0 && issuance.Credentials.Length == 0 &&
                 packet.Policy.Payload.Content.Inventory.Length == 0 && packet.Membership.Payload.Content.Length == 0 &&

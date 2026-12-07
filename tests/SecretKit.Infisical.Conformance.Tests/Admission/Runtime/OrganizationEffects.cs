@@ -129,6 +129,7 @@ internal static class OrganizationEffects
         string slug = "sk-" + Guid.NewGuid().ToString("N");
         string renamed = "sk-" + Guid.NewGuid().ToString("N");
         string? id = null;
+        InfisicalEnvironment? verified = null;
         bool create = d.Key.Operation.EndsWith(".CreateEnvironmentAsync", StringComparison.Ordinal);
         bool get = d.Key.Operation.EndsWith(".GetEnvironmentAsync", StringComparison.Ordinal);
         bool update = d.Key.Operation.EndsWith(".UpdateEnvironmentAsync", StringComparison.Ordinal);
@@ -151,26 +152,31 @@ internal static class OrganizationEffects
                 authority.IssueGrant(request.OperationId, new ManagementTarget(i.OrganizationId!, i.Fixture.ProjectId)),
                 cancellationToken: t);
         }
-        bool Owned(string environmentId, string environmentSlug) =>
-            id is not null && environmentId == id || environmentSlug == slug || environmentSlug == renamed;
-        async ValueTask<bool> EnvironmentAbsentAsync(SecretOutcome<InfisicalEnvironment> exact, CancellationToken t)
+        bool Related(string environmentId, string environmentSlug) =>
+            environmentId == id || environmentSlug == slug || i.RenameSlug && environmentSlug == renamed;
+        bool MatchesLive(SecretOutcome<InfisicalEnvironment> read, string expectedSlug, string expectedName,
+            double? position) =>
+            read.IsSuccess && (id is null || read.Value.Id == id) && read.Value.ProjectId == i.Fixture.ProjectId &&
+            read.Value.Slug == expectedSlug && read.Value.Name == expectedName &&
+            (position is null || read.Value.Position == position) &&
+            read.Value.SoftDeletedAt is null && read.Value.DeleteAfter is null;
+        async ValueTask<EnvironmentConcealedState> ConcealedStateAsync(
+            SecretOutcome<InfisicalEnvironment> exact, CancellationToken t)
         {
-            if (!AbsenceWitness.Concealed(exact)) return false;
+            if (!AbsenceWitness.Concealed(exact)) return EnvironmentConcealedState.Unverified;
             SecretOutcome<ProjectSummary> project = await ProjectAsync(t);
-            if (!project.IsSuccess || !project.Value.Environments.IsPresent || !project.Value.DeletedEnvironments.IsPresent)
-                return false;
-            return !project.Value.Environments.Value.Any(e => Owned(e.Id, e.Slug)) &&
-                !project.Value.DeletedEnvironments.Value.Any(e => Owned(e.Id, e.Slug));
-        }
-        async ValueTask<bool> EnvironmentSoftDeletedAsync(SecretOutcome<InfisicalEnvironment> exact, CancellationToken t)
-        {
-            if (!AbsenceWitness.Concealed(exact)) return false;
-            SecretOutcome<ProjectSummary> project = await ProjectAsync(t);
-            return project.IsSuccess && project.Value.Environments.IsPresent && project.Value.DeletedEnvironments.IsPresent &&
-                !project.Value.Environments.Value.Any(e => Owned(e.Id, e.Slug)) &&
-                project.Value.DeletedEnvironments.Value.Count(e => Owned(e.Id, e.Slug)) == 1 &&
-                project.Value.DeletedEnvironments.Value.Any(e => e.Id == id && e.Name == "seed" && e.Slug == slug &&
-                    !string.IsNullOrWhiteSpace(e.SoftDeletedAt) && !string.IsNullOrWhiteSpace(e.DeleteAfter));
+            if (!project.IsSuccess || project.Value.Id != i.Fixture.ProjectId ||
+                project.Value.Environments is not { IsPresent: true, IsNull: false } ||
+                project.Value.DeletedEnvironments is not { IsPresent: true, IsNull: false } ||
+                project.Value.Environments.Value.Any(e => Related(e.Id, e.Slug)))
+                return EnvironmentConcealedState.Unverified;
+
+            var deleted = project.Value.DeletedEnvironments.Value.Where(e => Related(e.Id, e.Slug)).ToArray();
+            if (deleted.Length == 0) return EnvironmentConcealedState.Absent;
+            return deleted.Length == 1 && verified is not null && deleted[0].Id == id &&
+                deleted[0].Name == verified.Name && deleted[0].Slug == verified.Slug &&
+                !string.IsNullOrWhiteSpace(deleted[0].SoftDeletedAt) && !string.IsNullOrWhiteSpace(deleted[0].DeleteAfter)
+                ? EnvironmentConcealedState.SoftDeleted : EnvironmentConcealedState.Unverified;
         }
         try
         {
@@ -183,9 +189,8 @@ internal static class OrganizationEffects
                 p.Contract(result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
                 id = result.Value.Id;
                 SecretOutcome<InfisicalEnvironment> initial = await new InfisicalInventoryClient(f.Observer).GetEnvironmentAsync(Target(f.Observer), token);
-                p.Contract(initial.IsSuccess && initial.Value.Id == id && initial.Value.Slug == slug &&
-                    initial.Value.Name == "seed" && initial.Value.Position == 1 && initial.Value.SoftDeletedAt is null,
-                    NativeFailure.ObserverUnavailable);
+                p.Contract(MatchesLive(initial, slug, "seed", 1), NativeFailure.ObserverUnavailable);
+                verified = initial.Value;
                 if (!get && !update && !delete)
                 {
                     SecretReference soft = Target(f.Setup);
@@ -195,7 +200,7 @@ internal static class OrganizationEffects
                     p.Contract(softResult.IsSuccess && softReceipt.Evidence == DispatchEvidence.Applied,
                         NativeFailure.MissingPrerequisite);
                     var softObserved = await new InfisicalInventoryClient(f.Observer).GetEnvironmentAsync(Target(f.Observer), token);
-                    p.Contract(await EnvironmentSoftDeletedAsync(softObserved, token),
+                    p.Contract(await ConcealedStateAsync(softObserved, token) == EnvironmentConcealedState.SoftDeleted,
                         NativeFailure.ObserverUnavailable);
                 }
             }
@@ -218,11 +223,16 @@ internal static class OrganizationEffects
                         receiptMain, i.HardDelete, ct) :
                     new InfisicalPolicyClient(c).RestoreEnvironmentAsync(target, Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime),
                         receiptMain, ct), token);
+            InfisicalEnvironment? acknowledged = null;
+            if (create && receiptMain.Evidence == DispatchEvidence.Applied && dispatch.Outcome is { IsSuccess: true } created)
+            {
+                acknowledged = created.Value;
+                id = acknowledged.Id;
+            }
             InfisicalImportPolicyFamilies.Result(dispatch, get ? null : receiptMain,
                 denied ? SecretStatus.Denied : SecretStatus.Success,
                 InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
                     denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, p);
-            if (create && dispatch.Outcome is { IsSuccess: true } created) id = created.Value.Id;
             string expectedSlug = update && i.ExpectedApplied && i.RenameSlug ? renamed : slug;
             var observerTarget = new SecretReference(f.Observer.Authority, new InfisicalEnvironmentAddress(
                 i.Fixture.ProjectId, id ?? expectedSlug, id is null ?
@@ -231,16 +241,18 @@ internal static class OrganizationEffects
             bool absent = create && !i.ExpectedApplied || delete && i.HardDelete && i.ExpectedApplied;
             bool softDeleted = delete && !i.HardDelete && i.ExpectedApplied ||
                 !create && !get && !update && !delete && !i.ExpectedApplied;
-            bool witnessedAbsent = absent && await EnvironmentAbsentAsync(observed, token);
-            bool witnessedSoftDeleted = softDeleted && await EnvironmentSoftDeletedAsync(observed, token);
-            p.Effect(absent ? witnessedAbsent ? NativeObservation.Matched : NativeObservation.Mismatched :
-                softDeleted ? witnessedSoftDeleted ? NativeObservation.Matched : NativeObservation.Mismatched :
-                observed.IsSuccess && observed.Value.Slug == expectedSlug &&
-                observed.Value.Name == (i.ExpectedApplied && (create || update) ? i.Name ?? (create ? "created" : "seed") : "seed") &&
-                // Restore chooses a native position; its acknowledged value is checked against the independent read below.
-                (restore || (create && i.ExpectedApplied ? i.Position is null || observed.Value.Position == i.Position :
-                    observed.Value.Position == (i.ExpectedApplied && update ? i.Position ?? 1 : 1))) &&
-                (observed.Value.SoftDeletedAt is not null) == softDeleted ? NativeObservation.Matched : NativeObservation.Mismatched);
+            string expectedName = i.ExpectedApplied && (create || update) ?
+                i.Name ?? (create ? "created" : "seed") : "seed";
+            // Restore chooses a native position; the acknowledgement is checked against the independent read below.
+            double? expectedPosition = restore ? null : create && i.ExpectedApplied ? i.Position :
+                i.ExpectedApplied && update ? i.Position ?? 1 : 1;
+            bool live = !absent && !softDeleted && MatchesLive(observed, expectedSlug, expectedName, expectedPosition);
+            // Slug-only observation may prove an effect, but cannot confer cleanup ownership.
+            if (live && (verified is not null || acknowledged is not null && acknowledged.Position == observed.Value.Position))
+                verified = observed.Value;
+            bool matched = absent ? await ConcealedStateAsync(observed, token) == EnvironmentConcealedState.Absent :
+                softDeleted ? await ConcealedStateAsync(observed, token) == EnvironmentConcealedState.SoftDeleted : live;
+            p.Effect(matched ? NativeObservation.Matched : NativeObservation.Mismatched);
             if ((get || restore) && dispatch.Outcome is { IsSuccess: true } read)
                 p.Contract(observed.IsSuccess && read.Value.Id == observed.Value.Id &&
                     read.Value.Slug == observed.Value.Slug && read.Value.Name == observed.Value.Name &&
@@ -252,33 +264,35 @@ internal static class OrganizationEffects
         finally
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            bool clean = false;
             try
             {
-                // A seeded or acknowledged ID remains owned when soft deletion conceals its exact read.
-                // A lost create is located by its owned slug before hard deletion.
                 var found = await new InfisicalInventoryClient(f.Observer).GetEnvironmentAsync(Target(f.Observer), cleanup.Token);
-                bool absent = await EnvironmentAbsentAsync(found, cleanup.Token);
-                if (!absent)
+                var state = await ConcealedStateAsync(found, cleanup.Token);
+                clean = state == EnvironmentConcealedState.Absent;
+                if (id is not null && verified is not null &&
+                    (MatchesLive(found, verified.Slug, verified.Name, verified.Position) ||
+                        state == EnvironmentConcealedState.SoftDeleted))
                 {
-                    p.Contract(found.IsSuccess || id is not null && AbsenceWitness.Concealed(found),
-                        NativeFailure.CleanupIncomplete);
-                    if (found.IsSuccess) id = found.Value.Id;
                     var owned = Target(f.Administrative);
                     var r = f.Administrative.CreateReceipt(owned);
                     var removed = await new InfisicalPolicyClient(f.Administrative).DeleteEnvironmentAsync(owned,
                         Authority(f.Administrative, NativeIdentityRole.Administrative), r, true, cleanup.Token);
                     var gone = await new InfisicalInventoryClient(f.Observer).GetEnvironmentAsync(Target(f.Observer), cleanup.Token);
-                    p.Contract((removed.IsSuccess || AbsenceWitness.Concealed(removed)) &&
-                        await EnvironmentAbsentAsync(gone, cleanup.Token), NativeFailure.CleanupIncomplete);
+                    clean = (removed.IsSuccess || AbsenceWitness.Concealed(removed)) &&
+                        await ConcealedStateAsync(gone, cleanup.Token) == EnvironmentConcealedState.Absent;
                 }
             }
-            catch (Exception)
+            catch (Exception) { /* Unverified cleanup must not replace the primary failure. */ }
+            if (!clean)
             {
                 env.ConfirmPrerequisite(d.Key.Scope, "approved-sandbox-cleanup", NativeObservation.Mismatched);
-                p.Contract(false, NativeFailure.CleanupIncomplete);
+                p.MarkCleanupIncomplete();
             }
         }
     }
+
+    private enum EnvironmentConcealedState { Unverified, Absent, SoftDeleted }
 
     private static async ValueTask TagAsync(NativeEnvironment env, NativeCaseDefinition d,
         NativeCaseProbe p, CancellationToken token)
@@ -293,14 +307,23 @@ internal static class OrganizationEffects
         bool update = d.Key.Operation.EndsWith(".UpdateTagAsync", StringComparison.Ordinal);
         bool delete = d.Key.Operation.EndsWith(".DeleteTagAsync", StringComparison.Ordinal);
         bool list = d.Key.Operation.EndsWith(".ListTagsAsync", StringComparison.Ordinal);
+        var observer = new InfisicalInventoryClient(f.Observer);
+        bool verified = false;
+        bool Matches(SecretOutcome<InfisicalTag> read, string expectedSlug, string expectedColor) =>
+            id is not null && read.IsSuccess && read.Value.Id == id &&
+            read.Value.Slug == expectedSlug && read.Value.Color == expectedColor;
         SecretReference Target(InfisicalConnection c, bool bySlug = false, bool collection = false) =>
             new(c.Authority, new InfisicalTagAddress(i.Fixture.ProjectId, collection ? null : bySlug || id is null ? slug : id,
                 bySlug || id is null ? InfisicalOrganizationSelector.Slug : InfisicalOrganizationSelector.Id));
         InfisicalNativeAuthority Authority(InfisicalConnection c, NativeIdentityRole role) =>
             new(c.Authority, env.Tokens(role), i.Fixture.ProjectId);
-        async ValueTask<bool> TagAbsentAsync(SecretOutcome<InfisicalTag> exact, CancellationToken t) =>
-            AbsenceWitness.Holds(exact, await new InfisicalInventoryClient(f.Observer).ListTagsAsync(Target(f.Observer, collection: true),
-                cancellationToken: t), new AbsenceTarget<InfisicalTag>(id, slug, tag => tag.Id, tag => tag.Slug));
+        async ValueTask<bool> TagAbsentAsync(SecretOutcome<InfisicalTag> exact, CancellationToken t)
+        {
+            if (!AbsenceWitness.Concealed(exact)) return false;
+            var inventory = await observer.ListTagsAsync(Target(f.Observer, collection: true), cancellationToken: t);
+            return AbsenceWitness.Omits(inventory, new(id, slug, tag => tag.Id, tag => tag.Slug)) &&
+                (!update || AbsenceWitness.Omits(inventory, new(null, renamed, tag => tag.Id, tag => tag.Slug)));
+        }
         try
         {
             if (!create)
@@ -310,9 +333,9 @@ internal static class OrganizationEffects
                 var result = await new InfisicalPolicyClient(f.Setup).CreateTagAsync(seed, color, Authority(f.Setup, NativeIdentityRole.Setup), r, token);
                 p.Contract(result.IsSuccess && r.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
                 id = result.Value.Id;
-                var initial = await new InfisicalInventoryClient(f.Observer).GetTagAsync(Target(f.Observer), token);
-                p.Contract(initial.IsSuccess && initial.Value.Slug == slug && initial.Value.Color == color,
-                    NativeFailure.ObserverUnavailable);
+                var initial = await observer.GetTagAsync(Target(f.Observer), token);
+                verified = Matches(initial, slug, color);
+                p.Contract(verified, NativeFailure.ObserverUnavailable);
             }
             bool denied = InfisicalImportPolicyFamilies.Denied(d);
             InfisicalConnection c = denied ? f.Denied : f.Runtime;
@@ -347,41 +370,43 @@ internal static class OrganizationEffects
                     denied ? SecretStatus.Denied : SecretStatus.Success,
                     InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
                         denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, p);
-                if (create && dispatch.Outcome is { IsSuccess: true } result) id = result.Value.Id;
+                if (create && receipt.Evidence == DispatchEvidence.Applied && dispatch.Outcome is { IsSuccess: true } result)
+                    id = result.Value.Id;
                 if (!create && !update && !delete && dispatch.Outcome is { IsSuccess: true } read)
                     p.Contract(read.Value.Id == id && read.Value.Slug == slug && read.Value.Color == color,
                         NativeFailure.ContractMismatch);
             }
-            var observed = await new InfisicalInventoryClient(f.Observer).GetTagAsync(Target(f.Observer), token);
+            var observed = await observer.GetTagAsync(Target(f.Observer), token);
             bool absent = create && !i.ExpectedApplied || delete && i.ExpectedApplied;
-            bool witnessedAbsent = absent && await TagAbsentAsync(observed, token);
-            p.Effect(absent ? witnessedAbsent ? NativeObservation.Matched : NativeObservation.Mismatched :
-                observed.IsSuccess && observed.Value.Slug == (update && i.ExpectedApplied ? renamed : slug) &&
-                observed.Value.Color == (update && i.ExpectedApplied ? "#654321" : color) ?
-                    NativeObservation.Matched : NativeObservation.Mismatched);
+            bool matches = !absent && Matches(observed, update && i.ExpectedApplied ? renamed : slug,
+                update && i.ExpectedApplied ? "#654321" : color);
+            verified |= matches;
+            p.Effect((absent ? await TagAbsentAsync(observed, token) : matches)
+                ? NativeObservation.Matched : NativeObservation.Mismatched);
         }
         finally
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            bool clean = false;
             try
             {
-                var found = await new InfisicalInventoryClient(f.Observer).GetTagAsync(Target(f.Observer), cleanup.Token);
-                if (found.IsSuccess)
+                var found = await observer.GetTagAsync(Target(f.Observer), cleanup.Token);
+                if (verified && (Matches(found, slug, color) || update && Matches(found, renamed, "#654321")))
                 {
-                    id = found.Value.Id;
                     var owned = Target(f.Administrative);
                     var removed = await new InfisicalPolicyClient(f.Administrative).DeleteTagAsync(owned,
                         Authority(f.Administrative, NativeIdentityRole.Administrative), f.Administrative.CreateReceipt(owned), cleanup.Token);
-                    var gone = await new InfisicalInventoryClient(f.Observer).GetTagAsync(Target(f.Observer), cleanup.Token);
-                    p.Contract((removed.IsSuccess || AbsenceWitness.Concealed(removed)) &&
-                        await TagAbsentAsync(gone, cleanup.Token), NativeFailure.CleanupIncomplete);
+                    var gone = await observer.GetTagAsync(Target(f.Observer), cleanup.Token);
+                    clean = (removed.IsSuccess || AbsenceWitness.Concealed(removed)) &&
+                        await TagAbsentAsync(gone, cleanup.Token);
                 }
-                else p.Contract(await TagAbsentAsync(found, cleanup.Token), NativeFailure.CleanupIncomplete);
+                else clean = await TagAbsentAsync(found, cleanup.Token);
             }
-            catch (Exception)
+            catch (Exception) { /* Unverified cleanup must not replace the primary failure. */ }
+            if (!clean)
             {
                 env.ConfirmPrerequisite(d.Key.Scope, "approved-sandbox-cleanup", NativeObservation.Mismatched);
-                p.Contract(false, NativeFailure.CleanupIncomplete);
+                p.MarkCleanupIncomplete();
             }
         }
     }

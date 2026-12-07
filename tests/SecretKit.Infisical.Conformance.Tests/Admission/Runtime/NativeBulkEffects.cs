@@ -14,16 +14,18 @@ internal static class NativeBulkEffects
     private const string DeleteMember = "SecretKit.Infisical.InfisicalSecretClient.DeleteSecretsAsync" + Parameters + "System.Threading.CancellationToken)";
 
     internal static void Register(NativeCaseRegistry registry, NativeEnvironment env,
-        IReadOnlyList<NativeCaseDefinition> expected, IBulkAuxiliarySource? bulkAuxiliary = null)
+        IReadOnlyList<NativeCaseDefinition> expected, IBulkAuxiliarySource? bulkAuxiliary = null,
+        HttpMessageHandler? bulkAuxiliaryTransport = null)
     {
         foreach (NativeCaseDefinition definition in expected.Where(d =>
             d.Key.Provider == "Infisical" && d.Key.Operation is Create or Update or Delete))
             registry.Add(new(definition, (probe, token) => InfisicalStaticFamilies.BoundedAsync(probe, token,
-                bounded => ExecuteAsync(env, definition, probe, bounded, bulkAuxiliary))));
+                bounded => ExecuteAsync(env, definition, probe, bounded, bulkAuxiliary, bulkAuxiliaryTransport))));
     }
 
     private static async ValueTask ExecuteAsync(NativeEnvironment env, NativeCaseDefinition definition,
-        NativeCaseProbe probe, CancellationToken token, IBulkAuxiliarySource? bulkAuxiliary)
+        NativeCaseProbe probe, CancellationToken token, IBulkAuxiliarySource? bulkAuxiliary,
+        HttpMessageHandler? bulkAuxiliaryTransport)
     {
         string member = definition.Key.Operation switch
         {
@@ -34,7 +36,8 @@ internal static class NativeBulkEffects
         };
         probe.Contract(definition.Member == member && InfisicalStaticFamilies.Case(definition.Key.Case, true),
             NativeFailure.ContractMismatch);
-        if (await BulkAuxiliaryEffects.TryExecuteAsync(env, definition, probe, token, bulkAuxiliary)) return;
+        if (await BulkAuxiliaryEffects.TryExecuteAsync(env, definition, probe, token, bulkAuxiliary,
+            bulkAuxiliaryTransport)) return;
         BulkInput input = InfisicalStaticFamilies.Input<BulkInput>(env, "C08-IR-NativeBulk", definition);
         bool denied = definition.Key.Case == "denied-authority";
         bool interrupted = definition.Key.Case is "cancellation-boundary" or "lost-response-no-replay";
@@ -74,6 +77,19 @@ internal static class NativeBulkEffects
             .Where(seed => !explicitlyExpected.Contains(seed.Key))
             .Select(seed => new StaticExpectedSecret(seed.Key, SecretStatus.Success, seed.Value, null))];
         probe.Contract(expectedState.Length <= 128, NativeFailure.MissingInput);
+        if (rejectedPersonal && interrupted)
+        {
+            StaticOwnedFixture.ValidateInput(input.Fixture);
+            foreach (BulkSecretInput item in input.Items)
+            {
+                using SecretMaterial? material = item.Value is null ? null : SecretMaterial.FromText(item.Value);
+                // VariantMatches rejects selected-folder items for Create.
+                _ = CreateItem(item, material, folder: null);
+            }
+            // The SDK rejects personal bulk creation locally; neither send boundary can be observed.
+            probe.Effect(NativeObservation.Unavailable);
+            return;
+        }
         await using var fixture = new StaticOwnedFixture(env, input.Fixture, probe, definition.Key.Scope);
         await fixture.InitializeAsync(token);
         InfisicalConnection client = denied ? fixture.Denied : fixture.Runtime;
@@ -87,11 +103,7 @@ internal static class NativeBulkEffects
             {
                 SecretMaterial? material = i.Value is null ? null : SecretMaterial.FromText(i.Value);
                 if (material is not null) materials.Add(material);
-                return new InfisicalBulkSecret(i.Key, material, i.NewName, i.Comment,
-                    i.Metadata?.Select(m => new InfisicalSecretMetadata(m.Key, m.Value, m.Encrypted)).ToArray(),
-                    i.TagIds, i.SelectedFolder ? fixture.Folder : null, i.SkipMultilineEncoding,
-                    i.ReminderNote, i.ReminderRepeatDays, i.ClearReminderNote, i.ClearReminderRepeatDays,
-                    i.CreationMetadata, i.Type);
+                return CreateItem(i, material, fixture.Folder);
             }).ToArray();
             var receipt = new InfisicalBulkReceipt(client, target, items, definition.Key.Operation switch
             {
@@ -137,6 +149,13 @@ internal static class NativeBulkEffects
             foreach (SecretMaterial material in materials) material.Dispose();
         }
     }
+
+    private static InfisicalBulkSecret CreateItem(BulkSecretInput item, SecretMaterial? material, string? folder) =>
+        new(item.Key, material, item.NewName, item.Comment,
+            item.Metadata?.Select(m => new InfisicalSecretMetadata(m.Key, m.Value, m.Encrypted)).ToArray(),
+            item.TagIds, item.SelectedFolder ? folder : null, item.SkipMultilineEncoding,
+            item.ReminderNote, item.ReminderRepeatDays, item.ClearReminderNote, item.ClearReminderRepeatDays,
+            item.CreationMetadata, item.Type);
 
     private static bool StateMatchesIntent(string operation, BulkInput input)
     {

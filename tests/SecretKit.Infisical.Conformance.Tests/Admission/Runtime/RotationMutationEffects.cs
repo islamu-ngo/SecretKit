@@ -26,7 +26,8 @@ internal static class RotationMutationEffects
     // Parent calls this before the legacy SQL-only RotationInput deserialization.
     internal static async ValueTask ExecuteAsync(NativeEnvironment env, NativeCaseDefinition row,
         NativeCaseProbe probe, IInfisicalRotationMutationSource? source, HttpMessageHandler? offlineTransport,
-        Func<NativeIdentityRole, InfisicalConnection>? consumers, CancellationToken token)
+        Func<NativeIdentityRole, InfisicalConnection>? consumers, CancellationToken token,
+        HttpMessageHandler? observerTransport = null)
     {
         InfisicalLifecycleFamilies.Admission(row, probe);
         probe.Contract(Supports(row), NativeFailure.ContractMismatch);
@@ -39,7 +40,9 @@ internal static class RotationMutationEffects
             m.Source == RotationMaterialSource.ControlledFixture, NativeFailure.MissingInput);
         if (source is null)
         {
-            var channel = InfisicalLifecycleObservers.FromInputs(env, InfisicalRotationClientEffects.Family);
+            probe.Contract(env.DeclaresScope(row.Key.Scope, m.DeploymentId, NativeEnvironment.AdmittedRuntimeRelease),
+                NativeFailure.MissingInput);
+            var channel = InfisicalLifecycleObservers.FromInputs(env, InfisicalRotationClientEffects.Family, observerTransport);
             if (channel is null) probe.Effect(NativeObservation.Unavailable);
             probe.Contract(env.RequireFamilyInput(InfisicalRotationClientEffects.Family).GetProperty("observer")
                 .GetProperty("identity").GetString() == m.SourceIdentity, NativeFailure.MissingInput);
@@ -50,7 +53,28 @@ internal static class RotationMutationEffects
         var action = manual ? InfisicalRotationAction.RotateSecrets : enabled ?
             InfisicalRotationAction.EnableAutomaticRotation : InfisicalRotationAction.DisableAutomaticRotation;
         var precondition = Precondition(row.Key.Variant);
-        await using var trial = await RotationMutationTrial.OpenAsync(source!, input, row, action, precondition, token);
+        var trial = await RotationMutationTrial.OpenAsync(source!, input, row, action, precondition, probe, token);
+        try
+        {
+            await ObserveAsync(env, row, probe, offlineTransport, consumers, trial, m, token);
+        }
+        catch
+        {
+            try { await trial.DisposeAsync(); }
+            catch (Exception) { probe.MarkCleanupIncomplete(); }
+            throw;
+        }
+        try { await trial.DisposeAsync(); }
+        catch { probe.MarkCleanupIncomplete(); throw; }
+        probe.Effect(NativeObservation.Matched);
+    }
+
+    private static async ValueTask ObserveAsync(NativeEnvironment env, NativeCaseDefinition row, NativeCaseProbe probe,
+        HttpMessageHandler? offlineTransport, Func<NativeIdentityRole, InfisicalConnection>? consumers,
+        RotationMutationTrial trial, RotationMaterialInput m, CancellationToken token)
+    {
+        var action = trial.Root.Action; var precondition = trial.Root.Precondition;
+        bool manual = action == InfisicalRotationAction.RotateSecrets, enabled = action == InfisicalRotationAction.EnableAutomaticRotation;
         bool denied = row.Key.Case == "denied-authority";
         bool cancel = row.Key.Case == "cancellation-boundary" && precondition == InfisicalRotationPrecondition.None;
         bool lost = row.Key.Case == "lost-response-no-replay" && precondition == InfisicalRotationPrecondition.None;
@@ -64,7 +88,7 @@ internal static class RotationMutationEffects
         var target = new SecretReference(authority,
             new InfisicalRotationAddress(m.ProjectId, m.Environment, m.Folder, m.Profile, m.RotationId));
         var receipt = new InfisicalRotationReceipt(target, action);
-        await trial.ArmAsync(token);
+        await trial.ArmAsync(receipt, token);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         // The event is after the original upstream response headers, never a
         // pre-send no-occurrence claim. Subscribe before the public SDK call.
@@ -84,11 +108,11 @@ internal static class RotationMutationEffects
             if (cancelTask is not null && transport.Reached.Task.IsCompleted)
                 await cancelTask.WaitAsync(token);
         }
+        var original = trial.Snapshot(status);
         bool rejected = precondition != InfisicalRotationPrecondition.None;
         probe.Contract(status == (rejected ? SecretStatus.Unsupported : cancel || lost ? SecretStatus.Unknown :
             denied ? SecretStatus.Denied : SecretStatus.Success), NativeFailure.ContractMismatch);
         probe.Contract(!(cancel || lost) || transport.Reached.Task.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
-        var original = RotationMutationReceipt.Capture(trial.Root, receipt, status);
         probe.Contract(original.Dispatch == (rejected ? InfisicalRotationDispatch.NotDispatched :
             cancel || lost ? InfisicalRotationDispatch.ResponseUnknown : denied ? InfisicalRotationDispatch.Rejected :
             InfisicalRotationDispatch.ResponseObserved) &&
@@ -104,10 +128,6 @@ internal static class RotationMutationEffects
         // Source settlement/authentication cannot reinterpret the caller's receipt.
         probe.Contract(RotationMutationReceipt.Capture(trial.Root, receipt, status) == original,
             NativeFailure.ContractMismatch);
-        await trial.DisposeAsync();
-        probe.Contract(RotationMutationReceipt.Capture(trial.Root, receipt, status) == original,
-            NativeFailure.ContractMismatch);
-        probe.Effect(NativeObservation.Matched);
     }
 
     internal static InfisicalRotationPrecondition Precondition(string variant) => variant switch

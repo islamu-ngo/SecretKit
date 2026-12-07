@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SecretKit.Core;
 using SecretKit.Infisical.Management;
 using SecretKit.TestFixtures;
@@ -20,7 +21,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // writer enrollment remain external. Simulator keys establish no native authority.
 internal enum AuthTemplatePermissionAction { List, Create, Edit, Delete, Unlink, Attach }
 internal enum AuthTemplatePermissionJournal { Ownership, Issuer, Storage, Policy, Membership, Ingress, Access, Collection }
-internal enum AuthTemplatePermissionStep { Reserve, Open, Before, ObserveBefore, Arm, Settle, After, ObserveAfter, Close }
+internal enum AuthTemplatePermissionStep { Reserve, Open, Before, ObserveBefore, Arm, Settle, After, ObserveAfter, Recover, Release, Close }
 internal enum AuthTemplatePermissionOutcome { NonApplied, Applied, Partial }
 internal sealed record AuthTemplatePermissionPin(AuthTemplatePermissionJournal Journal, string Writer, string Channel, string Schema, string Spki);
 internal sealed record AuthTemplatePermissionProfile(string Deployment, string Epoch, string Revision, AuthTemplatePermissionPin[] Pins);
@@ -66,15 +67,90 @@ internal sealed record AuthTemplatePermissionCollection(string Request, string D
 internal sealed record AuthTemplatePermissionOwner(AuthTemplatePermissionIntent[] Intents, MemberPermissionBorrowed[] Borrowed, bool Exclusive);
 internal sealed record AuthTemplatePermissionRetirement(string Id, string BindingHash);
 internal sealed record AuthTemplatePermissionEvent(int Sequence, string Previous, string Kind, JsonElement Value);
-internal sealed record AuthTemplatePermissionPublication(string RootHash, AuthTemplatePermissionJournal Journal, string Writer,
-    string Channel, string Schema, string KeyHash, AuthTemplatePermissionStep Step, long Publication, int Count, string Head,
-    bool Terminal, bool Fenced, int Pending, AuthTemplatePermissionEvent[] Events);
-internal sealed record AuthTemplatePermissionSigned(AuthTemplatePermissionPublication Content, string Signature);
-internal sealed record AuthTemplatePermissionPacket(AuthTemplatePermissionSigned[] Journals, AuthTemplatePermissionActor[] Actors)
+internal sealed record AuthTemplatePermissionPublication(
+    [property: JsonRequired] string RootHash,
+    [property: JsonRequired] AuthTemplatePermissionJournal Journal,
+    [property: JsonRequired] string Writer,
+    [property: JsonRequired] string Channel,
+    [property: JsonRequired] string Schema,
+    [property: JsonRequired] string KeyHash,
+    [property: JsonRequired] AuthTemplatePermissionStep Step,
+    [property: JsonRequired] long Publication,
+    [property: JsonRequired] int Count,
+    [property: JsonRequired] string Head,
+    [property: JsonRequired] bool Terminal,
+    [property: JsonRequired] bool Fenced,
+    [property: JsonRequired] int Pending,
+    [property: JsonRequired] AuthTemplatePermissionEvent[] Events);
+internal sealed record AuthTemplatePermissionSigned(
+    [property: JsonRequired] AuthTemplatePermissionPublication Content,
+    [property: JsonRequired] string Signature);
+internal sealed record AuthTemplatePermissionPacket(
+    [property: JsonRequired] AuthTemplatePermissionSigned[] Journals,
+    [property: JsonRequired] AuthTemplatePermissionActor[] Actors)
 {
     internal T[] Values<T>(AuthTemplatePermissionJournal journal, string kind) => Journals.Single(j => j.Content.Journal == journal)
         .Content.Events.Where(e => e.Kind == kind).Select(e => e.Value.Deserialize<T>(AuthTemplatePermissionContract.Options)!).ToArray();
 }
+
+internal sealed class AuthTemplatePermissionRelease
+{
+    internal string RecoverHead { get; }
+    internal string CensusHash { get; }
+    private AuthTemplatePermissionRelease(string recoverHead, string censusHash) =>
+        (RecoverHead, CensusHash) = (recoverHead, censusHash);
+
+    internal static string Fingerprint(AuthTemplatePermissionPacket packet)
+    {
+        var summary = packet.Journals
+            .OrderBy(j => j.Content.Journal)
+            .Select(j => new
+            {
+                j.Content.Journal,
+                j.Content.Count,
+                j.Content.Head,
+                j.Content.Terminal,
+                j.Content.Fenced,
+                j.Content.Pending
+            })
+            .ToArray();
+        return AuthTemplatePermissionContract.Hash(summary);
+    }
+
+    internal static AuthTemplatePermissionRelease Admit(
+        AuthTemplatePermissionVerifier verifier,
+        AuthTemplatePermissionPacket recovered,
+        DispatchEvidence? liveOriginalReceipt = null,
+        AuthTemplatePermissionReceipt? acceptedOriginal = null,
+        AuthTemplatePermissionReceipt? activation = null)
+    {
+        verifier.Check(recovered, AuthTemplatePermissionStep.Recover);
+        var originals = verifier.Requests.Where(r => r.Phase == "original").ToArray();
+        var policyChanges = verifier.PolicyChanges.Where(c => c.Request != "bootstrap" && c.Request != "cleanup").ToArray();
+        AuthTemplatePermissionContract.Require(originals.Length <= 1 && policyChanges.Length <= 1, "cleanup-incomplete");
+        if (liveOriginalReceipt is null or DispatchEvidence.NotDispatched)
+            AuthTemplatePermissionContract.Require(originals.Length == 0 && policyChanges.Length == 0, "cleanup-incomplete");
+        else if (liveOriginalReceipt == DispatchEvidence.Rejected)
+            AuthTemplatePermissionContract.Require(policyChanges.Length == 0, "cleanup-incomplete");
+        else if (liveOriginalReceipt == DispatchEvidence.Applied)
+            AuthTemplatePermissionContract.Require(originals.Length == 1, "cleanup-incomplete");
+        if (acceptedOriginal is not null)
+            AuthTemplatePermissionContract.Require(acceptedOriginal.Native.Evidence == acceptedOriginal.Evidence &&
+                (liveOriginalReceipt is null || liveOriginalReceipt == acceptedOriginal.Evidence), "cleanup-incomplete");
+        if (activation is not null)
+        {
+            var activations = verifier.Requests.Where(r => r.Phase == "activation").ToArray();
+            AuthTemplatePermissionContract.Require(activations.Length == 1 &&
+                activations[0].IntentHash == activation.IntentHash, "cleanup-incomplete");
+        }
+        string recoverHead = recovered.Journals
+            .Single(j => j.Content.Journal == AuthTemplatePermissionJournal.Ownership).Content.Head;
+        return new(recoverHead, Fingerprint(recovered));
+    }
+
+    public override string ToString() => "[AuthTemplatePermissionRelease]";
+}
+
 internal sealed record AuthTemplatePermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
@@ -88,6 +164,8 @@ internal interface IAuthTemplatePermissionSource
     MemberPermissionSourceKind Kind { get; }
     ValueTask<AuthTemplatePermissionPacket> StepAsync(AuthTemplatePermissionRoot root, AuthTemplatePermissionStep step,
         SecretMaterial? capability, CancellationToken token);
+    ValueTask<AuthTemplatePermissionPacket> ReleaseAsync(AuthTemplatePermissionRoot root,
+        AuthTemplatePermissionRelease release, CancellationToken token);
 }
 internal sealed record AuthTemplatePermissionInput(InfisicalLifecycleObservers.Settings Observer, string Capability,
     AuthTemplatePermissionProfile Profile, AuthTemplatePermissionAction Action, int TimeoutSeconds)

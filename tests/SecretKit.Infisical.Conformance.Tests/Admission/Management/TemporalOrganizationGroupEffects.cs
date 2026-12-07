@@ -9,7 +9,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 internal static class TemporalOrganizationGroupEffects
 {
     internal static async ValueTask ExecuteAsync(ProjectFamilyContext c, IOrganizationGroupExpiryObserver? observer,
-        CancellationToken token)
+        CancellationToken token, HttpMessageHandler? observerTransport = null)
     {
         bool injected = observer is not null;
         if (!c.Input.TryGetProperty("temporal", out var input) || input.ValueKind != JsonValueKind.Object ||
@@ -23,10 +23,19 @@ internal static class TemporalOrganizationGroupEffects
             throw new NativeCaseFailureException("missing-input");
         var source = Enum.Parse<MembershipExpirySource>(profile.GetString()!);
         var policy = Enum.Parse<OrganizationGroupExpiredMetadata>(metadata.GetString()!);
-        if (source == MembershipExpirySource.ControlledFixture && !injected ||
+        bool controlled = source == MembershipExpirySource.ControlledFixture;
+        if (controlled != injected ||
             source == MembershipExpirySource.NativeProvider &&
                 InfisicalGovernanceFamilies.CaseTimeout(c.Input).TotalSeconds < lead + 90)
             throw new NativeCaseFailureException("missing-input");
+        string? deployment = input.TryGetProperty("deploymentId", out var deploymentValue)
+            ? deploymentValue.ValueKind == JsonValueKind.String ? deploymentValue.GetString() : null
+            : controlled ? "controlled-fixture" : null;
+        if (deployment is null || !Text(deployment))
+            throw new NativeCaseFailureException("missing-input");
+        if (!controlled)
+            c.Probe.Contract(c.Environment.DeclaresScope(c.Definition.Key.Scope, deployment,
+                NativeEnvironment.AdmittedManagementRelease), NativeFailure.MissingInput);
         if (!c.Input.TryGetProperty("groupOwner", out var ownerInput) || ownerInput.ValueKind != JsonValueKind.Object)
             throw new NativeCaseFailureException("missing-input");
         string Id(string? value)
@@ -46,7 +55,7 @@ internal static class TemporalOrganizationGroupEffects
             scopes.TargetDeniedIdentityId];
         c.Probe.Contract(scopes.OwnerOrganizationId != scopes.TargetOrganizationId &&
             principals.Distinct(StringComparer.Ordinal).Count() == 7, NativeFailure.MissingInput);
-        observer ??= InfisicalOrganizationGroupExpiryObserver.FromInputs(c.Environment, "C08-IM-Memberships");
+        observer ??= InfisicalOrganizationGroupExpiryObserver.FromInputs(c.Environment, "C08-IM-Memberships", observerTransport);
         if (observer is null) throw new NativeCaseFailureException("observer-unavailable");
         if (!injected)
         {
@@ -115,7 +124,7 @@ internal static class TemporalOrganizationGroupEffects
         var control = await ProjectCanary.CreateAsync(c, c.ProjectId, "witness", token);
         c.Probe.Contract(await control.ReadAsync(NativeIdentityRole.Runtime, true, token), NativeFailure.MissingPrerequisite);
         var attempt = new OrganizationGroupExpiryAttempt(Guid.NewGuid().ToString("N"), c.Definition.Key.Identity,
-            c.Definition.Key.Operation, "v0.166.3", scopes, group.Id, owner.MembershipId(group),
+            c.Definition.Key.Operation, NativeEnvironment.AdmittedManagementRelease, deployment, scopes, group.Id, owner.MembershipId(group),
             owner.RuntimeLinkId(group), role.Id, role.Slug, targetId, source, policy);
         var intent = new OrganizationGroupExpiryIntent(attempt, "1m", lead);
         bool armed = false;

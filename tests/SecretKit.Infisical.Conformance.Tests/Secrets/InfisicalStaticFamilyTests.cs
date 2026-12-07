@@ -41,6 +41,55 @@ public sealed class InfisicalStaticFamilyTests
     }
 
     [Test]
+    [Arguments("folder-rejected")]
+    [Arguments("folder-lost")]
+    [Arguments("folder-bad-observer")]
+    [Arguments("folder-unsafe-child")]
+    [Arguments("folder-delete-denied")]
+    [Arguments("folder-unconfirmed")]
+    [Arguments("folder-id-retained")]
+    [Arguments("folder-good")]
+    [Arguments("folder-retain")]
+    public async Task StaticFolderCleanupRequiresVerifiedIdentityAndConfirmedDescendantAbsence(string mode)
+    {
+        await using var backend = new OfflineBackend(mode);
+        using NativeEnvironment env = Environment(backend.Origin, new { });
+        var probe = new NativeCaseProbe();
+        var key = new NativeCaseKey("Infisical", "folder-cleanup", "exact", "local", "independent-effect");
+        string? failure = null;
+        try
+        {
+            await using var fixture = new StaticOwnedFixture(env, Fixture(), probe, "local");
+            await fixture.InitializeAsync(default, "root");
+            await fixture.AddFolderAsync(default, "sibling");
+            await fixture.AddFolderAsync(default, "child", childOfRoot: true);
+            if (mode == "folder-retain") fixture.RetainForRecovery();
+            probe.Effect(NativeObservation.Matched);
+        }
+        catch (NativeCaseFailureException error) { failure = error.Message; }
+
+        string[] expectedDeletes = mode switch
+        {
+            "folder-good" => ["child", "root", "sibling"],
+            "folder-delete-denied" or "folder-unconfirmed" or "folder-id-retained" => ["child", "sibling"],
+            "folder-unsafe-child" => ["sibling"],
+            _ => []
+        };
+        var expected = expectedDeletes.Select(name => backend.FolderCoordinate(name)).ToArray();
+        await Assert.That(string.Join(",", backend.FolderDeletes)).IsEqualTo(string.Join(",", expected));
+        var result = probe.Result(key);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(mode != "folder-good");
+        await Assert.That(failure).IsEqualTo(mode switch
+        {
+            "folder-rejected" or "folder-lost" or "folder-unsafe-child" => "missing-prerequisite",
+            "folder-bad-observer" => "observer-unavailable",
+            _ => null
+        });
+        await Assert.That(result.ReasonCode).IsEqualTo(failure ??
+            (mode == "folder-good" ? "observed" : "cleanup-incomplete"));
+    }
+
+    [Test]
     [Arguments("good", "observed")]
     [Arguments("denied", "observed")]
     [Arguments("bad-effect", "effect-mismatch")]
@@ -220,6 +269,48 @@ public sealed class InfisicalStaticFamilyTests
     }
 
     [Test]
+    [Arguments("import-cleanup-denied")]
+    [Arguments("import-cleanup-listed")]
+    [Arguments("import-cleanup-confirmed")]
+    [Arguments("import-cleanup-lost-create")]
+    [Arguments("import-cleanup-invalid-delete-ack")]
+    public async Task ImportedReadRetainsSourceUntilDestinationRemovalIsConfirmed(string mode)
+    {
+        await using var backend = new OfflineBackend(mode);
+        var definition = new NativeCaseDefinition(new("Infisical", "i.runtime.InfisicalClient.ReadAsync",
+            "latest.Raw.imports", "local", "independent-effect"), ReadMember);
+        var input = new InfisicalClientEffects.StaticReadInput(Fixture(), "TARGET", null, null,
+            [new("TARGET", "source-only")], SecretStatus.Success,
+            [new("TARGET", SecretStatus.Success, "source-only", 1)]);
+        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-InfisicalClient", definition, input));
+
+        NativeCaseResult result = await RunAsync(env, definition);
+
+        bool confirmed = mode == "import-cleanup-confirmed";
+        bool lost = mode == "import-cleanup-lost-create";
+        bool invalidDeleteAck = mode == "import-cleanup-invalid-delete-ack";
+        await Assert.That(backend.ImportedExactReadRoles.ToArray()).IsEquivalentTo(
+            lost ? Array.Empty<string>() : new[] { "runtime", "observer", "runtime" });
+        await Assert.That(result.ReasonCode).IsEqualTo(confirmed ? "observed" : lost ? "missing-prerequisite" : "cleanup-incomplete");
+        await Assert.That(result.Passed).IsEqualTo(confirmed);
+        await Assert.That(result.EffectObserved).IsEqualTo(!lost);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!confirmed);
+        await Assert.That(backend.ImportCleanupEvents.ToArray()).IsEquivalentTo(confirmed
+            ? new[] { "destination-delete", "destination-exact-absent", "destination-list-absent", "source-delete" }
+            : invalidDeleteAck ? new[] { "destination-delete", "destination-exact-absent", "destination-list-absent" }
+            : new[] { "destination-delete", mode == "import-cleanup-listed" ? "destination-exact-absent" : "destination-exact-present",
+                "destination-list-present" });
+        if (confirmed)
+            await Assert.That(string.Join(",", backend.ImportCleanupEvents)).IsEqualTo(
+                "destination-delete,destination-exact-absent,destination-list-absent,source-delete");
+        await Assert.That(backend.HasImportedSourceMaterial).IsEqualTo(!confirmed);
+        await Assert.That(backend.OwnedFolderCount).IsEqualTo(confirmed ? 0 : invalidDeleteAck ? 1 : 2);
+        await Assert.That(backend.ImportCount).IsEqualTo(confirmed || invalidDeleteAck ? 0 : 1);
+        await Assert.That(env.PrerequisiteResults([new("Infisical", "local", "approved-sandbox-cleanup")])
+            .Single().Confirmed).IsEqualTo(confirmed);
+    }
+
+    [Test]
     public async Task WrongFullMemberFailsBeforeFixtureCreation()
     {
         await using var backend = new OfflineBackend("good");
@@ -251,6 +342,54 @@ public sealed class InfisicalStaticFamilyTests
         NativeCaseResult row = await RunAsync(env, definition);
         await Assert.That(row.Passed).IsTrue();
         await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("type.Personal", "cancellation-boundary", true, "TARGET", "observer-unavailable")]
+    [Arguments("type.Personal", "lost-response-no-replay", true, "TARGET", "observer-unavailable")]
+    [Arguments("type.Personal", "cancellation-boundary", true, "", "missing-input")]
+    [Arguments("type.Personal", "lost-response-no-replay", true, "", "missing-input")]
+    [Arguments("type.Personal", "independent-effect", true, "TARGET", "observed")]
+    [Arguments("type.Personal", "lost-response-no-replay", false, "TARGET", "contract-mismatch")]
+    [Arguments("type.Shared", "cancellation-boundary", false, "TARGET", "observed")]
+    [Arguments("type.Shared", "lost-response-no-replay", false, "TARGET", "observed")]
+    public async Task BulkCreatePersonalInterruptionRequiresAReachableSendBoundary(
+        string variant, string boundary, bool personalItem, string key, string reason)
+    {
+        bool lost = boundary == "lost-response-no-replay";
+        bool personalVariant = variant == "type.Personal";
+        await using var backend = new OfflineBackend(lost ? "lost" : "good");
+        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        using JsonDocument inventory = JsonDocument.Parse(await File.ReadAllTextAsync(
+            Path.Combine(root, "docs/internal/releases/admission/infisical.json")));
+        const string operation = "i.runtime.InfisicalClient.CreateSecretsAsync";
+        JsonElement row = inventory.RootElement.GetProperty("operations").EnumerateArray().Single(o =>
+            o.GetProperty("id").GetString() == operation &&
+            o.GetProperty("variants").EnumerateArray().Any(v => v.GetString() == variant) &&
+            o.GetProperty("requiredCases").EnumerateArray().Any(c => c.GetString() == boundary));
+        var definition = new NativeCaseDefinition(new("Infisical", operation, variant, "local", boundary),
+            row.GetProperty("member").GetString()!);
+        bool applied = lost && !personalVariant;
+        var input = new NativeBulkEffects.BulkInput(Fixture(),
+            [new(key, "new", null, null, null, null, false, null, null, null, false, false, null,
+                personalItem ? InfisicalSecretType.Personal : InfisicalSecretType.Shared)],
+            InfisicalBulkUpdateMode.FailOnNotFound, personalVariant ? SecretStatus.Invalid : SecretStatus.Success,
+            personalVariant ? DispatchEvidence.NotDispatched : DispatchEvidence.PossiblyDispatched,
+            false, false, [], [new(key, applied ? SecretStatus.Success : SecretStatus.Absent,
+                applied ? "new" : null, applied ? 1 : null)], []);
+        using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-NativeBulk", definition, input));
+
+        NativeCaseResult result = await RunAsync(env, definition);
+
+        await Assert.That(backend.RuntimeMutationRequests).IsEqualTo(applied ? 1 : 0);
+        await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
+        await Assert.That(backend.SetupFolderCreates).IsEqualTo(reason == "observed" ? 1 : 0);
+        await Assert.That(env.PrerequisiteResults([new("Infisical", "local", "approved-sandbox-cleanup")])
+            .Single().Confirmed).IsEqualTo(reason == "observed");
+        await Assert.That(result.Passed).IsEqualTo(reason == "observed");
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
     }
 
     [Test]
@@ -567,13 +706,25 @@ public sealed class InfisicalStaticFamilyTests
         private readonly CancellationTokenSource shutdown = new();
         private readonly ConcurrentBag<Task> connections = [];
         private readonly Dictionary<string, (string Name, string Path)> folders = [];
+        private readonly Dictionary<string, (string Parent, string Id)> folderCoordinates = [];
+        internal List<string> FolderDeletes { get; } = [];
+        internal string FolderCoordinate(string name) => $"{folderCoordinates[name].Parent}:{folderCoordinates[name].Id}";
         private readonly Dictionary<string, (string Destination, string Source)> imports = [];
+        private (string Destination, string Source, string DestinationId)? trackedImport;
+        internal List<string> ImportCleanupEvents { get; } = [];
+        internal List<string> ImportedExactReadRoles { get; } = [];
+        internal int ImportCount { get { lock (folders) return imports.Count; } }
+        internal bool HasImportedSourceMaterial
+        {
+            get { lock (folders) return trackedImport is { } edge && secrets.ContainsKey((edge.Source, "TARGET")); }
+        }
         private readonly Dictionary<(string Folder, string Key), SecretHistory> secrets = [];
         private readonly Task accept;
         private readonly string mode;
         private int mutationCount;
         internal int RuntimeMutationCount => mutationCount;
         internal int RuntimeMutationRequests { get; private set; }
+        internal int SetupFolderCreates { get; private set; }
         internal int OwnedFolderCount { get { lock (folders) return folders.Count; } }
         internal Uri Origin { get; }
 
@@ -626,6 +777,10 @@ public sealed class InfisicalStaticFamilyTests
                     var uri = new Uri(Origin, request[1]);
                     (int status, object payload) result;
                     lock (folders) result = Handle(request[0], uri, role, document.RootElement);
+                    if (mode == "folder-lost" && request[0] == "POST" && uri.AbsolutePath == "/api/v2/folders")
+                        return;
+                    if (mode == "import-cleanup-lost-create" && request[0] == "POST" && uri.AbsolutePath == "/api/v2/secret-imports")
+                        return;
                     byte[] response = JsonSerializer.SerializeToUtf8Bytes(result.payload);
                     byte[] responseHeaders = Encoding.ASCII.GetBytes($"HTTP/1.1 {result.status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n");
                     await stream.WriteAsync(responseHeaders, shutdown.Token);
@@ -654,31 +809,73 @@ public sealed class InfisicalStaticFamilyTests
             {
                 if (method == "POST")
                 {
+                    if (role == "setup") SetupFolderCreates++;
                     string id = Guid.NewGuid().ToString();
                     string name = body.GetProperty("name").GetString()!;
-                    folders.Add(id, (name, body.GetProperty("path").GetString() + "/" + name));
+                    string parent = body.GetProperty("path").GetString()!;
+                    folders.Add(id, (name, parent + "/" + name));
+                    if (mode.StartsWith("folder-", StringComparison.Ordinal))
+                    {
+                        folderCoordinates[name] = (parent, id);
+                        if (mode == "folder-rejected" || mode == "folder-unsafe-child" && name == "child")
+                            return (403, new { });
+                    }
                     return (200, new { folder = Folder(id, "POST") });
                 }
                 if (path == "/api/v2/folders")
                 {
                     string parent = Query(uri, "path").TrimEnd('/');
+                    if (trackedImport is { } dependency && role == "observer" && ImportCleanupEvents.Count == 2 &&
+                        dependency.Destination.StartsWith(parent + "/", StringComparison.Ordinal))
+                        ImportCleanupEvents.Add(folders.ContainsKey(dependency.DestinationId) ?
+                            "destination-list-present" : "destination-list-absent");
                     return (200, new
                     {
                         folders = folders.Where(f => f.Value.Path == parent + "/" + f.Value.Name)
-                            .Select(f => Folder(f.Key, "LIST")).ToArray()
+                            .Where(f => mode != "folder-unconfirmed" || f.Value.Name != "child")
+                            .Select(f => Folder(f.Key, "LIST")).Concat(
+                                mode == "folder-id-retained" && parent.EndsWith("/root", StringComparison.Ordinal) &&
+                                folderCoordinates.TryGetValue("child", out var removed) && !folders.ContainsKey(removed.Id)
+                                    ? [new JsonObject { ["id"] = removed.Id, ["envId"] = EnvironmentId, ["name"] = "renamed",
+                                        ["relativePath"] = parent + "/renamed", ["createdAt"] = Timestamp, ["updatedAt"] = Timestamp }]
+                                    : Array.Empty<JsonObject>()).ToArray()
                     });
                 }
                 string selector = path.Split('/').Last();
+                if (trackedImport is { } edge)
+                {
+                    if (selector == edge.DestinationId && method == "DELETE")
+                    {
+                        ImportCleanupEvents.Add("destination-delete");
+                        if (mode is "import-cleanup-denied" or "import-cleanup-lost-create") return (403, new { });
+                        if (mode == "import-cleanup-listed") return (200, new { folder = Folder(selector, "DELETE") });
+                    }
+                    if (selector == edge.DestinationId && method == "GET" && role == "observer")
+                    {
+                        bool concealed = mode == "import-cleanup-listed" || !folders.ContainsKey(selector);
+                        ImportCleanupEvents.Add(concealed ? "destination-exact-absent" : "destination-exact-present");
+                        if (concealed) return (404, new { });
+                    }
+                    if (method == "DELETE" && folders.TryGetValue(selector, out var selected) && selected.Path == edge.Source)
+                        ImportCleanupEvents.Add("source-delete");
+                }
+                if (method == "DELETE" && mode.StartsWith("folder-", StringComparison.Ordinal))
+                    FolderDeletes.Add($"{body.GetProperty("path").GetString()}:{selector}");
                 string? found = folders.Keys.FirstOrDefault(id => id == selector || folders[id].Name == selector);
                 if (found is null) return (404, new { });
+                if (method == "GET" && mode == "folder-bad-observer")
+                    return (200, new { folder = BadObserverFolder(found) });
                 object folder = Folder(found, method);
                 if (method == "DELETE")
                 {
-                    if (mode == "cleanup") return (403, new { });
+                    if (mode == "cleanup" || mode == "folder-delete-denied" && folders[found].Name == "child") return (403, new { });
+                    if (mode == "folder-unconfirmed" && folders[found].Name == "child") return (200, new { folder });
                     string folderPath = folders[found].Path;
                     folders.Remove(found);
                     foreach (var key in secrets.Keys.Where(k => k.Folder == folderPath).ToArray()) secrets.Remove(key);
                     foreach (var import in imports.Where(i => i.Value.Destination == folderPath).ToArray()) imports.Remove(import.Key);
+                    if (mode == "import-cleanup-invalid-delete-ack" && trackedImport?.DestinationId == found)
+                        return (200, new { });
                 }
                 return (200, new { folder });
             }
@@ -687,6 +884,11 @@ public sealed class InfisicalStaticFamilyTests
                 string id = Guid.NewGuid().ToString();
                 imports.Add(id, (body.GetProperty("path").GetString()!,
                     body.GetProperty("import").GetProperty("path").GetString()!));
+                if (mode.StartsWith("import-cleanup-", StringComparison.Ordinal))
+                {
+                    var (destination, source) = imports[id];
+                    trackedImport = (destination, source, folders.Single(f => f.Value.Path == destination).Key);
+                }
                 return (200, new { message = "created", secretImport = Import(id, false) });
             }
             if (path.StartsWith("/api/v2/secret-imports/", StringComparison.Ordinal) && method == "GET")
@@ -717,7 +919,15 @@ public sealed class InfisicalStaticFamilyTests
                         });
                     }
                     if (role == "runtime" && mode == "metadata-only") return (403, new { });
-                    if (!secrets.TryGetValue((folder, key), out var history)) return (404, new { });
+                    if (!secrets.TryGetValue((folder, key), out var history))
+                    {
+                        if (QueryOrNull(uri, "includeImports") != "true" || trackedImport is not { } edge ||
+                            !imports.ContainsValue((folder, edge.Source)) ||
+                            !secrets.TryGetValue((edge.Source, key), out history))
+                            return (404, new { });
+                        ImportedExactReadRoles.Add(role);
+                        folder = edge.Source;
+                    }
                     int version = QueryOrNull(uri, "version") is { } pinned ? int.Parse(pinned) : history.Values.Count;
                     if (version <= 0 || version > history.Values.Count) return (404, new { });
                     var secret = Secret(key, history.Values[version - 1], version, folder, "GET", history.Id);
@@ -786,6 +996,13 @@ public sealed class InfisicalStaticFamilyTests
                     (200, new { secrets = observed }) : (200, new { secret = observed.Single() });
             }
             return (404, new { });
+        }
+
+        private JsonObject BadObserverFolder(string id)
+        {
+            var folder = Folder(id, "GET");
+            folder["name"] = "substitute";
+            return folder;
         }
 
         private JsonObject Folder(string id, string operation)

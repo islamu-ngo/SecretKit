@@ -29,6 +29,7 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
     private readonly Dictionary<string, (SecretMaterial Material, int Version)> mapped = new(StringComparer.Ordinal);
     private readonly HashSet<string> ownedIdentities = new(StringComparer.Ordinal);
     private readonly HashSet<string> ownedResources = new(StringComparer.Ordinal);
+    private readonly List<RotationMutationRetirement> retirements = [];
     private readonly Dictionary<string, string> pending = new(StringComparer.Ordinal);
     private readonly TaskCompletionSource releaseOriginal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource releaseLate = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -42,7 +43,13 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
     private bool enabled;
     private bool borrowed = true;
     private long generation = 7;
+    private readonly long initialGeneration;
+    // Controlled producer labels are deliberately allowed to roll over. Material
+    // and version storage keep their small ordinals; admission must reject a backwards label.
+    internal long Label(long ordinal) => unchecked(initialGeneration + (ordinal - 7));
     private int commits;
+    private int selectedSends;
+    internal int SelectedSends => Volatile.Read(ref selectedSends);
     private int queuedDeliveries;
     private string attributedAttempt = "";
     internal InfisicalRotationProfile Profile { get; }
@@ -64,6 +71,11 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
     internal List<(long Generation, bool Accepted)> CleanupAuthenticationJournal { get; } = [];
     internal List<(long Generation, bool Wrong, bool Accepted)> HistoryAuthenticationJournal { get; } = [];
     internal List<string> TerminalJournal { get; } = [];
+    internal int DestructiveCleanupEntries { get; private set; }
+    internal (bool Setup, int Mappings, int Identities, int Resources) OwnedInventory
+    {
+        get { lock (gate) return (setup, mapped.Count, ownedIdentities.Count, ownedResources.Count); }
+    }
     internal int Residual { get { lock (gate) return mapped.Count + ownedIdentities.Count + ownedResources.Count + (setup ? 1 : 0); } }
     internal bool BorrowedPreserved => borrowed;
     internal bool PrivateDestroyed => material.Count == 0;
@@ -107,10 +119,11 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
         public void Dispose() { foreach (var value in Values.Values) value.Dispose(); }
     }
 
-    internal InfisicalRotationMutationFixture(InfisicalRotationProfile profile, string mode = "good")
+    internal InfisicalRotationMutationFixture(InfisicalRotationProfile profile, string mode = "good", long initialGeneration = 7)
     {
         Profile = profile;
         Mode = mode;
+        this.initialGeneration = initialGeneration;
         // This native fixture schema is independent of RotationMaterialProfile.
         NativeFields = profile switch
         {
@@ -161,7 +174,7 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
 
     internal RotationMutationInput Input(bool selectedEnabled = true) => new(new("controlled-mutation",
         "rotation-mutation-source", "mutation-clock-epoch", RotationMaterialSource.ControlledFixture, Project,
-        "testing", "/owned-mutation", Rotation, Profile, Kind, 7, Fields(7), "private-mutation-setup",
+        "testing", "/owned-mutation", Rotation, Profile, Kind, initialGeneration, Fields(7), "private-mutation-setup",
         ["read"], ["write"], 128, 15), selectedEnabled, 16);
 
     internal RotationMaterialFieldInput[] Fields(long selectedGeneration) =>
@@ -216,9 +229,9 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
             var r = root.Material;
             Need(!setup && capability == "private-mutation-setup" && r.Profile == Profile && r.Kind == Kind &&
                 r.ProjectId == Project && r.RotationId == Rotation && r.Environment == "testing" &&
-                r.Folder == "/owned-mutation" && r.Generation == 7 &&
+                r.Folder == "/owned-mutation" && r.Generation == initialGeneration &&
                 r.DeploymentId == "controlled-mutation" && r.SourceIdentity == "rotation-mutation-source" &&
-                r.ClockEpoch == "mutation-clock-epoch" && r.ProviderVersion == "v0.166.3" &&
+                r.ClockEpoch == "mutation-clock-epoch" && r.ProviderVersion == NativeEnvironment.AdmittedRuntimeRelease &&
                 r.Source == RotationMaterialSource.ControlledFixture);
             AddSet(6);
             AddSet(7);
@@ -268,11 +281,13 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
             foreach (var set in backend)
                 set.Value.Accepted = set.Key == generation || NativeOverlap && set.Key == generation - 1 ||
                     Mode == "retained-overwritten" && set.Key == 6;
-            foreach (var retired in backend.Values.Where(s => !s.Accepted))
+            foreach (var (ordinal, retired) in backend.Where(pair => !pair.Value.Accepted))
             {
-                if (Profile is InfisicalRotationProfile.RedisCredentials or InfisicalRotationProfile.OpenaiServiceAccount)
-                    ownedIdentities.Remove(retired.Identity);
-                if (retired.Resource != "selected-backend-resource") ownedResources.Remove(retired.Resource);
+                if (Profile is (InfisicalRotationProfile.RedisCredentials or InfisicalRotationProfile.OpenaiServiceAccount) &&
+                    ownedIdentities.Remove(retired.Identity))
+                    retirements.Add(new(root!.AttemptId, Label(generation), queued, Label(ordinal), RotationMutationObject.Identity, retired.Identity));
+                if (retired.Resource != "selected-backend-resource" && ownedResources.Remove(retired.Resource))
+                    retirements.Add(new(root!.AttemptId, Label(generation), queued, Label(ordinal), RotationMutationObject.Resource, retired.Resource));
             }
             Publish(generation);
             BackendJournal.Add((attempt, generation, queued));
@@ -285,7 +300,7 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
     {
         if (packet.GetProperty("profile").GetInt32() != (int)Profile ||
             packet.GetProperty("kind").GetInt32() != (int)Kind ||
-            packet.GetProperty("generation").GetInt64() != g || !material.TryGetValue(g, out var set)) return false;
+            packet.GetProperty("generation").GetInt64() != Label(g) || !material.TryGetValue(g, out var set)) return false;
         var fields = packet.GetProperty("fields").EnumerateArray().ToArray();
         return fields.Length == NativeFields.Length && fields.Select((f, i) =>
             f.GetProperty("field").GetString() == set.Fields[i].Field &&
@@ -368,15 +383,61 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
         }
     }
 
-    internal async ValueTask<RotationMutationCleanup> CleanupAsync(RotationMutationRoot originalRoot, CancellationToken token)
+    internal RotationMutationOwnership Ownership()
     {
-        Need(root == originalRoot, "cleanup-incomplete");
+        lock (gate) return new("selected-backend-resource", material.Keys.Order().Select(g =>
+            new RotationMutationGeneration(Label(g), backend[g].Identity, backend[g].Resource, backend[g].Accepted,
+                ownedIdentities.Contains(backend[g].Identity), ownedResources.Contains(backend[g].Resource))).ToArray(),
+            ownedIdentities.Order(StringComparer.Ordinal).ToArray(), ownedResources.Order(StringComparer.Ordinal).ToArray(), retirements.ToArray());
+    }
+
+    private (RotationMutationStamp Stamp, string CensusHash)? grant;
+    internal RotationMutationStamp? RecoveryFence { get { lock (gate) return grant?.Stamp; } }
+    internal async ValueTask<RotationMutationRecovery> RecoverAsync(RotationMutationStamp stamp, int registrations, CancellationToken token)
+    {
+        Need(root == stamp.Root, "cleanup-incomplete");
+        // Close ingress before draining already admitted work. The original delivery
+        // barrier is distinct from the settlement fence a subsequent delivery violates.
+        lock (gate) armed = false;
         releaseOriginal.TrySetResult();
         releaseLate.TrySetResult();
         await Task.WhenAll(original, late).WaitAsync(token);
         lock (gate)
         {
             fenced = true;
+            var recovery = Census(stamp, registrations);
+            grant = recovery.Releasable ? (stamp, recovery.Fingerprint()) : null;
+            return recovery;
+        }
+    }
+
+    private RotationMutationRecovery Census(RotationMutationStamp stamp, int registrations)
+    {
+        var owned = Ownership();
+        return new(stamp, OriginalTerminal, ExcludesLateWork, Mode != "incomplete-inventory" && IdentityInventoryQualified,
+            borrowed, setup, owned.SetupResource, registrations, Mode == "pending-delivery" ? 1 : pending.Count,
+            Mode == "pending-work" ? 1 : 0, RequestJournal.Select(r => r.Attempt).ToArray(),
+            RequestJournal.Any(r => r.Denied), RequestJournal.Count <= 1 && Mode != "replay",
+            commits, BackendJournal.Where(r => !r.Queued).Select(r => r.Attempt).ToArray(),
+            QueuedDeliveries, Label(OpportunityBaseline), SchedulerJournal.Count == 1, Enabled, Label(Generation),
+            owned.Generations, mapped.Select(pair =>
+            {
+                var field = material[generation].Fields.Single(f => f.Destination == pair.Key);
+                return field with { Version = pair.Value.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), Value = pair.Value.Material.Reveal() };
+            }).ToArray(), owned.OwnedIdentities, owned.OwnedResources, owned.Retirements);
+    }
+
+    internal RotationMutationCleanup? Release(RotationMutationStamp fence, string censusHash, int registrations)
+    {
+        lock (gate)
+        {
+            if (grant is not { } issued || issued.Stamp != fence || root != fence.Root) return null;
+            grant = null;
+            if (issued.CensusHash != censusHash) return null;
+            var current = Census(fence, registrations);
+            if (!current.Releasable || current.Fingerprint() != censusHash) return null;
+            var originalRoot = fence.Root;
+            DestructiveCleanupEntries++;
             foreach (var value in mapped.Values) value.Material.Dispose();
             mapped.Clear();
             setup = false;
@@ -415,6 +476,7 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            Interlocked.Increment(ref fixture.selectedSends);
             token.ThrowIfCancellationRequested();
             string wire = InfisicalRotationResponseProjection.WireType(fixture.Profile);
             string expected = "/api/v2/secret-rotations/" + wire + "/" + Rotation;
@@ -436,7 +498,9 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
             bool denied = request.Headers.Authorization?.Parameter == "denied";
             lock (fixture.gate)
             {
+                Need(fixture.armed && !fixture.fenced);
                 fixture.RequestJournal.Add((fixture.root.AttemptId, request.Method.Method, denied));
+                if (fixture.Mode == "throw-after-ingress") throw new NativeCaseFailureException("observer-unavailable");
                 if (!denied && fixture.Mode is not ("unknown-nonapplied" or "unknown-nonapplied-queued"))
                 {
                     if (fixture.Mode != "unknown-partial") fixture.commits++;
@@ -463,6 +527,7 @@ internal sealed class InfisicalRotationMutationFixture : IAsyncDisposable
                 }
             }
             if (denied) return new(HttpStatusCode.Forbidden) { Content = new StringContent("{}") };
+            if (fixture.Mode == "undecodable-original") return new(HttpStatusCode.OK) { Content = new StringContent("{}") };
             // Both generated action decoders require the profile's full detail envelope.
             // This metadata does not supply settlement or backend evidence.
             var projection = InfisicalRotationResponseProjection.CreateControlled(

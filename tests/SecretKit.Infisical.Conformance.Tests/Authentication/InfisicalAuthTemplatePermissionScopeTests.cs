@@ -24,7 +24,8 @@ public sealed class InfisicalAuthTemplatePermissionScopeTests
             var trial = await AuthTemplatePermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
             await AuthTemplatePermissionEffects.WitnessAsync(env, trial, false, deadline.Token);
             await trial.ArmAsync(deadline.Token);
-            await trial.SettleAsync(await AuthTemplatePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token), deadline.Token);
+            await trial.SettleAsync(await AuthTemplatePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued,
+                deadline.Token, trial.AttachOriginalReceipt), deadline.Token);
             await AuthTemplatePermissionEffects.ActivateAsync(env, trial, deadline.Token);
             await AuthTemplatePermissionEffects.WitnessAsync(env, trial, true, deadline.Token);
             var client = env.CreateManagementClient();

@@ -21,10 +21,16 @@ public sealed class InfisicalAuthenticationIssuanceCalibrationTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         AuthenticationIssuanceCaptured? capture = null;
         InfisicalAccessToken? issued = null;
+        AuthenticationIssuanceOwner? reservation = null;
+        AuthenticationIssuanceIssuer? settledIssuer = null;
+        AuthenticationIssuanceDelivery? settledDelivery = null;
+        DispatchEvidence liveReceipt = DispatchEvidence.NotDispatched;
+        bool opened = false;
         try
         {
-            await Step(AuthenticationIssuanceStep.Reserve, capability);
+            reservation = (await Step(AuthenticationIssuanceStep.Reserve, capability)).Owner.Content;
             await Step(AuthenticationIssuanceStep.Open);
+            opened = true;
             await Step(AuthenticationIssuanceStep.Arm);
             var network = new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true };
             if (proof)
@@ -36,6 +42,7 @@ public sealed class InfisicalAuthenticationIssuanceCalibrationTests
                 await Assert.That(result.IsSuccess).IsTrue();
                 using var login = result.Value;
                 issued = new(login.Token.Material.Copy());
+                liveReceipt = receipt.Evidence;
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             }
             else
@@ -47,12 +54,15 @@ public sealed class InfisicalAuthenticationIssuanceCalibrationTests
                 await Assert.That(result.IsSuccess).IsTrue();
                 using var login = result.Value;
                 issued = new(login.Token.Material.Copy());
+                liveReceipt = receipt.Evidence;
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             }
             var settled = await Step(AuthenticationIssuanceStep.Settle);
             capture = await fixture.Source.TakeCaptureAsync(root, settled.Captures.Single().Content.Header.Event, deadline.Token);
             var issuer = settled.Issuers.Single().Content;
-            await Assert.That(settled.Deliveries.Single().Content.ResponseDelivered).IsTrue();
+            settledIssuer = issuer;
+            settledDelivery = settled.Deliveries.Single().Content;
+            await Assert.That(settledDelivery.ResponseDelivered).IsTrue();
             await Assert.That(AuthenticationIssuanceContract.EqualWitness(issuer.CredentialWitness,
                 AuthenticationIssuanceContract.Witness(root, key, issued.Material))).IsTrue();
             await Assert.That(AuthenticationIssuanceContract.EqualWitness(issuer.CredentialWitness,
@@ -77,7 +87,12 @@ public sealed class InfisicalAuthenticationIssuanceCalibrationTests
         {
             capture?.Dispose(); issued?.Dispose();
             CryptographicOperations.ZeroMemory(key);
-            await Step(AuthenticationIssuanceStep.Close);
+            var recovered = await fixture.Source.RecoverAsync(root, deadline.Token);
+            verifier.Packet(recovered, AuthenticationIssuanceStep.Recover);
+            var release = AuthenticationIssuanceRelease.Admit(root, recovered, reservation, opened,
+                liveReceipt, liveReceipt, settledIssuer, settledDelivery);
+            var released = await fixture.Source.ReleaseAsync(root, release, deadline.Token);
+            verifier.Packet(released, AuthenticationIssuanceStep.Release);
         }
         await Assert.That(fixture.Server.Logins).IsEqualTo(1);
         await InfisicalAuthenticationIssuanceTests.ReleasedAsync(fixture);
@@ -94,6 +109,9 @@ public sealed class InfisicalAuthenticationIssuanceCalibrationTests
     [Arguments("foreign-root")]
     [Arguments("reordered-step")]
     [Arguments("second-open")]
+    [Arguments("close-step")]
+    [Arguments("recover-step")]
+    [Arguments("release-step")]
     public async Task PrivateSourceRejectsRebindingOrReplayBeforeProviderDispatch(string attack)
     {
         await using var fixture = new InfisicalAuthenticationIssuanceFixture();
@@ -111,6 +129,16 @@ public sealed class InfisicalAuthenticationIssuanceCalibrationTests
                 await fixture.Source.StepAsync(root, AuthenticationIssuanceStep.Open, null, ReadOnlyMemory<byte>.Empty,
                     CancellationToken.None);
             }
+            else if (attack is "close-step" or "recover-step" or "release-step")
+            {
+                var step = attack switch
+                {
+                    "close-step" => AuthenticationIssuanceStep.Close,
+                    "recover-step" => AuthenticationIssuanceStep.Recover,
+                    _ => AuthenticationIssuanceStep.Release
+                };
+                await fixture.Source.StepAsync(root, step, null, ReadOnlyMemory<byte>.Empty, CancellationToken.None);
+            }
             else
                 await fixture.Source.StepAsync(attack == "foreign-root" ? root with { Nonce = "foreign" } : root,
                     attack == "reordered-step" ? AuthenticationIssuanceStep.Settle : AuthenticationIssuanceStep.Open,
@@ -119,8 +147,10 @@ public sealed class InfisicalAuthenticationIssuanceCalibrationTests
         catch (NativeCaseFailureException) { rejected = true; }
         finally
         {
-            await fixture.Source.StepAsync(root, AuthenticationIssuanceStep.Close, null, ReadOnlyMemory<byte>.Empty,
-                CancellationToken.None);
+            var recovered = await fixture.Source.RecoverAsync(root, CancellationToken.None);
+            var release = AuthenticationIssuanceRelease.Admit(root, recovered, null, attack == "second-open",
+                null, null, null, null);
+            await fixture.Source.ReleaseAsync(root, release, CancellationToken.None);
         }
         await Assert.That(rejected).IsTrue();
         await Assert.That(fixture.Server.Logins).IsEqualTo(0);

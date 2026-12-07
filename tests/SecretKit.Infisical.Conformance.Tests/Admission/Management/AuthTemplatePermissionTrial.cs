@@ -5,11 +5,13 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 internal sealed class AuthTemplatePermissionTrial : IAsyncDisposable
 {
+    private readonly object gate = new();
     private readonly IAuthTemplatePermissionSource source;
     private readonly AuthTemplatePermissionVerifier verifier;
     private AuthTemplatePermissionIssued? issued;
     private int stage, requestStart, policyStart;
     private bool busy, failed, closed;
+    private Func<DispatchEvidence>? liveOriginalReceipt;
     private AuthTemplatePermissionReceipt? activation;
     internal AuthTemplatePermissionRoot Root { get; }
     internal AuthTemplatePermissionPlan Plan { get; }
@@ -19,6 +21,16 @@ internal sealed class AuthTemplatePermissionTrial : IAsyncDisposable
     internal AuthTemplatePermissionState[] Inventory => verifier.Inventory;
     private AuthTemplatePermissionTrial(IAuthTemplatePermissionSource source, AuthTemplatePermissionRoot root)
     { this.source = source; Root = root; Plan = new(root); verifier = new(root); }
+
+    internal void AttachOriginalReceipt(Func<DispatchEvidence> receipt)
+    {
+        lock (gate)
+        {
+            Require(!closed && !busy && !failed && stage >= (int)AuthTemplatePermissionStep.Arm &&
+                liveOriginalReceipt is null, "contract-mismatch");
+            liveOriginalReceipt = receipt;
+        }
+    }
     internal static async ValueTask<AuthTemplatePermissionTrial> OpenAsync(IAuthTemplatePermissionSource source, AuthTemplatePermissionRoot root,
         SecretMaterial capability, Action<AuthTemplatePermissionTrial> retain, CancellationToken token)
     {
@@ -157,10 +169,29 @@ internal sealed class AuthTemplatePermissionTrial : IAsyncDisposable
     }
     public async ValueTask DisposeAsync()
     {
-        if (closed) return; closed = true;
+        Func<DispatchEvidence>? currentOriginalReceipt;
+        AuthTemplatePermissionReceipt? currentAcceptedOriginal;
+        AuthTemplatePermissionReceipt? currentActivation;
+        lock (gate)
+        {
+            if (closed) return;
+            closed = true;
+            currentOriginalReceipt = liveOriginalReceipt;
+            currentAcceptedOriginal = Original;
+            currentActivation = activation;
+        }
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        try { verifier.Check(await source.StepAsync(Root, AuthTemplatePermissionStep.Close, null, deadline.Token), AuthTemplatePermissionStep.Close); }
-        catch (NativeCaseFailureException) { throw new NativeCaseFailureException("cleanup-incomplete"); }
+        try
+        {
+            DispatchEvidence? receiptEvidence = currentOriginalReceipt?.Invoke();
+            var recovered = await source.StepAsync(Root, AuthTemplatePermissionStep.Recover, null, deadline.Token);
+            var release = AuthTemplatePermissionRelease.Admit(verifier, recovered, receiptEvidence,
+                currentAcceptedOriginal, currentActivation);
+            var released = await source.ReleaseAsync(Root, release, deadline.Token);
+            verifier.Check(released, AuthTemplatePermissionStep.Release);
+            Require(currentOriginalReceipt is null || currentOriginalReceipt() == receiptEvidence, "cleanup-incomplete");
+        }
+        catch (Exception) { throw new NativeCaseFailureException("cleanup-incomplete"); }
         finally { issued?.Erase(); verifier.Dispose(); }
     }
     private static void Require(bool condition, string code = "observer-unavailable") => AuthTemplatePermissionContract.Require(condition, code);

@@ -20,7 +20,8 @@ public sealed class InfisicalOrganizationGroupExpiryObserverTests
     private static OrganizationGroupExpiryIntent Intent(bool update = true,
         OrganizationGroupExpiredMetadata policy = OrganizationGroupExpiredMetadata.RetainedInactive, int lead = 10) =>
         new(new("attempt", "case", "i.management.MembershipOperations." +
-            (update ? "UpdateOrganizationGroupRoles" : "AddOrganizationGroup"), "v0.166.3",
+            (update ? "UpdateOrganizationGroupRoles" : "AddOrganizationGroup"), NativeEnvironment.AdmittedManagementRelease,
+            "fixture-deployment",
             new(Id(1), Id(3), Id(4), Id(2), Id(5), Id(6), Id(7), Id(8), Id(9)),
             Id(10), Id(11), Id(12), Id(13), "custom-groups-reader", update ? Id(14) : null,
             MembershipExpirySource.ControlledFixture, policy), "1m", lead);
@@ -77,6 +78,7 @@ public sealed class InfisicalOrganizationGroupExpiryObserverTests
     [Arguments("operation")]
     [Arguments("shortOperation")]
     [Arguments("providerVersion")]
+    [Arguments("deploymentId")]
     [Arguments("groupId")]
     [Arguments("ownerMembershipId")]
     [Arguments("runtimeLinkId")]
@@ -101,7 +103,8 @@ public sealed class InfisicalOrganizationGroupExpiryObserverTests
             "caseIdentity" => intent with { Attempt = attempt with { CaseIdentity = "" } },
             "operation" => intent with { Attempt = attempt with { Operation = "i.management.MembershipOperations.RemoveOrganizationGroup" } },
             "shortOperation" => intent with { Attempt = attempt with { Operation = "UpdateOrganizationGroupRoles" } },
-            "providerVersion" => intent with { Attempt = attempt with { ProviderVersion = "v0.166.4" } },
+            "providerVersion" => intent with { Attempt = attempt with { ProviderVersion = "v0.166.3" } },
+            "deploymentId" => intent with { Attempt = attempt with { DeploymentId = "" } },
             "groupId" => intent with { Attempt = attempt with { GroupId = "not-guid" } },
             "ownerMembershipId" => intent with { Attempt = attempt with { OwnerMembershipId = "" } },
             "runtimeLinkId" => intent with { Attempt = attempt with { RuntimeLinkId = "" } },

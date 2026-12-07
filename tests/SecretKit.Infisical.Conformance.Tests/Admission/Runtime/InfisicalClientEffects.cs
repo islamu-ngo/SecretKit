@@ -114,6 +114,7 @@ internal static class InfisicalClientEffects
             var target = new SecretReference(fixture.Setup.Authority, new InfisicalImportAddress(
                 input.Fixture.ProjectId, input.Fixture.Environment, fixture.Folder, fixture.FolderId));
             var receipt = fixture.Setup.CreateReceipt(target);
+            fixture.RequireDestinationRemovalBeforeSource(sourceFolder);
             SecretOutcome<InfisicalImport> created = await new InfisicalImportClient(fixture.Setup).CreateImportAsync(target,
                 new(input.Fixture.Environment, sourceFolder), false,
                 fixture.Authority(fixture.Setup, NativeIdentityRole.Setup), receipt, token);

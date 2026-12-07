@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
 using SecretKit.Infisical.Dynamic;
+using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
@@ -211,6 +212,123 @@ internal sealed record SqlInputObservation(
     public override string ToString() => "[SqlInputObservation]";
 }
 
+internal sealed record SqlInputRecovery(
+    [property: JsonRequired] SqlInputRootAttempt Attempt,
+    [property: JsonRequired] string RecoveryId,
+    [property: JsonRequired] string RegistrationId,
+    [property: JsonRequired] long Sequence,
+    [property: JsonRequired] DateTimeOffset ObservedAt,
+    [property: JsonRequired] bool OwnedRootPresent,
+    [property: JsonRequired] bool BorrowedStatePreserved,
+    [property: JsonRequired] int DefinitionsCount,
+    [property: JsonRequired] int LeasesCount,
+    [property: JsonRequired] int PrincipalsCount,
+    [property: JsonRequired] int FoldersCount,
+    [property: JsonRequired] int MatchedRequests,
+    [property: JsonRequired] int MatchedCommits,
+    [property: JsonRequired] bool OriginalAttemptsSettled,
+    [property: JsonRequired] bool LateCreationFenced,
+    [property: JsonRequired] int RemainingRegistrations,
+    [property: JsonRequired] int PendingDeliveries)
+{
+    internal bool Releasable =>
+        BorrowedStatePreserved &&
+        DefinitionsCount == 0 && LeasesCount == 0 && PrincipalsCount == 0 && FoldersCount == 0 &&
+        OriginalAttemptsSettled && LateCreationFenced &&
+        MatchedRequests >= 0 && MatchedCommits >= 0 && MatchedCommits <= MatchedRequests &&
+        RemainingRegistrations is >= 0 and <= 3 && PendingDeliveries == 0;
+    public override string ToString() => "[SqlInputRecovery]";
+}
+
+internal sealed class SqlInputRelease
+{
+    internal string RecoveryId { get; }
+    internal string CensusHash { get; }
+    private SqlInputRelease(string recoveryId, string censusHash) =>
+        (RecoveryId, CensusHash) = (recoveryId, censusHash);
+
+    internal static string Fingerprint(SqlInputRecovery recovery)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            recovery.Attempt,
+            recovery.RecoveryId,
+            recovery.RegistrationId,
+            recovery.Sequence,
+            recovery.ObservedAt,
+            recovery.OwnedRootPresent,
+            recovery.BorrowedStatePreserved,
+            recovery.DefinitionsCount,
+            recovery.LeasesCount,
+            recovery.PrincipalsCount,
+            recovery.FoldersCount,
+            recovery.MatchedRequests,
+            recovery.MatchedCommits,
+            recovery.OriginalAttemptsSettled,
+            recovery.LateCreationFenced,
+            recovery.RemainingRegistrations,
+            recovery.PendingDeliveries
+        }, InfisicalLifecycleFamilies.Options);
+        try { return Convert.ToHexString(SHA256.HashData(bytes)); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    internal static SqlInputRelease Admit(
+        SqlInputRootAttempt root,
+        SqlInputRecovery recovery,
+        IReadOnlyList<DispatchEvidence>? liveReceipts = null,
+        long priorSequence = -1,
+        DateTimeOffset priorAt = default,
+        IReadOnlySet<string>? seenEvents = null)
+    {
+        if (recovery is null || recovery.Attempt != root ||
+            !SqlInputTrial.Text(recovery.RecoveryId) ||
+            (seenEvents is not null && seenEvents.Contains(recovery.RecoveryId)) ||
+            !SqlInputTrial.Text(recovery.RegistrationId) ||
+            recovery.Sequence <= priorSequence ||
+            recovery.ObservedAt == default || recovery.ObservedAt.Offset != TimeSpan.Zero ||
+            recovery.ObservedAt < priorAt ||
+            !recovery.Releasable)
+            throw new NativeCaseFailureException("cleanup-incomplete");
+
+        if (liveReceipts is not null)
+        {
+            int minRequests = 0, maxRequests = 0, minCommits = 0, maxCommits = 0;
+            foreach (var evidence in liveReceipts)
+            {
+                switch (evidence)
+                {
+                    case DispatchEvidence.NotDispatched:
+                        break;
+                    case DispatchEvidence.Rejected:
+                        minRequests += 1;
+                        maxRequests += 1;
+                        break;
+                    case DispatchEvidence.Applied:
+                        minRequests += 1;
+                        maxRequests += 1;
+                        minCommits += 1;
+                        maxCommits += 1;
+                        break;
+                    case DispatchEvidence.PossiblyDispatched:
+                        maxRequests += 1;
+                        maxCommits += 1;
+                        break;
+                    default:
+                        throw new NativeCaseFailureException("cleanup-incomplete");
+                }
+            }
+            if (recovery.MatchedRequests < minRequests || recovery.MatchedRequests > maxRequests ||
+                recovery.MatchedCommits < minCommits || recovery.MatchedCommits > maxCommits)
+                throw new NativeCaseFailureException("cleanup-incomplete");
+        }
+
+        return new(recovery.RecoveryId, Fingerprint(recovery));
+    }
+
+    public override string ToString() => "[SqlInputRelease]";
+}
+
 internal sealed record SqlInputCleanup(
     [property: JsonRequired] SqlInputRootAttempt Attempt,
     [property: JsonRequired] bool Closed,
@@ -234,5 +352,6 @@ internal interface IInfisicalSqlInputObserver
     ValueTask<SqlInputArm> ArmAsync(SqlInputAttempt attempt, CancellationToken token);
     ValueTask<SqlInputFence> CompleteAsync(SqlInputArm arm, DispatchEvidence receipt, CancellationToken token);
     ValueTask<SqlInputObservation> ObserveAsync(SqlInputBinding binding, Guid definitionId, SqlInputConfiguration configuration, CancellationToken token);
-    ValueTask<SqlInputCleanup> CloseAsync(SqlInputRootAttempt attempt, CancellationToken token);
+    ValueTask<SqlInputRecovery> RecoverAsync(SqlInputRootAttempt attempt, CancellationToken token);
+    ValueTask<SqlInputCleanup> ReleaseAsync(SqlInputRootAttempt attempt, SqlInputRelease release, CancellationToken token);
 }

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.TestFixtures;
@@ -11,7 +13,7 @@ internal static class BulkAuxiliaryEffects
     // Keep its optional source argument trailing in the parent registration API.
     internal static async ValueTask<bool> TryExecuteAsync(NativeEnvironment env,
         NativeCaseDefinition definition, NativeCaseProbe probe, CancellationToken token,
-        IBulkAuxiliarySource? source = null)
+        IBulkAuxiliarySource? source = null, HttpMessageHandler? observerTransport = null)
     {
         JsonElement scope;
         try
@@ -31,7 +33,7 @@ internal static class BulkAuxiliaryEffects
         catch (JsonException) { throw new NativeCaseFailureException("missing-input"); }
         try
         {
-            source ??= InfisicalBulkAuxiliarySource.FromInputs(env);
+            source ??= InfisicalBulkAuxiliarySource.FromInputs(env, observerTransport);
             if (source is null) { probe.Effect(NativeObservation.Unavailable); return true; }
             await ExecuteAsync(env, definition, probe, input, source, token);
             return true;
@@ -53,6 +55,11 @@ internal static class BulkAuxiliaryEffects
             probe.Effect(NativeObservation.Unavailable);
             return;
         }
+        if (source.Kind == BulkAuxiliarySourceKind.NativeProvider)
+            BulkAuxiliaryContract.Require(
+                input.ProviderRevision == NativeEnvironment.AdmittedRuntimeRelease &&
+                env.DeclaresScope(definition.Key.Scope, input.DeploymentId, NativeEnvironment.AdmittedRuntimeRelease),
+                "missing-input");
         bool denied = definition.Key.Case == "denied-authority";
         var role = denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime;
         string folder = input.Bulk.Fixture.OwnedNamespace.TrimEnd('/') + "/sk-" + Guid.NewGuid().ToString("N");
@@ -65,6 +72,7 @@ internal static class BulkAuxiliaryEffects
             BulkAuxiliaryContract.Shape(input.Bulk.Items, input.Bulk.Mode), role,
             input.ProviderRevision, input.DeploymentId, input.SourceProfile, input.RootNonce, source.Kind);
         BulkAuxiliaryTrial? retained = null;
+        bool disposed = false;
         var materials = new List<SecretMaterial>();
         try
         {
@@ -81,6 +89,7 @@ internal static class BulkAuxiliaryEffects
                 "DELETE" => InfisicalBulkOperation.Delete,
                 _ => throw new NativeCaseFailureException("contract-mismatch")
             }, root.Method == "PATCH" ? input.Bulk.Mode : InfisicalBulkUpdateMode.FailOnNotFound);
+            trial.AttachReceipt(() => receipt.Evidence);
             var authority = new InfisicalNativeAuthority(client.Authority, env.Tokens(role),
                 root.ProjectId, root.Environment, root.Folder);
             var dispatch = await InfisicalStaticFamilies.DispatchAsync(env, definition, probe,
@@ -102,10 +111,23 @@ internal static class BulkAuxiliaryEffects
             await trial.CompleteAsync(receipt.Evidence, token);
             await trial.ObserveAsync(input.Expected, token);
             await ConsumeAsync(env, root, input.Expected, probe, token);
+            disposed = true;
+            try
+            {
+                await trial.DisposeAsync();
+                env.ConfirmPrerequisite(definition.Key.Scope, "approved-sandbox-cleanup", NativeObservation.Matched);
+            }
+            catch
+            {
+                env.ConfirmPrerequisite(definition.Key.Scope, "approved-sandbox-cleanup", NativeObservation.Mismatched);
+                probe.MarkCleanupIncomplete();
+                throw;
+            }
             probe.Effect(NativeObservation.Matched);
         }
         catch (NativeCaseFailureException error)
         {
+            await DisposeRetainedAsync();
             // The legacy static bounded helper has no effect-mismatch mapping.
             // Record this unit's measured failure on the probe before it unwinds.
             probe.Contract(false, error.Message switch
@@ -118,10 +140,30 @@ internal static class BulkAuxiliaryEffects
                 _ => NativeFailure.UnexpectedFailure
             });
         }
+        catch
+        {
+            await DisposeRetainedAsync();
+            throw;
+        }
         finally
         {
             foreach (var material in materials) material.Dispose();
-            if (retained is not null) await retained.DisposeAsync();
+        }
+
+        async ValueTask DisposeRetainedAsync()
+        {
+            if (retained is null || disposed) return;
+            disposed = true;
+            try
+            {
+                await retained.DisposeAsync();
+                env.ConfirmPrerequisite(definition.Key.Scope, "approved-sandbox-cleanup", NativeObservation.Matched);
+            }
+            catch (Exception)
+            {
+                env.ConfirmPrerequisite(definition.Key.Scope, "approved-sandbox-cleanup", NativeObservation.Mismatched);
+                probe.MarkCleanupIncomplete();
+            }
         }
     }
 
@@ -173,14 +215,11 @@ internal static class BulkAuxiliaryEffects
             if (!delivered.IsSuccess) probe.Contract(false, NativeFailure.ContractMismatch);
             using (var read = delivered.Value)
             {
-                byte[] bytes = BulkAuxiliaryContract.Bytes(read.Material.Reveal());
-                try
-                {
-                    probe.Contract(bytes.AsSpan().SequenceEqual(row.Material) &&
-                        read.Observation.Version == row.Version.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                        NativeFailure.ContractMismatch);
-                }
-                finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
+                bool materialMatch = read.Material.UseUtf8(row.Material,
+                    static (actual, expectedBytes) => CryptographicOperations.FixedTimeEquals(actual, expectedBytes));
+                probe.Contract(materialMatch &&
+                    read.Observation.Version == row.Version.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    NativeFailure.ContractMismatch);
             }
             var rejected = await new InfisicalSecretClient(denied).ReadAsync(new(denied.Authority,
                 new InfisicalSecretAddress(root.ProjectId, root.Environment, root.Folder, row.Key)), token);
@@ -209,8 +248,7 @@ internal static class BulkAuxiliaryEffects
             input.Baseline.Select(r => r.Key).Distinct().Count() == input.Baseline.Length &&
             input.Expected.Select(r => r.Key).Distinct().Count() == input.Expected.Length &&
             bulk.Fixture.Seeds.Length == input.Baseline.Length &&
-            input.Baseline.All(r => bulk.Fixture.Seeds.Any(s => s.Key == r.Key &&
-                s.Value == System.Text.Encoding.UTF8.GetString(r.Material))) &&
+            input.Baseline.All(r => bulk.Fixture.Seeds.Any(s => s.Key == r.Key && SameUtf8(s.Value, r.Material))) &&
             input.Baseline.Concat(input.Expected).All(r => r.Version > 0 &&
                 r.CreationMetadata.Keys.All(k => k is "source" or "sourceId")) &&
             bulk.Items.All(i => i.CreationMetadata is null ||
@@ -221,6 +259,13 @@ internal static class BulkAuxiliaryEffects
         if (definition.Key.Case == "denied-authority" ||
             bulk.ExpectedStatus is not SecretStatus.Success)
             BulkAuxiliaryContract.Require(BulkAuxiliaryContract.Equal(input.Expected, input.Baseline, false), "missing-input");
+    }
+
+    private static bool SameUtf8(string text, byte[] expected)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(text);
+        try { return CryptographicOperations.FixedTimeEquals(bytes, expected); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
     private static bool Variant(string variant, string method, NativeBulkEffects.BulkInput b)

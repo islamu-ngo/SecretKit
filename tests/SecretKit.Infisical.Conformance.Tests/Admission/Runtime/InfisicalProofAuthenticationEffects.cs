@@ -36,6 +36,11 @@ internal static class InfisicalProofAuthenticationEffects
             input.DeniedProof.Strategy == "tls-cert" && input.Proof.Certificate is not null &&
             input.DeniedProof.Certificate is not null :
             input.Proof.Certificate is null && input.DeniedProof.Certificate is null, NativeFailure.MissingInput);
+        bool denied = definition.Key.Case == "denied-authority";
+        ProofFields selected = denied ? input.DeniedProof : input.Proof;
+        probe.Contract(selected.Strategy == input.Proof.Strategy &&
+            Matches(definition.Key.Variant, selected, input.OrganizationSlug,
+                input.Fixture.ExpectedReportedMaximumTtl), NativeFailure.MissingInput);
         // Both packets are admitted before fixture ownership. Presentation is
         // host transport state, never proof JSON or a synthetic header.
         using ProofCertificatePair? certificates = tls ?
@@ -44,18 +49,31 @@ internal static class InfisicalProofAuthenticationEffects
             input.Proof.Strategy + "-auth", expiryObserver);
         await using var fixture = new AuthenticationFixture(environment, input.Fixture, probe, definition.Key.Scope);
         AuthenticationIssuanceTrial? issuance = null;
+        bool issuanceDisposed = false;
+        bool trialDisposed = false;
+
+        async ValueTask<bool> DisposeTrialAsync()
+        {
+            if (trial is null || trialDisposed) return true;
+            trialDisposed = true;
+            try
+            {
+                await trial.DisposeAsync();
+                return true;
+            }
+            catch (Exception)
+            {
+                probe.MarkCleanupIncomplete();
+                return false;
+            }
+        }
+
         try
         {
             await AuthenticationIssuanceEffects.OpenAsync(environment, definition, input.Fixture,
                 input.Proof.Strategy + "-auth", issuanceSource, value => issuance = value, token);
-            await fixture.InitializeAsync(token);
-            await using AuthenticationExpiryTrial? ownedTrial = trial;
-            if (trial is not null) await trial.ArmAsync(token);
-            bool denied = definition.Key.Case == "denied-authority";
-            ProofFields selected = denied ? input.DeniedProof : input.Proof;
-            probe.Contract(selected.Strategy == input.Proof.Strategy &&
-                Matches(definition.Key.Variant, selected, input.OrganizationSlug,
-                    input.Fixture.ExpectedReportedMaximumTtl), NativeFailure.MissingInput);
+            await fixture.InitializeAsync(token, manageCleanup: issuance is null);
+            if (trial is not null) await trial.ArmAsync(probe, token);
             using InfisicalLoginProof proof = CreateProof(fixture.IdentityId, input.OrganizationSlug, selected);
             using var handler = certificates?.CreateHandler(denied);
             if (handler is not null) configureProofTransport?.Invoke(handler);
@@ -68,6 +86,7 @@ internal static class InfisicalProofAuthenticationEffects
                         Transport = InfisicalTransportOptions.HostControlled(handler)
                     });
             InfisicalProofLoginReceipt receipt = authentication.CreateReceipt();
+            trial?.AttachReceipt(() => receipt.Evidence);
             if (issuance is not null) await issuance.ArmAsync(receipt, token);
             AuthenticationDispatchResult<InfisicalProofLogin> dispatch = await AuthenticationDispatch.InvokeAsync(
                 environment, definition, probe, "/api/v1/auth/" + selected.Strategy + "-auth/login",
@@ -76,8 +95,30 @@ internal static class InfisicalProofAuthenticationEffects
             {
                 probe.Contract(receipt.Evidence == DispatchEvidence.PossiblyDispatched, NativeFailure.ContractMismatch);
                 if (issuance is not null)
-                    await AuthenticationIssuanceEffects.ObserveAsync(issuance, environment, input.Fixture, probe, token);
-                else await fixture.ObserveInterruptedAsync(token);
+                {
+                    await AuthenticationIssuanceEffects.ObserveAsync(issuance, environment, input.Fixture, token);
+                    issuanceDisposed = true;
+                    try
+                    {
+                        await issuance.DisposeAsync();
+                        environment.ConfirmPrerequisite(definition.Key.Scope, "approved-sandbox-cleanup",
+                            NativeObservation.Matched);
+                    }
+                    catch
+                    {
+                        environment.ConfirmPrerequisite(definition.Key.Scope, "approved-sandbox-cleanup",
+                            NativeObservation.Mismatched);
+                        probe.MarkCleanupIncomplete();
+                        throw;
+                    }
+                    if (!await DisposeTrialAsync()) throw new NativeCaseFailureException("cleanup-incomplete");
+                    probe.Effect(NativeObservation.Matched);
+                }
+                else
+                {
+                    await fixture.ObserveInterruptedAsync(token);
+                    if (!await DisposeTrialAsync()) throw new NativeCaseFailureException("cleanup-incomplete");
+                }
                 return;
             }
             SecretOutcome<InfisicalProofLogin> outcome = dispatch.Outcome!;
@@ -85,11 +126,43 @@ internal static class InfisicalProofAuthenticationEffects
             probe.Contract(outcome.Status == (denied ? SecretStatus.Denied : SecretStatus.Success) &&
                 receipt.Evidence == (denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied),
                 NativeFailure.ContractMismatch);
-            if (denied) await fixture.ObserveRejectedAsync(token);
-            else await fixture.ObserveLoginAsync(issued!.Token, issued.ExpiresIn.TotalSeconds, issued.AccessTokenMaxTtl.TotalSeconds,
-                selected.Strategy + "-auth", token, trial, receipt.Evidence);
+            if (denied)
+            {
+                await fixture.ObserveRejectedAsync(token);
+                if (!await DisposeTrialAsync()) throw new NativeCaseFailureException("cleanup-incomplete");
+            }
+            else
+            {
+                await fixture.ObserveLoginAsync(issued!.Token, issued.ExpiresIn.TotalSeconds, issued.AccessTokenMaxTtl.TotalSeconds,
+                    selected.Strategy + "-auth", token, trial, receipt.Evidence, recordEffect: trial is null);
+                if (trial is not null)
+                {
+                    if (!await DisposeTrialAsync()) throw new NativeCaseFailureException("cleanup-incomplete");
+                    probe.Effect(NativeObservation.Matched);
+                }
+            }
         }
-        finally { if (issuance is not null) await issuance.DisposeAsync(); }
+        catch
+        {
+            await DisposeTrialAsync();
+            if (issuance is not null && !issuanceDisposed)
+            {
+                issuanceDisposed = true;
+                try
+                {
+                    await issuance.DisposeAsync();
+                    environment.ConfirmPrerequisite(definition.Key.Scope, "approved-sandbox-cleanup",
+                        NativeObservation.Matched);
+                }
+                catch (Exception)
+                {
+                    environment.ConfirmPrerequisite(definition.Key.Scope, "approved-sandbox-cleanup",
+                        NativeObservation.Mismatched);
+                    probe.MarkCleanupIncomplete();
+                }
+            }
+            throw;
+        }
     }
 
     private static bool Matches(string variant, ProofFields proof, string? slug, double maximum) => variant switch

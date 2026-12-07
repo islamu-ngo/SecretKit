@@ -235,7 +235,7 @@ internal static class InfisicalRotationClientEffects
                 }
             }
             catch (Exception) { clean = false; }
-            if (!clean) probe.Contract(false, NativeFailure.CleanupIncomplete);
+            if (!clean) probe.MarkCleanupIncomplete();
         }
     }
 
@@ -260,8 +260,9 @@ internal static class InfisicalRotationClientEffects
         private readonly ManagementClient management;
         private readonly string name = "rotation-" + Guid.NewGuid().ToString("N");
         private bool attempted;
-        private InfisicalRotationAddress? address;
-        public InfisicalRotationAddress Address => address!;
+        private InfisicalRotationAddress? acknowledgedAddress;
+        private bool verified;
+        public InfisicalRotationAddress Address => acknowledgedAddress!;
         public RotationBackendCoordinate Coordinate => input.Backend;
         public string UsernameKey => name + "-user";
         public string PasswordKey => name + "-password";
@@ -294,7 +295,7 @@ internal static class InfisicalRotationClientEffects
                         input.Sandbox.ProjectId, input.Sandbox.Environment, folder.Path, input.ConnectionId,
                         input.RotationInterval, parameters, new(UsernameKey, PasswordKey), isAutoRotationEnabled: false)))
                         result = await ExecuteAsync(request, NativeIdentityRole.Setup, true,
-                            r => new(r.Id, r.ConnectionId, r.Parameters.Username1, r.Parameters.Username2), token);
+                            token);
                     break;
                 case InfisicalRotationProfile.MysqlCredentials:
                     using (var parameters = new SqlRotationParameters(input.Username1, input.Username2, rotationStatement: statement))
@@ -302,7 +303,7 @@ internal static class InfisicalRotationClientEffects
                         input.Sandbox.ProjectId, input.Sandbox.Environment, folder.Path, input.ConnectionId,
                         input.RotationInterval, parameters, new(UsernameKey, PasswordKey), isAutoRotationEnabled: false)))
                         result = await ExecuteAsync(request, NativeIdentityRole.Setup, true,
-                            r => new(r.Id, r.ConnectionId, r.Parameters.Username1, r.Parameters.Username2), token);
+                            token);
                     break;
                 case InfisicalRotationProfile.MssqlCredentials:
                     using (var parameters = new SqlRotationParameters(input.Username1, input.Username2, rotationStatement: statement))
@@ -310,24 +311,34 @@ internal static class InfisicalRotationClientEffects
                         input.Sandbox.ProjectId, input.Sandbox.Environment, folder.Path, input.ConnectionId,
                         input.RotationInterval, parameters, new(UsernameKey, PasswordKey), isAutoRotationEnabled: false)))
                         result = await ExecuteAsync(request, NativeIdentityRole.Setup, true,
-                            r => new(r.Id, r.ConnectionId, r.Parameters.Username1, r.Parameters.Username2), token);
+                            token);
                     break;
                 default: throw new NativeCaseFailureException("missing-prerequisite");
             }
             probe.Contract(result is not null, NativeFailure.MissingPrerequisite);
-            address = new(input.Sandbox.ProjectId, input.Sandbox.Environment, folder.Path,
+            acknowledgedAddress = new(input.Sandbox.ProjectId, input.Sandbox.Environment, folder.Path,
                 input.Profile, result!.Id);
             var observed = await ReadAsync(NativeIdentityRole.Observer, token);
-            probe.Contract(observed is not null && observed.ConnectionId == input.ConnectionId &&
-                observed.Username1 == input.Username1 && observed.Username2 == input.Username2,
+            probe.Contract(Matches(result) && Matches(observed),
                 NativeFailure.ObserverUnavailable);
+            verified = true;
         }
-        private sealed record State(string Id, string ConnectionId, string Username1, string Username2)
+        private sealed record State(string Id, string Name, string ProjectId, string Environment,
+            string EnvironmentId, string FolderId, string Path, string ConnectionId, string Username1,
+            string Username2, string UsernameKey, string PasswordKey)
         {
             public override string ToString() => "[RotationFixtureState]";
         }
-        private async ValueTask<State?> ExecuteAsync<T>(ManagementRequest<T> request, NativeIdentityRole role,
-            bool mutation, Func<T, State> project, CancellationToken token) where T : IDisposable
+        private bool Matches(State? state) =>
+            state is not null && state.Id == Address.RotationId && state.Name == name &&
+            state.ProjectId == input.Sandbox.ProjectId && state.Environment == input.Sandbox.Environment &&
+            state.EnvironmentId == input.Sandbox.EnvironmentId && state.FolderId == folder.FolderId.ToString("D") &&
+            state.Path == folder.Path && state.ConnectionId == input.ConnectionId &&
+            state.Username1 == input.Username1 && state.Username2 == input.Username2 &&
+            state.UsernameKey == UsernameKey && state.PasswordKey == PasswordKey;
+
+        private async ValueTask<State?> ExecuteAsync(ManagementRequest<SqlSecretRotationSummary> request,
+            NativeIdentityRole role, bool mutation, CancellationToken token)
         {
             var authority = env.CreateManagementAuthority(management, role, input.OrganizationId, input.Sandbox.ProjectId);
             var receipt = mutation ? management.CreateReceipt(request) : null;
@@ -337,7 +348,9 @@ internal static class InfisicalRotationClientEffects
             {
                 using var result = outcome.Value;
                 probe.Contract(!mutation || receipt!.Evidence == DispatchEvidence.Applied, NativeFailure.ContractMismatch);
-                return project(result);
+                return new(result.Id, result.Name, result.ProjectId, result.Environment, result.EnvironmentId,
+                    result.FolderId, result.SecretPath, result.ConnectionId, result.Parameters.Username1,
+                    result.Parameters.Username2, result.SecretsMapping.Username, result.SecretsMapping.Password);
             }
             // Concealed is not absence; callers that claim absence also require RotationOmittedAsync.
             if (AbsenceWitness.Concealed(outcome)) return null;
@@ -350,7 +363,7 @@ internal static class InfisicalRotationClientEffects
             using var request = AbsenceWitness.RotationInventory(input.Profile, input.OrganizationId, input.Sandbox.ProjectId);
             var inventory = await management.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, request.Target), cancellationToken: token);
-            try { return AbsenceWitness.Omits(inventory, AbsenceWitness.Rotation(address?.RotationId, name)); }
+            try { return AbsenceWitness.Omits(inventory, AbsenceWitness.Rotation(Address.RotationId, name)); }
             finally { if (inventory.IsSuccess) inventory.Value.Dispose(); }
         }
         private async ValueTask<State?> ReadAsync(NativeIdentityRole role, CancellationToken token, bool delete = false)
@@ -358,26 +371,17 @@ internal static class InfisicalRotationClientEffects
             switch (input.Profile)
             {
                 case InfisicalRotationProfile.PostgresCredentials:
-                    using (var request = delete ? PostgresSecretRotationOperations.Delete(input.OrganizationId, address!,
-                        deleteSecrets: true, revokeGeneratedCredentials: true) : address is null ?
-                        PostgresSecretRotationOperations.GetByName(input.OrganizationId, input.Sandbox.ProjectId,
-                            input.Sandbox.Environment, folder.Path, name) : PostgresSecretRotationOperations.Get(input.OrganizationId, address))
-                        return await ExecuteAsync(request, role, delete,
-                            r => new(r.Id, r.ConnectionId, r.Parameters.Username1, r.Parameters.Username2), token);
+                    using (var request = delete ? PostgresSecretRotationOperations.Delete(input.OrganizationId, Address,
+                        deleteSecrets: true, revokeGeneratedCredentials: true) : PostgresSecretRotationOperations.Get(input.OrganizationId, Address))
+                        return await ExecuteAsync(request, role, delete, token);
                 case InfisicalRotationProfile.MysqlCredentials:
-                    using (var request = delete ? MySqlSecretRotationOperations.Delete(input.OrganizationId, address!,
-                        deleteSecrets: true, revokeGeneratedCredentials: true) : address is null ?
-                        MySqlSecretRotationOperations.GetByName(input.OrganizationId, input.Sandbox.ProjectId,
-                            input.Sandbox.Environment, folder.Path, name) : MySqlSecretRotationOperations.Get(input.OrganizationId, address))
-                        return await ExecuteAsync(request, role, delete,
-                            r => new(r.Id, r.ConnectionId, r.Parameters.Username1, r.Parameters.Username2), token);
+                    using (var request = delete ? MySqlSecretRotationOperations.Delete(input.OrganizationId, Address,
+                        deleteSecrets: true, revokeGeneratedCredentials: true) : MySqlSecretRotationOperations.Get(input.OrganizationId, Address))
+                        return await ExecuteAsync(request, role, delete, token);
                 case InfisicalRotationProfile.MssqlCredentials:
-                    using (var request = delete ? MsSqlSecretRotationOperations.Delete(input.OrganizationId, address!,
-                        deleteSecrets: true, revokeGeneratedCredentials: true) : address is null ?
-                        MsSqlSecretRotationOperations.GetByName(input.OrganizationId, input.Sandbox.ProjectId,
-                            input.Sandbox.Environment, folder.Path, name) : MsSqlSecretRotationOperations.Get(input.OrganizationId, address))
-                        return await ExecuteAsync(request, role, delete,
-                            r => new(r.Id, r.ConnectionId, r.Parameters.Username1, r.Parameters.Username2), token);
+                    using (var request = delete ? MsSqlSecretRotationOperations.Delete(input.OrganizationId, Address,
+                        deleteSecrets: true, revokeGeneratedCredentials: true) : MsSqlSecretRotationOperations.Get(input.OrganizationId, Address))
+                        return await ExecuteAsync(request, role, delete, token);
                 default: throw new NativeCaseFailureException("missing-prerequisite");
             }
         }
@@ -387,26 +391,25 @@ internal static class InfisicalRotationClientEffects
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             try
             {
-                if (attempted)
-                {
-                    var found = await ReadAsync(NativeIdentityRole.Administrative, deadline.Token);
-                    if (found is not null)
-                    {
-                        address ??= new(input.Sandbox.ProjectId, input.Sandbox.Environment, folder.Path,
-                            input.Profile, found.Id);
-                        await ReadAsync(NativeIdentityRole.Administrative, deadline.Token, delete: true);
-                    }
-                    var remaining = await ReadAsync(NativeIdentityRole.Observer, deadline.Token);
-                    clean &= remaining is null && await RotationOmittedAsync(deadline.Token);
-                }
+                if (attempted) clean = verified && await RemoveVerifiedRotationAsync(deadline.Token);
             }
             catch (Exception) { clean = false; }
             finally
             {
-                try { await folder.DisposeAsync(); }
-                catch (Exception) { clean = false; }
-                if (!clean) probe.Contract(false, NativeFailure.CleanupIncomplete);
+                if (!clean) folder.RetainForRecovery();
+                await folder.DisposeAsync();
             }
+        }
+
+        private async ValueTask<bool> RemoveVerifiedRotationAsync(CancellationToken token)
+        {
+            var administrative = await ReadAsync(NativeIdentityRole.Administrative, token);
+            var observed = await ReadAsync(NativeIdentityRole.Observer, token);
+            if (administrative is null && observed is null) return await RotationOmittedAsync(token);
+            if (!Matches(administrative) || !Matches(observed)) return false;
+            var removed = await ReadAsync(NativeIdentityRole.Administrative, token, delete: true);
+            return removed is not null && await ReadAsync(NativeIdentityRole.Observer, token) is null &&
+                await RotationOmittedAsync(token);
         }
     }
 }

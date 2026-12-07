@@ -38,7 +38,7 @@ internal sealed class SqlRotationPatchSource(InfisicalLifecycleObservers channel
         return await channel.PostAsync<JsonElement>("database/patch/" + action, writer =>
         {
             WriteBinding(writer, binding);
-            writer.WriteString("rotationId", rotation);
+            if (action != "complete-seed") writer.WriteString("rotationId", rotation);
             if (receipt is not null) writer.WriteNumber("receipt", (int)receipt.Value);
             writer.WriteString("observerToken", credential.Material.Reveal());
         }, token);
@@ -118,6 +118,18 @@ internal sealed class SqlRotationPatchSource(InfisicalLifecycleObservers channel
         SqlRotationPatchTrial.Require(facts.GetProperty("sourceRegistrations").GetInt32() == 1 &&
             facts.GetProperty("pending").GetInt32() == 0 && facts.GetProperty("borrowedStatePreserved").GetBoolean());
     }
+    public async ValueTask<SqlRotationSeedSettlement> CompleteSeedAsync(SqlRotationPatchBinding binding,
+        DispatchEvidence receipt, CancellationToken token)
+    {
+        var facts = await CallAsync("complete-seed", binding, null, receipt, token);
+        Identity(facts, binding);
+        return new(binding, facts.GetProperty("committedRotationId").GetString() ??
+            throw new NativeCaseFailureException("effect-mismatch"),
+            facts.GetProperty("matchedCreates").GetInt32(), facts.GetProperty("terminalCommits").GetInt32(),
+            facts.GetProperty("pending").GetInt32(), facts.GetProperty("locks").GetInt32(),
+            facts.GetProperty("excludesLateApplication").GetBoolean());
+    }
+
     public async ValueTask<SqlRotationPatchMeasurement> ReadAsync(SqlRotationPatchBinding binding, string rotationId,
         CancellationToken token) => Measure(await CallAsync("read", binding, rotationId, null, token), binding, rotationId);
 
@@ -147,6 +159,17 @@ internal sealed class SqlRotationPatchSource(InfisicalLifecycleObservers channel
     {
         var facts = await CallAsync("recover", binding, null, null, token);
         Identity(facts, binding);
+        SqlRotationPatchTrial.Require(
+            facts.TryGetProperty("seedOriginalAttemptSettled", out var seedSettled) &&
+            seedSettled.ValueKind == JsonValueKind.True &&
+            facts.TryGetProperty("seedExcludesLateApplication", out var seedExclusion) &&
+            seedExclusion.ValueKind == JsonValueKind.True &&
+            facts.TryGetProperty("seedMatchedCreates", out var seedMatched) &&
+            seedMatched.ValueKind == JsonValueKind.Number && seedMatched.TryGetInt32(out int creates) &&
+            creates is >= 0 and <= 1 &&
+            facts.TryGetProperty("seedTerminalAttempts", out var seedTerminal) &&
+            seedTerminal.ValueKind == JsonValueKind.Number && seedTerminal.TryGetInt32(out int terminal) &&
+            terminal == creates, "cleanup-incomplete");
         SqlRotationPatchTrial.Require(facts.GetProperty("pending").GetInt32() == 0 &&
             facts.GetProperty("locks").GetInt32() == 0 && facts.GetProperty("borrowedStatePreserved").GetBoolean(),
             "cleanup-incomplete");

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
@@ -138,17 +139,37 @@ internal sealed class RotationMaterialPacket : IDisposable
             for (int i = 0; i < source.values.Count; ++i)
             {
                 var value = source.values[i];
-                char[] chars = value.Material.ExportCharacters();
-                try
-                {
-                    if (wrong && i == contrast) chars[0] = chars[0] == '!' ? '?' : '!';
-                    values.Add((value.Field, value.Destination, value.Version, SecretMaterial.FromText(chars)));
-                }
-                finally { Array.Clear(chars); }
+                SecretMaterial copied = wrong && i == contrast
+                    ? MutateUtf8(value.Material)
+                    : value.Material.Copy();
+                values.Add((value.Field, value.Destination, value.Version, copied));
             }
         }
         catch { Dispose(); throw; }
     }
+
+    private static SecretMaterial MutateUtf8(SecretMaterial source) =>
+        source.UseUtf8(static utf8 =>
+        {
+            if (utf8.Length > 0 && utf8[0] < 0x80)
+            {
+                byte[] copy = utf8.ToArray();
+                try
+                {
+                    copy[0] = copy[0] == (byte)'!' ? (byte)'?' : (byte)'!';
+                    return SecretMaterial.FromUtf8(copy);
+                }
+                finally { CryptographicOperations.ZeroMemory(copy); }
+            }
+            byte[] prefixed = new byte[utf8.Length + 1];
+            try
+            {
+                prefixed[0] = (byte)'!';
+                utf8.CopyTo(prefixed.AsSpan(1));
+                return SecretMaterial.FromUtf8(prefixed);
+            }
+            finally { CryptographicOperations.ZeroMemory(prefixed); }
+        });
 
     internal RotationMaterialPacket Wrong() => new(this, true);
     internal bool Matches(RotationMaterialPacket expected)
@@ -163,14 +184,17 @@ internal sealed class RotationMaterialPacket : IDisposable
             var wanted = expected.values[i];
             if (actual.Field != wanted.Field || actual.Destination != wanted.Destination ||
                 actual.Version != wanted.Version) return false;
-            char[] left = actual.Material.ExportCharacters();
-            char[] right = [];
-            try
+            bool equal = actual.Material.UseUtf8(wanted.Material, static (left, other) =>
             {
-                right = wanted.Material.ExportCharacters();
-                if (!left.AsSpan().SequenceEqual(right)) return false;
-            }
-            finally { Array.Clear(left); Array.Clear(right); }
+                byte[] copy = left.ToArray();
+                try
+                {
+                    return other.UseUtf8(copy, static (right, leftBuf) =>
+                        leftBuf.Length == right.Length && CryptographicOperations.FixedTimeEquals(leftBuf, right));
+                }
+                finally { CryptographicOperations.ZeroMemory(copy); }
+            });
+            if (!equal) return false;
         }
         return true;
     }
@@ -185,17 +209,12 @@ internal sealed class RotationMaterialPacket : IDisposable
         writer.WriteStartArray("fields");
         foreach (var value in values)
         {
-            char[] chars = value.Material.ExportCharacters();
-            try
-            {
-                writer.WriteStartObject();
-                writer.WriteString("field", value.Field);
-                writer.WriteString("destination", value.Destination);
-                writer.WriteString("version", value.Version);
-                writer.WriteString("value", chars);
-                writer.WriteEndObject();
-            }
-            finally { Array.Clear(chars); }
+            writer.WriteStartObject();
+            writer.WriteString("field", value.Field);
+            writer.WriteString("destination", value.Destination);
+            writer.WriteString("version", value.Version);
+            value.Material.UseUtf8(writer, static (utf8, w) => w.WriteString("value", utf8));
+            writer.WriteEndObject();
         }
         writer.WriteEndArray();
         writer.WriteEndObject();
@@ -305,6 +324,93 @@ internal sealed record RotationMaterialWindow(
 {
     public override string ToString() => "[RotationMaterialWindow]";
 }
+internal sealed record RotationMaterialRecovery(
+    [property: JsonRequired] RotationMaterialStamp Stamp,
+    [property: JsonRequired] bool OriginalSettled,
+    [property: JsonRequired] bool ExcludesLateWork,
+    [property: JsonRequired] bool BorrowedPreserved,
+    [property: JsonRequired] bool CompleteInventory,
+    [property: JsonRequired] int OriginalReads,
+    [property: JsonRequired] int OwnedSetupCount,
+    [property: JsonRequired] int MappedSecretCount,
+    [property: JsonRequired] int BackendResourceCount,
+    [property: JsonRequired] int ActiveRegistrations,
+    [property: JsonRequired] int PendingDeliveries,
+    [property: JsonRequired] int PendingWork)
+{
+    internal bool Releasable => OriginalSettled && ExcludesLateWork && BorrowedPreserved &&
+        CompleteInventory && PendingDeliveries == 0 && PendingWork == 0 &&
+        ActiveRegistrations is >= 0 and <= 2 && OriginalReads is >= 0 and <= 1 &&
+        OwnedSetupCount is >= 0 and <= 1 && MappedSecretCount >= 0 && BackendResourceCount >= 0;
+    public override string ToString() => "[RotationMaterialRecovery]";
+}
+
+internal sealed class RotationMaterialRelease
+{
+    internal string RecoverEventId { get; }
+    internal string CensusHash { get; }
+    private RotationMaterialRelease(string recoverEventId, string censusHash) =>
+        (RecoverEventId, CensusHash) = (recoverEventId, censusHash);
+
+    internal static string Fingerprint(RotationMaterialRecovery recovery)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            recovery.Stamp,
+            recovery.OriginalSettled,
+            recovery.ExcludesLateWork,
+            recovery.BorrowedPreserved,
+            recovery.CompleteInventory,
+            recovery.OriginalReads,
+            recovery.OwnedSetupCount,
+            recovery.MappedSecretCount,
+            recovery.BackendResourceCount,
+            recovery.ActiveRegistrations,
+            recovery.PendingDeliveries,
+            recovery.PendingWork
+        }, InfisicalLifecycleFamilies.Options);
+        try { return Convert.ToHexString(SHA256.HashData(bytes)); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    internal static RotationMaterialRelease Admit(
+        RotationMaterialRoot root,
+        RotationMaterialRecovery recovery,
+        bool readAttempted = false,
+        SecretStatus? observedStatus = null,
+        RotationMaterialWindow? acceptedWindow = null,
+        long priorSequence = -1,
+        DateTimeOffset priorAt = default,
+        IReadOnlySet<string>? seenEvents = null)
+    {
+        RotationMaterialTrial.Require(recovery is not null && recovery.Stamp is not null &&
+            recovery.Stamp.Root == root &&
+            recovery.Stamp.ClockAuthority == "provider-application-clock" &&
+            RotationMaterialTrial.Text(recovery.Stamp.EventId) &&
+            (seenEvents is null || !seenEvents.Contains(recovery.Stamp.EventId)) &&
+            RotationMaterialTrial.Text(recovery.Stamp.RegistrationId) &&
+            recovery.Stamp.Sequence > priorSequence &&
+            recovery.Stamp.At != default && recovery.Stamp.At.Offset == TimeSpan.Zero &&
+            recovery.Stamp.At >= priorAt && recovery.Releasable, "cleanup-incomplete");
+
+        if (!readAttempted)
+            RotationMaterialTrial.Require(recovery!.OriginalReads == 0, "cleanup-incomplete");
+        else if (observedStatus is SecretStatus.Success or SecretStatus.Denied)
+            RotationMaterialTrial.Require(recovery!.OriginalReads == 1, "cleanup-incomplete");
+        else
+            RotationMaterialTrial.Require(recovery!.OriginalReads is >= 0 and <= 1, "cleanup-incomplete");
+
+        if (acceptedWindow is not null)
+            RotationMaterialTrial.Require(recovery!.OriginalReads == acceptedWindow.OriginalReads &&
+                recovery.Stamp.Sequence > acceptedWindow.Stamp.Sequence &&
+                recovery.Stamp.At >= acceptedWindow.Stamp.At, "cleanup-incomplete");
+
+        return new(recovery!.Stamp.EventId, Fingerprint(recovery));
+    }
+
+    public override string ToString() => "[RotationMaterialRelease]";
+}
+
 internal sealed record RotationMaterialCleanup(
     [property: JsonRequired] RotationMaterialRoot Root,
     [property: JsonRequired] bool OriginalSettled,
@@ -331,5 +437,7 @@ internal interface IInfisicalRotationMaterialSource
     ValueTask<RotationMaterialAuthentication> AuthenticateAsync(RotationMaterialArm arm,
         RotationMaterialPacket actual, RotationMaterialPacket wrong, CancellationToken token);
     ValueTask<RotationMaterialWindow> CompleteAsync(RotationMaterialArm arm, SecretStatus status, CancellationToken token);
-    ValueTask<RotationMaterialCleanup> CloseAsync(RotationMaterialRoot root, CancellationToken token);
+    ValueTask<RotationMaterialRecovery> RecoverAsync(RotationMaterialRoot root, CancellationToken token);
+    ValueTask<RotationMaterialCleanup> ReleaseAsync(RotationMaterialRoot root, RotationMaterialRelease release,
+        CancellationToken token);
 }

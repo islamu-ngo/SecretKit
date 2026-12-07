@@ -41,7 +41,9 @@ public sealed class InfisicalAuthTemplatePermissionHistoryTests
         }
         finally
         {
-            verifier.Check(await source.StepAsync(root, AuthTemplatePermissionStep.Close, null, CancellationToken.None), AuthTemplatePermissionStep.Close);
+            var recovered = await source.StepAsync(root, AuthTemplatePermissionStep.Recover, null, CancellationToken.None);
+            var release = AuthTemplatePermissionRelease.Admit(verifier, recovered);
+            verifier.Check(await source.ReleaseAsync(root, release, CancellationToken.None), AuthTemplatePermissionStep.Release);
             foreach (var actor in packet.Actors) actor.Erase();
         }
         await InfisicalAuthTemplatePermissionEffectTests.Clean(provider);

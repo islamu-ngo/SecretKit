@@ -37,7 +37,7 @@ internal sealed class InfisicalGatewayObserver(InfisicalLifecycleObservers chann
         var authority = new ManagementAuthority(client.Authority, observer, organizationId);
         SecretOutcome<GatewaySummary> result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, request.Target), cancellationToken: token);
-        if (result.IsSuccess && result.Value.Name != name)
+        if (!result.IsSuccess || result.Value.Id != facts.GatewayId || result.Value.Name != name)
             throw new NativeCaseFailureException("observer-unavailable");
         return result;
     }
@@ -86,16 +86,25 @@ internal sealed class InfisicalGatewayObserver(InfisicalLifecycleObservers chann
         return new(facts.GatewayId, facts.IssuedTokens, facts.EnrolledAgents);
     }
 
-    public async ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name,
+    public async ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
         IInfisicalTokenSource setup, CancellationToken token)
     {
+        if (!Guid.TryParseExact(expectedGatewayId, "D", out _))
+            return SecretStatus.Invalid;
+        CleanupCapability capability = await channel.PostAsync<CleanupCapability>("gateway/cleanup-capability",
+            writer => Owned(writer, organizationId, name), token);
+        if (capability.OrganizationId != organizationId || capability.OwnedName != name ||
+            capability.Contract != "atomic-id-and-name-v1")
+            return SecretStatus.Unavailable;
         using var selected = await SelectedToken(setup, token);
-        CleanupFacts facts = await channel.PostAsync<CleanupFacts>("gateway/cleanup", writer =>
+        CleanupFacts facts = await channel.PostAsync<CleanupFacts>("gateway/cleanup-by-id", writer =>
         {
             Owned(writer, organizationId, name);
+            writer.WriteString("expectedGatewayId", expectedGatewayId);
             selected.Material.Use(value => writer.WriteString("setupToken", value));
         }, token);
         if (facts.OrganizationId != organizationId || facts.OwnedName != name ||
+            facts.GatewayId != expectedGatewayId ||
             facts.RemainingGateways != 0 || facts.RemainingAgents != 0 || facts.RemainingEnrollmentTokens != 0 ||
             facts.Status is not (SecretStatus.Success or SecretStatus.Absent))
             throw new NativeCaseFailureException("cleanup-incomplete");
@@ -134,8 +143,12 @@ internal sealed class InfisicalGatewayObserver(InfisicalLifecycleObservers chann
     {
         public override string ToString() => "[GatewayEnrollmentMeasurementFacts]";
     }
+    private sealed record CleanupCapability([property: JsonRequired] string OrganizationId,
+        [property: JsonRequired] string OwnedName, [property: JsonRequired] string Contract);
+
     private sealed record CleanupFacts([property: JsonRequired] string OrganizationId,
-        [property: JsonRequired] string OwnedName, [property: JsonRequired] SecretStatus Status,
+        [property: JsonRequired] string OwnedName, [property: JsonRequired] string GatewayId,
+        [property: JsonRequired] SecretStatus Status,
         [property: JsonRequired] int RemainingGateways, [property: JsonRequired] int RemainingAgents,
         [property: JsonRequired] int RemainingEnrollmentTokens)
     {

@@ -23,7 +23,8 @@ internal sealed class InfisicalMembershipExpiryObserver : IMembershipExpiryObser
         this.source = source;
     }
 
-    internal static InfisicalMembershipExpiryObserver? FromInputs(NativeEnvironment environment, string family)
+    internal static InfisicalMembershipExpiryObserver? FromInputs(NativeEnvironment environment, string family,
+        HttpMessageHandler? transport = null)
     {
         JsonElement input = environment.RequireFamilyInput(family);
         if (!input.TryGetProperty("observer", out JsonElement settings)) return null;
@@ -43,7 +44,7 @@ internal sealed class InfisicalMembershipExpiryObserver : IMembershipExpiryObser
             !settings.TryGetProperty("timeoutSeconds", out JsonElement timeout) ||
             timeout.ValueKind != JsonValueKind.Number || !timeout.TryGetInt32(out _))
             throw new NativeCaseFailureException("missing-input");
-        var channel = InfisicalLifecycleObservers.FromInputs(environment, family);
+        var channel = InfisicalLifecycleObservers.FromInputs(environment, family, transport);
         return channel is null ? null : new(channel, identity.GetString()!);
     }
 
@@ -175,6 +176,7 @@ internal sealed class InfisicalMembershipExpiryObserver : IMembershipExpiryObser
 
     private bool ValidIntent(MembershipExpiryIntent intent) =>
         intent is not null && intent.Attempt is { } attempt && Text(attempt.Id) && Text(attempt.CaseIdentity) &&
+        attempt.ProviderVersion == NativeEnvironment.AdmittedManagementRelease && Text(attempt.DeploymentId) &&
         Text(attempt.OrganizationId) && Text(attempt.ProjectId) && Enum.IsDefined(attempt.PrincipalKind) &&
         Text(attempt.PrincipalId) && Text(attempt.RuntimePrincipalId) &&
         (attempt.ExistingMembershipId is null || Text(attempt.ExistingMembershipId)) &&

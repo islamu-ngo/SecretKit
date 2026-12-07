@@ -44,19 +44,21 @@ internal static class ProjectsEffects
                     .FromValues([new("Witness", "witness", 1)])), token);
             template = seeded.Id;
         }
-        c.OwnProject(slug, owner: NativeIdentityRole.Administrative);
+        var ownership = c.OwnProjectCreate(slug, NativeIdentityRole.Administrative);
         Func<ManagementRequest<ProjectSummary>> request = () => ProjectOperations.CreateProject(c.OrganizationId,
             slug, slug, description, protection, defaults, template, kms);
         bool Match(ProjectSummary p) => p.Slug == slug && p.Name == slug && p.Description == description &&
             Field(p.HasDeleteProtection, protection) && (kms is null || Field(p.KmsSecretManagerKeyId, kms));
-        await c.CaseAsync(request, Match, async (applied, ct) =>
+        await c.CaseAsync(request, p => Match(p) && ownership.Acknowledge(p), async (applied, ct) =>
         {
             string? id = null;
             if (applied)
             {
-                SecretOutcome<ProjectSummary> owned = await c.FindOwnedProjectAsync(slug, ct);
-                if (!owned.IsSuccess) return false;
-                id = owned.Value.Id;
+                id = ownership.Id ?? throw new NativeCaseFailureException("observer-unavailable");
+                SecretOutcome<ProjectSummary> creator = await c.ExecuteAsync(
+                    () => ProjectOperations.GetProjectBySlug(c.OrganizationId, slug), NativeIdentityRole.Administrative, ct);
+                if (!creator.IsSuccess) return false;
+                c.Probe.Contract(creator.Value.Id == id, NativeFailure.ContractMismatch);
                 await c.AddObserversAsync(id, ct, NativeIdentityRole.Administrative);
             }
             SecretOutcome<ProjectSummary> observed = await c.ExecuteAsync(
@@ -69,7 +71,7 @@ internal static class ProjectsEffects
             IReadOnlyList<ProjectEnvironmentReference> environments = observed.Value.Environments.Value;
             return template is not null ? environments.Any(e => e.Slug == "witness") :
                 defaults ? environments.Count > 0 : environments.Count == 0;
-        }, token);
+        }, token, captureReceipt: ownership.Capture);
     }
 
     private static async ValueTask ProjectAsync(ProjectFamilyContext c, CancellationToken token)
@@ -143,7 +145,7 @@ internal static class ProjectsEffects
         string? slug = v is "name.omitted" or "slug.value" ? ProjectFamilyContext.FreshName() : null;
         // Register the new owned selector before dispatch so cleanup remains possible
         // after a renamed project, including an uncertain operation result.
-        if (slug is not null) c.OwnProject(slug, before.Id);
+        if (slug is not null) c.OwnProjectAlias(slug, before.Id);
         string? description = v == "description.value" ? ProjectFamilyContext.FreshName() : null;
         bool? protection = BooleanVariant(v, "deleteProtection");
         int? retention = v == "auditRetentionDays.value" ? 7 : null;
@@ -372,11 +374,7 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
     internal async ValueTask<bool> ReadAsync(NativeIdentityRole role, bool allowed, CancellationToken token)
     {
         await using InfisicalConnection reader = context.Environment.CreateClient(role);
-        bool matched = await ReadAsync(reader, allowed, token);
-        if (matched && allowed && role == NativeIdentityRole.Runtime)
-            context.Environment.ConfirmPrerequisite(context.Definition.Key.Scope,
-                "selected-runtime-identity", NativeObservation.Matched);
-        return matched;
+        return await ReadAsync(reader, allowed, token);
     }
 
     internal async ValueTask<bool> ReadAsync(InfisicalConnection reader, bool allowed, CancellationToken token)

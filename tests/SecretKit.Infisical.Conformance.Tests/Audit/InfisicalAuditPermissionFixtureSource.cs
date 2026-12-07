@@ -8,6 +8,7 @@ namespace SecretKit.Infisical.Conformance.Tests;
 internal sealed class InfisicalAuditPermissionFixtureSource(InfisicalAuditPermissionFixture provider) : HttpMessageHandler
 {
     private readonly ECDsa coordinator = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    internal int ReleaseAttempts { get; private set; }
     internal InfisicalAuditPermissionSource CreateClient() => new(
         new(provider.Input(AuditPermissionContract.Operations[0], AuditPermissionAction.Read).Observer, this,
             length => { var bytes = new byte[length]; provider.Copies.Add(bytes); return bytes; }),
@@ -24,7 +25,8 @@ internal sealed class InfisicalAuditPermissionFixtureSource(InfisicalAuditPermis
             if (request.RequestUri!.AbsolutePath != "/audit-permission/step") return new(HttpStatusCode.NotFound);
             var root = body.GetProperty("root").Deserialize<AuditPermissionRoot>(AuditPermissionContract.Options)!;
             var step = (AuditPermissionStep)body.GetProperty("step").GetInt32();
-            if (step == AuditPermissionStep.Close) await provider.SealAndDrainAsync();
+            if (step == AuditPermissionStep.Release) ReleaseAttempts++;
+            if (step == AuditPermissionStep.Recover) await provider.SealAndDrainAsync(root);
             if (step is AuditPermissionStep.PublishedBefore or AuditPermissionStep.PublishedAfter) await provider.FencePublicationAsync();
             var packet = provider.Step(root, step, body.TryGetProperty("capability", out var cap) ? cap.GetString() : null);
             if (provider.Fault == "interrupted-open" && step == AuditPermissionStep.Open)

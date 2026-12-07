@@ -68,8 +68,10 @@ internal sealed class LdapLoginTrial
         if (observer is null)
         {
             if (controlled) throw new NativeCaseFailureException("observer-unavailable");
+            c.Probe.Contract(c.Environment.DeclaresScope(c.Definition.Key.Scope, deployment,
+                NativeEnvironment.AdmittedManagementRelease), NativeFailure.MissingInput);
             observer = InfisicalLdapLoginObserver.FromInputs(c.Environment,
-                "C08-IM-" + InfisicalIdentityFamilies.Family(c.Definition));
+                "C08-IM-" + InfisicalIdentityFamilies.Family(c.Definition), c.LdapObserverTransport);
         }
         if (observer is null) throw new NativeCaseFailureException("observer-unavailable");
         string nonce = c.Required("ldapRootNonce");
@@ -101,7 +103,7 @@ internal sealed class LdapLoginTrial
             TimeSpan.FromSeconds(duration));
         var attempt = new LdapDirectoryAttempt(Guid.NewGuid().ToString("D"),
             c.Definition.Key.Operation + "/" + c.Variant + "/" + c.Definition.Key.Case,
-            "v0.166.3", deployment, c.OrganizationId, nonce, url, dn, search, username,
+            NativeEnvironment.AdmittedManagementRelease, deployment, c.OrganizationId, nonce, url, dn, search, username,
             controlled ? LdapLoginSource.ControlledFixture : LdapLoginSource.NativeProvider);
         // Registered first, so all later token/binding/identity/template ownership
         // is cleaned before the directory closes, even when Open loses its reply.
@@ -145,13 +147,13 @@ internal sealed class LdapLoginTrial
     internal async ValueTask<string> CreateTemplateAsync(string name, LdapServiceCredential credential,
         CancellationToken token)
     {
-        Action<string> acknowledge = IdentityTemplatesEffects.Own(c, IdentityTemplateAuthMethod.Ldap, [name]);
+        var owned = new OwnedIdentityTemplate(c, IdentityTemplateAuthMethod.Ldap, name);
         using var fields = new IdentityTemplateLdapFields(Directory.Attempt.Url, Directory.Attempt.BindDn,
             credential == LdapServiceCredential.Original ? credentials.Original : credentials.Rotated,
             Directory.Attempt.SearchBase, c.Optional("ldapCaCertificate"));
         var template = await c.NeedAsync(() => IdentityTemplatesEffects.Create(c, name, fields),
-            NativeIdentityRole.Setup, token);
-        acknowledge(template.Id);
+            NativeIdentityRole.Setup, token, owned.Capture);
+        c.Probe.Contract(owned.Acknowledge(template), NativeFailure.MissingPrerequisite);
         return template.Id;
     }
 

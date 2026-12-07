@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.TestFixtures;
 
@@ -76,8 +79,11 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode is "effect-mismatch" or "contract-mismatch" or
             "observer-unavailable" or "cleanup-incomplete").IsTrue().Because(result.ReasonCode);
-        await Assert.That(provider.Source.Registrations).IsEqualTo(0);
-        await Assert.That(provider.ResidualCount).IsEqualTo(fault is "cleanup" or "replay" or "late" ? 1 : 0);
+        bool quarantined = fault is "cleanup" or "replay" or "late" or "borrowed-damage";
+        await Assert.That(provider.Source.Registrations).IsEqualTo(quarantined ? 1 : 0);
+        await Assert.That(provider.ResidualCount).IsEqualTo(quarantined ? 1 : 0);
+        if (fault is "replay" or "late" or "borrowed-damage")
+            await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
         if (fault == "lost-open")
             await Assert.That(provider.Requests.Count).IsEqualTo(0);
         if (fault == "collision")
@@ -85,6 +91,38 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
             await Assert.That(provider.Requests.Count).IsEqualTo(0);
             await Assert.That(provider.Commits.Count).IsEqualTo(0);
         }
+    }
+
+    [Test]
+    [Arguments("late")]
+    [Arguments("replay")]
+    [Arguments("pending-delivery")]
+    public async Task IneligibleBulkRecoveryCannotAuthorizeStorageRemovalOrDropRegistration(string fault)
+    {
+        await using var provider = new InfisicalBulkAuxiliaryFixture(fault);
+        var result = await Run(provider, "UpdateSecretsAsync", "comment.value", "independent-effect");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(provider.ResidualCount).IsEqualTo(1);
+        await Assert.That(provider.Source.Registrations).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("lost-complete", "observer-unavailable")]
+    [Arguments("wrong-shape", "observer-unavailable")]
+    [Arguments("ignored", "effect-mismatch")]
+    public async Task RejectedBulkRecoveryRetainsPrimaryDiagnosisAndOwnedStorage(string fault, string expectedReason)
+    {
+        await using var provider = new InfisicalBulkAuxiliaryFixture(fault) { SecondaryFault = "recover-pending" };
+        var result = await Run(provider, "UpdateSecretsAsync", "comment.value", "independent-effect");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(provider.ResidualCount).IsEqualTo(1);
+        await Assert.That(provider.Source.Registrations).IsEqualTo(1);
     }
 
     [Test]
@@ -137,10 +175,240 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
         }
         finally
         {
-            var cleanup = await source.CloseAsync(root, CancellationToken.None);
-            await Assert.That(cleanup.RootAbsent && cleanup.OriginalSettled && cleanup.LateWorkExcluded).IsTrue();
+            var recovered = await source.RecoverAsync(root, CancellationToken.None);
+            var release = BulkAuxiliaryRelease.Admit(root, recovered, null, DispatchEvidence.NotDispatched,
+                null, 0, default);
+            var cleanup = await source.ReleaseAsync(root, release, CancellationToken.None);
+            await Assert.That(cleanup.RootAbsent && cleanup.OriginalSettled && cleanup.LateWorkExcluded &&
+                cleanup.Registrations == 0 && cleanup.PendingDeliveries == 0).IsTrue();
             InfisicalBulkAuxiliaryCalibrationTests.Erase(input);
         }
+    }
+
+    [Test]
+    [Arguments("undeclared")]
+    [Arguments("stale")]
+    [Arguments("other-deployment")]
+    [Arguments("other-scope")]
+    [Arguments("matching")]
+    public async Task NativeBulkAuxiliaryChecksScopeBeforeProtectedBaselineOpen(string declaration)
+    {
+        await using var provider = new InfisicalBulkAuxiliaryFixture();
+        var definition = InfisicalBulkAuxiliaryCalibrationTests.Definition("CreateSecretsAsync",
+            "metadata.encrypted", "independent-effect");
+        var input = InfisicalBulkAuxiliaryCalibrationTests.Input("CreateSecretsAsync",
+            "metadata.encrypted", "independent-effect") with
+        {
+            ProviderRevision = NativeEnvironment.AdmittedRuntimeRelease,
+            DeploymentId = "owned-local"
+        };
+        NativeProviderScope[] scopes = declaration switch
+        {
+            "matching" => [new("local", "Infisical", "owned-local", NativeEnvironment.AdmittedRuntimeRelease,
+                "runtime", "observer", "setup", "denied", "administrative")],
+            "stale" => [new("local", "Infisical", "owned-local", "v0.166.3",
+                "runtime", "observer", "setup", "denied", "administrative")],
+            "other-deployment" => [new("local", "Infisical", "other-deployment", NativeEnvironment.AdmittedRuntimeRelease,
+                "runtime", "observer", "setup", "denied", "administrative")],
+            "other-scope" => [new("other-scope", "Infisical", "owned-local", NativeEnvironment.AdmittedRuntimeRelease,
+                "runtime", "observer", "setup", "denied", "administrative")],
+            _ => []
+        };
+        var observer = new
+        {
+            endpoint = "https://bulk-source.invalid/",
+            token = "private-source-token",
+            identity = provider.Source.Identity,
+            timeoutSeconds = 15
+        };
+        try
+        {
+            using var env = provider.Environment(
+                InfisicalBulkAuxiliaryCalibrationTests.Family(definition, input, observer),
+                declaredScopes: scopes);
+            var registry = new NativeCaseRegistry();
+            InfisicalStaticFamilies.Register(registry, env, [definition],
+                bulkAuxiliaryTransport: provider.Source.Transport);
+            var result = (await NativeCaseRunner.RunAsync(registry, [definition], CancellationToken.None)).Single();
+            if (declaration == "matching")
+            {
+                await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
+                await Assert.That(provider.Source.Opens).IsEqualTo(1);
+                await Assert.That(provider.Source.Observations).IsEqualTo(1);
+                await Assert.That(provider.Source.Recoveries).IsEqualTo(1);
+                await Assert.That(provider.Source.Releases).IsEqualTo(1);
+                await Assert.That(provider.ResidualCount).IsEqualTo(0);
+                await Assert.That(provider.Source.Registrations).IsEqualTo(0);
+            }
+            else
+            {
+                await Assert.That(result.Passed).IsFalse();
+                await Assert.That(result.ReasonCode).IsEqualTo("missing-input");
+                await Assert.That(provider.Source.Opens).IsEqualTo(0);
+                await Assert.That(provider.Source.Recoveries).IsEqualTo(0);
+                await Assert.That(provider.Requests.Count).IsEqualTo(0);
+                await Assert.That(provider.ResidualCount).IsEqualTo(0);
+            }
+        }
+        finally { InfisicalBulkAuxiliaryCalibrationTests.Erase(input); }
+    }
+
+    [Test]
+    [Arguments("late-request")]
+    [Arguments("borrowed-damage")]
+    public async Task ChangedBulkStateAfterRecoveryInvalidatesReleaseAtRemoval(string drift)
+    {
+        await using var provider = new InfisicalBulkAuxiliaryFixture();
+        provider.Source.OnRecovered = root =>
+        {
+            if (drift == "late-request") provider.RecordLateRequest(root.Id);
+            else provider.RecordBorrowedDamage();
+        };
+        var result = await Run(provider, "UpdateSecretsAsync", "comment.value", "independent-effect");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(provider.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(provider.Source.ReleaseRequests).IsEqualTo(1);
+        await Assert.That(provider.Source.Releases).IsEqualTo(0);
+        await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(provider.ResidualCount).IsEqualTo(1);
+        await Assert.That(provider.Source.Registrations).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("recovery-requests")]
+    [Arguments("recovery-commits")]
+    [Arguments("recovery-request-id")]
+    [Arguments("recovery-registration")]
+    [Arguments("recovery-sequence")]
+    [Arguments("recovery-owned-keys")]
+    public async Task BulkRecoveryCannotRewriteSettledFactsOrContradictReceipt(string fault)
+    {
+        await using var provider = new InfisicalBulkAuxiliaryFixture();
+        var result = await Run(provider, "CreateSecretsAsync", "metadata.encrypted", "independent-effect",
+            new Tampered(provider.Source, fault));
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(provider.Source.Recoveries).IsEqualTo(1);
+        await Assert.That(provider.Source.ReleaseRequests).IsEqualTo(0);
+        await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(provider.ResidualCount).IsEqualTo(1);
+        await Assert.That(provider.Source.Registrations).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task FormerDestructiveBulkCloseCannotRemoveOwnedStorage()
+    {
+        await using var provider = new InfisicalBulkAuxiliaryFixture();
+        using var env = provider.Environment(new { });
+        var input = InfisicalBulkAuxiliaryCalibrationTests.Input("CreateSecretsAsync", "metadata.encrypted", "independent-effect");
+        var root = InfisicalBulkAuxiliaryCalibrationTests.Root(env,
+            InfisicalBulkAuxiliaryCalibrationTests.Definition("CreateSecretsAsync", "metadata.encrypted", "independent-effect"),
+            input, provider.Source.Kind);
+        var source = provider.Source.CreateObserver();
+        try
+        {
+            var opened = await source.OpenAsync(root, input.Baseline, CancellationToken.None);
+            foreach (var row in opened.Baseline) row.Erase();
+            using var http = new HttpClient(provider.Source.Transport);
+            using var closeResponse = await PostDirectAsync(http, "bulk-auxiliary/close",
+                new { schemaVersion = 1, nonce = Guid.NewGuid().ToString("N"), root });
+            await Assert.That(closeResponse.StatusCode).IsEqualTo(HttpStatusCode.Gone);
+            await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(provider.ResidualCount).IsEqualTo(1);
+            await Assert.That(provider.Source.Registrations).IsEqualTo(1);
+
+            var recovered = await source.RecoverAsync(root, CancellationToken.None);
+            var release = BulkAuxiliaryRelease.Admit(root, recovered, opened, DispatchEvidence.NotDispatched,
+                null, opened.Sequence, opened.At);
+            var cleanup = await source.ReleaseAsync(root, release, CancellationToken.None);
+            await Assert.That(cleanup.RootAbsent && cleanup.Registrations == 0).IsTrue();
+            await Assert.That(provider.ResidualCount).IsEqualTo(0);
+            await Assert.That(provider.Source.Registrations).IsEqualTo(0);
+        }
+        finally { InfisicalBulkAuxiliaryCalibrationTests.Erase(input); }
+    }
+
+    [Test]
+    public async Task DirectBulkRecoveryAndReleaseHttpBoundariesEnforceSingleUse()
+    {
+        await using var provider = new InfisicalBulkAuxiliaryFixture();
+        using var env = provider.Environment(new { });
+        var input = InfisicalBulkAuxiliaryCalibrationTests.Input("CreateSecretsAsync", "metadata.encrypted", "independent-effect");
+        var root = InfisicalBulkAuxiliaryCalibrationTests.Root(env,
+            InfisicalBulkAuxiliaryCalibrationTests.Definition("CreateSecretsAsync", "metadata.encrypted", "independent-effect"),
+            input, provider.Source.Kind);
+        var source = provider.Source.CreateObserver();
+        try
+        {
+            var opened = await source.OpenAsync(root, input.Baseline, CancellationToken.None);
+            foreach (var row in opened.Baseline) row.Erase();
+            using var http = new HttpClient(provider.Source.Transport);
+
+            using (var premature = await PostDirectAsync(http, "bulk-auxiliary/release",
+                new { schemaVersion = 1, nonce = Guid.NewGuid().ToString("N"), root, recoverEvent = "missing", censusHash = "missing" }))
+                await Assert.That(premature.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+            await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(provider.ResidualCount).IsEqualTo(1);
+
+            var first = await RecoverDirectAsync(http, root);
+            string firstHash = first.Fingerprint();
+
+            using (var tampered = await PostDirectAsync(http, "bulk-auxiliary/release",
+                new { schemaVersion = 1, nonce = Guid.NewGuid().ToString("N"), root, recoverEvent = first.EventId, censusHash = "tampered" }))
+                await Assert.That(tampered.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+            // Grant is single-use: original hash is rejected after the failed attempt consumed it.
+            using (var exhausted = await PostDirectAsync(http, "bulk-auxiliary/release",
+                new { schemaVersion = 1, nonce = Guid.NewGuid().ToString("N"), root, recoverEvent = first.EventId, censusHash = firstHash }))
+                await Assert.That(exhausted.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+            await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(provider.ResidualCount).IsEqualTo(1);
+
+            var second = await RecoverDirectAsync(http, root);
+            string secondHash = second.Fingerprint();
+            using (var admitted = await PostDirectAsync(http, "bulk-auxiliary/release",
+                new { schemaVersion = 1, nonce = Guid.NewGuid().ToString("N"), root, recoverEvent = second.EventId, censusHash = secondHash }))
+                await Assert.That(admitted.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(1);
+            await Assert.That(provider.ResidualCount).IsEqualTo(0);
+            await Assert.That(provider.Source.Registrations).IsEqualTo(0);
+
+            using (var replay = await PostDirectAsync(http, "bulk-auxiliary/release",
+                new { schemaVersion = 1, nonce = Guid.NewGuid().ToString("N"), root, recoverEvent = second.EventId, censusHash = secondHash }))
+                await Assert.That(replay.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+            await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(1);
+        }
+        finally { InfisicalBulkAuxiliaryCalibrationTests.Erase(input); }
+    }
+
+    private static async Task<HttpResponseMessage> PostDirectAsync(HttpClient http, string path, object body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://bulk-source.invalid/" + path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "private-source-token");
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(body, BulkAuxiliaryContract.Options);
+        try
+        {
+            request.Content = new ByteArrayContent(bytes);
+            request.Content.Headers.ContentType = new("application/json");
+            return await http.SendAsync(request, CancellationToken.None);
+        }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static async Task<BulkAuxiliaryRecovery> RecoverDirectAsync(HttpClient http, BulkAuxiliaryRoot root)
+    {
+        using var response = await PostDirectAsync(http, "bulk-auxiliary/recover",
+            new { schemaVersion = 1, nonce = Guid.NewGuid().ToString("N"), root });
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        byte[] payload = await response.Content.ReadAsByteArrayAsync();
+        try
+        {
+            using var doc = JsonDocument.Parse(payload);
+            return doc.RootElement.GetProperty("facts").Deserialize<BulkAuxiliaryRecovery>(BulkAuxiliaryContract.Options)!;
+        }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(payload); }
     }
 
     [Test]
@@ -242,9 +510,24 @@ public sealed class InfisicalBulkAuxiliaryEffectTests
             var s = await source.ObserveAsync(root, token);
             return fault == "event" ? s with { FenceEvent = "foreign" } : s;
         }
-        public async ValueTask<BulkAuxiliaryCleanup> CloseAsync(BulkAuxiliaryRoot root, CancellationToken token)
+        public async ValueTask<BulkAuxiliaryRecovery> RecoverAsync(BulkAuxiliaryRoot root, CancellationToken token)
         {
-            var c = await source.CloseAsync(root, token);
+            var r = await source.RecoverAsync(root, token);
+            return fault switch
+            {
+                "recovery-requests" => r with { OriginalRequests = 0, RequestId = null, CommittedRows = 0 },
+                "recovery-commits" => r with { CommittedRows = r.CommittedRows + 1 },
+                "recovery-request-id" => r with { RequestId = "foreign-request" },
+                "recovery-registration" => r with { Registration = "foreign" },
+                "recovery-sequence" => r with { Sequence = 0 },
+                "recovery-owned-keys" => r with { OwnedKeys = ["UNTOUCHED"] },
+                _ => r
+            };
+        }
+        public async ValueTask<BulkAuxiliaryCleanup> ReleaseAsync(BulkAuxiliaryRoot root,
+            BulkAuxiliaryRelease release, CancellationToken token)
+        {
+            var c = await source.ReleaseAsync(root, release, token);
             return fault == "cleanup" ? c with { PendingDeliveries = 1 } : c;
         }
     }

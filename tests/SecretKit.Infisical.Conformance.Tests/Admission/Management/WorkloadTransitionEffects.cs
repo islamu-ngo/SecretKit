@@ -12,31 +12,66 @@ namespace SecretKit.Infisical.Conformance.Tests;
 internal static class WorkloadTransitionEffects
 {
     internal static async ValueTask ExecuteAsync(IdentityAuthContext c, IWorkloadTransitionSource? source,
-        CancellationToken token)
+        CancellationToken token, HttpMessageHandler? observerTransport = null)
     {
         var input = WorkloadTransitionInput.FromScope(c.Core.Input);
         if (WorkloadTransitionContract.Gate(c.Definition, input) is not null)
         { c.Probe.Effect(NativeObservation.Unavailable); return; }
+        if (source is null)
+        {
+            WorkloadTransitionContract.Require(
+                input!.Profile.Revision == NativeEnvironment.AdmittedManagementRelease &&
+                c.Environment.DeclaresScope(c.Definition.Key.Scope, input.Profile.Deployment,
+                    NativeEnvironment.AdmittedManagementRelease),
+                "missing-input");
+            source = new InfisicalWorkloadTransitionSource(new(input.Observer, observerTransport),
+                input.Observer.Identity);
+        }
         var authorities = new WorkloadTransitionAuthorities(c.Required("setupIdentityId"), c.Required("runtimeIdentityId"),
             c.Required("deniedIdentityId"), c.Required("administrativeIdentityId"), c.Required("observerIdentityId"));
-        source ??= new InfisicalWorkloadTransitionSource(new(input!.Observer), input.Observer.Identity);
         var root = new WorkloadTransitionRoot(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"),
             c.Environment.Origin.AbsoluteUri, c.OrganizationId, c.Definition.Key.Operation, c.Variant,
             c.Definition.Key.Case, c.Definition.Key.Scope, source.Identity, source.Kind, authorities, input!.Profile);
         using var capability = SecretMaterial.FromText(input.Capability);
+        WorkloadTransitionTrial? retained = null;
+        bool disposed = false;
+
+        async ValueTask<bool> DisposeTrialAsync(CancellationToken _)
+        {
+            if (retained is null || disposed) return true;
+            disposed = true;
+            try
+            {
+                await retained.DisposeAsync();
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
         var trial = await WorkloadTransitionTrial.OpenAsync(source, root, capability, input.TimeoutSeconds,
-            owned => c.Core.Cleanup(async _ => { await owned.DisposeAsync(); return true; }), token);
+            owned =>
+            {
+                retained = owned;
+                c.Core.Cleanup(DisposeTrialAsync);
+            }, token);
         await WitnessAsync(c.Environment, root, trial, false, token);
         await trial.ArmAsync(token);
-        var receipt = await DispatchAsync(c.Environment, root, trial.Issued, token);
+        var receipt = await DispatchAsync(c.Environment, root, trial.Issued, token, trial.AttachReceipt);
         await trial.SettleAsync(receipt, token);
         await WitnessAsync(c.Environment, root, trial, true, token);
+        if (!await DisposeTrialAsync(token))
+        {
+            c.Probe.MarkCleanupIncomplete();
+            c.Environment.ConfirmPrerequisite(c.Definition.Key.Scope, "approved-sandbox-cleanup", NativeObservation.Mismatched);
+            throw new NativeCaseFailureException("cleanup-incomplete");
+        }
         c.Probe.Effect(trial.Outcome == WorkloadTransitionOutcome.Partial ?
             NativeObservation.Unavailable : NativeObservation.Matched);
     }
 
     internal static async ValueTask<WorkloadTransitionReceipt> DispatchAsync(NativeEnvironment env,
-        WorkloadTransitionRoot root, WorkloadTransitionIssuance issued, CancellationToken token)
+        WorkloadTransitionRoot root, WorkloadTransitionIssuance issued, CancellationToken token,
+        Action<Func<DispatchEvidence>>? attachReceipt = null)
     {
         var intent = WorkloadTransitionContract.Intent(root, issued);
         bool attach = WorkloadTransitionContract.Attach(root);
@@ -61,7 +96,8 @@ internal static class WorkloadTransitionEffects
                 verifyTlsCertificate: attach ? true : null, policy: new(600, 1800, 2000));
             return await OriginalAsync(env, root, () => attach ?
                 WorkloadIdentityAuthenticationOperations.AttachKubernetesAuth(root.Organization, issued.Target.Identity, input) :
-                WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(root.Organization, issued.Target.Identity, input), token);
+                WorkloadIdentityAuthenticationOperations.UpdateKubernetesAuth(root.Organization, issued.Target.Identity, input),
+                token, attachReceipt);
         }
         if (WorkloadTransitionContract.Mechanism(root) == "oidc")
         {
@@ -72,7 +108,8 @@ internal static class WorkloadTransitionEffects
                 templateId: template, policy: new(600, 1800, 2000));
             return await OriginalAsync(env, root, () => attach ?
                 WorkloadIdentityAuthenticationOperations.AttachOidcAuth(root.Organization, issued.Target.Identity, input) :
-                WorkloadIdentityAuthenticationOperations.UpdateOidcAuth(root.Organization, issued.Target.Identity, input), token);
+                WorkloadIdentityAuthenticationOperations.UpdateOidcAuth(root.Organization, issued.Target.Identity, input),
+                token, attachReceipt);
         }
         // Empty static keys remain an explicit primary gate. Constructing a legal
         // SDK input does not authorize fabricating an accepted native response.
@@ -80,11 +117,13 @@ internal static class WorkloadTransitionEffects
     }
 
     internal static async ValueTask<WorkloadTransitionReceipt> OriginalAsync<T>(NativeEnvironment env,
-        WorkloadTransitionRoot root, Func<ManagementRequest<T>> factory, CancellationToken token) where T : notnull
+        WorkloadTransitionRoot root, Func<ManagementRequest<T>> factory, CancellationToken token,
+        Action<Func<DispatchEvidence>>? attachReceipt = null) where T : notnull
     {
         var client = env.CreateManagementClient();
         using var request = factory();
         var receipt = client.CreateReceipt(request);
+        attachReceipt?.Invoke(() => receipt.Evidence);
         bool presend = root.Boundary == "cancellation-boundary", lost = root.Boundary == "lost-response-no-replay";
         var role = root.Boundary == "denied-authority" ? NativeIdentityRole.Denied : NativeIdentityRole.Administrative;
         var barrier = presend ? new ProjectTokenBarrier(env.Tokens(role)) : null;
@@ -155,7 +194,7 @@ internal static class WorkloadTransitionEffects
             string? hash = null;
             if (login is not null)
             {
-                hash = WorkloadTransitionContract.Hash(login.Token.Material.Reveal());
+                hash = WorkloadTransitionContract.HashMaterial(login.Token.Material);
                 foreach (var canary in new[] { issued.Target, issued.Control })
                 {
                     bool readAllowed = canary.Identity == principal.Identity;
@@ -175,7 +214,7 @@ internal static class WorkloadTransitionEffects
             await ReadAsync(env, credential.Material, issued.Target, allowed, token);
             string identity = role == NativeIdentityRole.Runtime ? root.Authorities.Runtime :
                 role == NativeIdentityRole.Denied ? root.Authorities.Denied : root.Authorities.Observer;
-            controls.Add(new(WorkloadTransitionContract.Hash(credential.Material.Reveal()), identity,
+            controls.Add(new(WorkloadTransitionContract.HashMaterial(credential.Material), identity,
                 issued.Target.Project, issued.Target.CanaryKey, allowed));
         }
         await trial.ObserveAsync(phase, attempts.ToArray(), controls.ToArray(), token);
@@ -188,7 +227,8 @@ internal static class WorkloadTransitionEffects
         var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
             new InfisicalSecretAddress(canary.Project, "witness", "/", canary.CanaryKey)), token);
         using var read = result.IsSuccess ? result.Value : null;
-        WorkloadTransitionContract.Require(allowed ? read is not null && read.Material.Reveal() == canary.CanaryValue :
+        WorkloadTransitionContract.Require(allowed ? read is not null &&
+            WorkloadTransitionContract.SameMaterial(read.Material, canary.CanaryValue) :
             result.Status == SecretStatus.Denied, "effect-mismatch");
     }
     private sealed class Tokens(SecretMaterial material) : IInfisicalTokenSource

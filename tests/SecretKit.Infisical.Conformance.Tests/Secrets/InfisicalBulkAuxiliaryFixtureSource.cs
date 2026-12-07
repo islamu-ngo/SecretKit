@@ -9,16 +9,26 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // It cannot create effects from an expected row or the returned SDK metadata.
 internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliaryFixture provider) : IBulkAuxiliarySource
 {
+    private sealed record RecoveryGrant(BulkAuxiliaryRoot Root, string RecoverEvent, string CensusHash,
+        string Registration, long Sequence, DateTimeOffset At);
+
     public BulkAuxiliarySourceKind Kind => BulkAuxiliarySourceKind.ControlledFixture;
     public string Identity => "controlled-bulk-storage";
-    internal int Opens { get; private set; }
-    internal int Observations { get; private set; }
-    internal int Registrations => sessions.Count;
+    private int opens, observations, recoveries, releases, releaseRequests;
+    internal int Opens { get { lock (provider.Gate) return opens; } }
+    internal int Observations { get { lock (provider.Gate) return observations; } }
+    internal int Recoveries { get { lock (provider.Gate) return recoveries; } }
+    internal int Releases { get { lock (provider.Gate) return releases; } }
+    internal int ReleaseRequests { get { lock (provider.Gate) return releaseRequests; } }
+    internal int Registrations { get { lock (provider.Gate) return sessions.Count; } }
     internal bool LoseResponse { get; set; }
     internal TaskCompletionSource ResponseRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal Action<BulkAuxiliaryRoot>? OnRecovered { get; set; }
+    internal HttpMessageHandler Transport => new Channel(this);
     internal List<BulkAuxiliaryFence> Fences { get; } = [];
     private readonly Dictionary<string, BulkAuxiliaryBinding> sessions = [];
     private readonly Dictionary<string, BulkAuxiliaryFence> fences = [];
+    private readonly Dictionary<string, RecoveryGrant> grants = [];
     internal IBulkAuxiliarySource CreateObserver(Func<int, byte[]>? allocate = null) =>
         new InfisicalBulkAuxiliarySource(new(new(new("https://bulk-source.invalid/"),
             "private-source-token", Identity, 15), new Channel(this), allocate), Identity, Kind);
@@ -29,15 +39,17 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            byte[] bytes = await request.Content!.ReadAsByteArrayAsync(token);
+            byte[] bytes = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(token);
             using var owned = new PrivateBytes(bytes);
-            using var document = JsonDocument.Parse(bytes);
             if (request.Headers.Authorization?.Parameter != "private-source-token") return new(HttpStatusCode.Forbidden);
+            string action = request.RequestUri!.AbsolutePath.Split('/').Last();
+            if (action == "close") return new(HttpStatusCode.Gone);
+            using var document = JsonDocument.Parse(bytes.Length == 0 ? "{}"u8.ToArray() : bytes);
             var command = document.RootElement;
             T Read<T>(string name) => command.GetProperty(name).Deserialize<T>(InfisicalStaticFamilies.Options)!;
             var root = Read<BulkAuxiliaryRoot>("root");
             object facts;
-            switch (request.RequestUri!.AbsolutePath.Split('/').Last())
+            switch (action)
             {
                 case "open":
                     var baseline = Read<BulkAuxiliaryRow[]>("baseline");
@@ -48,8 +60,16 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
                     facts = await source.CompleteAsync(root, Read<DispatchEvidence>("receipt"), token); break;
                 case "observe":
                     facts = await source.ObserveAsync(root, token); break;
-                case "close":
-                    facts = await source.CloseAsync(root, token); break;
+                case "recover":
+                    facts = await source.RecoverAsync(root, token); break;
+                case "release":
+                    if (!command.TryGetProperty("recoverEvent", out var re) || re.ValueKind != JsonValueKind.String ||
+                        !command.TryGetProperty("censusHash", out var ch) || ch.ValueKind != JsonValueKind.String)
+                        return new(HttpStatusCode.Conflict);
+                    var released = source.TryRelease(root, re.GetString()!, ch.GetString()!, token);
+                    if (released is null) return new(HttpStatusCode.Conflict);
+                    facts = released;
+                    break;
                 default: throw new NativeCaseFailureException("observer-unavailable");
             }
             try
@@ -94,7 +114,7 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
         token.ThrowIfCancellationRequested();
         lock (provider.Gate)
         {
-            Opens++;
+            opens++;
             provider.Open(root, baseline);
             var binding = new BulkAuxiliaryBinding(root, Guid.NewGuid().ToString("D"), Identity,
                 "provider-application-clock", "controlled-epoch", provider.Tick(), provider.Now,
@@ -139,7 +159,7 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
         {
             var binding = Get(root);
             var fence = fences[root.Id];
-            Observations++;
+            observations++;
             var rows = provider.Fault == "metadata-echo" ? [] : provider.Storage(root);
             if (provider.Fault == "extra-row")
                 rows = [.. rows, new("EXTRA", "extra"u8.ToArray(), [], [], [], [], false, null, null, 1)];
@@ -154,25 +174,101 @@ internal sealed class InfisicalBulkAuxiliaryFixtureSource(InfisicalBulkAuxiliary
                 provider.BorrowedPreserved, rows));
         }
     }
-    public ValueTask<BulkAuxiliaryCleanup> CloseAsync(BulkAuxiliaryRoot root, CancellationToken token)
+    public ValueTask<BulkAuxiliaryRecovery> RecoverAsync(BulkAuxiliaryRoot root, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        BulkAuxiliaryRecovery snapshot;
+        Action<BulkAuxiliaryRoot>? callback;
+        lock (provider.Gate)
+        {
+            recoveries++;
+            bool registered = sessions.TryGetValue(root.Id, out var binding) && binding.Root == root;
+            if (registered) provider.Seal(root); // Non-destructive fence; never deletes storage or drops registration.
+            string eventId = Guid.NewGuid().ToString("D");
+            long seq = provider.Tick();
+            DateTimeOffset now = provider.Now;
+            snapshot = BuildRecoveryLocked(root, eventId, seq, now);
+            if (BulkAuxiliaryRecovery.Releasable(root, snapshot))
+                grants[root.Id] = new(root, eventId, snapshot.Fingerprint(), snapshot.Registration, seq, now);
+            else
+                grants.Remove(root.Id);
+            callback = OnRecovered;
+        }
+        callback?.Invoke(root);
+        return ValueTask.FromResult(snapshot);
+    }
+    public ValueTask<BulkAuxiliaryCleanup> ReleaseAsync(BulkAuxiliaryRoot root,
+        BulkAuxiliaryRelease release, CancellationToken token) =>
+        ValueTask.FromResult(TryRelease(root, release.RecoverEvent, release.CensusHash, token) ??
+            throw new NativeCaseFailureException("cleanup-incomplete"));
+
+    internal BulkAuxiliaryCleanup? TryRelease(BulkAuxiliaryRoot root, string recoverEvent,
+        string censusHash, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         lock (provider.Gate)
         {
-            bool registered = sessions.Remove(root.Id);
-            bool terminal = fences.TryGetValue(root.Id, out var fence) ?
-                fence.Settled && fence.NoReplay && fence.LateWorkExcluded :
-                provider.Fault is not ("late" or "replay") &&
-                    provider.Requests.Where(r => r.Root == root.Id).Sum(r => r.Count) <= 1;
-            provider.Seal(root);
-            // An Open without a returned binding has no original SDK dispatch.
-            // A terminality failure is quarantined, never repaired by deletion.
-            bool removed = registered && provider.Close(root, terminal);
-            fences.Remove(root.Id);
-            return ValueTask.FromResult(new BulkAuxiliaryCleanup(root, terminal, terminal,
-                removed, removed, provider.BorrowedPreserved, removed, sessions.Count, 0));
+            releaseRequests++;
+            // Single-use grant consumed atomically before any re-measurement or removal.
+            if (!grants.Remove(root.Id, out var grant)) return null;
+            if (grant.Root != root || grant.RecoverEvent != recoverEvent || grant.CensusHash != censusHash)
+                return null;
+            // Re-measure live state atomically under lock without ticking sequence (CWE-367 guard).
+            BulkAuxiliaryRecovery live = BuildRecoveryLocked(root, grant.RecoverEvent, grant.Sequence, grant.At);
+            if (!BulkAuxiliaryRecovery.Releasable(root, live) || live.Fingerprint() != grant.CensusHash)
+                return null;
+            bool removed = provider.Release(root);
+            if (removed)
+            {
+                sessions.Remove(root.Id);
+                fences.Remove(root.Id);
+                releases++;
+            }
+            return new BulkAuxiliaryCleanup(root, live.OriginalSettled, live.LateWorkExcluded,
+                removed, removed, provider.BorrowedPreserved, removed, sessions.Count, live.PendingDeliveries);
         }
     }
+
+    private BulkAuxiliaryRecovery BuildRecoveryLocked(BulkAuxiliaryRoot root, string eventId,
+        long sequence, DateTimeOffset at)
+    {
+        bool registered = sessions.TryGetValue(root.Id, out var binding) && binding.Root == root;
+        var requests = provider.Requests.Where(r => r.Root == root.Id).ToArray();
+        int originalRequests = requests.Sum(r => r.Count);
+        int committedRows = provider.Commits.Where(c => c.Root == root.Id).Sum(c => c.Rows);
+        string? requestId = requests.FirstOrDefault()?.Id;
+        bool hasFence = fences.TryGetValue(root.Id, out var fence);
+        bool noReplay = originalRequests <= 1 && (!hasFence || fence!.NoReplay);
+        bool settled = (hasFence ? fence!.Settled : provider.Fault is not ("late" or "replay")) && noReplay;
+        bool lateWorkExcluded = (hasFence ? fence!.LateWorkExcluded : provider.Fault is not ("late" or "replay")) && noReplay;
+        if (hasFence && originalRequests != fence!.OriginalRequests)
+        {
+            settled = false;
+            lateWorkExcluded = false;
+            noReplay = false;
+        }
+        int pendingDeliveries = provider.Fault == "pending-delivery" || provider.SecondaryFault == "recover-pending" ? 1 : 0;
+        int pendingWork = provider.Fault == "late" || provider.SecondaryFault == "recover-work" ? 1 : 0;
+        return new BulkAuxiliaryRecovery(
+            root,
+            registered ? binding!.Registration : "",
+            eventId,
+            sequence,
+            at,
+            settled,
+            lateWorkExcluded,
+            noReplay,
+            originalRequests,
+            committedRows,
+            requestId,
+            provider.HasRoot(root),
+            provider.OwnedKeys(root),
+            provider.BorrowedPreserved,
+            sessions.Count,
+            pendingDeliveries,
+            pendingWork);
+    }
+
     private BulkAuxiliaryBinding Get(BulkAuxiliaryRoot root)
     {
         BulkAuxiliaryContract.Require(sessions.TryGetValue(root.Id, out var binding) && binding.Root == root);

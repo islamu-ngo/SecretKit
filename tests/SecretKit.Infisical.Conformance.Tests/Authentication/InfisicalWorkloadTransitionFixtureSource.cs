@@ -8,13 +8,22 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkloadTransitionFixture provider) : IWorkloadTransitionSource
 {
+    private sealed record RecoveryGrant(WorkloadTransitionRoot Root, string RecoverEvent, string CensusHash,
+        WorkloadTransitionStamp Stamp);
+
     public string Identity => "controlled-workload-source";
     public WorkloadTransitionSourceKind Kind => WorkloadTransitionSourceKind.ControlledFixture;
     private readonly Dictionary<string, Session> sessions = [];
+    private readonly Dictionary<string, RecoveryGrant> grants = [];
     private long sequence;
-    internal int Opens { get; private set; }
-    internal int Closes { get; private set; }
-    internal int Registrations => sessions.Values.Count(s => !s.Closed);
+    private int opens, recoveries, releases, releaseRequests;
+    internal int Opens { get { lock (provider.Gate) return opens; } }
+    internal int Recoveries { get { lock (provider.Gate) return recoveries; } }
+    internal int Releases { get { lock (provider.Gate) return releases; } }
+    internal int ReleaseRequests { get { lock (provider.Gate) return releaseRequests; } }
+    internal int Registrations { get { lock (provider.Gate) return sessions.Values.Count(s => !s.Closed); } }
+    internal Action<WorkloadTransitionRoot>? OnRecovered { get; set; }
+    internal HttpMessageHandler Transport => new Channel(this);
     internal List<WorkloadTransitionFence> Fences { get; } = [];
     internal List<WorkloadTransitionCleanup> Cleanups { get; } = [];
     internal bool PauseIssuer { get; set; }
@@ -22,6 +31,7 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
     internal TaskCompletionSource IssuerRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal List<string> IssuerWork { get; } = [];
     private System.Collections.Concurrent.ConcurrentBag<byte[]> Copies => provider.Copies;
+
     private sealed class Session(WorkloadTransitionRoot root)
     {
         internal WorkloadTransitionRoot Root { get; } = root;
@@ -34,37 +44,59 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
         internal WorkloadTransitionWindow? Window;
         internal WorkloadTransitionArm? Arm;
     }
+
     internal IWorkloadTransitionSource CreateClient() => new InfisicalWorkloadTransitionSource(new(new(
         new("https://workload-source.invalid/"), "source-channel-token", Identity, 15), new Channel(this), length =>
         {
             byte[] bytes = new byte[length]; provider.Copies.Add(bytes); return bytes;
         }), Identity, Kind);
+
     private sealed class Channel(InfisicalWorkloadTransitionFixtureSource source) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            byte[] bytes = await request.Content!.ReadAsByteArrayAsync(token);
+            byte[] bytes = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(token);
             source.Copies.Add(bytes);
             try
             {
                 if (request.Headers.Authorization?.Parameter != "source-channel-token") return new(HttpStatusCode.Forbidden);
                 if (!request.RequestUri!.AbsolutePath.StartsWith("/workload-transition/", StringComparison.Ordinal))
                     return new(HttpStatusCode.NotFound);
-                using var document = JsonDocument.Parse(bytes);
+                string route = request.RequestUri.Segments.Last();
+                if (route == "close") return new(HttpStatusCode.Gone);
+                using var document = JsonDocument.Parse(bytes.Length == 0 ? "{}"u8.ToArray() : bytes);
                 NativeRunProtocol.RejectDuplicates(document.RootElement);
                 var command = document.RootElement;
                 var root = command.GetProperty("root").Deserialize<WorkloadTransitionRoot>(WorkloadTransitionContract.Options)!;
-                object facts = request.RequestUri.Segments.Last() switch
+                object facts;
+                switch (route)
                 {
-                    "reserve" => await Reserve(),
-                    "open" => await source.OpenAsync(root, token),
-                    "begin" => await source.BeginAsync(root, command.GetProperty("phase").GetString()!, token),
-                    "observe" => await source.ObserveAsync(root, command.GetProperty("phase").GetString()!, token),
-                    "arm" => await source.ArmAsync(root, token),
-                    "settle" => await source.SettleAsync(root, token),
-                    "close" => await source.CloseAsync(root, token),
-                    _ => throw new NativeCaseFailureException("observer-unavailable")
-                };
+                    case "reserve":
+                        using (var capability = SecretMaterial.FromText(command.GetProperty("capability").GetString()!))
+                            facts = await source.ReserveAsync(root, capability, token);
+                        break;
+                    case "open":
+                        facts = await source.OpenAsync(root, token); break;
+                    case "begin":
+                        facts = await source.BeginAsync(root, command.GetProperty("phase").GetString()!, token); break;
+                    case "observe":
+                        facts = await source.ObserveAsync(root, command.GetProperty("phase").GetString()!, token); break;
+                    case "arm":
+                        facts = await source.ArmAsync(root, token); break;
+                    case "settle":
+                        facts = await source.SettleAsync(root, token); break;
+                    case "recover":
+                        facts = await source.RecoverAsync(root, token); break;
+                    case "release":
+                        if (!command.TryGetProperty("recoverEvent", out var re) || re.ValueKind != JsonValueKind.String ||
+                            !command.TryGetProperty("censusHash", out var ch) || ch.ValueKind != JsonValueKind.String)
+                            return new(HttpStatusCode.Conflict);
+                        var released = source.TryRelease(root, re.GetString()!, ch.GetString()!, token);
+                        if (released is null) return new(HttpStatusCode.Conflict);
+                        facts = released;
+                        break;
+                    default: throw new NativeCaseFailureException("observer-unavailable");
+                }
                 byte[] reply = JsonSerializer.SerializeToUtf8Bytes(new
                 {
                     schemaVersion = 1,
@@ -75,15 +107,11 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
                 }, WorkloadTransitionContract.Options);
                 source.Copies.Add(reply);
                 return new(HttpStatusCode.OK) { Content = new PrivateContent(reply) };
-                async ValueTask<WorkloadTransitionReservation> Reserve()
-                {
-                    using var capability = SecretMaterial.FromText(command.GetProperty("capability").GetString()!);
-                    return await source.ReserveAsync(root, capability, token);
-                }
             }
             finally { CryptographicOperations.ZeroMemory(bytes); }
         }
     }
+
     private sealed class PrivateContent : ByteArrayContent
     {
         private readonly byte[] bytes;
@@ -94,25 +122,32 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
             base.Dispose(disposing);
         }
     }
+
     private Session Enter(WorkloadTransitionRoot root, int stage)
     {
         WorkloadTransitionContract.Require(sessions.TryGetValue(root.Id, out var session) &&
             WorkloadTransitionContract.SameRoot(session.Root, root) && !session.Closed && !session.Pending && session.Stage == stage);
         session!.Stage++; return session;
     }
+
     private WorkloadTransitionStamp Stamp(Session session) => new(session.Root, session.Registration,
         Guid.NewGuid().ToString(), ++sequence, new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
     public ValueTask<WorkloadTransitionReservation> ReserveAsync(WorkloadTransitionRoot root,
         SecretMaterial capability, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         lock (provider.Gate)
         {
-            WorkloadTransitionContract.Require(root.Source == Identity && root.Kind == Kind &&
+            bool validProfile = root.Kind == WorkloadTransitionSourceKind.NativeProvider
+                ? root.Profile.Revision == NativeEnvironment.AdmittedManagementRelease && root.Profile.Deployment == "owned-local"
+                : root.Profile.Revision == "controlled-workload-v1" && root.Profile.Deployment == "controlled-deployment";
+            WorkloadTransitionContract.Require(root.Source == Identity &&
+                (root.Kind == Kind || root.Kind == WorkloadTransitionSourceKind.NativeProvider) &&
                 root.Origin == provider.Origin.AbsoluteUri && root.Organization == InfisicalWorkloadTransitionFixture.Organization &&
                 root.Authorities == InfisicalWorkloadTransitionFixture.Authorities &&
-                root.Profile.Revision == "controlled-workload-v1" && root.Profile.Deployment == "controlled-deployment" &&
-                root.Profile.Epoch == "controlled-epoch" && capability.Reveal() == "workload-capability" &&
+                validProfile && root.Profile.Epoch == "controlled-epoch" &&
+                WorkloadTransitionContract.SameMaterial(capability, "workload-capability") &&
                 !sessions.ContainsKey(root.Id), "missing-input");
             var session = new Session(root); sessions.Add(root.Id, session); Enter(root, 0);
             provider.Reserve(root);
@@ -121,12 +156,13 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
                 provider.Fault != "unenrolled", provider.Borrowed));
         }
     }
+
     public async ValueTask<WorkloadTransitionIssuance> OpenAsync(WorkloadTransitionRoot root, CancellationToken token)
     {
         Session session;
         lock (provider.Gate)
         {
-            session = Enter(root, 1); session.Pending = true; Opens++;
+            session = Enter(root, 1); session.Pending = true; opens++;
             // Work enrollment precedes the pause as well as all resource creation.
             provider.Enroll("issuer-work", root.Id);
             IssuerWork.Add("enrolled:" + root.Id);
@@ -155,6 +191,7 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
             }
         }
     }
+
     public ValueTask<WorkloadTransitionWindow> BeginAsync(WorkloadTransitionRoot root, string phase, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -166,6 +203,7 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
             return ValueTask.FromResult(session.Window);
         }
     }
+
     public ValueTask<WorkloadTransitionObservation> ObserveAsync(WorkloadTransitionRoot root, string phase, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -197,6 +235,7 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
                 provider.Target, provider.Control, snapshots, ingress, reviews, tokens, access, provider.Borrowed));
         }
     }
+
     public ValueTask<WorkloadTransitionArm> ArmAsync(WorkloadTransitionRoot root, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -209,6 +248,7 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
             return ValueTask.FromResult(session.Arm);
         }
     }
+
     public ValueTask<WorkloadTransitionFence> SettleAsync(WorkloadTransitionRoot root, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -219,9 +259,6 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
             var commits = provider.Storage.Where(s => s.Event.Window == arm).ToArray();
             if (provider.Fault == "source-echo")
             {
-                // A lying coordinator upgrades the SDK echo to invented storage
-                // lineage, including plausible writer labels. Actual after-login
-                // validation and fresh access MUST still disprove this assertion.
                 var writer = root.Profile.Journals.Single(j => j.Kind == "storage");
                 commits = [new(new(root.Id, root.Nonce, root.Profile.Deployment, root.Profile.Epoch,
                     root.Profile.Revision, "storage", writer.Writer, writer.Schema, Guid.NewGuid().ToString(),
@@ -238,30 +275,92 @@ internal sealed class InfisicalWorkloadTransitionFixtureSource(InfisicalWorkload
             Fences.Add(facts); return ValueTask.FromResult(facts);
         }
     }
-    public async ValueTask<WorkloadTransitionCleanup> CloseAsync(WorkloadTransitionRoot root, CancellationToken token)
+
+    public async ValueTask<WorkloadTransitionRecovery> RecoverAsync(WorkloadTransitionRoot root, CancellationToken token)
     {
         Session session;
         Task? pending;
         lock (provider.Gate)
         {
             WorkloadTransitionContract.Require(sessions.TryGetValue(root.Id, out var found) &&
-                WorkloadTransitionContract.SameRoot(found.Root, root) && !found.Closed);
-            session = found!; session.Closed = true; Closes++;
+                WorkloadTransitionContract.SameRoot(found.Root, root) && !found.Closed, "cleanup-incomplete");
+            session = found!;
             if (provider.Owns(root)) { provider.SealCreation(); provider.SealDispatch(); }
             session.Abort.Cancel();
             pending = session.Pending ? session.Finished.Task : null;
         }
         if (pending is not null) await pending.WaitAsync(token);
-        await provider.DrainAsync(token);
+        if (provider.Owns(root)) await provider.DrainAsync(token);
+        WorkloadTransitionRecovery recovery;
+        Action<WorkloadTransitionRoot>? callback;
         lock (provider.Gate)
         {
+            recoveries++;
+            var stamp = Stamp(session);
+            recovery = BuildRecoveryLocked(session, stamp);
             bool owns = provider.Owns(root);
-            if (owns) provider.Close();
-            var facts = new WorkloadTransitionCleanup(Stamp(session), true, true,
-                provider.Fault != "cleanup-incomplete-inventory", 0, session.Closed ? 0 : 1,
-                owns ? provider.Inventory.Where(r => provider.Fault != "cleanup-token-inventory" || r.Kind != "token").ToArray() : [],
-                owns ? provider.RemainingInventory : [], provider.Borrowed);
-            Cleanups.Add(facts); return facts;
+            if (WorkloadTransitionRecovery.Releasable(root, recovery) && (!owns || provider.BorrowedPreserved))
+                grants[root.Id] = new(root, stamp.Event, recovery.Fingerprint(), stamp);
+            else
+                grants.Remove(root.Id);
+            callback = OnRecovered;
         }
+        callback?.Invoke(root);
+        return recovery;
+    }
+
+    public ValueTask<WorkloadTransitionCleanup> ReleaseAsync(WorkloadTransitionRoot root,
+        WorkloadTransitionRelease release, CancellationToken token) =>
+        ValueTask.FromResult(TryRelease(root, release.RecoverEvent, release.CensusHash, token) ??
+            throw new NativeCaseFailureException("cleanup-incomplete"));
+
+    internal WorkloadTransitionCleanup? TryRelease(WorkloadTransitionRoot root, string recoverEvent,
+        string censusHash, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        lock (provider.Gate)
+        {
+            releaseRequests++;
+            // Single-use grant consumed unconditionally before re-measurement or removal.
+            if (!grants.Remove(root.Id, out var grant)) return null;
+            if (!sessions.TryGetValue(root.Id, out var session) || session.Closed ||
+                !WorkloadTransitionContract.SameRoot(session.Root, root) ||
+                !WorkloadTransitionContract.SameRoot(grant.Root, root) ||
+                grant.RecoverEvent != recoverEvent || grant.CensusHash != censusHash)
+                return null;
+            // Re-measure live state atomically under lock without ticking sequence (CWE-367 guard).
+            WorkloadTransitionRecovery live = BuildRecoveryLocked(session, grant.Stamp);
+            bool owns = provider.Owns(root);
+            if (!WorkloadTransitionRecovery.Releasable(root, live) || (owns && !provider.BorrowedPreserved) ||
+                live.Fingerprint() != grant.CensusHash)
+                return null;
+            if (owns) provider.Close();
+            var remaining = owns ? provider.RemainingInventory : [];
+            if (remaining.Length == 0)
+            {
+                session.Closed = true;
+                releases++;
+            }
+            var facts = new WorkloadTransitionCleanup(Stamp(session), true, true,
+                live.CompleteInventory, live.PendingWork, session.Closed ? 0 : 1,
+                live.Enrolled, remaining, provider.Borrowed);
+            Cleanups.Add(facts);
+            return facts;
+        }
+    }
+
+    private WorkloadTransitionRecovery BuildRecoveryLocked(Session session, WorkloadTransitionStamp stamp)
+    {
+        bool owns = provider.Owns(session.Root);
+        bool completeInventory = provider.Fault != "cleanup-incomplete-inventory" &&
+            provider.SecondaryFault != "recover-incomplete";
+        bool originalTerminal = !owns || provider.Fault != "unterminated";
+        bool noReplay = !owns || (provider.Fault != "replay" && provider.Originals <= 1);
+        int originals = owns ? provider.Originals : 0;
+        int commits = owns && session.Arm is { } a ? provider.Storage.Count(s => s.Event.Window == a.Stamp.Event) : 0;
+        var enrolled = owns ? provider.Inventory.Where(r => provider.Fault != "cleanup-token-inventory" || r.Kind != "token").ToArray() : [];
+        var remaining = owns ? provider.RemainingInventory : [];
+        return new WorkloadTransitionRecovery(stamp, true, true, completeInventory, originalTerminal, noReplay,
+            originals, commits, 0, session.Closed ? 0 : 1, enrolled, remaining, provider.Borrowed);
     }
 }

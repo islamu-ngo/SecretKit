@@ -6,7 +6,20 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 internal static class CloudIdentityAuthenticationEffects
 {
-    internal static string? UnavailableReason(NativeCaseDefinition d) => null;
+    internal static string? UnavailableReason(NativeCaseDefinition d)
+    {
+        if (d.Key.Case is not ("cancellation-boundary" or "lost-response-no-replay")) return null;
+        // Local construction rejection has no HTTP dispatch boundary to observe.
+        return (d.Key.Operation, d.Key.Variant) switch
+        {
+            ("i.management.CloudIdentityAuthenticationOperations.AttachAzureAuth",
+                "AzureAuthConfigurationInput.tenantId.omitted.rejected" or
+                "AzureAuthConfigurationInput.resource.omitted.rejected") => "local-rejection-no-dispatch",
+            ("i.management.CloudIdentityAuthenticationOperations.AttachGcpAuth",
+                "GcpAuthConfigurationInput.type.omitted.rejected") => "local-rejection-no-dispatch",
+            _ => null
+        };
+    }
 
     internal static async ValueTask ExecuteAsync(IdentityAuthContext c, CancellationToken token)
     {

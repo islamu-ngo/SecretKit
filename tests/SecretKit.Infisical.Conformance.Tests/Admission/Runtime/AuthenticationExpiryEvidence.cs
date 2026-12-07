@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
@@ -93,6 +96,95 @@ internal sealed record AuthenticationExpiryObservation<T>(AuthenticationExpiryWi
     public override string ToString() => "[AuthenticationExpiryObservation]";
 }
 
+internal sealed record AuthenticationExpiryRecovery(
+    [property: JsonRequired] AuthenticationExpiryAttempt Attempt,
+    [property: JsonRequired] string RecoveryId,
+    [property: JsonRequired] long Sequence,
+    [property: JsonRequired] DateTimeOffset RecoveredAt,
+    [property: JsonRequired] bool LateCreationFenced,
+    [property: JsonRequired] bool MutationSettled,
+    [property: JsonRequired] bool InventoryComplete,
+    [property: JsonRequired] bool WindowClosed,
+    [property: JsonRequired] int MatchedIssuances,
+    [property: JsonRequired] int PendingDeliveries,
+    [property: JsonRequired] int ActiveRegistrations)
+{
+    internal bool Releasable => LateCreationFenced && MutationSettled && InventoryComplete &&
+        WindowClosed && PendingDeliveries == 0 && ActiveRegistrations <= 1 && MatchedIssuances is >= 0 and <= 1;
+    public override string ToString() => "[AuthenticationExpiryRecovery]";
+}
+
+internal sealed class AuthenticationExpiryRelease
+{
+    internal string RecoveryId { get; }
+    internal string CensusHash { get; }
+    private AuthenticationExpiryRelease(string recoveryId, string censusHash) =>
+        (RecoveryId, CensusHash) = (recoveryId, censusHash);
+
+    internal static string Fingerprint(AuthenticationExpiryRecovery recovery)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            recovery.Attempt,
+            recovery.RecoveryId,
+            recovery.Sequence,
+            recovery.RecoveredAt,
+            recovery.LateCreationFenced,
+            recovery.MutationSettled,
+            recovery.InventoryComplete,
+            recovery.WindowClosed,
+            recovery.MatchedIssuances,
+            recovery.PendingDeliveries,
+            recovery.ActiveRegistrations
+        }, InfisicalLifecycleFamilies.Options);
+        try { return Convert.ToHexString(SHA256.HashData(bytes)); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    internal static AuthenticationExpiryRelease Admit(
+        AuthenticationExpiryAttempt attempt,
+        AuthenticationExpiryRecovery recovery,
+        DispatchEvidence? liveReceipt = null,
+        AuthenticationExpiryFence? acceptedBinding = null,
+        long priorSequence = -1,
+        DateTimeOffset priorAt = default)
+    {
+        if (recovery is null || recovery.Attempt != attempt ||
+            string.IsNullOrWhiteSpace(recovery.RecoveryId) || recovery.RecoveryId.Length > 512 ||
+            recovery.RecoveryId.Any(char.IsControl) ||
+            recovery.Sequence <= priorSequence ||
+            recovery.RecoveredAt == default || recovery.RecoveredAt.Offset != TimeSpan.Zero ||
+            recovery.RecoveredAt < priorAt || !recovery.Releasable)
+            throw new NativeCaseFailureException("cleanup-incomplete");
+
+        if (liveReceipt is null or DispatchEvidence.NotDispatched or DispatchEvidence.Rejected)
+        {
+            if (recovery.MatchedIssuances != 0)
+                throw new NativeCaseFailureException("cleanup-incomplete");
+        }
+        else if (liveReceipt == DispatchEvidence.Applied)
+        {
+            if (recovery.MatchedIssuances != 1)
+                throw new NativeCaseFailureException("cleanup-incomplete");
+        }
+        else if (liveReceipt != DispatchEvidence.PossiblyDispatched)
+        {
+            throw new NativeCaseFailureException("cleanup-incomplete");
+        }
+
+        if (acceptedBinding is not null &&
+            (liveReceipt is not (null or DispatchEvidence.Applied) ||
+             recovery.MatchedIssuances != 1 ||
+             recovery.Sequence <= acceptedBinding.Sequence ||
+             recovery.RecoveredAt < acceptedBinding.IssuedAt))
+            throw new NativeCaseFailureException("cleanup-incomplete");
+
+        return new(recovery.RecoveryId, Fingerprint(recovery));
+    }
+
+    public override string ToString() => "[AuthenticationExpiryRelease]";
+}
+
 internal sealed record AuthenticationExpiryCleanup(
     [property: JsonRequired] AuthenticationExpiryAttempt Attempt,
     [property: JsonRequired] bool Closed,
@@ -116,5 +208,7 @@ internal interface IAuthenticationExpiryObserver
         DispatchEvidence receipt, CancellationToken token);
     ValueTask<AuthenticationExpiryObservation<T>> ObserveAsync<T>(AuthenticationExpiryFence binding,
         AuthenticationExpiryPhase phase, Func<CancellationToken, ValueTask<T>> sample, CancellationToken token);
-    ValueTask<AuthenticationExpiryCleanup> CloseAsync(AuthenticationExpiryAttempt attempt, CancellationToken token);
+    ValueTask<AuthenticationExpiryRecovery> RecoverAsync(AuthenticationExpiryAttempt attempt, CancellationToken token);
+    ValueTask<AuthenticationExpiryCleanup> ReleaseAsync(AuthenticationExpiryAttempt attempt,
+        AuthenticationExpiryRelease release, CancellationToken token);
 }

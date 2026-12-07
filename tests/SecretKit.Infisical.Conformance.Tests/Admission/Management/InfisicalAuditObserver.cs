@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SecretKit.Infisical.Management;
 using SecretKit.TestFixtures;
 
@@ -31,7 +32,7 @@ internal sealed class InfisicalAuditObserver(InfisicalLifecycleObservers channel
             observerToken.Material.Use(value => writer.WriteString("observerToken", value));
         }, token);
         Require(facts.OwnedName == ownedName && !string.IsNullOrWhiteSpace(facts.OrganizationId) &&
-            projectScope == !string.IsNullOrWhiteSpace(facts.ProjectId));
+            (projectScope ? !string.IsNullOrWhiteSpace(facts.ProjectId) : facts.ProjectId is null));
         return new(facts.OrganizationId, facts.ProjectId, facts.OwnedName);
     }
 
@@ -70,18 +71,24 @@ internal sealed class InfisicalAuditObserver(InfisicalLifecycleObservers channel
         return new(facts.Correlation, facts.ProducedEvents, facts.PersistedEventIds, facts.EnabledClasses);
     }
 
-    public async ValueTask<AuditCleanupFacts> RemoveOwnedAsync(string ownedName, IInfisicalTokenSource setup,
+    public async ValueTask<AuditCleanupFacts> RemoveOwnedAsync(OwnedAuditScope scope, IInfisicalTokenSource setup,
         CancellationToken token)
     {
+        CleanupCapability capability = await channel.PostAsync<CleanupCapability>("audit/cleanup-capability",
+            writer => Scope(writer, scope), token);
+        if (capability.Contract != "atomic-audit-scope-v1" ||
+            new OwnedAuditScope(capability.OrganizationId, capability.ProjectId, capability.OwnedName) != scope)
+            throw new NativeCaseFailureException("cleanup-incomplete");
         using var selected = await SelectedToken(setup, token);
-        CleanupFacts facts = await channel.PostAsync<CleanupFacts>("audit/cleanup", writer =>
+        CleanupFacts facts = await channel.PostAsync<CleanupFacts>("audit/cleanup-by-scope", writer =>
         {
-            writer.WriteString("ownedName", ownedName);
+            Scope(writer, scope);
             selected.Material.Use(value => writer.WriteString("setupToken", value));
         }, token);
-        if (facts.OwnedName != ownedName || facts.RemainingOrganizations != 0 || facts.RemainingProjects != 0)
+        var removed = new OwnedAuditScope(facts.OrganizationId, facts.ProjectId, facts.OwnedName);
+        if (removed != scope || facts.RemainingOrganizations != 0 || facts.RemainingProjects != 0)
             throw new NativeCaseFailureException("cleanup-incomplete");
-        return new(facts.OwnedName, facts.RemainingOrganizations, facts.RemainingProjects);
+        return new(removed, facts.RemainingOrganizations, facts.RemainingProjects);
     }
 
     private static async ValueTask<InfisicalAccessToken> SelectedToken(IInfisicalTokenSource source, CancellationToken token)
@@ -102,7 +109,7 @@ internal sealed class InfisicalAuditObserver(InfisicalLifecycleObservers channel
         if (!matches) throw new NativeCaseFailureException("observer-unavailable");
     }
 
-    private sealed record ScopeFacts(string OrganizationId, string? ProjectId, string OwnedName)
+    private sealed record ScopeFacts(string OrganizationId, [property: JsonRequired] string? ProjectId, string OwnedName)
     {
         public override string ToString() => "[AuditScopeFacts]";
     }
@@ -118,7 +125,15 @@ internal sealed class InfisicalAuditObserver(InfisicalLifecycleObservers channel
     {
         public override string ToString() => "[AuditEventFacts]";
     }
-    private sealed record CleanupFacts(string OwnedName, int RemainingOrganizations, int RemainingProjects)
+    private sealed record CleanupCapability(string OrganizationId,
+        [property: JsonRequired] string? ProjectId, string OwnedName, string Contract)
+    {
+        public override string ToString() => "[AuditCleanupCapability]";
+    }
+
+    private sealed record CleanupFacts(string OrganizationId,
+        [property: JsonRequired] string? ProjectId, string OwnedName,
+        int RemainingOrganizations, int RemainingProjects)
     {
         public override string ToString() => "[AuditCleanupFacts]";
     }

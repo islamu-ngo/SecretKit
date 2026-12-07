@@ -258,7 +258,8 @@ internal static class ManagementClientEffects
                 auditPermissions: observers.AuditPermissions, workspacePermissions: observers.WorkspacePermissions,
                 gatewayPermissions: observers.GatewayPermissions, proxyPermissions: observers.ProxyPermissions,
                 validationPermissions: observers.ValidationPermissions, integrationPermissions: observers.IntegrationPermissions,
-                settingsPermissions: observers.SettingsPermissions, authTemplatePermissions: observers.AuthTemplatePermissions);
+                settingsPermissions: observers.SettingsPermissions, authTemplatePermissions: observers.AuthTemplatePermissions,
+                authTemplatePermissionTransport: observers.AuthTemplatePermissionTransport);
         else if (InfisicalDatabaseFamilies.Owns(selected.Key.Operation))
         {
             string family = selected.Key.Operation.Split('.')[2] switch
@@ -274,7 +275,9 @@ internal static class ManagementClientEffects
         else
             InfisicalIdentityAuthenticationFamilies.Register(registry, environment, expected,
                 spiffeRefresh: observers.SpiffeRefresh, organizationUsers: observers.OrganizationUsers,
-                workloadTransitions: observers.WorkloadTransitions);
+                workloadTransitions: observers.WorkloadTransitions,
+                spiffeRefreshTransport: observers.SpiffeRefreshTransport,
+                workloadTransitionTransport: observers.WorkloadTransitionTransport);
         registry.ValidateAgainst(expected);
         NativeCaseRegistration registration = registry.Find(selected.Key) ??
             throw new NativeCaseFailureException("contract-mismatch");

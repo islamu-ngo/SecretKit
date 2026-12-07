@@ -85,14 +85,16 @@ internal static class InfisicalIdentityFamilies
             ? "ldap-bind-password-content-external-witness-unestablished" : null;
 
     public static void Register(NativeCaseRegistry registry, NativeEnvironment environment,
-        IReadOnlyList<NativeCaseDefinition> expected, ILdapLoginObserver? ldapObserver = null)
+        IReadOnlyList<NativeCaseDefinition> expected, ILdapLoginObserver? ldapObserver = null,
+        HttpMessageHandler? ldapObserverTransport = null)
     {
         foreach (var d in expected.Where(d => Owns(d.Key.Operation)))
-            registry.Add(new(d, (probe, token) => RunAsync(environment, d, probe, ldapObserver, token)));
+            registry.Add(new(d, (probe, token) => RunAsync(environment, d, probe, ldapObserver, ldapObserverTransport, token)));
     }
 
     private static async ValueTask RunAsync(NativeEnvironment environment, NativeCaseDefinition d,
-        NativeCaseProbe probe, ILdapLoginObserver? ldapObserver, CancellationToken token)
+        NativeCaseProbe probe, ILdapLoginObserver? ldapObserver, HttpMessageHandler? ldapObserverTransport,
+        CancellationToken token)
     {
         probe.Contract(Valid(d), NativeFailure.ContractMismatch);
         ProjectFamilyContext? context = null;
@@ -100,7 +102,8 @@ internal static class InfisicalIdentityFamilies
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         try
         {
-            context = new(environment, Family(d), d, probe) { LdapObserver = ldapObserver };
+            context = new(environment, Family(d), d, probe)
+            { LdapObserver = ldapObserver, LdapObserverTransport = ldapObserverTransport };
             if (context.Input.TryGetProperty("ldapWitness", out var profile))
             {
                 if (profile.ValueKind != System.Text.Json.JsonValueKind.Object ||

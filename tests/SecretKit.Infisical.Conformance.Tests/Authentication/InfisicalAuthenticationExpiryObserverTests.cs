@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -22,7 +23,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
     private static AuthenticationExpiryAttempt Attempt(bool proof = false) =>
         new("attempt", "case", proof ? InfisicalProofAuthenticationEffects.Operation : InfisicalUniversalAuthenticationEffects.Operation,
             proof ? InfisicalProofAuthenticationEffects.Member : InfisicalUniversalAuthenticationEffects.Member,
-            "v0.166.3", "deployment", "00000000-0000-0000-0000-000000000001",
+            NativeEnvironment.AdmittedRuntimeRelease, "deployment", "00000000-0000-0000-0000-000000000001",
             "00000000-0000-0000-0000-000000000002", proof ? "jwt-auth" : "universal-auth",
             new(3600, 7200, 0, 0), 60, 7200, AuthenticationExpirySource.ControlledFixture);
 
@@ -32,6 +33,47 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         byte[] key = RandomNumberGenerator.GetBytes(32);
         try { return await observer.ArmAsync(attempt, key, CancellationToken.None); }
         finally { CryptographicOperations.ZeroMemory(key); }
+    }
+
+    private static async Task<AuthenticationExpiryCleanup> RecoverAndReleaseAsync(
+        IAuthenticationExpiryObserver observer,
+        AuthenticationExpiryAttempt attempt,
+        DispatchEvidence? liveReceipt = null,
+        AuthenticationExpiryFence? acceptedBinding = null,
+        CancellationToken token = default)
+    {
+        var recovery = await observer.RecoverAsync(attempt, token);
+        var release = AuthenticationExpiryRelease.Admit(attempt, recovery, liveReceipt, acceptedBinding);
+        return await observer.ReleaseAsync(attempt, release, token);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task NativeExpiryArmAcceptsOnlyTheAdmittedRuntimeRelease(bool stale)
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "SecretKit.slnx"))) root = root.Parent;
+        using var spec = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(root!.FullName,
+            "eng", "openapi", "infisical-wire-runtime.openapi.json")));
+        string release = spec.RootElement.GetProperty("x-secretkit-source").GetProperty("release").GetString()!;
+        using var service = new Service();
+        var observer = new InfisicalAuthenticationExpiryObserver(new(Settings, service), Settings.Identity);
+        var attempt = Attempt() with
+        {
+            Source = AuthenticationExpirySource.NativeProvider,
+            ProviderVersion = stale ? "v0.166.3" : release
+        };
+        if (stale)
+        {
+            await Assert.That(async () => await Arm(observer, attempt)).Throws<NativeCaseFailureException>();
+            await Assert.That(service.ArmRequests).IsEqualTo(0);
+            return;
+        }
+        var arm = await Arm(observer, attempt);
+        await Assert.That(arm.Attempt.ProviderVersion).IsEqualTo(release);
+        await Assert.That(service.ArmRequests).IsEqualTo(1);
+        await RecoverAndReleaseAsync(observer, attempt);
     }
 
     [Test]
@@ -87,7 +129,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
                 await Assert.That(observation.Window.ClosedAt).IsEqualTo(service.Time);
                 await Assert.That(service.WindowOpen).IsFalse();
             }
-            var cleanup = await observer.CloseAsync(attempt, CancellationToken.None);
+            var cleanup = await RecoverAndReleaseAsync(observer, attempt, DispatchEvidence.Applied, binding);
             await Assert.That(cleanup.CorrelationKeyDestroyed).IsTrue();
             await Assert.That(service.Key.All(value => value == 0)).IsTrue();
             await Assert.That(service.Callbacks).IsEqualTo(2);
@@ -112,7 +154,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         var binding = await observer.CompleteAsync(arm, DispatchEvidence.Applied, CancellationToken.None);
         await Assert.That(binding.ResponseExpiresIn).IsEqualTo(60d);
         await Assert.That(binding.ObservedPolicy).IsEqualTo(attempt.Policy);
-        await observer.CloseAsync(attempt, CancellationToken.None);
+        await RecoverAndReleaseAsync(observer, attempt, DispatchEvidence.Applied, binding);
     }
 
     [Test]
@@ -212,7 +254,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         var observer = service.CreateObserver();
         var attempt = Attempt();
         await Assert.That(async () => await Arm(observer, attempt)).Throws<NativeCaseFailureException>();
-        await observer.CloseAsync(attempt, CancellationToken.None);
+        await RecoverAndReleaseAsync(observer, attempt);
     }
 
     [Test]
@@ -275,7 +317,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         var arm = await Arm(observer, attempt);
         await Assert.That(async () => await observer.CompleteAsync(arm, DispatchEvidence.Applied, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
-        await observer.CloseAsync(attempt, CancellationToken.None);
+        await RecoverAndReleaseAsync(observer, attempt, DispatchEvidence.Applied);
     }
 
     [Test]
@@ -292,7 +334,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         await Assert.That(async () => await observer.CompleteAsync(arm, receipt, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
         await Assert.That(service.Completions).IsEqualTo(0);
-        await observer.CloseAsync(attempt, CancellationToken.None);
+        await RecoverAndReleaseAsync(observer, attempt);
     }
 
     [Test]
@@ -300,7 +342,8 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
     [Arguments("complete")]
     [Arguments("open")]
     [Arguments("close-window")]
-    [Arguments("close")]
+    [Arguments("recover")]
+    [Arguments("release")]
     public async Task EveryNestedProtocolFieldIsRequired(string route)
     {
         JsonObject? original = null;
@@ -328,21 +371,30 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
     {
         var observer = service.CreateObserver();
         var attempt = Attempt();
+        DispatchEvidence? liveReceipt = null;
+        AuthenticationExpiryFence? binding = null;
+        bool recovered = false;
         try
         {
             var arm = await Arm(observer, attempt);
             if (route == "arm") return;
-            var binding = await observer.CompleteAsync(arm, DispatchEvidence.Applied, CancellationToken.None);
+            liveReceipt = DispatchEvidence.Applied;
+            binding = await observer.CompleteAsync(arm, DispatchEvidence.Applied, CancellationToken.None);
             if (route == "complete") return;
-            if (route != "close") await observer.ObserveAsync(binding, AuthenticationExpiryPhase.Active,
-                _ => ValueTask.FromResult(true), CancellationToken.None);
-            if (route == "close") await observer.CloseAsync(attempt, CancellationToken.None);
+            if (route is not ("recover" or "release"))
+                await observer.ObserveAsync(binding, AuthenticationExpiryPhase.Active,
+                    _ => ValueTask.FromResult(true), CancellationToken.None);
+            if (route is "recover" or "release")
+            {
+                recovered = true;
+                await RecoverAndReleaseAsync(observer, attempt, liveReceipt, binding);
+            }
         }
         finally
         {
             service.Change = null;
-            if (route != "close" || service.Registered)
-                await observer.CloseAsync(attempt, CancellationToken.None);
+            if (!recovered && service.Registered)
+                await RecoverAndReleaseAsync(observer, attempt, liveReceipt, binding);
         }
     }
 
@@ -397,7 +449,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
             .Throws<NativeCaseFailureException>();
         await Assert.That(service.Callbacks).IsEqualTo(0);
         await Assert.That(service.WindowOpen).IsFalse();
-        await observer.CloseAsync(attempt, CancellationToken.None);
+        await RecoverAndReleaseAsync(observer, attempt, DispatchEvidence.Applied, binding);
     }
 
     [Test]
@@ -439,7 +491,25 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
             .Throws<NativeCaseFailureException>();
         await Assert.That(service.Callbacks).IsEqualTo(1);
         await Assert.That(service.WindowOpen).IsFalse();
-        await observer.CloseAsync(attempt, CancellationToken.None);
+        await RecoverAndReleaseAsync(observer, attempt, DispatchEvidence.Applied, binding);
+    }
+
+    [Test]
+    public async Task CloseWindowFailureDoesNotMaskPrimaryCallbackException()
+    {
+        using var service = new Service { LostRoute = "close-window", LeaveWindowOpenOnLostClose = true };
+        var observer = service.CreateObserver();
+        var attempt = Attempt();
+        var binding = await observer.CompleteAsync(await Arm(observer, attempt), DispatchEvidence.Applied, CancellationToken.None);
+        await Assert.That(async () => await observer.ObserveAsync<bool>(binding, AuthenticationExpiryPhase.Active,
+            _ => throw new InvalidOperationException("primary-callback-failure"), CancellationToken.None))
+            .Throws<InvalidOperationException>();
+        var recovery = await observer.RecoverAsync(attempt, CancellationToken.None);
+        await Assert.That(recovery.WindowClosed).IsFalse();
+        await Assert.That(() => AuthenticationExpiryRelease.Admit(attempt, recovery, DispatchEvidence.Applied, binding))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(service.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(service.Registered).IsTrue();
     }
 
     [Test]
@@ -469,7 +539,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
             _ => { service.Callbacks++; return ValueTask.FromResult(true); }, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
         await Assert.That(service.Callbacks).IsEqualTo(0);
-        await observer.CloseAsync(attempt, CancellationToken.None);
+        await RecoverAndReleaseAsync(observer, attempt, DispatchEvidence.Applied, binding);
     }
 
     [Test]
@@ -487,14 +557,14 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
             .Throws<NativeCaseFailureException>();
         await Assert.That(async () => await observer.ObserveAsync(binding with { }, AuthenticationExpiryPhase.Active,
             _ => ValueTask.FromResult(true), CancellationToken.None)).Throws<NativeCaseFailureException>();
-        await observer.CloseAsync(attempt, CancellationToken.None);
+        await RecoverAndReleaseAsync(observer, attempt, DispatchEvidence.Applied, binding);
 
         using var second = new Service();
         var secondObserver = second.CreateObserver();
         var secondBinding = await secondObserver.CompleteAsync(await Arm(secondObserver, attempt), DispatchEvidence.Applied, CancellationToken.None);
         await Assert.That(async () => await secondObserver.ObserveAsync(secondBinding, AuthenticationExpiryPhase.Expired,
             _ => ValueTask.FromResult(true), CancellationToken.None)).Throws<NativeCaseFailureException>();
-        await secondObserver.CloseAsync(attempt, CancellationToken.None);
+        await RecoverAndReleaseAsync(secondObserver, attempt, DispatchEvidence.Applied, secondBinding);
     }
 
     [Test]
@@ -510,7 +580,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
             _ => { service.Callbacks++; return ValueTask.FromResult(true); }, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
         await Assert.That(service.Callbacks).IsEqualTo(1);
-        await observer.CloseAsync(attempt, CancellationToken.None);
+        await RecoverAndReleaseAsync(observer, attempt, DispatchEvidence.Applied, binding);
     }
 
     [Test]
@@ -537,7 +607,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         else await Assert.That(Observe).Throws<InvalidOperationException>();
         await Assert.That(service.WindowOpen).IsFalse();
         await Assert.That(service.Callbacks).IsEqualTo(1);
-        await observer.CloseAsync(attempt, canceled.Token);
+        await RecoverAndReleaseAsync(observer, attempt, DispatchEvidence.Applied, binding, canceled.Token);
     }
 
     [Test]
@@ -561,12 +631,12 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await Assert.That(async () => await observer.ObserveAsync(binding, AuthenticationExpiryPhase.Active,
                 _ => ValueTask.FromResult(true), CancellationToken.None)).Throws<NativeCaseFailureException>();
-            await Assert.That(async () => await observer.CloseAsync(attempt, CancellationToken.None)).Throws<NativeCaseFailureException>();
+            await Assert.That(async () => await observer.RecoverAsync(attempt, CancellationToken.None)).Throws<NativeCaseFailureException>();
         }
         finally { release.TrySetResult(); }
         await pending;
         await Assert.That(service.Callbacks).IsEqualTo(1);
-        await observer.CloseAsync(attempt, CancellationToken.None);
+        await RecoverAndReleaseAsync(observer, attempt, DispatchEvidence.Applied, binding);
     }
 
     [Test]
@@ -587,9 +657,10 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         }).Throws<NativeCaseFailureException>();
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
-        await Assert.That(async () => await observer.CloseAsync(attempt with { CaseIdentity = "other-case" }, canceled.Token))
+        await Assert.That(async () => await observer.RecoverAsync(attempt with { CaseIdentity = "other-case" }, canceled.Token))
             .Throws<NativeCaseFailureException>();
-        await observer.CloseAsync(attempt, canceled.Token);
+        DispatchEvidence expectedReceipt = route == "arm" ? DispatchEvidence.NotDispatched : DispatchEvidence.Applied;
+        await RecoverAndReleaseAsync(observer, attempt, expectedReceipt, token: canceled.Token);
         await Assert.That(service.ClosedAttempt).IsEqualTo(attempt);
         await Assert.That(service.Registered).IsFalse();
         await Assert.That(service.WindowOpen).IsFalse();
@@ -611,7 +682,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         {
             Change = (route, facts) =>
             {
-                if (route != "close") return;
+                if (route != "release") return;
                 if (field == "attempt") facts["attempt"]!["deploymentId"] = "other";
                 else if (field is "remainingRegistrations" or "pendingDeliveries") facts[field] = 1;
                 else facts[field] = false;
@@ -620,7 +691,115 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         var observer = service.CreateObserver();
         var attempt = Attempt();
         await Arm(observer, attempt);
-        await Assert.That(async () => await observer.CloseAsync(attempt, CancellationToken.None)).Throws<NativeCaseFailureException>();
+        await Assert.That(async () => await RecoverAndReleaseAsync(observer, attempt)).Throws<NativeCaseFailureException>();
+    }
+
+    [Test]
+    public async Task FormerDestructiveExpiryCloseCannotDestroyKeyOrDropRegistration()
+    {
+        using var service = new Service();
+        var observer = service.CreateObserver();
+        var attempt = Attempt();
+        await Arm(observer, attempt);
+        using var http = new HttpClient(service, disposeHandler: false);
+        using var response = await PostDirectAsync(http, "close", new { nonce = Guid.NewGuid().ToString("N"), attempt });
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Gone);
+        await Assert.That(service.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(service.Registered).IsTrue();
+        await Assert.That(service.Key.Any(b => b != 0)).IsTrue();
+        await RecoverAndReleaseAsync(observer, attempt);
+        await Assert.That(service.Registered).IsFalse();
+        await Assert.That(service.Key.All(b => b == 0)).IsTrue();
+    }
+
+    [Test]
+    public async Task DirectExpiryRecoveryAndReleaseHttpBoundariesEnforceSingleUse()
+    {
+        using var service = new Service();
+        var observer = service.CreateObserver();
+        var attempt = Attempt();
+        await Arm(observer, attempt);
+        using var http = new HttpClient(service, disposeHandler: false);
+        using (var premature = await PostDirectAsync(http, "release",
+            new { nonce = Guid.NewGuid().ToString("N"), attempt, recoveryId = "missing", censusHash = "missing" }))
+            await Assert.That(premature.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(service.DestructiveCleanupEntries).IsEqualTo(0);
+
+        var recovery = await observer.RecoverAsync(attempt, CancellationToken.None);
+        var release = AuthenticationExpiryRelease.Admit(attempt, recovery);
+
+        using (var tampered = await PostDirectAsync(http, "release",
+            new { nonce = Guid.NewGuid().ToString("N"), attempt, recoveryId = release.RecoveryId, censusHash = "tampered" }))
+            await Assert.That(tampered.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(service.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(service.Registered).IsTrue();
+
+        // The tampered attempt exhausted the single-use grant; valid release now fails with 409.
+        await Assert.That(async () => await observer.ReleaseAsync(attempt, release, CancellationToken.None))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(service.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(service.Registered).IsTrue();
+
+        // Fresh recover -> release succeeds once; replay returns 409 Conflict.
+        AuthenticationExpiryRecovery freshRecovery;
+        using (var recoverResponse = await PostDirectAsync(http, "recover",
+            new { nonce = Guid.NewGuid().ToString("N"), attempt }))
+        {
+            await Assert.That(recoverResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            using var doc = JsonDocument.Parse(await recoverResponse.Content.ReadAsStringAsync());
+            freshRecovery = doc.RootElement.GetProperty("facts").Deserialize<AuthenticationExpiryRecovery>(Json)!;
+        }
+        var freshRelease = AuthenticationExpiryRelease.Admit(attempt, freshRecovery);
+        using (var ok = await PostDirectAsync(http, "release",
+            new { nonce = Guid.NewGuid().ToString("N"), attempt, recoveryId = freshRelease.RecoveryId, censusHash = freshRelease.CensusHash }))
+            await Assert.That(ok.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        using (var replay = await PostDirectAsync(http, "release",
+            new { nonce = Guid.NewGuid().ToString("N"), attempt, recoveryId = freshRelease.RecoveryId, censusHash = freshRelease.CensusHash }))
+            await Assert.That(replay.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(service.DestructiveCleanupEntries).IsEqualTo(1);
+        await Assert.That(service.Registered).IsFalse();
+        await Assert.That(service.Key.All(b => b == 0)).IsTrue();
+    }
+
+    [Test]
+    [Arguments("pending-delivery")]
+    [Arguments("open-window")]
+    public async Task ChangedExpiryStateAfterRecoveryInvalidatesReleaseAtRemoval(string mutation)
+    {
+        using var service = new Service();
+        service.OnRecovered = () =>
+        {
+            if (mutation == "pending-delivery") service.RecordPendingDelivery();
+            else service.RecordOpenWindow();
+        };
+        var observer = service.CreateObserver();
+        var attempt = Attempt();
+        await Arm(observer, attempt);
+        await Assert.That(async () => await RecoverAndReleaseAsync(observer, attempt)).Throws<NativeCaseFailureException>();
+        await Assert.That(service.RecoveryRequests).IsEqualTo(1);
+        await Assert.That(service.ReleaseRequests).IsEqualTo(1);
+        await Assert.That(service.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(service.Registered).IsTrue();
+        await Assert.That(service.Key.Any(b => b != 0)).IsTrue();
+    }
+
+    [Test]
+    public async Task ExpiryRecoveryCannotContradictLiveLoginReceipt()
+    {
+        using var service = new Service();
+        var observer = service.CreateObserver();
+        var attempt = Attempt();
+        var arm = await Arm(observer, attempt);
+        var binding = await observer.CompleteAsync(arm, DispatchEvidence.Applied, CancellationToken.None);
+        var recovery = await observer.RecoverAsync(attempt, CancellationToken.None);
+        await Assert.That(() => AuthenticationExpiryRelease.Admit(attempt, recovery, DispatchEvidence.NotDispatched))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(() => AuthenticationExpiryRelease.Admit(attempt, recovery, DispatchEvidence.Rejected))
+            .Throws<NativeCaseFailureException>();
+        var release = AuthenticationExpiryRelease.Admit(attempt, recovery, DispatchEvidence.Applied, binding);
+        await observer.ReleaseAsync(attempt, release, CancellationToken.None);
+        await Assert.That(service.Registered).IsFalse();
+        await Assert.That(service.Key.All(b => b == 0)).IsTrue();
     }
 
     [Test]
@@ -635,7 +814,7 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         var attempt = Attempt();
         await Assert.That(async () => await Arm(observer, attempt)).Throws<NativeCaseFailureException>();
         service.EnvelopeFault = null;
-        await observer.CloseAsync(attempt, CancellationToken.None);
+        await RecoverAndReleaseAsync(observer, attempt);
     }
 
     [Test]
@@ -671,6 +850,16 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
                 .Throws<NativeCaseFailureException>();
     }
 
+    private static async Task<HttpResponseMessage> PostDirectAsync(HttpClient http, string route, object body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Settings.Endpoint, "authentication-expiry/" + route))
+        {
+            Content = new StringContent(JsonSerializer.Serialize(body, Json), Encoding.UTF8, "application/json")
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Settings.Token);
+        return await http.SendAsync(request, CancellationToken.None);
+    }
+
     private static IEnumerable<string[]> FieldPaths(JsonObject value, string[] prefix)
     {
         foreach (var field in value)
@@ -684,27 +873,51 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
 
     private sealed class Service : HttpMessageHandler
     {
+        private sealed record RecoveryGrant(AuthenticationExpiryAttempt Attempt, string RecoveryId, string CensusHash,
+            long Sequence, DateTimeOffset RecoveredAt);
+
+        private readonly object gate = new();
         internal Action<string, JsonObject>? Change { get; set; }
+        internal Action? OnRecovered { get; set; }
         internal string? LostRoute { get; set; }
+        internal bool LeaveWindowOpenOnLostClose { get; set; }
         internal string? EnvelopeFault { get; set; }
         internal byte[]? ExpectedKey { get; set; }
         internal byte[] Key { get; private set; } = [];
         internal bool PrivateKeyOnlyInArm { get; private set; } = true;
-        internal bool Registered { get; private set; }
-        internal bool WindowOpen { get; private set; }
+        internal bool Registered { get { lock (gate) return registered; } }
+        internal int ArmRequests { get { lock (gate) return armRequests; } }
+        internal int RecoveryRequests { get { lock (gate) return recoveryRequests; } }
+        internal int ReleaseRequests { get { lock (gate) return releaseRequests; } }
+        internal int DestructiveCleanupEntries { get { lock (gate) return destructiveCleanupEntries; } }
+        internal bool WindowOpen { get { lock (gate) return windowOpen; } }
         internal int Callbacks { get; set; }
-        internal int Completions { get; private set; }
-        internal AuthenticationExpiryAttempt? ClosedAttempt { get; private set; }
+        internal int Completions { get { lock (gate) return completions; } }
+        internal AuthenticationExpiryAttempt? ClosedAttempt { get { lock (gate) return closedAttempt; } }
         internal DateTimeOffset Time { get; set; } = Clock;
         private AuthenticationExpiryArm? arm;
         private AuthenticationExpiryWindow? window;
+        private AuthenticationExpiryAttempt? closedAttempt;
+        private RecoveryGrant? grant;
+        private bool registered;
+        private bool windowOpen;
+        private bool pendingDelivery;
+        private int matchedIssuances;
+        private int armRequests;
+        private int completions;
+        private int recoveryRequests;
+        private int releaseRequests;
+        private int destructiveCleanupEntries;
         private long sequence = 2;
+
+        internal void RecordPendingDelivery() { lock (gate) pendingDelivery = true; }
+        internal void RecordOpenWindow() { lock (gate) windowOpen = true; }
 
         internal InfisicalAuthenticationExpiryObserver CreateObserver() =>
             new(new(Settings, this), Settings.Identity, AuthenticationExpirySource.ControlledFixture);
 
         // Synthetic credential is bytes, not a captured token or an immutable
-        // secret export. The test source owns only the private key until Close.
+        // secret export. The test source owns only the private key until Release.
         internal static byte[] Witness(ReadOnlySpan<byte> key, AuthenticationExpiryAttempt attempt)
         {
             byte[] domain = Encoding.UTF8.GetBytes("secretkit-issued-token-v1\0" + attempt.CaseIdentity +
@@ -737,57 +950,111 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
                 await Assert.That(request.RequestUri.AbsolutePath).IsEqualTo("/owned/authentication-expiry/" + route);
                 await Assert.That(request.Headers.Authorization!.Parameter).IsEqualTo(Settings.Token);
                 if (route != "arm" && body.TryGetProperty("correlationKey", out _)) PrivateKeyOnlyInArm = false;
+                if (route == "close") return new(HttpStatusCode.Gone);
+
                 object evidence;
-                switch (route)
+                Action? callback = null;
+                lock (gate)
                 {
-                    case "arm":
-                        var attempt = body.GetProperty("attempt").Deserialize<AuthenticationExpiryAttempt>(Json)!;
-                        Key = body.GetProperty("correlationKey").GetBytesFromBase64();
-                        await Assert.That(Key.Length).IsEqualTo(32);
-                        if (ExpectedKey is not null)
-                            await Assert.That(CryptographicOperations.FixedTimeEquals(Key, ExpectedKey)).IsTrue();
-                        Registered = true;
-                        arm = new(attempt, "registration", Settings.Identity, "capture-clock", "epoch",
-                            Clock, 1, "policy-witness", true);
-                        evidence = arm;
-                        break;
-                    case "complete":
-                        Completions++;
-                        await Assert.That(body.GetProperty("receipt").Deserialize<DispatchEvidence>(Json)).IsEqualTo(DispatchEvidence.Applied);
-                        byte[] witness = Witness(Key, arm!.Attempt);
-                        try
-                        {
-                            evidence = new AuthenticationExpiryFence(arm, DispatchEvidence.Applied, "provider-request", MetadataId,
-                                "opaque-credential-handle", Convert.ToBase64String(witness), arm.Attempt.Policy,
-                                arm.Attempt.ExpectedExpiresIn, arm.Attempt.ExpectedReportedMaximumTtl,
-                                Clock.AddSeconds(1), Clock.AddSeconds(61), sequence, 1, true, true, true);
-                        }
-                        finally { CryptographicOperations.ZeroMemory(witness); }
-                        break;
-                    case "open":
-                        var binding = body.GetProperty("binding").Deserialize<AuthenticationExpiryFence>(Json)!;
-                        var phase = body.GetProperty("phase").Deserialize<AuthenticationExpiryPhase>(Json);
-                        await Assert.That(body.GetProperty("priorSequence").GetInt64()).IsEqualTo(sequence);
-                        Time = phase == AuthenticationExpiryPhase.Active ? binding.IssuedAt.AddSeconds(1) : binding.ExpiresAt;
-                        WindowOpen = true;
-                        window = new(binding, phase, "window-" + phase, "event-" + phase, ++sequence, Time, Time,
-                            true, true, phase == AuthenticationExpiryPhase.Expired, true, true, true, true, true);
-                        evidence = window;
-                        break;
-                    case "close-window":
-                        token.ThrowIfCancellationRequested();
-                        WindowOpen = false;
-                        evidence = window! with { Sequence = ++sequence, ClosedAt = Time };
-                        break;
-                    case "close":
-                        ClosedAttempt = body.GetProperty("attempt").Deserialize<AuthenticationExpiryAttempt>(Json)!;
-                        Registered = false;
-                        WindowOpen = false;
-                        CryptographicOperations.ZeroMemory(Key);
-                        evidence = new AuthenticationExpiryCleanup(ClosedAttempt, true, true, true, true, true, 0, 0);
-                        break;
-                    default: throw new InvalidOperationException("unexpected-route");
+                    switch (route)
+                    {
+                        case "arm":
+                            armRequests++;
+                            var attempt = body.GetProperty("attempt").Deserialize<AuthenticationExpiryAttempt>(Json)!;
+                            Key = body.GetProperty("correlationKey").GetBytesFromBase64();
+                            if (Key.Length != 32) throw new InvalidOperationException("bad-key-length");
+                            if (ExpectedKey is not null && !CryptographicOperations.FixedTimeEquals(Key, ExpectedKey))
+                                throw new InvalidOperationException("unexpected-key");
+                            registered = true;
+                            matchedIssuances = 0;
+                            grant = null;
+                            arm = new(attempt, "registration", Settings.Identity, "capture-clock", "epoch",
+                                Clock, 1, "policy-witness", true);
+                            evidence = arm;
+                            break;
+                        case "complete":
+                            completions++;
+                            if (body.GetProperty("receipt").Deserialize<DispatchEvidence>(Json) != DispatchEvidence.Applied)
+                                throw new InvalidOperationException("expected-applied-receipt");
+                            matchedIssuances = 1;
+                            byte[] witness = Witness(Key, arm!.Attempt);
+                            try
+                            {
+                                evidence = new AuthenticationExpiryFence(arm, DispatchEvidence.Applied, "provider-request", MetadataId,
+                                    "opaque-credential-handle", Convert.ToBase64String(witness), arm.Attempt.Policy,
+                                    arm.Attempt.ExpectedExpiresIn, arm.Attempt.ExpectedReportedMaximumTtl,
+                                    Clock.AddSeconds(1), Clock.AddSeconds(61), sequence, 1, true, true, true);
+                            }
+                            finally { CryptographicOperations.ZeroMemory(witness); }
+                            break;
+                        case "open":
+                            var binding = body.GetProperty("binding").Deserialize<AuthenticationExpiryFence>(Json)!;
+                            var phase = body.GetProperty("phase").Deserialize<AuthenticationExpiryPhase>(Json);
+                            if (body.GetProperty("priorSequence").GetInt64() != sequence)
+                                throw new InvalidOperationException("unexpected-prior-sequence");
+                            Time = phase == AuthenticationExpiryPhase.Active ? binding.IssuedAt.AddSeconds(1) : binding.ExpiresAt;
+                            windowOpen = true;
+                            window = new(binding, phase, "window-" + phase, "event-" + phase, ++sequence, Time, Time,
+                                true, true, phase == AuthenticationExpiryPhase.Expired, true, true, true, true, true);
+                            evidence = window;
+                            break;
+                        case "close-window":
+                            token.ThrowIfCancellationRequested();
+                            if (!(route == LostRoute && LeaveWindowOpenOnLostClose))
+                                windowOpen = false;
+                            evidence = window! with { Sequence = ++sequence, ClosedAt = Time };
+                            break;
+                        case "recover":
+                            recoveryRequests++;
+                            var recoverAttempt = body.GetProperty("attempt").Deserialize<AuthenticationExpiryAttempt>(Json)!;
+                            if (!registered || arm is null || recoverAttempt != arm.Attempt)
+                                return new(HttpStatusCode.Conflict);
+                            if (!LeaveWindowOpenOnLostClose) windowOpen = false;
+                            long recoverSeq = ++sequence;
+                            DateTimeOffset recoverAt = Time < Clock.AddSeconds(1) ? Clock.AddSeconds(1) : Time;
+                            string recoveryId = "recovery-" + recoverSeq;
+                            var recovery = new AuthenticationExpiryRecovery(
+                                recoverAttempt, recoveryId, recoverSeq, recoverAt,
+                                true, true, true, !windowOpen, matchedIssuances,
+                                pendingDelivery ? 1 : 0, registered ? 1 : 0);
+                            grant = recovery.Releasable
+                                ? new(recoverAttempt, recoveryId, AuthenticationExpiryRelease.Fingerprint(recovery),
+                                    recoverSeq, recoverAt)
+                                : null;
+                            evidence = recovery;
+                            callback = OnRecovered;
+                            break;
+                        case "release":
+                            releaseRequests++;
+                            RecoveryGrant? current = grant;
+                            grant = null;
+                            var releaseAttempt = body.GetProperty("attempt").Deserialize<AuthenticationExpiryAttempt>(Json)!;
+                            string? reqId = body.TryGetProperty("recoveryId", out var rId) && rId.ValueKind == JsonValueKind.String
+                                ? rId.GetString() : null;
+                            string? reqHash = body.TryGetProperty("censusHash", out var cHash) && cHash.ValueKind == JsonValueKind.String
+                                ? cHash.GetString() : null;
+                            if (current is null || !registered || arm is null ||
+                                releaseAttempt != arm.Attempt || releaseAttempt != current.Attempt ||
+                                reqId != current.RecoveryId || reqHash != current.CensusHash)
+                                return new(HttpStatusCode.Conflict);
+                            var liveSnapshot = new AuthenticationExpiryRecovery(
+                                current.Attempt, current.RecoveryId, current.Sequence, current.RecoveredAt,
+                                true, true, true, !windowOpen, matchedIssuances,
+                                pendingDelivery ? 1 : 0, registered ? 1 : 0);
+                            if (!liveSnapshot.Releasable ||
+                                AuthenticationExpiryRelease.Fingerprint(liveSnapshot) != current.CensusHash)
+                                return new(HttpStatusCode.Conflict);
+                            destructiveCleanupEntries++;
+                            closedAttempt = releaseAttempt;
+                            registered = false;
+                            windowOpen = false;
+                            CryptographicOperations.ZeroMemory(Key);
+                            evidence = new AuthenticationExpiryCleanup(releaseAttempt, true, true, true, true, true, 0, 0);
+                            break;
+                        default: throw new InvalidOperationException("unexpected-route");
+                    }
                 }
+                callback?.Invoke();
                 if (route == LostRoute) throw new HttpRequestException("synthetic-lost-response");
                 JsonObject facts = JsonSerializer.SerializeToNode(evidence, Json)!.AsObject();
                 if (facts.ContainsKey("correlationKey") || facts.ContainsKey("accessToken"))
@@ -809,7 +1076,8 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
                 }
                 string content = envelope.ToJsonString(Json);
                 if (EnvelopeFault == "duplicate") content = content.Insert(1, "\"schemaVersion\":1,");
-                return new(HttpStatusCode.OK) { Content = new StringContent(content) };
+                byte[] responseBytes = Encoding.UTF8.GetBytes(content);
+                return new(HttpStatusCode.OK) { Content = new ClearingContent(responseBytes) };
             }
             finally { CryptographicOperations.ZeroMemory(requestBytes); }
         }
@@ -818,6 +1086,17 @@ public sealed class InfisicalAuthenticationExpiryObserverTests
         {
             CryptographicOperations.ZeroMemory(Key);
             base.Dispose(disposing);
+        }
+
+        private sealed class ClearingContent : ByteArrayContent
+        {
+            private readonly byte[] bytes;
+            internal ClearingContent(byte[] bytes) : base(bytes) => this.bytes = bytes;
+            protected override void Dispose(bool disposing)
+            {
+                base.Dispose(disposing);
+                if (disposing) CryptographicOperations.ZeroMemory(bytes);
+            }
         }
     }
 }

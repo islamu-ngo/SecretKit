@@ -15,7 +15,7 @@ internal sealed class InfisicalAuditPermissionSource(InfisicalLifecycleObservers
     {
         internal string Hash { get; } = hash;
         internal int Stage;
-        internal bool Busy, Failed, Closed;
+        internal bool Busy, Failed, Recovering, Closed;
     }
     public async ValueTask<AuditPermissionPacket> StepAsync(AuditPermissionRoot root, AuditPermissionStep step,
         SecretMaterial? capability, CancellationToken token)
@@ -29,10 +29,17 @@ internal sealed class InfisicalAuditPermissionSource(InfisicalLifecycleObservers
                     sessions.TryAdd(root.Id, new(hash)), "missing-input");
             AuditPermissionContract.Require(sessions.TryGetValue(root.Id, out var candidate) &&
                 candidate.Hash == hash && !candidate.Busy && !candidate.Closed &&
-                (step == AuditPermissionStep.Close || !candidate.Failed && candidate.Stage == (int)step));
+                Enum.IsDefined(step) && (step switch
+                {
+                    AuditPermissionStep.Recover => !candidate.Recovering,
+                    AuditPermissionStep.Release => candidate.Recovering && !candidate.Failed,
+                    _ => !candidate.Recovering && !candidate.Failed && candidate.Stage == (int)step
+                }));
             session = candidate!;
             session.Busy = session.Failed = true;
-            if (step == AuditPermissionStep.Close) session.Closed = true; else session.Stage++;
+            if (step == AuditPermissionStep.Recover) session.Recovering = true;
+            else if (step == AuditPermissionStep.Release) session.Closed = true;
+            else session.Stage++;
         }
         try
         {

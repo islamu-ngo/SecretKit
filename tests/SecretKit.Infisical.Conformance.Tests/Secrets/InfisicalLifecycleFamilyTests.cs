@@ -120,7 +120,9 @@ public sealed class InfisicalLifecycleFamilyTests
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.Passed).IsEqualTo(mode == "normal");
         await Assert.That(wire.RuntimeRequests).IsEqualTo(1);
-        await Assert.That(wire.OwnedRecordCount).IsEqualTo(0);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(mode != "normal");
+        await Assert.That(wire.FolderDeletes).IsEqualTo(mode == "normal" ? 1 : 0);
+        await Assert.That(wire.OwnedRecordCount).IsEqualTo(mode == "normal" ? 0 : 1);
         await Assert.That(wire.BackendCredentialCount).IsEqualTo(0);
     }
 
@@ -156,12 +158,48 @@ public sealed class InfisicalLifecycleFamilyTests
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(wire.RuntimeRequests).IsEqualTo(requests);
-        bool retained = method == "DeleteDefinitionAsync" && caseName == "cancellation-boundary";
+        bool retained = (method, caseName) is ("DeleteDefinitionAsync", "cancellation-boundary") or
+            ("CreateDefinitionAsync", "lost-response-no-replay");
         await Assert.That(result.CleanupIncomplete).IsEqualTo(retained);
         await Assert.That(wire.FolderDeletes).IsEqualTo(retained ? 0 : 1);
         await Assert.That(wire.OwnedRecordCount).IsEqualTo(retained ? 2 : 0);
         await Assert.That(wire.BackendCredentialCount).IsEqualTo(0);
         await Assert.That(wire.ForcedCleanupRequests).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("lost-create", "CreateDefinitionAsync", "profile.Ssh", "lost-response-no-replay", "observer-unavailable", 3)]
+    [Arguments("cleanup-same-name-replacement", "InspectDefinitionAsync", "profile.Ssh", "independent-effect", "observer-unavailable", 3)]
+    [Arguments("normal", "CreateDefinitionAsync", "profile.Ssh", "cancellation-boundary", "observer-unavailable", 0)]
+    [Arguments("normal", "UpdateDefinitionAsync", "newName.value", "independent-effect", "observed", 0)]
+    public async Task DynamicCleanupRequiresAcknowledgedDefinitionIdentity(
+        string mode, string method, string variant, string boundary, string reason, int retained)
+    {
+        await using var wire = new OfflineLifecycleWire(mode);
+        bool rename = variant == "newName.value";
+        var row = Row("InfisicalDynamicClient", method, variant, boundary);
+        var input = rename ? DynamicInput() : DynamicInput() with
+        {
+            Profile = null,
+            NonSqlProfile = new(Ssh: new(["owned-principal"]))
+        };
+        using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, input));
+        var registry = new NativeCaseRegistry();
+        InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
+
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.Passed).IsEqualTo(rename);
+        await Assert.That(result.EffectObserved).IsEqualTo(rename);
+        await Assert.That(wire.RuntimeRequests).IsEqualTo(boundary == "cancellation-boundary" ? 0 : 1);
+        await Assert.That(wire.CleanupReplacementObserverReads).IsEqualTo(mode == "cleanup-same-name-replacement" ? 1 : 0);
+        await Assert.That(wire.AdministrativeLeaseLists).IsEqualTo(rename ? 2 : 0);
+        await Assert.That(wire.AdministrativeLeaseDeletes).IsEqualTo(rename ? 2 : 0);
+        await Assert.That(wire.AdministrativeDefinitionDeletes).IsEqualTo(rename ? 1 : 0);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(retained == 0 ? 1 : 0);
+        await Assert.That(wire.OwnedRecordCount).IsEqualTo(retained);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retained != 0);
     }
 
     [Test]
@@ -662,6 +700,76 @@ public sealed class InfisicalLifecycleFamilyTests
     }
 
     [Test]
+    [Arguments("retained-cancellation", "deadline-exceeded", 0)]
+    [Arguments("argument-and-delete-failure", "missing-input", 1)]
+    [Arguments("cleanup-only", "cleanup-incomplete", 1)]
+    [Arguments("normal", "observed", 1)]
+    public async Task LifecycleFolderCleanupPreservesPendingDiagnosis(string mode, string reason, int deletes)
+    {
+        bool denied = mode is "argument-and-delete-failure" or "cleanup-only";
+        await using var wire = new OfflineLifecycleWire(denied ? "lifecycle-folder-delete-denied" : "normal");
+        var row = Row("InfisicalDynamicClient", "InspectDefinitionAsync", "profile.SqlDatabase");
+        using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
+        var registry = new NativeCaseRegistry();
+        registry.Add(new(row, (probe, token) => InfisicalLifecycleFamilies.BoundedAsync(probe, token, async bounded =>
+        {
+            await using var folder = new LifecycleOwnedFolder(env, Sandbox(), probe, row.Key.Scope);
+            await folder.InitializeAsync(bounded);
+            if (mode == "retained-cancellation")
+            {
+                folder.RetainForRecovery();
+                new CancellationToken(canceled: true).ThrowIfCancellationRequested();
+            }
+            if (mode == "argument-and-delete-failure")
+                throw new ArgumentException("synthetic-input");
+            probe.Effect(NativeObservation.Matched);
+        })));
+
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
+
+        await Assert.That(wire.FolderDeletes).IsEqualTo(deletes);
+        await Assert.That(wire.OwnedRecordCount).IsEqualTo(mode == "normal" ? 0 : 1);
+        await Assert.That(env.PrerequisiteResults([new("Infisical", row.Key.Scope, "approved-sandbox-cleanup")])
+            .Single().Confirmed).IsEqualTo(mode == "normal");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(mode != "normal");
+        await Assert.That(result.Passed).IsEqualTo(mode == "normal");
+        await Assert.That(result.EffectObserved).IsEqualTo(mode is "cleanup-only" or "normal");
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+    }
+
+    [Test]
+    [Arguments("lifecycle-folder-lost-create", "missing-prerequisite", 0, true, 1)]
+    [Arguments("lifecycle-folder-wrong-path", "observer-unavailable", 0, true, 1)]
+    [Arguments("lifecycle-folder-renamed-after-delete", "cleanup-incomplete", 1, true, 1)]
+    [Arguments("normal", "observed", 1, false, 0)]
+    [Arguments("lifecycle-folder-rejected-create", "missing-prerequisite", 0, true, 0)]
+    [Arguments("lifecycle-folder-vanished-before-verification", "observer-unavailable", 0, false, 0)]
+    public async Task LifecycleFolderCleanupRequiresVerifiedIdentityAndExactAbsence(
+        string mode, string reason, int deletes, bool incomplete, int retained)
+    {
+        await using var wire = new OfflineLifecycleWire(mode);
+        var row = Row("InfisicalDynamicClient", "InspectDefinitionAsync", "profile.SqlDatabase");
+        using var env = Environment(wire.Origin, Family(InfisicalDynamicClientEffects.Family, row, DynamicInput()));
+        var registry = new NativeCaseRegistry();
+        InfisicalDynamicClientEffects.Register(registry, env, [row], wire);
+
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(deletes == 1);
+        await Assert.That(result.Passed).IsEqualTo(reason == "observed");
+        await Assert.That(wire.RuntimeRequests).IsEqualTo(deletes);
+        await Assert.That(wire.AdministrativeFolderDeleteTargets.ToArray()).IsEquivalentTo(deletes == 0
+            ? Array.Empty<(string Selector, string Parent, string Project, string Environment)>()
+            : new[] { (wire.CreatedFolderId, "/owned", "project", "env") });
+        await Assert.That(wire.FolderDeletes).IsEqualTo(deletes);
+        await Assert.That(wire.OwnedRecordCount).IsEqualTo(retained);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(incomplete);
+        await Assert.That(env.PrerequisiteResults([new("Infisical", row.Key.Scope, "approved-sandbox-cleanup")])
+            .Single().Confirmed).IsEqualTo(!incomplete);
+    }
+
+    [Test]
     [Arguments("normal", true)]
     [Arguments("cleanup-lease-inventory-denied", false)]
     [Arguments("cleanup-lease-revoke-denied", false)]
@@ -812,6 +920,50 @@ public sealed class InfisicalLifecycleFamilyTests
     }
 
     [Test]
+    [Arguments("lifetime.Finite", true, "ready", "missing-input")]
+    [Arguments("session.recovery-required", false, "ready", "missing-input")]
+    [Arguments("session.expired", true, "ready", "missing-input")]
+    [Arguments("lifetime.Finite", false, "future-evidence", "contract-mismatch")]
+    [Arguments("selector.exact", false, "ready", "observed")]
+    [Arguments("lifetime.Finite", false, "ready", "observed")]
+    [Arguments("lifetime.Finite", false, "due", "observed")]
+    [Arguments("lifetime.Periodic.no-absolute-limit", false, "ready", "observed")]
+    [Arguments("lifetime.Periodic.absolute-limit", false, "ready", "observed")]
+    [Arguments("session.expired", false, "ready", "observed")]
+    [Arguments("session.recovery-required", true, "ready", "observed")]
+    [Arguments("lifetime.Unknown.recovery-required", false, "ready", "observed")]
+    public async Task LegacyGetTokenCancellationRequiresTheDeclaredSessionState(
+        string variant, bool tokenLost, string clockCase, string reason)
+    {
+        await using var wire = new OfflineLifecycleWire();
+        if (clockCase == "due") wire.Clock.Advance(TimeSpan.FromSeconds(55));
+        var input = SessionInput(variant) with { TokenLost = tokenLost };
+        if (clockCase == "future-evidence")
+            input = input with
+            {
+                Evidence = new InfisicalTokenLifetimeEvidence
+                {
+                    OriginalIssuedAt = Epoch.AddSeconds(1),
+                    ExpiresAt = input.Evidence.ExpiresAt,
+                    Lifetime = input.Evidence.Lifetime,
+                    ReportedMaximumTtl = input.Evidence.ReportedMaximumTtl
+                }
+            };
+        var row = Row("InfisicalPeriodicTokenSession", "GetTokenAsync", variant, "cancellation-boundary");
+        using var env = Environment(wire.Origin, Family(InfisicalPeriodicTokenSessionEffects.Family, row, input));
+        var registry = new NativeCaseRegistry();
+        InfisicalPeriodicTokenSessionEffects.Register(registry, env, [row], wire.Clock, wire);
+
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
+
+        await Assert.That(wire.RenewalCount).IsEqualTo(0);
+        await Assert.That(wire.OwnedRecordCount).IsEqualTo(0);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.Passed).IsEqualTo(reason == "observed");
+        await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed");
+    }
+
+    [Test]
     [Arguments("GetTokenAsync", "independent-effect", "observed")]
     [Arguments("GetTokenAsync", "denied-authority", "observed")]
     [Arguments("GetTokenAsync", "cancellation-boundary", "observed")]
@@ -933,10 +1085,19 @@ public sealed class InfisicalLifecycleFamilyTests
             InfisicalRotationProfile.MysqlCredentials => "mysql-credentials",
             _ => "mssql-credentials"
         });
+        await Assert.That(wire.RotationDeleteTargets.ToArray()).IsEquivalentTo(
+            new (string, string?, string?)[] { (wire.CreatedRotationId ?? "", "true", "true") });
+        await Assert.That(string.Join(",", wire.RotationCleanupEvidence)).IsEqualTo(
+            "rotation-delete,exact-absent,inventory-absent,folder-delete");
         await Assert.That(wire.OwnedRecordCount).IsEqualTo(0);
     }
 
     [Test]
+    [Arguments(InfisicalRotationProfile.PostgresCredentials, "rotation-lost-create", "observer-unavailable")]
+    [Arguments(InfisicalRotationProfile.PostgresCredentials, "rotation-observer-id", "observer-unavailable")]
+    [Arguments(InfisicalRotationProfile.PostgresCredentials, "rotation-observer-mapping", "observer-unavailable")]
+    [Arguments(InfisicalRotationProfile.PostgresCredentials, "rotation-fresh-mapping", "cleanup-incomplete")]
+    [Arguments(InfisicalRotationProfile.PostgresCredentials, "rotation-delete-hidden", "cleanup-incomplete")]
     [Arguments(InfisicalRotationProfile.PostgresCredentials, "rotation-observer", "observer-unavailable")]
     [Arguments(InfisicalRotationProfile.MysqlCredentials, "rotation-observer", "observer-unavailable")]
     [Arguments(InfisicalRotationProfile.MssqlCredentials, "rotation-observer", "observer-unavailable")]
@@ -952,15 +1113,113 @@ public sealed class InfisicalLifecycleFamilyTests
         await using var wire = new OfflineLifecycleWire(mode);
         var input = RotationInput() with { Profile = profile, Backend = RotationInput().Backend with { Profile = profile } };
         using var env = Environment(wire.Origin, new JsonObject());
+        var probe = new NativeCaseProbe();
         string? reason = null;
         try
         {
             await using var fixture = await InfisicalRotationClientEffects.DatabaseRotationFixture.CreateAsync(
-                env, input, new NativeCaseProbe(), "offline", CancellationToken.None);
+                env, input, probe, "offline", CancellationToken.None);
+            probe.Effect(NativeObservation.Matched);
         }
         catch (NativeCaseFailureException error) { reason = error.Message; }
-        await Assert.That(reason).IsEqualTo(expected);
-        await Assert.That(wire.OwnedRecordCount).IsEqualTo(mode == "rotation-observer" ? 0 : 1);
+        var result = probe.Result(Row("InfisicalRotationClient", "GetAsync", "profile." + profile).Key, reason);
+        await Assert.That(result.ReasonCode).IsEqualTo(expected);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.EffectObserved).IsEqualTo(expected == "cleanup-incomplete");
+        await Assert.That(wire.RotationDeleteTargets.Count).IsEqualTo(mode is "rotation-cleanup" or "rotation-delete-hidden" ? 1 : 0);
+        await Assert.That(wire.FolderDeletes).IsEqualTo(0);
+        await Assert.That(wire.OwnedRecordCount).IsEqualTo(2);
+        await Assert.That(env.PrerequisiteResults([new("Infisical", "offline", "approved-sandbox-cleanup")])
+            .Single().Confirmed).IsFalse();
+    }
+
+    [Test]
+    [Arguments("argument", "missing-input")]
+    [Arguments("cancellation", "deadline-exceeded")]
+    [Arguments("cleanup-only", "cleanup-incomplete")]
+    [Arguments("normal", "observed")]
+    public async Task RegisteredDefaultRotationPreservesDiagnosisOnBackendCleanup(string mode, string reason)
+    {
+        await using var wire = new OfflineLifecycleWire("rotation-outer");
+        using var runtime = new DefaultRotationReadTransport(wire);
+        var backend = new DefaultRotationBackend(wire, mode);
+        var row = Row("InfisicalRotationClient", "GetAsync", "selector.exact");
+        using var env = Environment(wire.Origin, Family(InfisicalRotationClientEffects.Family, row, RotationInput()));
+        var registry = new NativeCaseRegistry();
+        InfisicalRotationClientEffects.Register(registry, env, [row], backend: backend, offlineTransport: runtime);
+
+        var result = (await NativeCaseRunner.RunAsync(registry, [row], CancellationToken.None)).Single();
+
+        await Assert.That(runtime.Reads.ToArray()).IsEquivalentTo(new[] { "observer", "runtime", "observer" });
+        await Assert.That(backend.DeliveredPairObserved).IsTrue();
+        await Assert.That(backend.Measurements.ToArray()).IsEquivalentTo(
+            new[] { "baseline", "readback", "after-fixture-disposal" });
+        await Assert.That(string.Join(",", wire.RotationCleanupEvidence)).IsEqualTo(
+            "rotation-delete,exact-absent,inventory-absent,folder-delete");
+        await Assert.That(wire.RotationDeleteTargets.ToArray()).IsEquivalentTo(
+            new (string, string?, string?)[] { (wire.CreatedRotationId ?? "", "true", "true") });
+        await Assert.That(wire.FolderDeletes).IsEqualTo(1);
+        await Assert.That(wire.OwnedRecordCount).IsEqualTo(0);
+        // The folder was cleaned; only the outer backend check can set this flag here.
+        await Assert.That(env.PrerequisiteResults([new("Infisical", row.Key.Scope, "approved-sandbox-cleanup")])
+            .Single().Confirmed).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(mode != "normal");
+        await Assert.That(result.EffectObserved).IsEqualTo(mode is "cleanup-only" or "normal");
+        await Assert.That(result.Passed).IsEqualTo(mode == "normal");
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+    }
+
+    private sealed class DefaultRotationReadTransport(OfflineLifecycleWire wire) : HttpMessageHandler
+    {
+        internal List<string> Reads { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (request.Method != HttpMethod.Get || request.RequestUri is not { } uri ||
+                request.Headers.Authorization?.Parameter is not ("runtime" or "observer") ||
+                uri.AbsolutePath != "/api/v2/secret-rotations/postgres-credentials/" + wire.CreatedRotationId)
+                throw new InvalidOperationException("unexpected-fixture-rotation-request");
+            string role = request.Headers.Authorization.Parameter;
+            Reads.Add(role);
+            return Task.FromResult(wire.ReadRotationForRuntime(uri, role));
+        }
+    }
+
+    private sealed class DefaultRotationBackend(OfflineLifecycleWire wire, string mode) : IInfisicalRotationBackendObserver
+    {
+        internal List<string> Measurements { get; } = [];
+        internal bool DeliveredPairObserved { get; private set; }
+
+        public ValueTask<RotationBackendFacts> MeasureAsync(RotationBackendCoordinate coordinate, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            bool afterDisposal = wire.OwnedRecordCount == 0;
+            Measurements.Add(afterDisposal ? "after-fixture-disposal" : Measurements.Count == 0 ? "baseline" : "readback");
+            return ValueTask.FromResult(new RotationBackendFacts(coordinate, 1,
+                afterDisposal && mode == "normal" ? BackendAuthentication.Rejected : BackendAuthentication.Accepted,
+                BackendAuthentication.Rejected, ["select"], ["write"], RotationBackendEvent.Snapshot, Epoch));
+        }
+
+        public ValueTask<IInfisicalRotationBackendSubscription> SubscribeAsync(RotationBackendCoordinate coordinate,
+            CancellationToken token) => ValueTask.FromResult<IInfisicalRotationBackendSubscription>(new ReadOnlySubscription());
+
+        public ValueTask<BackendAuthentication> AuthenticateAsync(RotationBackendCoordinate coordinate,
+            SecretMaterial username, SecretMaterial password, CancellationToken token)
+        {
+            DeliveredPairObserved = username.Reveal() == "synthetic-rotation-user" &&
+                password.Reveal() == "synthetic-rotation-password";
+            if (mode == "argument") throw new ArgumentException("synthetic-backend-input");
+            if (mode == "cancellation") return ValueTask.FromCanceled<BackendAuthentication>(new(canceled: true));
+            return ValueTask.FromResult(DeliveredPairObserved ? BackendAuthentication.Accepted : BackendAuthentication.Rejected);
+        }
+
+        private sealed class ReadOnlySubscription : IInfisicalRotationBackendSubscription
+        {
+            public Task<RotationBackendFacts> Observed => throw new InvalidOperationException("read-has-no-backend-event");
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     private static NativeCaseDefinition Row(string type, string method, string variant,
@@ -1061,9 +1320,17 @@ public sealed class InfisicalLifecycleFamilyTests
         private bool administrativeDefinitionRead;
         internal int AdministrativeLeaseDeletes { get; private set; }
         internal int AdministrativeDefinitionDeletes { get; private set; }
+        internal int CleanupReplacementObserverReads { get; private set; }
+        private bool cleanupReplacementInstalled;
         internal int FolderDeletes { get; private set; }
+        internal string CreatedFolderId { get; private set; } = "";
+        internal List<(string Selector, string Parent, string Project, string Environment)> AdministrativeFolderDeleteTargets { get; } = [];
         internal JsonElement? LastCreatedInputs { get; private set; }
         internal string? CreatedRotationType { get; private set; }
+        internal string? CreatedRotationId { get; private set; }
+        internal List<(string Id, string? DeleteSecrets, string? RevokeCredentials)> RotationDeleteTargets { get; } = [];
+        internal List<string> RotationCleanupEvidence { get; } = [];
+        private int rotationObserverReads;
         internal int RenewalCount { get; private set; }
         internal int OwnedRecordCount { get { lock (folders) return folders.Count + definitions.Count + leases.Count + rotations.Count; } }
         internal int BackendCredentialCount { get { lock (folders) return backendCredentials.Count; } }
@@ -1113,6 +1380,11 @@ public sealed class InfisicalLifecycleFamilyTests
                     using var json = JsonDocument.Parse(length == 0 ? "{}"u8.ToArray() : body);
                     (int Status, object Payload) result;
                     lock (folders) result = Handle(request[0], new(Origin, request[1]), role, json.RootElement);
+                    if (mode == "lifecycle-folder-lost-create" && request[0] == "POST" && request[1] == "/api/v2/folders")
+                        return;
+                    if (mode == "rotation-lost-create" && request[0] == "POST" &&
+                        request[1].StartsWith("/api/v2/secret-rotations/", StringComparison.Ordinal))
+                        return;
                     byte[] response = JsonSerializer.SerializeToUtf8Bytes(result.Payload);
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(
                         $"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"),
@@ -1138,7 +1410,9 @@ public sealed class InfisicalLifecycleFamilyTests
             {
                 if (method == "POST")
                 {
+                    if (mode == "lifecycle-folder-rejected-create") return (403, new { });
                     string id = Guid.NewGuid().ToString("D");
+                    CreatedFolderId = id;
                     folders[id] = (body.GetProperty("name").GetString()!,
                         body.GetProperty("path").GetString()!.TrimEnd('/') + "/" + body.GetProperty("name").GetString());
                     return (200, new { folder = Folder(id, "POST") });
@@ -1146,13 +1420,30 @@ public sealed class InfisicalLifecycleFamilyTests
                 if (path == "/api/v2/folders")
                     return (200, new { folders = folders.Keys.Select(id => Folder(id, "LIST")).ToArray() });
                 string selector = Uri.UnescapeDataString(path.Split('/').Last());
+                if (method == "DELETE" && role == "administrative")
+                    AdministrativeFolderDeleteTargets.Add((selector, body.GetProperty("path").GetString()!,
+                        body.GetProperty("projectId").GetString()!, body.GetProperty("environment").GetString()!));
                 string? found = folders.Keys.SingleOrDefault(id => id == selector || folders[id].Name == selector);
                 if (found is null) return (404, new { });
                 var folder = Folder(found, method);
+                if (method == "GET" && role == "observer")
+                {
+                    if (mode == "lifecycle-folder-wrong-path") folder["path"] = "/wrong/" + folders[found].Name;
+                    if (mode == "lifecycle-folder-vanished-before-verification")
+                    {
+                        folders.Remove(found);
+                        return (404, new { });
+                    }
+                    if (mode == "lifecycle-folder-renamed-after-delete" && FolderDeletes != 0) return (404, new { });
+                }
                 if (method == "DELETE")
                 {
                     FolderDeletes++;
+                    if (CreatedRotationId is not null) RotationCleanupEvidence.Add("folder-delete");
+                    if (mode == "lifecycle-folder-delete-denied") return (403, new { });
                     folders.Remove(found);
+                    if (mode == "lifecycle-folder-renamed-after-delete")
+                        folders.Add(found, ("renamed", "/owned/renamed"));
                     definitions.Clear();
                     leases.Clear();
                     backendCredentials.Clear();
@@ -1197,6 +1488,7 @@ public sealed class InfisicalLifecycleFamilyTests
                 {
                     string profile = path.Split('/').Last();
                     string project = Query(uri, "projectId");
+                    if (role == "observer" && rotations.Count == 0) RotationCleanupEvidence.Add("inventory-absent");
                     return (200, new
                     {
                         secretRotations = rotations.Values.Where(rotation =>
@@ -1227,20 +1519,45 @@ public sealed class InfisicalLifecycleFamilyTests
                     rotation["rotateAtUtc"] = new JsonObject { ["hours"] = 0, ["minutes"] = 0 };
                     rotations[rotation["id"]!.GetValue<string>()] = rotation;
                     CreatedRotationType = type;
+                    CreatedRotationId = rotation["id"]!.GetValue<string>();
+                    if (mode == "rotation-outer")
+                    {
+                        var mapping = rotation["secretsMapping"]!.AsObject();
+                        secrets[(folders[folderId].Path, mapping["username"]!.GetValue<string>())] = "synthetic-rotation-user";
+                        secrets[(folders[folderId].Path, mapping["password"]!.GetValue<string>())] = "synthetic-rotation-password";
+                    }
                     return (200, new { secretRotation = rotation });
                 }
                 string id = path.Split('/').Last();
                 var found = path.Contains("/rotation-name/", StringComparison.Ordinal) ?
                     rotations.Values.SingleOrDefault(r => r["name"]!.GetValue<string>() == id) :
                     rotations.GetValueOrDefault(id);
-                if (found is null) return (404, new { });
-                if (method == "GET" && role == "administrative" && mode == "rotation-admin-absent") return (404, new { });
-                if (method == "DELETE" && mode == "rotation-cleanup") return (403, new { });
-                if (method == "GET" && role == "observer" && mode == "rotation-observer")
+                if (found is null)
                 {
-                    var mismatched = found.DeepClone().AsObject();
-                    mismatched["parameters"]!["username1"] = "wrong-account";
-                    return (200, new { secretRotation = mismatched });
+                    if (method == "GET" && role == "observer" && id == CreatedRotationId)
+                        RotationCleanupEvidence.Add("exact-absent");
+                    return (404, new { });
+                }
+                if (method == "GET" && role == "administrative" && mode == "rotation-admin-absent") return (404, new { });
+                if (method == "DELETE")
+                {
+                    RotationDeleteTargets.Add((id, QueryOptional(uri, "deleteSecrets"), QueryOptional(uri, "revokeGeneratedCredentials")));
+                    RotationCleanupEvidence.Add("rotation-delete");
+                    if (mode == "rotation-cleanup") return (403, new { });
+                    if (mode == "rotation-delete-hidden") return (404, new { });
+                }
+                if (method == "GET" && role == "observer")
+                {
+                    rotationObserverReads++;
+                    if (mode is "rotation-observer" or "rotation-observer-id" or "rotation-observer-mapping" ||
+                        mode == "rotation-fresh-mapping" && rotationObserverReads > 1)
+                    {
+                        var mismatched = found.DeepClone().AsObject();
+                        if (mode == "rotation-observer") mismatched["parameters"]!["username1"] = "wrong-account";
+                        else if (mode == "rotation-observer-id") mismatched["id"] = Guid.NewGuid().ToString("D");
+                        else mismatched["secretsMapping"]!["username"] = "other-key";
+                        return (200, new { secretRotation = mismatched });
+                    }
                 }
                 if (method == "DELETE") rotations.Remove(found["id"]!.GetValue<string>());
                 return (200, new { secretRotation = found });
@@ -1264,6 +1581,8 @@ public sealed class InfisicalLifecycleFamilyTests
                     body.TryGetProperty("maxTTL", out var maximum) ? maximum.GetString() : null, 1,
                     body.GetProperty("provider").GetProperty("type").GetString()!);
                 definitions[name] = definition;
+                if (role == "runtime" && mode == "lost-create")
+                    AddSyntheticLease(definition.Id);
                 return (200, new { dynamicSecret = DefinitionJson(definition) });
             }
             if (path == "/api/v1/dynamic-secrets/leases")
@@ -1322,6 +1641,17 @@ public sealed class InfisicalLifecycleFamilyTests
             }
             string selectedName = Uri.UnescapeDataString(segments[4]);
             if (!definitions.TryGetValue(selectedName, out var selected)) return (404, new { });
+            if (method == "GET" && segments.Length == 5 && mode == "cleanup-same-name-replacement")
+            {
+                if (role == "administrative" && !cleanupReplacementInstalled)
+                {
+                    cleanupReplacementInstalled = true;
+                    selected = selected with { Id = Guid.NewGuid() };
+                    definitions[selectedName] = selected;
+                    AddSyntheticLease(selected.Id);
+                }
+                if (role == "observer" && cleanupReplacementInstalled) CleanupReplacementObserverReads++;
+            }
             if (segments.Length > 5)
             {
                 if (role == "administrative")
@@ -1381,6 +1711,13 @@ public sealed class InfisicalLifecycleFamilyTests
             }
             return (200, new { dynamicSecret = projected });
         }
+        private void AddSyntheticLease(Guid definitionId)
+        {
+            Guid id = Guid.NewGuid();
+            leases[id] = new(id, definitionId, "synthetic-user", "synthetic-password", Epoch.AddSeconds(1),
+                Epoch.AddSeconds(121), 1);
+        }
+
         private JsonObject Folder(string id, string operation)
         {
             var folder = new JsonObject
@@ -1441,6 +1778,18 @@ public sealed class InfisicalLifecycleFamilyTests
             status = (string?)null,
             dynamicSecret = DefinitionJson(d)
         };
+        internal HttpResponseMessage ReadRotationForRuntime(Uri uri, string role)
+        {
+            using var empty = JsonDocument.Parse("{}");
+            lock (folders)
+            {
+                var (status, payload) = Handle("GET", uri, role, empty.RootElement);
+                return new((HttpStatusCode)status) { Content = new StringContent(JsonSerializer.Serialize(payload)) };
+            }
+        }
+
+        private static string? QueryOptional(Uri uri, string key) => uri.Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2))
+            .Where(p => p.Length == 2 && p[0] == key).Select(p => Uri.UnescapeDataString(p[1])).SingleOrDefault();
         private static string Query(Uri uri, string key) => uri.Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2))
             .Where(p => p.Length == 2 && p[0] == key).Select(p => Uri.UnescapeDataString(p[1])).Single();
         public ValueTask<DynamicBackendFacts> MeasureAsync(DynamicBackendCoordinate coordinate, SecretMaterial user,

@@ -6,10 +6,13 @@ namespace SecretKit.Infisical.Conformance.Tests;
 internal sealed class WorkloadTransitionTrial(IWorkloadTransitionSource source, WorkloadTransitionRoot root,
     int seconds) : IAsyncDisposable
 {
+    private readonly object gate = new();
     private WorkloadTransitionReservation? reservation;
     private WorkloadTransitionIssuance? issuance;
     private WorkloadTransitionWindow? window;
     private WorkloadTransitionArm? arm;
+    private WorkloadTransitionFence? fence;
+    private Func<DispatchEvidence>? liveReceipt;
     private WorkloadTransitionConfiguration? settled;
     private readonly HashSet<string> events = [];
     private readonly HashSet<string> requests = [];
@@ -24,6 +27,15 @@ internal sealed class WorkloadTransitionTrial(IWorkloadTransitionSource source, 
     internal WorkloadTransitionIssuance Issued => issuance ?? throw new NativeCaseFailureException("observer-unavailable");
     internal WorkloadTransitionOutcome Outcome { get; private set; }
     internal WorkloadTransitionIntent Intent => WorkloadTransitionContract.Intent(root, Issued);
+
+    internal void AttachReceipt(Func<DispatchEvidence> receipt)
+    {
+        lock (gate)
+        {
+            Require(!closed && !busy && !failed && arm is not null && liveReceipt is null, "contract-mismatch");
+            liveReceipt = receipt;
+        }
+    }
 
     internal static async ValueTask<WorkloadTransitionTrial> OpenAsync(IWorkloadTransitionSource source,
         WorkloadTransitionRoot root, SecretMaterial capability, int seconds, Action<WorkloadTransitionTrial> retain,
@@ -230,33 +242,61 @@ internal sealed class WorkloadTransitionTrial(IWorkloadTransitionSource source, 
                     WorkloadTransitionOutcome.Applied : WorkloadTransitionOutcome.Partial;
             Require(lost || (presend || denied ? Outcome == WorkloadTransitionOutcome.NonApplied :
                 Outcome == WorkloadTransitionOutcome.Applied), "effect-mismatch");
-            settled = current; failed = false;
+            lock (gate)
+            {
+                fence = facts;
+                settled = current;
+                failed = false;
+            }
         }
-        finally { busy = false; }
+        finally { lock (gate) busy = false; }
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (closed) return;
-        closed = true;
+        string? currentRegistration;
+        long currentSequence;
+        DateTimeOffset currentAt;
+        WorkloadTransitionReservation? currentReservation;
+        WorkloadTransitionIssuance? currentIssuance;
+        Func<DispatchEvidence>? currentReceiptSource;
+        WorkloadTransitionFence? currentFence;
+        string[] currentTokenIds;
+        lock (gate)
+        {
+            if (closed) return;
+            closed = true;
+            currentRegistration = registration;
+            currentSequence = sequence;
+            currentAt = at;
+            currentReservation = reservation;
+            currentIssuance = issuance;
+            currentReceiptSource = liveReceipt;
+            currentFence = fence;
+            currentTokenIds = tokenIds.ToArray();
+        }
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         try
         {
-            var facts = await source.CloseAsync(root, deadline.Token);
+            DispatchEvidence? currentReceipt = currentReceiptSource?.Invoke();
+            var recovered = await source.RecoverAsync(root, deadline.Token);
+            var release = WorkloadTransitionRelease.Admit(root, recovered, currentRegistration, currentSequence,
+                currentAt, currentReservation, currentIssuance, currentReceipt, currentFence, currentTokenIds);
+            Stamp(recovered.Stamp);
+            var facts = await source.ReleaseAsync(root, release, deadline.Token);
             Stamp(facts.Stamp);
             Require(facts.CreationFence && facts.DispatchFence && facts.CompleteInventory &&
                 facts.PendingWork == 0 && facts.Registrations == 0 && Inventory(facts.Enrolled) &&
-                facts.Remaining.Length == 0 && (issuance is null || issuance.Inventory.All(facts.Enrolled.Contains)) &&
-                tokenIds.All(id => facts.Enrolled.Any(r => r.Kind == "token" && r.Id == id)) &&
-                (reservation is null || WorkloadTransitionContract.Borrowed(facts.Borrowed, reservation.Borrowed)),
+                facts.Remaining.Length == 0 && (currentIssuance is null || currentIssuance.Inventory.All(facts.Enrolled.Contains)) &&
+                currentTokenIds.All(id => facts.Enrolled.Any(r => r.Kind == "token" && r.Id == id)) &&
+                (currentReservation is null || WorkloadTransitionContract.Borrowed(facts.Borrowed, currentReservation.Borrowed)) &&
+                (currentReceiptSource is null || currentReceiptSource() == currentReceipt),
                 "cleanup-incomplete");
         }
         catch (Exception) { throw new NativeCaseFailureException("cleanup-incomplete"); }
     }
     private bool Inventory(WorkloadTransitionResource[] rows) =>
-        rows.All(r => r.Root == root.Id && r.Nonce == root.Nonce && WorkloadTransitionContract.Text(r.Id) &&
-            r.Kind is "identity" or "project" or "secret" or "template" or "proof" or "reviewer" or "issuer-key" or "issuer-work" or "token") &&
-        rows.Select(r => (r.Kind, r.Id)).Distinct().Count() == rows.Length;
+        WorkloadTransitionContract.Inventory(root, rows);
     private void Stamp(WorkloadTransitionStamp stamp)
     {
         Require(WorkloadTransitionContract.SameRoot(stamp.Root, root) && WorkloadTransitionContract.Text(stamp.Registration) &&

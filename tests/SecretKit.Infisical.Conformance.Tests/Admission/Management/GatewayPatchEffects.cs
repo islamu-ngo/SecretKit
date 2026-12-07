@@ -51,7 +51,7 @@ internal static class GatewayPatchEffects
 
     // Parent routes only a validated original Update key with a witness profile.
     internal static async ValueTask ExecuteAsync(ProjectFamilyContext c, IGatewayAgentObserver backend,
-        IGatewayPatchObserver? injected, CancellationToken token)
+        IGatewayPatchObserver? injected, CancellationToken token, HttpMessageHandler? observerTransport = null)
     {
         c.Probe.Contract(c.Definition.Key.Operation == Operation &&
             c.Definition.Member == InfisicalGovernanceFamilies.Bindings[Operation].Member &&
@@ -66,7 +66,10 @@ internal static class GatewayPatchEffects
             (injected is not null && settings.SourceProfile != "controlled-fixture") ||
             (settings.SourceProfile == "controlled-fixture" && injected is null))
             throw new NativeCaseFailureException("missing-input");
-        var source = injected ?? InfisicalGatewayPatchObserver.FromInputs(c.Environment) ??
+        if (injected is null)
+            c.Probe.Contract(c.Environment.DeclaresScope(c.Definition.Key.Scope, settings.DeploymentId,
+                NativeEnvironment.AdmittedManagementRelease), NativeFailure.MissingInput);
+        var source = injected ?? InfisicalGatewayPatchObserver.FromInputs(c.Environment, observerTransport) ??
             throw new NativeCaseFailureException("observer-unavailable");
         string name = ProjectFamilyContext.FreshName(), renamed = ProjectFamilyContext.FreshName();
         GatewayPatchTrial? retained = null;
@@ -75,29 +78,21 @@ internal static class GatewayPatchEffects
         c.Cleanup(async _ => { if (retained is not null) await retained.DisposeAsync(); return true; });
         var selected = Select(c.Variant, settings.Selected);
         var root = new GatewayPatchRootAttempt(Guid.NewGuid().ToString("D"),
-            Operation + "/" + c.Variant + "/" + c.Definition.Key.Case, "v0.166.3",
+            Operation + "/" + c.Variant + "/" + c.Definition.Key.Case, NativeEnvironment.AdmittedManagementRelease,
             settings.DeploymentId, settings.SourceProfile, settings.RootNonce, c.OrganizationId, name, renamed,
             settings.SourceProfile == "controlled-fixture" ? GatewayPatchSource.ControlledFixture : GatewayPatchSource.NativeProvider);
         var trial = await GatewayPatchTrial.OpenAsync(source, root, settings.Baseline, selected,
             settings.CaseTimeoutSeconds, opened => retained = opened, token);
         await c.EnsureProjectAsync(token);
         string? id = null;
-        foreach (string owned in new[] { name, renamed })
-            c.Cleanup(async ct =>
-            {
-                // A malformed or nonterminal fence must not authorize deletion
-                // while the original PATCH could still apply.
-                if (!trial.CleanupSafe) return false;
-                var found = await backend.FindOwnedAsync(c.OrganizationId, owned,
-                    c.Environment.Tokens(NativeIdentityRole.Observer), ct);
-                if (found.Status == SecretStatus.Absent) return true;
-                if (!found.IsSuccess || id is not null && found.Value.Id != id) return false;
-                var removed = await backend.RemoveOwnedAsync(c.OrganizationId, owned,
-                    c.Environment.Tokens(NativeIdentityRole.Setup), ct);
-                var absent = await backend.FindOwnedAsync(c.OrganizationId, owned,
-                    c.Environment.Tokens(NativeIdentityRole.Observer), ct);
-                return removed is SecretStatus.Success or SecretStatus.Absent && absent.Status == SecretStatus.Absent;
-            });
+        c.Cleanup(async ct =>
+        {
+            // A malformed or nonterminal fence must not authorize deletion
+            // while the original PATCH could still apply.
+            if (!trial.CleanupSafe) return false;
+            return await GatewayAdministrationEffects.CleanupOwnedAsync(c, backend,
+                Renames(c.Variant) ? [name, renamed] : [name], id, ct);
+        });
         GatewaySummary original;
         if (settings.Baseline.Method == GatewayAuthenticationMethod.Identity)
         {
@@ -115,7 +110,7 @@ internal static class GatewayPatchEffects
             original = await c.NeedAsync(() => GatewayAdministrationOperations.Create(c.OrganizationId,
                 new(name, authentication)), NativeIdentityRole.Setup, token);
             id = original.Id;
-            await trial.CompleteAsync(DispatchEvidence.Applied, token);
+            await trial.CompleteSeedAsync(id, token);
             await trial.ObserveAsync(token);
         }
         id = original.Id;

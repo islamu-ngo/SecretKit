@@ -21,6 +21,7 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
         using var capability = SecretMaterial.FromText("auth-template-capability");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         AuthTemplatePermissionIssued? issued = null;
+        Func<DispatchEvidence>? liveOriginalReceipt = null;
         bool applied = boundary is not ("denied-authority" or "cancellation-boundary");
         bool create = operation.EndsWith(".CreateOrganizationRole", StringComparison.Ordinal);
         try
@@ -87,7 +88,8 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
                 using var get = IdentityTemplateOperations.GetIdentityTemplate(root.Organization, issued.Id("selected"));
                 var observer = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Observer), root.Organization);
                 var absent = await client.ExecuteAsync(get, observer, observer.IssueGrant(get.OperationId, get.Target), cancellationToken: deadline.Token);
-                await Assert.That(absent.Status).IsEqualTo(SecretStatus.Absent);
+                await Assert.That(absent.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(absent.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
             }
             if (applied && (AuthTemplatePermissionAction)action == AuthTemplatePermissionAction.Create)
                 await Assert.That(verifier.Inventory.Single(s => s.Id == issued.Id("created")).Name).IsEqualTo("auth-created-" + root.Nonce);
@@ -97,7 +99,13 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
         }
         finally
         {
-            try { await Step(AuthTemplatePermissionStep.Close); }
+            try
+            {
+                var recovered = await source.StepAsync(root, AuthTemplatePermissionStep.Recover, null, deadline.Token);
+                var release = AuthTemplatePermissionRelease.Admit(verifier, recovered, liveOriginalReceipt?.Invoke());
+                var released = await source.ReleaseAsync(root, release, deadline.Token);
+                verifier.Check(released, AuthTemplatePermissionStep.Release);
+            }
             finally { issued?.Erase(); }
         }
         await InfisicalAuthTemplatePermissionEffectTests.Clean(fixture);
@@ -164,6 +172,7 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
             using (request)
             {
                 var client = env.CreateManagementClient(); var receipt = client.CreateReceipt(request);
+                if (!setup) liveOriginalReceipt = () => receipt.Evidence;
                 var role = setup ? NativeIdentityRole.Setup : boundary == "denied-authority" ? NativeIdentityRole.Denied : NativeIdentityRole.Administrative;
                 var barrier = !setup && boundary == "cancellation-boundary" ? new ProjectTokenBarrier(env.Tokens(role)) : null;
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);

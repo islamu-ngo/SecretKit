@@ -26,16 +26,20 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
         using var borrowed = SecretMaterial.FromText("administrative");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var input = fixture.Input();
+        SpiffeRefreshBinding? binding = null;
+        SpiffeRefreshArm? arm = null;
+        DispatchEvidence? receiptEvidence = null;
+        SpiffeRefreshSettlement? settled = null;
         try
         {
-            var binding = await source.OpenAsync(root, capability, deadline.Token);
+            binding = await source.OpenAsync(root, capability, deadline.Token);
             await Assert.That(binding.Root == root && binding.IndependentCache && binding.IndependentIssuer).IsTrue();
             using SpiffeAuthConfiguration baseline = await GetAsync(env, deadline.Token);
             await Assert.That(baseline.TrustBundleDistribution.Profile).IsEqualTo("https_web_bundle");
             await Assert.That(fixture.Cache.Count).IsEqualTo(1);
             foreach (string proof in new[] { "old", "new", "wrong-key", "wrong-domain", "wrong-audience" })
                 await CheckProofAsync(env, source, binding, null, input, "before", proof, proof == "old", deadline.Token);
-            var arm = await source.ArmAsync(binding, deadline.Token);
+            arm = await source.ArmAsync(binding, deadline.Token);
             await Assert.That(arm.Binding == binding && arm.ClockHeld && arm.ExclusiveIngress &&
                 arm.BaselineCachePreserved).IsTrue();
             await Assert.That(fixture.HasKey("new")).IsFalse();
@@ -91,8 +95,9 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
                 status = result.Status;
                 if (result.IsSuccess) result.Value.Dispose();
             }
+            receiptEvidence = receipt.Evidence;
             var local = new SpiffeRefreshReceipt(receipt.Evidence, status, cancelled);
-            var settled = await source.SettleAsync(arm, local, deadline.Token);
+            settled = await source.SettleAsync(arm, local, deadline.Token);
             bool apply = boundary is "selected-contract" or "independent-effect" or "lost-response-no-replay";
             await Assert.That(settled.Arm).IsEqualTo(arm);
             await Assert.That(settled.Receipt).IsEqualTo(local);
@@ -126,7 +131,9 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
         }
         finally
         {
-            var cleanup = await source.CloseAsync(root, CancellationToken.None);
+            var recovered = await source.RecoverAsync(root, CancellationToken.None);
+            var release = SpiffeRefreshRelease.Admit(root, recovered, binding, arm, receiptEvidence, settled);
+            var cleanup = await source.ReleaseAsync(root, release, CancellationToken.None);
             await Assert.That(cleanup.Root == root && cleanup.OriginalTerminal && cleanup.ExcludesLateWork &&
                 cleanup.OwnedAbsent && cleanup.BorrowedPreserved && cleanup.CopiesDestroyed &&
                 cleanup.PendingWork == 0 && cleanup.Registrations == 0).IsTrue();
@@ -168,7 +175,9 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
         boundary, "controlled-provider", "refresh-source", SpiffeRefreshSourceKind.ControlledFixture,
         "independent-local-functional-contract-1", "i.management.ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle",
         "input.organizationId-identityId", "local");
-    internal static NativeEnvironment Environment(InfisicalSpiffeRefreshFixture fixture)
+    internal static NativeEnvironment Environment(InfisicalSpiffeRefreshFixture fixture,
+        SpiffeRefreshInput? customInput = null,
+        IReadOnlyList<NativeProviderScope>? declaredScopes = null)
     {
         var json = new JsonObject
         {
@@ -184,7 +193,7 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
                 ["ExternalIdentityAuthentication"] = new JsonObject
                 {
                     ["apiRevision"] = "AuthV1IdentitiesV1SecretsV4",
-                    ["spiffeRefresh"] = JsonSerializer.SerializeToNode(fixture.Input(), InfisicalSpiffeRefreshFixture.Json)
+                    ["spiffeRefresh"] = JsonSerializer.SerializeToNode(customInput ?? fixture.Input(), InfisicalSpiffeRefreshFixture.Json)
                 },
                 ["C08-IM-ExternalIdentityAuthentication"] = new JsonObject
                 {
@@ -196,6 +205,6 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
             }
         };
         using var doc = JsonDocument.Parse(json.ToJsonString());
-        return NativeEnvironment.Create(doc.RootElement);
+        return NativeEnvironment.Create(doc.RootElement, declaredScopes: declaredScopes);
     }
 }

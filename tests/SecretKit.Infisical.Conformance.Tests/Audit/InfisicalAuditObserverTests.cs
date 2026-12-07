@@ -17,6 +17,19 @@ public sealed class InfisicalAuditObserverTests
         new(new("https://observer.invalid/owned/"), "service-token", "independent-service", 30);
 
     [Test]
+    public async Task AuditCleanupCapabilityFormatsWithoutScopeCoordinates()
+    {
+        Type capabilityType = typeof(InfisicalAuditObserver).GetNestedType(
+            "CleanupCapability", System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("The private capability record was not found.");
+        object? capability = JsonSerializer.Deserialize(
+            """{"organizationId":"synthetic-org","projectId":"synthetic-project","ownedName":"synthetic-name","contract":"atomic-audit-scope-v1"}""",
+            capabilityType, InfisicalLifecycleFamilies.Options);
+
+        await Assert.That(capability?.ToString() == "[AuditCleanupCapability]").IsTrue();
+    }
+
+    [Test]
     [Arguments("{}", 45)]
     [Arguments("{\"caseTimeoutSeconds\":45}", 45)]
     [Arguments("{\"caseTimeoutSeconds\":360}", 360)]
@@ -65,8 +78,11 @@ public sealed class InfisicalAuditObserverTests
     }
 
     [Test]
-    public async Task AuditChannelBindsOwnedScopeEventAndCleanupWithoutRetainingSelectedTokens()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AuditChannelBindsOwnedScopeEventAndCleanupWithoutRetainingSelectedTokens(bool project)
     {
+        string? projectId = project ? "owned-project" : null;
         var seen = new List<string>();
         using var handler = new Handler(async (request, token) =>
         {
@@ -81,11 +97,11 @@ public sealed class InfisicalAuditObserverTests
                     await Assert.That(body["setupToken"]!.GetValue<string>()).IsEqualTo("setup");
                     await Assert.That(body["administrativeToken"]!.GetValue<string>()).IsEqualTo("administrative");
                     await Assert.That(body["observerToken"]!.GetValue<string>()).IsEqualTo("observer");
-                    facts = new { organizationId = "owned-org", projectId = "owned-project", ownedName = "owned" };
+                    facts = new { organizationId = "owned-org", projectId, ownedName = "owned" };
                     break;
                 case "trigger":
                     await Assert.That(body["runtimeToken"]!.GetValue<string>()).IsEqualTo("runtime");
-                    facts = Trigger("selected-correlation", "owned-project");
+                    facts = Trigger("selected-correlation", projectId);
                     break;
                 case "observe":
                     await Assert.That(body["observerToken"]!.GetValue<string>()).IsEqualTo("observer");
@@ -98,10 +114,24 @@ public sealed class InfisicalAuditObserverTests
                         enabledClasses = new[] { AuditEventClass.Management }
                     };
                     break;
-                default:
+                case "cleanup-capability":
+                case "cleanup-by-scope":
                     await Assert.That(body["ownedName"]!.GetValue<string>()).IsEqualTo("owned");
-                    facts = new { ownedName = "owned", remainingOrganizations = 0, remainingProjects = 0 };
+                    await Assert.That(body["organizationId"]!.GetValue<string>()).IsEqualTo("owned-org");
+                    await Assert.That(body.ContainsKey("projectId")).IsTrue();
+                    await Assert.That(body["projectId"]?.GetValue<string>()).IsEqualTo(projectId);
+                    await Assert.That(body["setupToken"]?.GetValue<string>())
+                        .IsEqualTo(action == "cleanup-by-scope" ? "setup" : null);
+                    facts = action == "cleanup-capability" ? Capability(projectId) : new
+                    {
+                        organizationId = "owned-org",
+                        projectId,
+                        ownedName = "owned",
+                        remainingOrganizations = 0,
+                        remainingProjects = 0
+                    };
                     break;
+                default: throw new InvalidOperationException("unexpected audit route");
             }
             return Reply(body, facts);
         });
@@ -110,14 +140,14 @@ public sealed class InfisicalAuditObserverTests
         var admin = new Source("administrative");
         var runtime = new Source("runtime");
         var measured = new Source("observer");
-        OwnedAuditScope scope = await observer.ProvisionAsync("owned", true, setup, admin, measured, CancellationToken.None);
+        OwnedAuditScope scope = await observer.ProvisionAsync("owned", project, setup, admin, measured, CancellationToken.None);
         TriggeredAuditEvent triggered = await observer.TriggerAsync(scope, AuditEventClass.Management,
             "selected-correlation", runtime, CancellationToken.None);
         AuditEventFacts result = await observer.ObserveAsync(scope, triggered, measured, CancellationToken.None);
         await Assert.That(result.PersistedEventIds.Single()).IsEqualTo(triggered.Id);
-        AuditCleanupFacts cleanup = await observer.RemoveOwnedAsync("owned", setup, CancellationToken.None);
+        AuditCleanupFacts cleanup = await observer.RemoveOwnedAsync(scope, setup, CancellationToken.None);
         await Assert.That(cleanup.RemainingOrganizations + cleanup.RemainingProjects).IsEqualTo(0);
-        await Assert.That(seen.SequenceEqual(["provision", "trigger", "observe", "cleanup"])).IsTrue();
+        await Assert.That(seen.SequenceEqual(["provision", "trigger", "observe", "cleanup-capability", "cleanup-by-scope"])).IsTrue();
         foreach (SecretMaterial copy in new[] { setup, admin, runtime, measured }.SelectMany(s => s.Issued))
             await Assert.That(() => copy.Reveal()).Throws<ObjectDisposedException>();
     }
@@ -126,6 +156,9 @@ public sealed class InfisicalAuditObserverTests
     [Arguments("correlation")]
     [Arguments("project")]
     [Arguments("cleanup-name")]
+    [Arguments("cleanup-organization")]
+    [Arguments("cleanup-project")]
+    [Arguments("cleanup-missing-project")]
     [Arguments("cleanup-remains")]
     [Arguments("cleanup-missing")]
     public async Task SubstitutedAuditEventOrCleanupCannotBecomeMeasurement(string mode)
@@ -133,16 +166,21 @@ public sealed class InfisicalAuditObserverTests
         using var handler = new Handler(async (request, token) =>
         {
             JsonObject body = JsonNode.Parse(await request.Content!.ReadAsByteArrayAsync(token))!.AsObject();
+            if (request.RequestUri!.AbsolutePath.EndsWith("/cleanup-capability", StringComparison.Ordinal))
+                return Reply(body, Capability("owned-project"));
             JsonNode facts = JsonSerializer.SerializeToNode(mode.StartsWith("cleanup", StringComparison.Ordinal) ?
                 new
                 {
                     ownedName = mode == "cleanup-name" ? "other" : "owned",
+                    organizationId = mode == "cleanup-organization" ? "other" : "owned-org",
+                    projectId = mode == "cleanup-project" ? "other" : "owned-project",
                     remainingOrganizations = mode == "cleanup-remains" ? 1 : 0,
                     remainingProjects = 0
                 } :
                 Trigger(mode == "correlation" ? "other" : "selected-correlation",
                     mode == "project" ? "other" : "owned-project"), Json)!;
             if (mode == "cleanup-missing") facts.AsObject().Remove("remainingProjects");
+            if (mode == "cleanup-missing-project") facts.AsObject().Remove("projectId");
             return Reply(body, facts);
         });
         var observer = new InfisicalAuditObserver(new(Settings, handler));
@@ -150,14 +188,42 @@ public sealed class InfisicalAuditObserverTests
         await Assert.That(async () =>
         {
             if (mode.StartsWith("cleanup", StringComparison.Ordinal))
-                await observer.RemoveOwnedAsync("owned", source, CancellationToken.None);
+                await observer.RemoveOwnedAsync(new("owned-org", "owned-project", "owned"), source, CancellationToken.None);
             else await observer.TriggerAsync(new("owned-org", "owned-project", "owned"), AuditEventClass.Management,
                 "selected-correlation", source, CancellationToken.None);
         }).Throws<NativeCaseFailureException>();
         await Assert.That(() => source.Issued.Single().Reveal()).Throws<ObjectDisposedException>();
     }
 
-    private static object Trigger(string correlation, string projectId) => new
+    [Test]
+    [Arguments("legacy")]
+    [Arguments("wrong-scope")]
+    [Arguments("missing-project")]
+    public async Task AuditCleanupRejectsUnsupportedContractBeforeSetupToken(string fault)
+    {
+        var routes = new List<string>();
+        using var handler = new Handler(async (request, token) =>
+        {
+            routes.Add(request.RequestUri!.AbsolutePath.Split('/').Last());
+            JsonObject body = JsonNode.Parse(await request.Content!.ReadAsByteArrayAsync(token))!.AsObject();
+            JsonObject facts = JsonSerializer.SerializeToNode(Capability(null), Json)!.AsObject();
+            if (fault == "legacy") facts["contract"] = "name-only";
+            if (fault == "wrong-scope") facts["organizationId"] = "other";
+            if (fault == "missing-project") facts.Remove("projectId");
+            return Reply(body, facts);
+        });
+        var setup = new Source("setup");
+        var observer = new InfisicalAuditObserver(new(Settings, handler));
+        await Assert.That(async () => await observer.RemoveOwnedAsync(new("owned-org", null, "owned"), setup, CancellationToken.None))
+            .Throws<NativeCaseFailureException>();
+        await Assert.That(setup.Issued).IsEmpty();
+        await Assert.That(routes.Single()).IsEqualTo("cleanup-capability");
+    }
+
+    private static object Capability(string? projectId) =>
+        new { organizationId = "owned-org", projectId, ownedName = "owned", contract = "atomic-audit-scope-v1" };
+
+    private static object Trigger(string correlation, string? projectId) => new
     {
         id = "selected-event",
         correlation,

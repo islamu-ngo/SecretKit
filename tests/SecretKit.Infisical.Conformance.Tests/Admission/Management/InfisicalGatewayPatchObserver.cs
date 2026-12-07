@@ -11,7 +11,7 @@ internal sealed class InfisicalGatewayPatchObserver(InfisicalLifecycleObservers 
     private readonly Dictionary<string, GatewayPatchSessionObserver> sessions = [];
     private readonly HashSet<string> roots = [];
 
-    internal static InfisicalGatewayPatchObserver? FromInputs(NativeEnvironment env)
+    internal static InfisicalGatewayPatchObserver? FromInputs(NativeEnvironment env, HttpMessageHandler? transport = null)
     {
         var input = env.RequireFamilyInput("C08-IM-GatewayAdministration");
         if (!input.TryGetProperty("gatewayPatchObserver", out var settings)) return null;
@@ -19,13 +19,15 @@ internal sealed class InfisicalGatewayPatchObserver(InfisicalLifecycleObservers 
         {
             var config = settings.Deserialize<InfisicalLifecycleObservers.Settings>(InfisicalLifecycleFamilies.Options);
             if (config is null) throw new NativeCaseFailureException("missing-input");
-            return new(new(config), config.Identity);
+            return new(new(config, transport), config.Identity);
         }
         catch (JsonException) { throw new NativeCaseFailureException("missing-input"); }
     }
     public ValueTask<GatewayPatchBinding> OpenAsync(GatewayPatchRootAttempt attempt,
         GatewayPatchAuthenticationInput baseline, GatewayPatchAuthenticationInput selected, CancellationToken token)
     {
+        if (attempt.ProviderVersion != NativeEnvironment.AdmittedManagementRelease)
+            throw new NativeCaseFailureException("missing-input");
         GatewayPatchSessionObserver session;
         lock (sessions)
         {

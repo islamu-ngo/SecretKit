@@ -158,11 +158,14 @@ internal static class InfisicalIdentityAuthenticationFamilies
         IReadOnlyList<NativeCaseDefinition> expected,
         Func<Uri, SocketsHttpHandler, TlsCertificateProofChannel>? tlsChannel = null,
         IInfisicalSpiffeRefreshSource? spiffeRefresh = null,
-        IOrganizationUserSource? organizationUsers = null, IWorkloadTransitionSource? workloadTransitions = null)
+        IOrganizationUserSource? organizationUsers = null, IWorkloadTransitionSource? workloadTransitions = null,
+        bool controlledMembershipOrdering = false, HttpMessageHandler? spiffeRefreshTransport = null,
+        HttpMessageHandler? workloadTransitionTransport = null)
     {
         foreach (NativeCaseDefinition definition in expected.Where(d => Owns(d.Key.Operation)))
             registry.Add(new(definition, (probe, token) => RunAsync(environment, definition, probe, token,
-                tlsChannel, spiffeRefresh, organizationUsers, workloadTransitions)));
+                tlsChannel, spiffeRefresh, organizationUsers, workloadTransitions, controlledMembershipOrdering,
+                spiffeRefreshTransport, workloadTransitionTransport)));
     }
 
     internal static bool Owns(string operation) => Bindings.ContainsKey(operation);
@@ -200,7 +203,8 @@ internal static class InfisicalIdentityAuthenticationFamilies
         NativeCaseProbe probe, CancellationToken token,
         Func<Uri, SocketsHttpHandler, TlsCertificateProofChannel>? tlsChannel,
         IInfisicalSpiffeRefreshSource? spiffeRefresh, IOrganizationUserSource? organizationUsers,
-        IWorkloadTransitionSource? workloadTransitions)
+        IWorkloadTransitionSource? workloadTransitions, bool controlledMembershipOrdering,
+        HttpMessageHandler? spiffeRefreshTransport, HttpMessageHandler? workloadTransitionTransport)
     {
         probe.Contract(Valid(d), NativeFailure.ContractMismatch);
         bool refreshSelected = d.Key.Operation == InfisicalSpiffeRefreshEffects.Operation &&
@@ -219,7 +223,8 @@ internal static class InfisicalIdentityAuthenticationFamilies
             if (workloadTransitionSelected)
             {
                 deadline.CancelAfter(InfisicalGovernanceFamilies.CaseTimeout(context.Core.Input));
-                await WorkloadTransitionEffects.ExecuteAsync(context, workloadTransitions, deadline.Token);
+                await WorkloadTransitionEffects.ExecuteAsync(context, workloadTransitions, deadline.Token,
+                    workloadTransitionTransport);
                 return;
             }
             if (organizationUserSelected)
@@ -234,13 +239,28 @@ internal static class InfisicalIdentityAuthenticationFamilies
                 case "CloudIdentityAuthentication": await CloudIdentityAuthenticationEffects.ExecuteAsync(context, deadline.Token); break;
                 case "ExternalIdentityAuthentication":
                     if (refreshSelected)
-                        await InfisicalSpiffeRefreshEffects.ExecuteAsync(context, deadline.Token, spiffeRefresh);
+                        await InfisicalSpiffeRefreshEffects.ExecuteAsync(context, deadline.Token, spiffeRefresh, spiffeRefreshTransport);
                     else await ExternalIdentityAuthenticationEffects.ExecuteAsync(context, deadline.Token);
                     break;
                 case "WorkloadIdentityAuthentication": await WorkloadIdentityAuthenticationEffects.ExecuteAsync(context, deadline.Token); break;
-                case "OrganizationIdentityMemberships": await OrganizationIdentityMembershipsEffects.ExecuteAsync(context, deadline.Token); break;
+                case "OrganizationIdentityMemberships":
+                    await OrganizationIdentityMembershipsEffects.ExecuteAsync(context, controlledMembershipOrdering, deadline.Token);
+                    break;
                 case "OrganizationMemberships": await OrganizationMembershipsEffects.ExecuteAsync(context, deadline.Token); break;
             }
+        }
+        catch (NativeCaseFailureException error)
+        {
+            probe.Contract(false, error.Message switch
+            {
+                "missing-input" => NativeFailure.MissingInput,
+                "missing-prerequisite" => NativeFailure.MissingPrerequisite,
+                "observer-unavailable" => NativeFailure.ObserverUnavailable,
+                "effect-mismatch" => NativeFailure.EffectMismatch,
+                "contract-mismatch" => NativeFailure.ContractMismatch,
+                "cleanup-incomplete" => NativeFailure.CleanupIncomplete,
+                _ => NativeFailure.UnexpectedFailure
+            });
         }
         catch (OperationCanceledException)
         { probe.Contract(false, token.IsCancellationRequested ? NativeFailure.UnexpectedCancellation : NativeFailure.DeadlineExceeded); }
@@ -333,78 +353,84 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
         SecretOutcome<T> result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(intent.OperationId, intent.Target),
             request.IsMutation ? client.CreateReceipt(request) : null, token);
-        if (request.IsMutation && result.IsSuccess) Core.RememberProject(result.Value);
         return result;
     }
 
     public async ValueTask EnsureIdentityAsync(CancellationToken token)
     {
         IdentityName = "sk-auth-" + Guid.NewGuid().ToString("N");
-        // Register cleanup by a fresh, collision-checked name before dispatch.
         ManagementPage<IdentitySummary> baseline = await NeedAsync(
             () => IdentityOperations.ListOrganizationIdentities(OrganizationId), NativeIdentityRole.Observer, token);
         Probe.Contract(baseline.IsComplete && baseline.Items.All(i => i.Name != IdentityName), NativeFailure.MissingPrerequisite);
-        Core.Cleanup(async ct =>
-        {
-            SecretOutcome<ManagementPage<IdentitySummary>> listed = await ExecuteAsync(
-                () => IdentityOperations.ListOrganizationIdentities(OrganizationId), NativeIdentityRole.Observer, ct);
-            if (!listed.IsSuccess || !listed.Value.IsComplete) return false;
-            IdentitySummary[] matches = listed.Value.Items.Where(i => i.Name == IdentityName).ToArray();
-            if (matches.Length == 0) return true;
-            if (matches.Length != 1 || IdentityId.Length != 0 && matches[0].Id != IdentityId) return false;
-            string id = matches[0].Id;
-            SecretOutcome<IdentitySummary> deleted = await ExecuteAsync(
-                () => IdentityOperations.DeleteOrganizationIdentity(OrganizationId, id), NativeIdentityRole.Setup, ct);
-            SecretOutcome<IdentitySummary> remaining = await ExecuteAsync(
-                () => IdentityOperations.GetOrganizationIdentity(OrganizationId, id), NativeIdentityRole.Observer, ct);
-            SecretOutcome<ManagementPage<IdentitySummary>> inventory = await ExecuteAsync(
-                () => IdentityOperations.ListOrganizationIdentities(OrganizationId), NativeIdentityRole.Observer, ct);
-            return deleted.IsSuccess && AbsenceWitness.Holds(remaining, inventory,
-                new AbsenceTarget<IdentitySummary>(id, IdentityName, i => i.Id, i => i.Name));
-        });
-        IdentitySummary created = await NeedAsync(() => IdentityOperations.CreateOrganizationIdentity(
-            OrganizationId, IdentityName, "member"), NativeIdentityRole.Setup, token);
-        IdentityId = created.Id;
+        var owned = new OwnedIdentityCleanup(Core, null, IdentityName, skipPatchWhenUnprotected: true);
+        IdentitySummary created = await Core.NeedAsync(() => IdentityOperations.CreateOrganizationIdentity(
+            OrganizationId, IdentityName, "member"), NativeIdentityRole.Setup, token, owned.Capture);
+        Probe.Contract(baseline.Items.All(i => i.Id != created.Id) && owned.Acknowledge(created),
+            NativeFailure.MissingPrerequisite);
         IdentitySummary observed = await NeedAsync(() => IdentityOperations.GetOrganizationIdentity(
-            OrganizationId, IdentityId), NativeIdentityRole.Observer, token);
-        Probe.Contract(observed.Name == IdentityName && observed.HasDeleteProtection is { IsPresent: true, Value: false } &&
-            observed.AuthMethods.IsPresent && observed.AuthMethods.Value.Count == 0, NativeFailure.MissingPrerequisite);
+            OrganizationId, created.Id), NativeIdentityRole.Observer, token);
+        Probe.Contract(observed.Id == created.Id && observed.Name == IdentityName && observed.ProjectId is null &&
+            observed.OrganizationIdField is { IsPresent: true, IsNull: false } org && org.Value == OrganizationId &&
+            observed.HasDeleteProtection is { IsPresent: true, Value: false } &&
+            observed.AuthMethods is { IsPresent: true, IsNull: false } methods && methods.Value.Count == 0,
+            NativeFailure.MissingPrerequisite);
+        IdentityId = created.Id;
     }
 
     public async ValueTask EnsureConsumerAsync(CancellationToken token)
     {
         if (canary is not null) return;
-        await Core.EnsureProjectAsync(token);
+        bool roleClear = true;
+        await Core.EnsureProjectAsync(token, mayRemove: () => roleClear);
         allowedProject = Core.ProjectId;
         string roleSlug = ProjectFamilyContext.FreshName();
         string? acknowledgedRoleId = null;
+        ManagementReceipt? roleCreate = null;
+        bool Matches(RoleSummary role) => role.Id == acknowledgedRoleId && role.Name == roleSlug && role.Slug == roleSlug;
+        ValueTask<SecretOutcome<RoleSummary>> BySlug(CancellationToken ct) => ExecuteAsync(
+            () => ProjectOperations.GetProjectRoleBySlug(OrganizationId, allowedProject, roleSlug), NativeIdentityRole.Observer, ct);
+        ValueTask<SecretOutcome<RoleSummary>> ById(string id, CancellationToken ct) => ExecuteAsync(
+            () => ProjectOperations.GetProjectRole(OrganizationId, allowedProject, id), NativeIdentityRole.Observer, ct);
+
+        async ValueTask<bool> Absent(SecretOutcome<RoleSummary> named, CancellationToken ct)
+        {
+            if (!AbsenceWitness.Concealed(named) ||
+                (acknowledgedRoleId is { } known && !AbsenceWitness.Concealed(await ById(known, ct)))) return false;
+            return AbsenceWitness.Omits(await ExecuteAsync(
+                () => ProjectOperations.ListProjectRoles(OrganizationId, allowedProject), NativeIdentityRole.Observer, ct),
+                new AbsenceTarget<RoleSummary>(acknowledgedRoleId, roleSlug, r => r.Id, r => r.Slug));
+        }
+
         Core.Cleanup(async ct =>
         {
-            async ValueTask<bool> Absent(SecretOutcome<RoleSummary> exact) => AbsenceWitness.Holds(exact,
-                await ExecuteAsync(() => ProjectOperations.ListProjectRoles(OrganizationId, allowedProject),
-                    NativeIdentityRole.Observer, ct),
-                new AbsenceTarget<RoleSummary>(acknowledgedRoleId, roleSlug, r => r.Id, r => r.Slug));
-            SecretOutcome<RoleSummary> found = await ExecuteAsync(
-                () => ProjectOperations.GetProjectRoleBySlug(OrganizationId, allowedProject, roleSlug), NativeIdentityRole.Observer, ct);
-            if (await Absent(found)) return true;
-            if (!found.IsSuccess) return false;
-            if (acknowledgedRoleId is not null && found.Value.Id != acknowledgedRoleId) return false;
+            if (acknowledgedRoleId is null && roleCreate?.Evidence is not (DispatchEvidence.Rejected or DispatchEvidence.NotDispatched))
+                return false;
+            var named = await BySlug(ct);
+            if (AbsenceWitness.Concealed(named)) return roleClear = await Absent(named, ct);
+            if (acknowledgedRoleId is not { } id || !named.IsSuccess || !Matches(named.Value)) return false;
+            var exact = await ById(id, ct);
+            if (!exact.IsSuccess || !Matches(exact.Value)) return false;
             SecretOutcome<RoleSummary> deleted = await ExecuteAsync(
-                () => ProjectOperations.DeleteProjectRole(OrganizationId, allowedProject, found.Value.Id), NativeIdentityRole.Setup, ct);
-            SecretOutcome<RoleSummary> absent = await ExecuteAsync(
-                () => ProjectOperations.GetProjectRoleBySlug(OrganizationId, allowedProject, roleSlug), NativeIdentityRole.Observer, ct);
-            return deleted.IsSuccess && await Absent(absent);
+                () => ProjectOperations.DeleteProjectRole(OrganizationId, allowedProject, id), NativeIdentityRole.Setup, ct);
+            return roleClear = deleted.IsSuccess && await Absent(await BySlug(ct), ct);
         });
-        acknowledgedRoleId = (await NeedAsync(() => RoleChangeOperations.CreateProjectRole(OrganizationId, allowedProject,
+        roleClear = false;
+        RoleSummary createdRole = await Core.NeedAsync(() => RoleChangeOperations.CreateProjectRole(OrganizationId, allowedProject,
             new ProjectRoleChange(roleSlug, roleSlug,
                 permissions: [new ProjectRolePermission(ProjectRoleSubject.Secrets, ProjectRoleAction.Read)])),
-            NativeIdentityRole.Setup, token)).Id;
+            NativeIdentityRole.Setup, token, receipt => roleCreate = receipt);
+        Probe.Contract(roleCreate?.Evidence == DispatchEvidence.Applied && createdRole.Id.Length == 36 &&
+            Guid.TryParseExact(createdRole.Id, "D", out _) && createdRole.Name == roleSlug && createdRole.Slug == roleSlug,
+            NativeFailure.MissingPrerequisite);
+        acknowledgedRoleId = createdRole.Id;
+        var namedRole = await BySlug(token);
+        var exactRole = await ById(createdRole.Id, token);
+        Probe.Contract(namedRole.IsSuccess && Matches(namedRole.Value) && HasCanaryReadPolicy(namedRole.Value) &&
+            exactRole.IsSuccess && Matches(exactRole.Value) && HasCanaryReadPolicy(exactRole.Value),
+            NativeFailure.MissingPrerequisite);
         await NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(OrganizationId, allowedProject, IdentityId,
             new MembershipRoleSelection(role: roleSlug)), NativeIdentityRole.Setup, token);
-        string slug = ProjectFamilyContext.FreshName();
-        Core.OwnProject(slug);
-        deniedProject = (await NeedAsync(() => ProjectOperations.CreateProject(OrganizationId, slug, slug,
-            createDefaultEnvironments: false), NativeIdentityRole.Setup, token)).Id;
+        deniedProject = await Core.CreateOwnedSetupProjectAsync(ProjectFamilyContext.FreshName(), token);
         await Core.AddObserversAsync(deniedProject, token);
         key = "K" + Guid.NewGuid().ToString("N");
         canary = SecretMaterial.FromText(Guid.NewGuid().ToString("N"));
@@ -424,6 +450,12 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
         await using InfisicalConnection denied = Environment.CreateDeniedClient();
         Probe.Contract(await ReadCanaryAsync(denied, allowedProject, false, token), NativeFailure.MissingPrerequisite);
     }
+
+    private static bool HasCanaryReadPolicy(RoleSummary role) =>
+        role.Permissions is [var permission] &&
+        permission.Subject is { IsScalar: true, Values: ["secrets"] } &&
+        permission.Action.Values is ["read"] &&
+        permission.Inverted != true && !permission.IncludesConditionValues;
 
     public async ValueTask<bool> UseTokenAsync(SecretMaterial material, bool enabled, CancellationToken token)
     {
@@ -714,7 +746,9 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
                 barrier.Release();
                 bool cancelled = false;
                 try { await execution; }
-                catch (OperationCanceledException) { cancelled = cancellation.IsCancellationRequested; }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                { cancelled = cancellation.IsCancellationRequested; }
+                token.ThrowIfCancellationRequested();
                 Probe.Contract(cancelled && (receipt is null || receipt.Evidence == DispatchEvidence.NotDispatched),
                     NativeFailure.ContractMismatch);
             }
@@ -722,7 +756,10 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
             {
                 cancellation.Cancel();
                 barrier.Release();
-                try { await execution; } catch (OperationCanceledException) { }
+                SecretOutcome<T>? discarded = null;
+                try { discarded = await execution; } catch (OperationCanceledException) { }
+                // Only the guaranteed drain owns any result returned by the child.
+                if (discarded is { IsSuccess: true } result && result.Value is IDisposable owned) owned.Dispose();
             }
         }
         else
@@ -733,16 +770,25 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
             {
                 using var boundary = new ProjectResponseBoundary(Environment.Origin, cancellation);
                 bool cancelled = false;
-                using (boundary.Enter())
-                    try
-                    {
-                        await client.ExecuteAsync(request, authority, authority.IssueGrant(intent.OperationId, intent.Target),
-                        receipt, cancellation.Token);
-                    }
-                    catch (OperationCanceledException) when (!token.IsCancellationRequested)
-                    { cancelled = cancellation.IsCancellationRequested; }
-                Probe.Contract(boundary.Reached && cancelled && receipt!.Evidence == DispatchEvidence.PossiblyDispatched,
-                    NativeFailure.ContractMismatch);
+                SecretOutcome<T>? discarded = null;
+                try
+                {
+                    using (boundary.Enter())
+                        try
+                        {
+                            discarded = await client.ExecuteAsync(request, authority,
+                                authority.IssueGrant(intent.OperationId, intent.Target), receipt, cancellation.Token);
+                        }
+                        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                        { cancelled = cancellation.IsCancellationRequested; }
+                    token.ThrowIfCancellationRequested();
+                    Probe.Contract(boundary.Reached && cancelled && receipt!.Evidence == DispatchEvidence.PossiblyDispatched,
+                        NativeFailure.ContractMismatch);
+                }
+                finally
+                {
+                    if (discarded is { IsSuccess: true } result && result.Value is IDisposable owned) owned.Dispose();
+                }
             }
             else
             {

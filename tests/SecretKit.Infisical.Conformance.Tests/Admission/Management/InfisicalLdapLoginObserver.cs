@@ -30,7 +30,8 @@ internal sealed class InfisicalLdapLoginObserver : ILdapLoginObserver
         this.source = source;
     }
 
-    internal static InfisicalLdapLoginObserver? FromInputs(NativeEnvironment environment, string family)
+    internal static InfisicalLdapLoginObserver? FromInputs(NativeEnvironment environment, string family,
+        HttpMessageHandler? transport = null)
     {
         JsonElement input = environment.RequireFamilyInput(family);
         if (!input.TryGetProperty("observer", out JsonElement settings)) return null;
@@ -49,7 +50,7 @@ internal sealed class InfisicalLdapLoginObserver : ILdapLoginObserver
             !settings.TryGetProperty("timeoutSeconds", out JsonElement timeout) ||
             timeout.ValueKind != JsonValueKind.Number || !timeout.TryGetInt32(out int seconds))
             throw new NativeCaseFailureException("missing-input");
-        return new(new(new(uri, credential.GetString()!, identity.GetString()!, seconds)), identity.GetString()!);
+        return new(new(new(uri, credential.GetString()!, identity.GetString()!, seconds), transport), identity.GetString()!);
     }
 
     public async ValueTask<LdapDirectoryBinding> OpenAsync(LdapDirectoryAttempt attempt,
@@ -286,7 +287,8 @@ internal sealed class InfisicalLdapLoginObserver : ILdapLoginObserver
 
     private bool ValidAttempt(LdapDirectoryAttempt? attempt) =>
         attempt is not null && Text(attempt.Id) && Text(attempt.CaseIdentity) &&
-        attempt.ProviderVersion == "v0.166.3" && Text(attempt.DeploymentId) && Id(attempt.OrganizationId) &&
+        attempt.ProviderVersion == NativeEnvironment.AdmittedManagementRelease &&
+        Text(attempt.DeploymentId) && Id(attempt.OrganizationId) &&
         Text(attempt.RootNonce) && Text(attempt.BindDn) && Text(attempt.SearchBase) && Text(attempt.Username) &&
         Text(attempt.Url) && Uri.TryCreate(attempt.Url, UriKind.Absolute, out Uri? uri) &&
         uri.Scheme is "ldap" or "ldaps" && uri.Host.Length != 0 && uri.UserInfo.Length == 0 &&

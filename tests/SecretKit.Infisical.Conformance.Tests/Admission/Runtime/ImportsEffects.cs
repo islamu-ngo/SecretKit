@@ -93,17 +93,16 @@ internal static class ImportsEffects
         }
         public async ValueTask DisposeAsync()
         {
-            // Destination imports must be gone before removing either source. Even an
-            // unacknowledged create is covered by name-scoped owned-folder cleanup.
-            try { await Destination.DisposeAsync(); }
-            catch
-            {
-                Replacement.RetainForRecovery();
-                Source.RetainForRecovery();
-                throw;
-            }
+            // Both sources may still be referenced until destination cleanup is confirmed.
+            bool destinationRemoved = false;
+            try { destinationRemoved = await Destination.DisposeAndConfirmAsync(); }
             finally
             {
+                if (!destinationRemoved)
+                {
+                    Replacement.RetainForRecovery();
+                    Source.RetainForRecovery();
+                }
                 try { await Replacement.DisposeAsync(); }
                 finally { await Source.DisposeAsync(); }
             }
@@ -170,7 +169,7 @@ internal static class ImportsEffects
         var authority = f.Destination.Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime);
         string path = "/api/v2/secret-imports" + (read ? "/secrets" : create || list ? "" : "/" + f.ImportId);
         string? selectedId = f.ImportId;
-        string[]? groupOrder = null;
+        (string Path, string Environment, string FolderId)[]? groupOrder = null;
         if (list)
         {
             var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "GET",
@@ -190,28 +189,19 @@ internal static class ImportsEffects
             {
                 using InfisicalImportedSecrets secrets = result.Value;
                 StaticOwnedFixture[] sources = i.TwoGroups ? [f.Source, f.Replacement] : [f.Source];
-                var all = sources.SelectMany(s => s.Input.Seeds.Select(seed => (s, seed))).ToArray();
+                var all = sources.SelectMany(s => s.Input.Seeds.Select(seed => (Identity: SeedIdentity(s, seed), Seed: seed))).ToArray();
+                groupOrder = secrets.Groups.Select(GroupIdentity).ToArray();
                 p.Contract(secrets.IsComplete == (i.MaximumItems >= all.Length) &&
                     secrets.Items.Count == Math.Min(i.MaximumItems, all.Length) &&
-                    secrets.Groups.Count == sources.Length &&
-                    secrets.Groups.Select(g => (g.Path, g.Environment, g.FolderId)).Distinct().Count() == sources.Length &&
-                    secrets.Groups.All(g => sources.Any(s => g.Path == s.Folder &&
-                        g.Environment == s.Input.Environment && g.FolderId == s.FolderId)) &&
-                    secrets.Items.Select(item => (item.ProjectId, item.Environment, item.Path, item.Key))
-                        .Distinct().Count() == secrets.Items.Count, NativeFailure.ContractMismatch);
-                groupOrder = secrets.Groups.Select(g => g.Path).ToArray();
-                for (int index = 0; index < secrets.Groups.Count; index++)
-                {
-                    var group = secrets.Groups[index];
-                    var source = sources.SingleOrDefault(s => s.Folder == group.Path);
-                    p.Contract(source is not null && group.Environment == source.Input.Environment &&
-                        group.FolderId == source.FolderId, NativeFailure.ContractMismatch);
-                }
+                    groupOrder.Length == sources.Length && groupOrder.Distinct().Count() == sources.Length &&
+                    groupOrder.All(group => sources.Any(s => SourceGroupIdentity(s) == group)) &&
+                    secrets.Items.Select(ItemIdentity).Distinct().Count() == secrets.Items.Count,
+                    NativeFailure.ContractMismatch);
                 foreach (var item in secrets.Items)
                 {
-                    var seed = all.SingleOrDefault(s => s.s.Folder == item.Path && s.seed.Key == item.Key);
-                    p.Contract(seed.s is not null && item.ProjectId == seed.s.Input.ProjectId &&
-                        item.Environment == seed.s.Input.Environment && item.Material.Reveal() == seed.seed.Value,
+                    var identity = ItemIdentity(item);
+                    var (_, seed) = all.SingleOrDefault(s => s.Identity == identity);
+                    p.Contract(seed is not null && item.Material.Reveal() == seed.Value,
                         NativeFailure.ContractMismatch);
                 }
             }
@@ -248,25 +238,22 @@ internal static class ImportsEffects
             p.Contract(independentlyGrouped.IsSuccess, NativeFailure.ObserverUnavailable);
             using var groups = independentlyGrouped.Value;
             StaticOwnedFixture[] sources = i.TwoGroups ? [f.Source, f.Replacement] : [f.Source];
-            p.Effect(groups.IsComplete && groups.Groups.Count == sources.Length &&
-                groups.Groups.Select(g => (g.Path, g.Environment, g.FolderId)).Distinct().Count() == sources.Length &&
-                groups.Groups.All(g => sources.Any(s => g.Path == s.Folder &&
-                    g.Environment == s.Input.Environment && g.FolderId == s.FolderId)) &&
-                groups.Items.Select(item => (item.ProjectId, item.Environment, item.Path, item.Key))
-                    .Distinct().Count() == groups.Items.Count ?
+            var observedOrder = groups.Groups.Select(GroupIdentity).ToArray();
+            p.Effect(groups.IsComplete && observedOrder.Length == sources.Length &&
+                observedOrder.Distinct().Count() == sources.Length &&
+                observedOrder.All(group => sources.Any(s => SourceGroupIdentity(s) == group)) &&
+                groups.Items.Select(ItemIdentity).Distinct().Count() == groups.Items.Count ?
                 NativeObservation.Matched : NativeObservation.Mismatched);
             if (groupOrder is not null)
-                p.Effect(groups.Groups.Select(g => g.Path).SequenceEqual(groupOrder) ?
+                p.Effect(observedOrder.SequenceEqual(groupOrder) ?
                     NativeObservation.Matched : NativeObservation.Mismatched);
-            for (int index = 0; index < sources.Length; index++)
+            foreach (var group in groups.Groups)
             {
-                var group = groups.Groups[index];
-                var source = sources.SingleOrDefault(s => s.Folder == group.Path);
-                p.Contract(source is not null, NativeFailure.ObserverUnavailable);
-                p.Effect(group.Environment == source!.Input.Environment &&
-                    group.FolderId == source.FolderId && group.Items.Count == source.Input.Seeds.Length &&
-                    group.Items.All(item => source.Input.Seeds.Any(seed => item.Key == seed.Key &&
-                        item.Material.Reveal() == seed.Value && item.ProjectId == source.Input.ProjectId)) ?
+                var identity = GroupIdentity(group);
+                var source = sources.Single(s => SourceGroupIdentity(s) == identity);
+                p.Effect(group.Items.Count == source.Input.Seeds.Length &&
+                    group.Items.All(item => source.Input.Seeds.Any(seed =>
+                        ItemIdentity(item) == SeedIdentity(source, seed) && item.Material.Reveal() == seed.Value)) ?
                         NativeObservation.Matched : NativeObservation.Mismatched);
                 foreach (StaticSeed seed in source.Input.Seeds)
                     await source.ObserveAsync([new(seed.Key, SecretStatus.Success, seed.Value, null)], token);
@@ -298,6 +285,18 @@ internal static class ImportsEffects
         }
         if (i.Replication) p.Effect(NativeObservation.Unavailable);
     }
+
+    private static (string Path, string Environment, string FolderId) GroupIdentity(InfisicalImportedSecretGroup group) =>
+        (group.Path, group.Environment, group.FolderId);
+
+    private static (string Path, string Environment, string FolderId) SourceGroupIdentity(StaticOwnedFixture source) =>
+        (source.Folder, source.Input.Environment, source.FolderId);
+
+    private static (string ProjectId, string Environment, string Path, string Key) ItemIdentity(InfisicalImportedSecret item) =>
+        (item.ProjectId, item.Environment, item.Path, item.Key);
+
+    private static (string ProjectId, string Environment, string Path, string Key) SeedIdentity(StaticOwnedFixture source, StaticSeed seed) =>
+        (source.Input.ProjectId, source.Input.Environment, source.Folder, seed.Key);
 
     internal static bool MatchesInventoryConfiguration(InfisicalImport import, StaticOwnedFixture source, bool replication) =>
         // Source project is reported by the independent list observation, not the single-import response.

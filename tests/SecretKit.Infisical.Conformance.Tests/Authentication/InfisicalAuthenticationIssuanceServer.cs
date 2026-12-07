@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -38,21 +39,50 @@ internal sealed class InfisicalAuthenticationIssuanceServer : IAsyncDisposable
     internal ConcurrentQueue<string> PeerCertificates { get; } = [];
     internal string AllowedCertificateHash => allowedCertificate!.GetCertHashString(HashAlgorithmName.SHA256);
     internal string DeniedCertificateHash => deniedCertificate!.GetCertHashString(HashAlgorithmName.SHA256);
-    internal bool Exists { get; set; } = true;
-    internal bool Applied { get; private set; }
-    internal bool Apply { get; set; } = true;
-    internal bool HoldResponse { get; set; } = true;
-    internal bool HoldHeaders { get; set; }
-    internal bool BlockIngress { get; set; }
-    internal int MaximumTtl { get; set; } = 1200;
-    internal bool Revoked { get; set; }
-    internal int Logins { get; private set; }
+    private bool exists = true;
+    private bool applied;
+    private bool apply = true;
+    private bool holdResponse = true;
+    private bool holdHeaders;
+    private bool blockIngress;
+    private int maximumTtl = 1200;
+    private bool revoked;
+    private int logins;
+    private int setupIdentityReads;
+    private string requestId = "";
+    private string method = "";
+    private string selectedIdentity = "";
+    internal bool Exists { get { lock (state) return exists; } set { lock (state) exists = value; } }
+    internal bool Applied { get { lock (state) return applied; } }
+    internal bool Apply { get { lock (state) return apply; } set { lock (state) apply = value; } }
+    internal bool HoldResponse { get { lock (state) return holdResponse; } set { lock (state) holdResponse = value; } }
+    internal bool HoldHeaders { get { lock (state) return holdHeaders; } set { lock (state) holdHeaders = value; } }
+    internal bool BlockIngress { get { lock (state) return blockIngress; } set { lock (state) blockIngress = value; } }
+    internal int MaximumTtl { get { lock (state) return maximumTtl; } set { lock (state) maximumTtl = value; } }
+    internal bool Revoked { get { lock (state) return revoked; } set { lock (state) revoked = value; } }
+    internal int Logins { get { lock (state) return logins; } }
+    internal int SetupIdentityReads { get { lock (state) return setupIdentityReads; } }
     internal string Credential { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-    internal string RequestId { get; private set; } = "";
-    internal string Method { get; private set; } = "";
-    internal string SelectedIdentity { get; private set; } = "";
+    internal string RequestId { get { lock (state) return requestId; } }
+    internal string Method { get { lock (state) return method; } }
+    internal string SelectedIdentity { get { lock (state) return selectedIdentity; } }
     internal Action? Issued { get; set; }
     internal ConcurrentQueue<(string Request, string Credential, string Key, bool Allowed)> Reads { get; } = [];
+    internal sealed record ServerSnapshot(bool Exists, bool Applied, bool Apply, bool HoldResponse, bool HoldHeaders,
+        int MaximumTtl, bool Revoked, int Logins, string RequestId, string Method, string SelectedIdentity);
+    internal ServerSnapshot Snapshot()
+    {
+        lock (state) return new(exists, applied, apply, holdResponse, holdHeaders,
+            maximumTtl, revoked, logins, requestId, method, selectedIdentity);
+    }
+    internal void RecordLateLogin()
+    {
+        lock (state)
+        {
+            logins++;
+            requestId = Guid.NewGuid().ToString("N");
+        }
+    }
 
     internal InfisicalAuthenticationIssuanceServer(bool tls = false)
     {
@@ -139,9 +169,13 @@ internal sealed class InfisicalAuthenticationIssuanceServer : IAsyncDisposable
                 string[] first = lines[0].Split(' ');
                 string authorization = lines.FirstOrDefault(l => l.StartsWith("Authorization:",
                     StringComparison.OrdinalIgnoreCase))?.Split(' ').Last() ?? "";
-                int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:",
-                    StringComparison.OrdinalIgnoreCase))?.Split(':')[1] ?? "0");
-                if (length is < 0 or > 131072) throw new InvalidOperationException("fixture-body-budget");
+                string? lengthHeader = lines.FirstOrDefault(l => l.StartsWith("Content-Length:",
+                    StringComparison.OrdinalIgnoreCase))?.Split(':', 2)[1].Trim();
+                int length = 0;
+                if (lengthHeader is not null &&
+                    (!int.TryParse(lengthHeader, NumberStyles.None, CultureInfo.InvariantCulture, out length) ||
+                        length > 131072))
+                    throw new InvalidOperationException("fixture-body-budget");
                 body = new byte[length];
                 await stream.ReadExactlyAsync(body, shutdown.Token);
                 using var json = JsonDocument.Parse(length == 0 ? "{}"u8.ToArray() : body);
@@ -182,83 +216,99 @@ internal sealed class InfisicalAuthenticationIssuanceServer : IAsyncDisposable
 
     private (int Status, object Body) Handle(string verb, string path, string credential, JsonElement body, string? peer)
     {
-        if (verb == "GET" && path == "/api/v1/identities" && !Exists)
-            return (200, new { identities = Array.Empty<object>(), totalCount = 0 });
-        if (path == "/api/v1/identities/" + Identity)
+        if (verb == "GET" && path == "/api/v1/identities")
         {
-            if (!Exists) return (404, new { });
-            var identity = new
-            {
-                id = Identity,
-                orgId = Organization,
-                name = Name,
-                hasDeleteProtection = false,
-                createdAt = "2026-10-14T00:00:00Z",
-                updatedAt = "2026-10-14T00:00:00Z"
-            };
-            if (verb == "DELETE")
-            {
-                if (credential != "administrative") return (403, new { });
-                Exists = false; Revoked = true;
-                return (200, new { identity });
-            }
-            return (200, new
-            {
-                identity = new
-                {
-                    id = Metadata,
-                    orgId = Organization,
-                    identityId = Identity,
-                    role = "member",
-                    createdAt = "2026-10-14T00:00:00Z",
-                    updatedAt = "2026-10-14T00:00:00Z",
-                    identity = new
-                    {
-                        id = Identity,
-                        orgId = Organization,
-                        name = Name,
-                        hasDeleteProtection = false,
-                        authMethods = Array.Empty<string>(),
-                        activeLockoutAuthMethods = Array.Empty<string>()
-                    }
-                }
-            });
+            lock (state)
+                if (!exists) return (200, new { identities = Array.Empty<object>(), totalCount = 0 });
         }
-        if (path == "/api/v1/auth/token-auth/identities/" + Identity + "/tokens")
-            return (200, new
-            {
-                tokens = Applied && Exists ? new[] { new { id = Metadata, identityId = SelectedIdentity,
-                authMethod = Method, accessTokenTTL = 600, accessTokenMaxTTL = MaximumTtl, accessTokenPeriod = 0,
-                accessTokenNumUses = 0, accessTokenNumUsesLimit = 0, isAccessTokenRevoked = Revoked,
-                createdAt = "2026-10-14T00:00:00Z", updatedAt = "2026-10-14T00:00:00Z" } } : []
-            });
-        if (path.EndsWith("/login", StringComparison.Ordinal))
+        if (path == "/api/v1/identities/" + Identity)
         {
             lock (state)
             {
-                Logins++;
+                if (!exists) return (404, new { });
+                if (verb == "GET") setupIdentityReads++;
+                var identity = new
+                {
+                    id = Identity,
+                    orgId = Organization,
+                    name = Name,
+                    hasDeleteProtection = false,
+                    createdAt = "2026-10-14T00:00:00Z",
+                    updatedAt = "2026-10-14T00:00:00Z"
+                };
+                if (verb == "DELETE")
+                {
+                    if (credential != "administrative") return (403, new { });
+                    exists = false; revoked = true;
+                    return (200, new { identity });
+                }
+                return (200, new
+                {
+                    identity = new
+                    {
+                        id = Metadata,
+                        orgId = Organization,
+                        identityId = Identity,
+                        role = "member",
+                        createdAt = "2026-10-14T00:00:00Z",
+                        updatedAt = "2026-10-14T00:00:00Z",
+                        identity = new
+                        {
+                            id = Identity,
+                            orgId = Organization,
+                            name = Name,
+                            hasDeleteProtection = false,
+                            authMethods = Array.Empty<string>(),
+                            activeLockoutAuthMethods = Array.Empty<string>()
+                        }
+                    }
+                });
+            }
+        }
+        if (path == "/api/v1/auth/token-auth/identities/" + Identity + "/tokens")
+        {
+            lock (state)
+                return (200, new
+                {
+                    tokens = applied && exists ? new[] { new { id = Metadata, identityId = selectedIdentity,
+                    authMethod = method, accessTokenTTL = 600, accessTokenMaxTTL = maximumTtl, accessTokenPeriod = 0,
+                    accessTokenNumUses = 0, accessTokenNumUsesLimit = 0, isAccessTokenRevoked = revoked,
+                    createdAt = "2026-10-14T00:00:00Z", updatedAt = "2026-10-14T00:00:00Z" } } : []
+                });
+        }
+        if (path.EndsWith("/login", StringComparison.Ordinal))
+        {
+            Action? onIssued = null;
+            (int Status, object Body) reply;
+            lock (state)
+            {
+                logins++;
                 if (fenced) return (403, new { });
-                RequestId = Guid.NewGuid().ToString("N");
-                Method = path.Split('/')[4];
-                SelectedIdentity = body.TryGetProperty("identityId", out var selected) ? selected.GetString()! : Identity;
-                Applied = Apply && Exists && !body.GetRawText().Contains("denied-proof", StringComparison.Ordinal) &&
-                    (Method != "tls-cert-auth" || peer == AllowedCertificateHash);
-                if (Applied) Issued?.Invoke();
-                Received.TrySetResult();
-                return Applied ? (200, new
+                requestId = Guid.NewGuid().ToString("N");
+                method = path.Split('/')[4];
+                selectedIdentity = body.TryGetProperty("identityId", out var selected) ? selected.GetString()! : Identity;
+                applied = apply && exists && !body.GetRawText().Contains("denied-proof", StringComparison.Ordinal) &&
+                    (method != "tls-cert-auth" || peer == AllowedCertificateHash);
+                if (applied) onIssued = Issued;
+                reply = applied ? (200, new
                 {
                     accessToken = Credential,
                     tokenType = "Bearer",
                     expiresIn = 600,
-                    accessTokenMaxTTL = MaximumTtl
+                    accessTokenMaxTTL = maximumTtl
                 }) : (403, new { });
             }
+            onIssued?.Invoke();
+            Received.TrySetResult();
+            return reply;
         }
         if (path.StartsWith("/api/v4/secrets/", StringComparison.Ordinal))
         {
             string key = path.Split('/').Last();
-            bool allowed = credential is "observer" or "setup" or "runtime" ||
-                credential == Credential && Applied && !Revoked && key == "ALLOWED";
+            bool allowed;
+            lock (state)
+                allowed = credential is "observer" or "setup" or "runtime" ||
+                    credential == Credential && applied && !revoked && key == "ALLOWED";
             Reads.Enqueue((Guid.NewGuid().ToString("N"), credential, key, allowed));
             return allowed ? (200, new
             {

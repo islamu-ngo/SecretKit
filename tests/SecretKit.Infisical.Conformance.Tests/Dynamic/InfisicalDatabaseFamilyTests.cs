@@ -34,7 +34,9 @@ public sealed class InfisicalDatabaseFamilyTests
         await Assert.That(deleted.Status).IsEqualTo(SecretStatus.Success);
         var absent = await c.ExecuteAsync(() => ProjectOperations.GetProject(Org, created.Value.Id),
             NativeIdentityRole.Observer, CancellationToken.None);
-        await Assert.That(absent.Status).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(await c.AbsentAsync(absent, () => ProjectOperations.ListProjects(Org),
+            new AbsenceTarget<ProjectSummary>(created.Value.Id, name, p => p.Id, p => p.Slug),
+            CancellationToken.None)).IsTrue();
         await Assert.That(wire.ProjectCount).IsEqualTo(0);
     }
 
@@ -108,7 +110,9 @@ public sealed class InfisicalDatabaseFamilyTests
         var result = await RunAsync(env, definition, wire);
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
-        await Assert.That(wire.ProjectCount).IsEqualTo(0);
+        await Assert.That(wire.ProjectCount).IsEqualTo(mode is "cleanup" or "dispose-failure" ? 1 : 0);
+        if (mode is "cleanup" or "dispose-failure")
+            await Assert.That(result.CleanupIncomplete).IsTrue();
     }
 
     [Test]
@@ -153,6 +157,81 @@ public sealed class InfisicalDatabaseFamilyTests
     }
 
     [Test]
+    [Arguments("Delete", "deleteSecrets.true.revokeGeneratedCredentials.true", "delete-surviving-id", "effect-mismatch")]
+    [Arguments("Delete", "deleteSecrets.true.revokeGeneratedCredentials.true", "good", "observed")]
+    [Arguments("Move", "overwriteDestination.false", "good", "observed")]
+    public async Task OriginalPostgresDeleteRequiresProjectWideIdAbsence(string operation, string variant, string mode, string reason)
+    {
+        await using var wire = new Backend(mode);
+        using var env = Environment(wire.Origin);
+        var result = await RunAsync(env, Definition("Postgres", operation, variant), wire);
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(wire.AdministrativeMutations).IsEqualTo(1);
+        await Assert.That(wire.RejectionSubscriptionsBeforeDelete).IsEqualTo(operation == "Delete" ? 1 : 0);
+        await Assert.That(wire.RotationCount).IsEqualTo(0);
+        await Assert.That(wire.MappingCount).IsEqualTo(0);
+        await Assert.That(wire.ProjectCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("ListAuthorizations", "administrative", "contract-mismatch")]
+    [Arguments("ListAuthorizations", "observer", "effect-mismatch")]
+    [Arguments("ListIntegrations", "administrative", "contract-mismatch")]
+    [Arguments("ListIntegrations", "observer", "effect-mismatch")]
+    public async Task OriginalProjectConnectionListsRejectValidUnexpectedRows(string operation, string replyRole, string reason)
+    {
+        await using var wire = new Backend("nonempty-connection-list", replyRole);
+        using var env = Environment(wire.Origin);
+        var result = await RunAsync(env, Definition("ProjectConnection", operation, "collection.bounded"), wire);
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(wire.ProjectCount).IsEqualTo(0);
+        await Assert.That(wire.LeaseNames.Count).IsEqualTo(0);
+        await Assert.That(wire.ConnectionReads.ToArray()).IsEquivalentTo(replyRole == "observer"
+            ? new[] { "administrative", "observer" } : ["administrative"]);
+
+        // Decode the very reply served by the fixture: a malformed success could
+        // otherwise produce the same harness diagnosis as a valid unexpected row.
+        var (project, json) = wire.NonemptyConnectionReply!.Value;
+        using var response = new ConnectionReply(json);
+        using var transport = new ManagementTransport(new Uri("https://fixture.invalid"),
+            new() { Transport = SecretKit.Infisical.InfisicalTransportOptions.HostControlled(response) });
+        var client = new ManagementClient(transport);
+        var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Observer, Org, project);
+        if (operation == "ListAuthorizations")
+        {
+            using var request = ProjectConnectionOperations.ListAuthorizations(Org, project);
+            var decoded = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target));
+            await Assert.That(decoded.IsSuccess).IsTrue();
+            await Assert.That(decoded.Value.IsComplete).IsTrue();
+            await Assert.That(decoded.Value.Items.Single().ProjectId).IsEqualTo(project);
+        }
+        else
+        {
+            using var request = ProjectConnectionOperations.ListIntegrations(Org, project);
+            var decoded = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target));
+            await Assert.That(decoded.IsSuccess).IsTrue();
+            await Assert.That(decoded.Value.IsComplete).IsTrue();
+            var row = decoded.Value.Items.Single();
+            await Assert.That(row.Environment.Id).IsEqualTo(row.EnvironmentId);
+        }
+    }
+
+    private sealed class ConnectionReply(string json) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+    }
+
+    [Test]
     public async Task LostResponseAndCancellationKeepExactReceiptBoundaries()
     {
         foreach (string caseName in new[] { "lost-response-no-replay", "cancellation-boundary", "denied-authority" })
@@ -176,13 +255,19 @@ public sealed class InfisicalDatabaseFamilyTests
     [Arguments("MsSql", "secretsMapping")]
     public async Task IgnoredNestedPatchCannotPassReadback(string profile, string field)
     {
-        await using var wire = new Backend("patch-drift");
-        using var env = Environment(wire.Origin);
-        var result = await RunAsync(env, Definition(profile, "Update",
-            profile + "SecretRotationUpdate." + field + ".value"), wire);
-        await Assert.That(result.Passed).IsFalse();
-        await Assert.That(result.ReasonCode).IsEqualTo("contract-mismatch");
-        await Assert.That(wire.ProjectCount).IsEqualTo(0);
+        foreach (string mode in new[] { "good", "patch-drift" })
+        {
+            await using var wire = new Backend(mode);
+            using var env = Environment(wire.Origin);
+            var definition = Definition(profile, "Update", "SqlSecretRotationUpdate." + field + ".value");
+            await Assert.That(InfisicalDatabaseFamilies.Valid(definition)).IsTrue();
+            var result = await RunAsync(env, definition, wire);
+            await Assert.That(wire.RotationPatches.Count).IsEqualTo(1);
+            await Assert.That(wire.RotationPatches.Single().ContainsKey(field)).IsTrue();
+            await Assert.That(result.Passed).IsEqualTo(mode == "good");
+            await Assert.That(result.ReasonCode).IsEqualTo(mode == "good" ? "observed" : "contract-mismatch");
+            await Assert.That(wire.ProjectCount).IsEqualTo(0);
+        }
     }
 
     [Test]
@@ -275,15 +360,21 @@ public sealed class InfisicalDatabaseFamilyTests
         internal readonly string Mode;
         internal Uri Origin { get; }
         internal List<string> LeaseNames { get; } = [];
+        internal List<JsonObject> RotationPatches { get; } = [];
         internal int AdministrativeMutations { get; private set; }
         internal int RejectionSubscriptionsBeforeDelete { get; private set; }
         internal int MaximumAdministrativeMutationsPerLease { get; private set; }
         internal int ProjectCount { get { lock (projects) return projects.Count; } }
         internal int RotationCount { get { lock (projects) return rotations.Count; } }
         internal int MappingCount { get { lock (projects) return mappings.Count; } }
-        internal Backend(string mode)
+        private readonly string? connectionReplyRole;
+        internal List<string> ConnectionReads { get; } = [];
+        internal (string Project, string Json)? NonemptyConnectionReply { get; private set; }
+
+        internal Backend(string mode, string? connectionReplyRole = null)
         {
             Mode = mode;
+            this.connectionReplyRole = connectionReplyRole;
             listener.Start();
             Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
             accept = AcceptAsync();
@@ -348,11 +439,19 @@ public sealed class InfisicalDatabaseFamilyTests
             .Select(part => part.Split('=', 2)).ToDictionary(pair => pair[0], pair => Uri.UnescapeDataString(pair[1]));
         private (int, JsonNode) Handle(string method, Uri uri, string role, JsonObject body)
         {
-            if (role == "denied") return (403, new JsonObject());
             string[] path = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (method == "PATCH" && path.Length >= 3 && path[2] == "secret-rotations")
+                RotationPatches.Add((JsonObject)body.DeepClone());
+            if (role == "denied") return (403, new JsonObject());
             var query = Query(uri);
             if (path.Length >= 3 && path[2] == "projects")
             {
+                if (path.Length == 3 && method == "GET")
+                    return (200, new JsonObject
+                    {
+                        ["projects"] = new JsonArray(projects.Values.Select(project => project.DeepClone()).ToArray()),
+                        ["totalCount"] = projects.Count
+                    });
                 if (path.Length == 3 && method == "POST")
                 {
                     string id = Guid.NewGuid().ToString();
@@ -396,22 +495,68 @@ public sealed class InfisicalDatabaseFamilyTests
                     ["identityMembership"] = new JsonObject
                     { ["id"] = Guid.NewGuid().ToString(), ["identityId"] = path[6], ["projectId"] = projectId, ["createdAt"] = Date, ["updatedAt"] = Date }
                 });
-                if (path[4] is "authorizations" or "integrations") return (200, new JsonObject { [path[4]] = new JsonArray() });
+                if (path[4] is "authorizations" or "integrations")
+                {
+                    if (connectionReplyRole is not null) ConnectionReads.Add(role);
+                    var rows = new JsonArray();
+                    var reply = new JsonObject { [path[4]] = rows };
+                    if (method == "GET" && role == connectionReplyRole)
+                    {
+                        var row = new JsonObject
+                        {
+                            ["id"] = Guid.NewGuid().ToString(),
+                            ["integration"] = "fixture-integration",
+                            ["createdAt"] = Date,
+                            ["updatedAt"] = Date
+                        };
+                        if (path[4] == "authorizations") row["projectId"] = projectId;
+                        else
+                        {
+                            string environmentId = Guid.NewGuid().ToString();
+                            row["isActive"] = false;
+                            row["integrationAuthId"] = Guid.NewGuid().ToString();
+                            row["envId"] = environmentId;
+                            row["environment"] = new JsonObject
+                            {
+                                ["id"] = environmentId,
+                                ["name"] = "Fixture",
+                                ["slug"] = "fixture"
+                            };
+                        }
+                        rows.Add(row);
+                        NonemptyConnectionReply = (projectId, reply.ToJsonString());
+                    }
+                    return (200, reply);
+                }
             }
             if (path.Length >= 3 && path[2] == "secrets")
             {
+                if (path.Length == 3 && method == "GET")
+                    return (200, new JsonObject
+                    {
+                        ["secrets"] = new JsonArray(mappings.Keys.Where(key => key.Item1 == query["projectId"] &&
+                            key.Item2 == query["environment"] && key.Item3 == query["secretPath"])
+                            .Select(key => (JsonNode)new JsonObject { ["secretKey"] = key.Item4 }).ToArray())
+                    });
                 var key = (query["projectId"], query["environment"], query["secretPath"], Uri.UnescapeDataString(path[^1]));
                 if (!mappings.TryGetValue(key, out string? value)) return (404, new JsonObject());
                 if (Mode == "mapping-drift" && role == "runtime") value = "not-the-observed-credential";
+                string secretId = Guid.NewGuid().ToString();
                 return (200, new JsonObject
                 {
                     ["secret"] = new JsonObject
                     {
-                        ["id"] = Guid.NewGuid().ToString(),
+                        ["id"] = secretId,
+                        ["_id"] = secretId,
                         ["secretKey"] = key.Item4,
                         ["secretValue"] = value,
+                        ["secretComment"] = "",
                         ["workspace"] = key.Item1,
                         ["environment"] = key.Item2,
+                        ["secretPath"] = key.Item3,
+                        ["type"] = "shared",
+                        ["createdAt"] = Date,
+                        ["updatedAt"] = Date,
                         ["version"] = 1,
                         ["secretValueHidden"] = false
                     }
@@ -488,7 +633,15 @@ public sealed class InfisicalDatabaseFamilyTests
                     fixture.Rejection?.TrySetResult(fixture.Measure(DatabaseAuthentication.Rejected));
                 }
                 if (delete) RemoveMappings(fixture.ProjectId);
-                rotations.Remove(Text(selected, "id"));
+                string id = Text(selected, "id");
+                if (Mode == "delete-surviving-id")
+                {
+                    // The valid acknowledgement still describes the original row.
+                    var survivor = selected.DeepClone().AsObject();
+                    survivor["folder"]!["path"] = fixture.DestinationPath;
+                    rotations[id] = survivor;
+                }
+                else rotations.Remove(id);
             }
             if (path.Length > 5 && path[5] == "move")
             {
@@ -596,7 +749,8 @@ public sealed class InfisicalDatabaseFamilyTests
                 if (v.EndsWith("rotateAtUtc.value", StringComparison.Ordinal)) changed["rotateAtUtc"] = new JsonObject { ["hours"] = 4, ["minutes"] = 5 };
                 if (v == "rotateAtUtc.fractional-number") changed["rotateAtUtc"] = new JsonObject { ["hours"] = 2.5, ["minutes"] = 3.5 };
                 if (v.EndsWith("secretsMapping.value", StringComparison.Ordinal)) changed["secretsMapping"] = new JsonObject { ["username"] = UpdatedUsernameKey, ["password"] = UpdatedPasswordKey };
-                if (v.Contains("RotationParameters.", StringComparison.Ordinal) || v.Contains("RotationPasswordRequirements.", StringComparison.Ordinal) ||
+                if (v.StartsWith("SqlRotationParameters.", StringComparison.Ordinal) ||
+                    v.StartsWith("SqlRotationPasswordRequirements.", StringComparison.Ordinal) ||
                     v == "passwordRequirements.fractional-number" || v.EndsWith("parameters.value", StringComparison.Ordinal))
                 {
                     changed["parameters"]!["username1"] = UpdatedUsername1;

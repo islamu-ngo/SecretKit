@@ -10,6 +10,8 @@ internal enum MembershipExpiryDisposition { Applied, Rejected, NotDispatched }
 internal sealed record MembershipExpiryAttempt(
     [property: JsonRequired] string Id,
     [property: JsonRequired] string CaseIdentity,
+    [property: JsonRequired] string ProviderVersion,
+    [property: JsonRequired] string DeploymentId,
     [property: JsonRequired] string OrganizationId,
     [property: JsonRequired] string ProjectId,
     [property: JsonRequired] MembershipExpiryPrincipal PrincipalKind,

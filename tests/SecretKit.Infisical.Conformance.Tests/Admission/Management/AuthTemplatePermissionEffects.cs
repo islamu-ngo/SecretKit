@@ -10,27 +10,74 @@ namespace SecretKit.Infisical.Conformance.Tests;
 // No project registrar/denominator changes. Original factory label is retained.
 internal static class AuthTemplatePermissionEffects
 {
-    internal static async ValueTask ExecuteAsync(ProjectFamilyContext context, IAuthTemplatePermissionSource? source, CancellationToken token)
+    internal static async ValueTask ExecuteAsync(ProjectFamilyContext context, IAuthTemplatePermissionSource? source,
+        CancellationToken token, HttpMessageHandler? observerTransport = null)
     {
         var input = AuthTemplatePermissionInput.FromScope(context.Input);
         if (!AuthTemplatePermissionContract.Owns(context.Definition) || input is null ||
             context.Variant != AuthTemplatePermissionContract.Variant(input.Action) || AuthTemplatePermissionContract.Gate(input.Action) is not null)
         { context.Probe.Effect(NativeObservation.Unavailable); return; }
-        source ??= new InfisicalAuthTemplatePermissionSource(new(input.Observer), input.Observer.Identity);
+        if (source is null)
+        {
+            AuthTemplatePermissionContract.Require(
+                input.Profile.Revision == NativeEnvironment.AdmittedManagementRelease &&
+                context.Environment.DeclaresScope(context.Definition.Key.Scope, input.Profile.Deployment,
+                    NativeEnvironment.AdmittedManagementRelease),
+                "missing-input");
+            source = new InfisicalAuthTemplatePermissionSource(new(input.Observer, observerTransport),
+                input.Observer.Identity);
+        }
         var root = new AuthTemplatePermissionRoot(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"),
             context.Environment.Origin.AbsoluteUri, context.OrganizationId, context.Definition.Key.Operation, context.Variant,
             context.Definition.Key.Case, context.Definition.Key.Scope, source.Identity, source.Kind, input.Action,
             new(context.Required("setupIdentityId"), context.Required("runtimeIdentityId"), context.Required("deniedIdentityId"),
                 context.Required("administrativeIdentityId"), context.Required("observerIdentityId")), input.Profile);
         using var capability = SecretMaterial.FromText(input.Capability);
+        AuthTemplatePermissionTrial? retained = null;
+        bool disposed = false;
+
+        async ValueTask<bool> DisposeTrialAsync(CancellationToken _)
+        {
+            if (retained is null || disposed) return true;
+            disposed = true;
+            try
+            {
+                await retained.DisposeAsync();
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
         var trial = await AuthTemplatePermissionTrial.OpenAsync(source, root, capability,
-            t => context.Cleanup(async _ => { await t.DisposeAsync(); return true; }), token);
+            t =>
+            {
+                retained = t;
+                context.Cleanup(DisposeTrialAsync);
+            }, token);
         await WitnessAsync(context.Environment, trial, false, token);
         await trial.ArmAsync(token);
-        await trial.SettleAsync(await DispatchAsync(context.Environment, root, trial.Plan, trial.Issued, token), token);
-        if (trial.Outcome == AuthTemplatePermissionOutcome.Partial) { context.Probe.Effect(NativeObservation.Unavailable); return; }
+        await trial.SettleAsync(await DispatchAsync(context.Environment, root, trial.Plan, trial.Issued,
+            token, trial.AttachOriginalReceipt), token);
+        if (trial.Outcome == AuthTemplatePermissionOutcome.Partial)
+        {
+            if (!await DisposeTrialAsync(token))
+            {
+                context.Probe.MarkCleanupIncomplete();
+                context.Environment.ConfirmPrerequisite(context.Definition.Key.Scope, "approved-sandbox-cleanup",
+                    NativeObservation.Mismatched);
+            }
+            context.Probe.Effect(NativeObservation.Unavailable);
+            return;
+        }
         await ActivateAsync(context.Environment, trial, token);
         await WitnessAsync(context.Environment, trial, true, token);
+        if (!await DisposeTrialAsync(token))
+        {
+            context.Probe.MarkCleanupIncomplete();
+            context.Environment.ConfirmPrerequisite(context.Definition.Key.Scope, "approved-sandbox-cleanup",
+                NativeObservation.Mismatched);
+            throw new NativeCaseFailureException("cleanup-incomplete");
+        }
         context.Probe.Effect(NativeObservation.Matched);
     }
     internal static async ValueTask WitnessAsync(NativeEnvironment env, AuthTemplatePermissionTrial trial, bool after, CancellationToken token)
@@ -76,12 +123,14 @@ internal static class AuthTemplatePermissionEffects
     internal static string OriginalPath(AuthTemplatePermissionRoot root, AuthTemplatePermissionIssued issued) =>
         "/api/v1/organization/roles" + (AuthTemplatePermissionContract.Create(root.Operation) ? "" : "/" + issued.Id(AuthTemplatePermissionPlan.Policy));
     internal static ValueTask<AuthTemplatePermissionReceipt> DispatchAsync(NativeEnvironment env, AuthTemplatePermissionRoot root,
-        AuthTemplatePermissionPlan plan, AuthTemplatePermissionIssued issued, CancellationToken token)
+        AuthTemplatePermissionPlan plan, AuthTemplatePermissionIssued issued, CancellationToken token,
+        Action<Func<DispatchEvidence>>? attachReceipt = null)
     {
         var change = new OrganizationRoleChange(plan.Slug, plan.Slug,
             permissions: [new(OrganizationRoleSubject.MachineIdentityAuthTemplate, AuthTemplatePermissionContract.Sdk(root.Action))]);
         return SendAsync(env, root, AuthTemplatePermissionContract.Create(root.Operation) ? RoleChangeOperations.CreateOrganizationRole(root.Organization, change) :
-            RoleChangeOperations.UpdateOrganizationRole(root.Organization, issued.Id(AuthTemplatePermissionPlan.Policy), change), token);
+            RoleChangeOperations.UpdateOrganizationRole(root.Organization, issued.Id(AuthTemplatePermissionPlan.Policy), change), token,
+            attachReceipt: attachReceipt);
     }
     internal static async ValueTask ActivateAsync(NativeEnvironment env, AuthTemplatePermissionTrial trial, CancellationToken token)
     {
@@ -112,11 +161,13 @@ internal static class AuthTemplatePermissionEffects
             !c.HasGatewayId && !c.HasGatewayPoolId && s.Gateway is null && s.GatewayPool is null, "effect-mismatch");
     }
     internal static async ValueTask<AuthTemplatePermissionReceipt> SendAsync<T>(NativeEnvironment env, AuthTemplatePermissionRoot root,
-        ManagementRequest<T> request, CancellationToken token, bool setup = false) where T : notnull
+        ManagementRequest<T> request, CancellationToken token, bool setup = false,
+        Action<Func<DispatchEvidence>>? attachReceipt = null) where T : notnull
     {
         using (request)
         {
             var client = env.CreateManagementClient(); var receipt = client.CreateReceipt(request);
+            attachReceipt?.Invoke(() => receipt.Evidence);
             var role = setup ? NativeIdentityRole.Setup : root.Boundary == "denied-authority" ? NativeIdentityRole.Denied : NativeIdentityRole.Administrative;
             var barrier = !setup && root.Boundary == "cancellation-boundary" ? new ProjectTokenBarrier(env.Tokens(role)) : null;
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);

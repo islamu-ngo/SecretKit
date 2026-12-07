@@ -33,11 +33,16 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
     internal readonly List<JsonObject> SetupParameters = [];
     internal readonly List<JsonObject> Patches = [];
     internal readonly List<InfisicalSqlRotationPatchSource> Sources = [];
+    internal int RotationGetAttempts { get; private set; }
+    internal int RotationPatchAttempts { get; private set; }
+    internal string? SeedReplyId { get; private set; }
+    internal int ProjectDeletionAttempts { get; private set; }
     internal string Mode { get; }
     internal Uri Origin { get; }
     internal int Residual => Configurations.Count + Statements.Count + Mappings.Count + Accounts.Count +
         Pending.Values.Sum() + Leases.Count;
     internal bool BorrowedIntact { get; private set; } = true;
+    internal Func<Lease, NativeEnvironment, ISqlRotationPatchSource>? PatchObserver { get; init; }
     internal InfisicalSqlRotationPatchFixture(string mode = "good")
     {
         Mode = mode;
@@ -53,6 +58,8 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
         lock (gate)
         {
             var lease = new Lease(this, project, name, definition);
+            if (PatchObserver is { } observe && lease.SqlRotationPatch is { } trial)
+                lease.SqlRotationPatch = new(trial.Binding, observe(lease, environment));
             Leases.Add(project, lease);
             Sources.Add(lease.Source);
             return ValueTask.FromResult<IDatabaseOwnedFixture>(lease);
@@ -154,8 +161,15 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
     private static JsonObject Wrap(string field, JsonNode value) => new() { [field] = value.DeepClone() };
     private (int, JsonNode) Handle(string method, Uri uri, string role, JsonObject body)
     {
-        if (role == "denied") return (403, new JsonObject());
         string[] path = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (path.Length >= 4 && path[2] == "secret-rotations")
+        {
+            if (method == "GET") RotationGetAttempts++;
+            if (method == "PATCH") RotationPatchAttempts++;
+        }
+        if (method == "DELETE" && path.Length == 4 && path[2] == "projects")
+            ProjectDeletionAttempts++;
+        if (role == "denied") return (403, new JsonObject());
         var query = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
             .Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]));
         if (path[2] == "projects")
@@ -257,6 +271,11 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
         {
             string id = Guid.NewGuid().ToString(), project = Text(body, "projectId");
             Lease lease = Leases[project];
+            bool seed = role == "setup" && lease.Source.Registrations == 1 &&
+                path[3] == RotationPermissionContract.ProfileWire(lease.BackendCoordinate.Profile) &&
+                Text(body, "name") == lease.Name && Text(body, "secretPath") == lease.SourcePath &&
+                Text(body, "environment") == lease.Environment && Text(body, "connectionId") == lease.ConnectionId;
+            if (seed) lease.Source.SeedStarts++;
             var row = (JsonObject)body.DeepClone();
             row["id"] = id; row["type"] = path[3];
             row["environment"] = new JsonObject { ["id"] = lease.EnvironmentId, ["name"] = "Owned", ["slug"] = lease.Environment };
@@ -277,8 +296,12 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
             Accounts[lease.Username1] = lease.Password;
             Accounts[lease.Username2] = lease.Password;
             StoreMappings(row, lease);
+            if (seed) lease.Source.SeedCommits.Add(id);
             if (Mode == "bootstrap-loss") throw new IOException("bootstrap-reply-loss");
-            return (200, Wrap("secretRotation", Projection(id)));
+            var reply = Projection(id);
+            if (Mode == "seed-reply-id") reply["id"] = "00000000-0000-0000-0000-000000000009";
+            SeedReplyId = Text(reply, "id");
+            return (200, Wrap("secretRotation", reply));
         }
         if (!Configurations.TryGetValue(path[4], out var rotation)) return (404, new JsonObject());
         Lease owner = Leases[Text(rotation, "projectId")];
@@ -399,7 +422,7 @@ internal sealed class InfisicalSqlRotationPatchFixture : IDatabaseFixtureFactory
                 "v0.166.3", "offline-deployment", "committed-journals", "injected-clock", 7);
             SqlRotationPatch = owner.Mode == "source-absent" ? null : new(binding, Source);
         }
-        public SqlRotationPatchTrial? SqlRotationPatch { get; }
+        public SqlRotationPatchTrial? SqlRotationPatch { get; internal set; }
         public string Name { get; }
         public string Environment => "owned";
         public string SourcePath => "/" + Name;

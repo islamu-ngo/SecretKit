@@ -25,7 +25,7 @@ internal static class AuditPermissionEffects
             t => context.Cleanup(async _ => { await t.DisposeAsync(); return true; }), token);
         await WitnessAsync(context.Environment, root, trial, false, token);
         await trial.ArmAsync(token);
-        await trial.SettleAsync(await DispatchAsync(context.Environment, root, trial.Plan, trial.Issued, token), token);
+        await trial.SettleAsync(await DispatchAsync(context.Environment, root, trial, token), token);
         if (trial.Outcome == AuditPermissionOutcome.Partial) { context.Probe.Effect(NativeObservation.Unavailable); return; }
         await ActivateAsync(context.Environment, root, trial, token);
         await WitnessAsync(context.Environment, root, trial, true, token);
@@ -34,10 +34,9 @@ internal static class AuditPermissionEffects
     internal static async ValueTask WitnessAsync(NativeEnvironment env, AuditPermissionRoot root, AuditPermissionTrial trial, bool after, CancellationToken token)
     {
         await trial.BeginSeedsAsync(after, token);
-        var seeds = new List<AuditPermissionSeedReceipt>();
         foreach (var seed in trial.Plan.WindowSeeds(after, trial.Outcome))
-            seeds.Add(await AuditPermissionClient.SeedAsync(env, root, trial.Issued, seed, token));
-        await trial.PublishedAsync(after, seeds.ToArray(), token);
+            await trial.SeedAsync(env, seed, token);
+        await trial.PublishedAsync(after, token);
         await trial.BeginAsync(after, token); var attempts = new List<AuditPermissionAttempt>();
         foreach (var row in trial.Rows(after)) attempts.Add(await AuditPermissionClient.ExecuteAsync(env, root, trial.Plan, trial.Issued, row, token));
         await trial.ObserveAsync(after, attempts.ToArray(), token);
@@ -48,14 +47,15 @@ internal static class AuditPermissionEffects
             "/api/v1/projects/" + issued.Id(AuditPermissionPlan.Project) + "/roles") +
         (AuditPermissionContract.Create(root.Operation) ? "" : "/" + issued.Id(plan.PolicyKey));
     internal static async ValueTask<AuditPermissionReceipt> DispatchAsync(NativeEnvironment env, AuditPermissionRoot root,
-        AuditPermissionPlan plan, AuditPermissionIssued issued, CancellationToken token)
+        AuditPermissionTrial trial, CancellationToken token)
     {
+        var plan = trial.Plan; var issued = trial.Issued;
         bool create = AuditPermissionContract.Create(root.Operation);
         if (root.ScopeProfile == AuditPermissionScope.Organization)
         {
             var change = new OrganizationRoleChange(plan.Slug, plan.Slug,
                 permissions: [new(OrganizationRoleSubject.AuditLogs, Enum.Parse<OrganizationRoleAction>(root.Action.ToString()))]);
-            return await SendAsync(env, root, create ? RoleChangeOperations.CreateOrganizationRole(root.Organization, change) :
+            return await SendAsync(env, root, trial, create ? RoleChangeOperations.CreateOrganizationRole(root.Organization, change) :
                 RoleChangeOperations.UpdateOrganizationRole(root.Organization, issued.Id(plan.PolicyKey), change), token);
         }
         var action = Enum.Parse<ProjectRoleAction>(root.Action.ToString());
@@ -65,28 +65,41 @@ internal static class AuditPermissionEffects
                 [new(plan.Slug, plan.Slug, [new(ProjectRoleSubject.AuditLogs, action)])],
                 ProjectTemplateCollection<ProjectTemplateEnvironment>.FromValues([new("Witness", "witness", 1)]),
                 users: ProjectTemplateCollection<ProjectTemplateUser>.FromValues([new(plan.Username(plan.ActorKey(0)), [plan.Slug])]));
-            return await SendAsync(env, root, create ? ProjectTemplateOperations.CreateProjectTemplate(root.Organization, plan.Slug, configuration: configuration) :
+            return await SendAsync(env, root, trial, create ? ProjectTemplateOperations.CreateProjectTemplate(root.Organization, plan.Slug, configuration: configuration) :
                 ProjectTemplateOperations.UpdateProjectTemplate(root.Organization, issued.Id(plan.PolicyKey), configuration: configuration), token);
         }
         ProjectRolePermission[] permissions = [new(ProjectRoleSubject.AuditLogs, action)];
         if (root.ActorKind == MemberPermissionActorKind.User)
         {
             var change = new ProjectRoleChange(plan.Slug, plan.Slug, permissions: permissions);
-            return await SendAsync(env, root, create ? RoleChangeOperations.CreateProjectRole(root.Organization, issued.Id(AuditPermissionPlan.Project), change) :
+            return await SendAsync(env, root, trial, create ? RoleChangeOperations.CreateProjectRole(root.Organization, issued.Id(AuditPermissionPlan.Project), change) :
                 RoleChangeOperations.UpdateProjectRole(root.Organization, issued.Id(AuditPermissionPlan.Project), issued.Id(plan.PolicyKey), change), token);
         }
         var selection = new LegacyPrivilegeSelection(root.Organization, issued.Id(AuditPermissionPlan.Project), plan.ProjectSlug,
             issued.Actors[0].Principal, issued.Id(plan.ActorMembership(0)));
         var privilege = new ProjectPrivilegeChange(permissions, PrivilegeLifetime.Permanent(), plan.Slug);
-        return await SendAsync(env, root, create ? IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, privilege) :
+        return await SendAsync(env, root, trial, create ? IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, privilege) :
             IdentityPrivilegeChangeOperations.UpdateProjectPrivilege(selection, issued.Id(plan.PolicyKey), privilege), token);
     }
-    internal static async ValueTask<AuditPermissionReceipt> SendAsync<T>(NativeEnvironment env, AuditPermissionRoot root,
+    internal static AuditPermissionWriteAttempt PolicyAttempt(AuditPermissionRoot root, AuditPermissionPlan plan,
+        AuditPermissionIssued issued, bool setup, string input, ManagementReceipt receipt)
+    {
+        if (!setup) return new("original", root.Boundary == "denied-authority" ? root.Authorities.Denied : root.Authorities.Administrative,
+            root.Organization, AuditPermissionContract.Create(root.Operation) ? "POST" : "PATCH", OriginalPath(root, plan, issued), input, receipt);
+        bool copy = AuditPermissionContract.Template(root.Operation);
+        string path = copy ? "/api/v1/projects" : (root.ScopeProfile == AuditPermissionScope.Organization ?
+            "/api/v2/organizations/" + root.Organization : "/api/v1/projects/" + issued.Id(AuditPermissionPlan.Project)) +
+            "/memberships/" + issued.Id(plan.ActorMembership(0));
+        return new("activation", root.Authorities.Setup, root.Organization, copy ? "POST" : "PATCH", path, input, receipt);
+    }
+
+    private static async ValueTask<AuditPermissionReceipt> SendAsync<T>(NativeEnvironment env, AuditPermissionRoot root, AuditPermissionTrial trial,
         ManagementRequest<T> request, CancellationToken token, bool setup = false) where T : notnull
     {
         using (request)
         {
             var client = env.CreateManagementClient(); var receipt = client.CreateReceipt(request);
+            using var dispatch = trial.RetainPolicy(PolicyAttempt(root, trial.Plan, trial.Issued, setup, request.Target.SecondaryId!, receipt));
             var role = setup ? NativeIdentityRole.Setup : root.Boundary == "denied-authority" ? NativeIdentityRole.Denied : NativeIdentityRole.Administrative;
             var barrier = !setup && root.Boundary == "cancellation-boundary" ? new ProjectTokenBarrier(env.Tokens(role)) : null;
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -116,13 +129,13 @@ internal static class AuditPermissionEffects
         if (trial.Outcome != AuditPermissionOutcome.Applied) return;
         var p = trial.Plan; var v = trial.Issued;
         if (AuditPermissionContract.Template(root.Operation))
-            trial.Activated(await SendAsync(env, root, ProjectOperations.CreateProject(root.Organization, p.CopySlug, p.CopySlug,
+            trial.Activated(await SendAsync(env, root, trial, ProjectOperations.CreateProject(root.Organization, p.CopySlug, p.CopySlug,
                 template: p.Slug, createDefaultEnvironments: false), token, true));
         else if (root.Operation.EndsWith(".CreateProjectRole", StringComparison.Ordinal))
-            trial.Activated(await SendAsync(env, root, ProjectMembershipOperations.UpdateProjectMembershipRoles(root.Organization,
+            trial.Activated(await SendAsync(env, root, trial, ProjectMembershipOperations.UpdateProjectMembershipRoles(root.Organization,
                 v.Id(AuditPermissionPlan.Project), v.Id(p.ActorMembership(0)), [new(p.Slug)]), token, true));
         else if (root.Operation.EndsWith(".CreateOrganizationRole", StringComparison.Ordinal))
-            trial.Activated(await SendAsync(env, root, OrganizationMembershipOperations.UpdateOrganizationMembership(root.Organization,
+            trial.Activated(await SendAsync(env, root, trial, OrganizationMembershipOperations.UpdateOrganizationMembership(root.Organization,
                 v.Id(p.ActorMembership(0)), role: p.Slug), token, true));
     }
 }

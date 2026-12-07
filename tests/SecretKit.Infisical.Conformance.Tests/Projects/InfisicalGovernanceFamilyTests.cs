@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -88,6 +89,41 @@ public sealed class InfisicalGovernanceFamilyTests
     }
 
     [Test]
+    [Arguments("Create", "independent-effect", "good", "observed", false, 1, 0)]
+    [Arguments("Create", "cancellation-boundary", "good", "observed", false, 0, 0)]
+    [Arguments("Create", "denied-authority", "good", "observed", false, 0, 0)]
+    [Arguments("Create", "lost-response-no-replay", "good", "observer-unavailable", true, 0, 1)]
+    [Arguments("Create", "independent-effect", "gateway-replacement", "effect-mismatch", true, 0, 1)]
+    [Arguments("Create", "independent-effect", "gateway-removal-race", "cleanup-incomplete", true, 1, 1)]
+    [Arguments("Create", "independent-effect", "gateway-renamed-after-removal", "cleanup-incomplete", true, 1, 1)]
+    [Arguments("Update", "independent-effect", "good", "observed", false, 1, 0)]
+    [Arguments("Update", "independent-effect", "gateway-other-candidate", "cleanup-incomplete", true, 0, 2)]
+    public async Task GatewayCleanupRequiresAcknowledgedIdentity(
+        string operation, string caseName, string mode, string reason, bool incomplete, int calls, int remaining)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+        NativeCaseResult result = await RunAsync(environment, Definition("GatewayAdministrationOperations." + operation,
+            operation == "Update" ? "name.value" : "auth.Token", caseName), backend.Observers);
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.Passed).IsEqualTo(reason == "observed");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(incomplete);
+        await Assert.That(backend.GatewayRemovals.Count).IsEqualTo(calls);
+        await Assert.That(backend.GatewayCount).IsEqualTo(remaining);
+        foreach (var removal in backend.GatewayRemovals)
+        {
+            await Assert.That(removal.Id).IsEqualTo(backend.CreatedGatewayId);
+            await Assert.That(removal.Name).IsEqualTo(operation == "Update" ? backend.UpdatedGatewayName : backend.CreatedGatewayName);
+        }
+        bool cleanupCredit = environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed;
+        await Assert.That(cleanupCredit).IsEqualTo(!incomplete && calls == 1);
+        if (calls == 1 && mode is "good" or "gateway-renamed-after-removal")
+            await Assert.That(backend.GatewayReadAfterRemoval).IsTrue();
+    }
+
+    [Test]
     public async Task LostGatewayCreationDoesNotAuthenticateAnUnboundGateway()
     {
         await using var backend = new Backend("good");
@@ -97,10 +133,11 @@ public sealed class InfisicalGovernanceFamilyTests
 
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.Passed).IsFalse();
-        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(backend.AdministrativeMutations).IsEqualTo(1);
         await Assert.That(backend.AcceptedAgents).IsEqualTo(0);
-        await Assert.That(backend.GatewayCount).IsEqualTo(0);
+        await Assert.That(backend.GatewayCount).IsEqualTo(1);
+        await Assert.That(backend.GatewayRemovals).IsEmpty();
     }
 
     [Test]
@@ -180,23 +217,194 @@ public sealed class InfisicalGovernanceFamilyTests
     }
 
     [Test]
-    [Arguments("SharingOperations.CreateShare", "password.value", "good", 1, "cleanup-incomplete")]
-    [Arguments("ManagementClient.ExecuteAsync", "factory.i.management.SharingOperations.CreateShare", "good", 1, "cleanup-incomplete")]
-    [Arguments("SharingOperations.CreateShare", "password.value", "share-create-absent", 0, "effect-mismatch")]
-    public async Task LostShareCreateCannotSettleCleanupWithoutItsOriginalId(
-        string operation, string variant, string mode, int remaining, string reason)
+    [Arguments("SharingOperations.GetShare", "selector.exact")]
+    [Arguments("SharingOperations.CreateShare", "password.value")]
+    public async Task ObservedShareOperationDoesNotAttestAdministrativeRights(string operation, string variant)
     {
-        await using var backend = new Backend(mode);
+        await using var backend = new Backend("good");
+        using NativeEnvironment environment = Environment(backend.Origin);
+        var definition = Definition(operation, variant);
+        var result = await RunAsync(environment, definition, backend.Observers);
+        await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(backend.ShareCount).IsEqualTo(0);
+        var rows = environment.PrerequisiteResults(
+            [new("Infisical", definition.Key.Scope, "scoped-administrative-rights"),
+             new("Infisical", definition.Key.Scope, "approved-sandbox-cleanup")]);
+        await Assert.That(rows.Where(row => row.Confirmed).Select(row => row.Prerequisite))
+            .IsEquivalentTo(["approved-sandbox-cleanup"]);
+    }
+
+    [Test]
+    [Arguments("SharingOperations.CreateShare", "password.value", "good", 1)]
+    [Arguments("ManagementClient.ExecuteAsync", "factory.i.management.SharingOperations.CreateShare", "good", 1)]
+    [Arguments("SharingOperations.CreateShare", "password.value", "share-create-absent", 0)]
+    [Arguments("SharingOperations.CreateShare", "password.value", "share-create-late", 0)]
+    public async Task LostShareCreateCannotSettleCleanupWithoutItsOriginalId(
+        string operation, string variant, string mode, int remaining)
+    {
+        await using var backend = new Backend(mode, creationSettlementAvailable: false);
         using NativeEnvironment environment = Environment(backend.Origin);
 
         NativeCaseResult result = await RunAsync(environment, Definition(operation, variant, "lost-response-no-replay"),
             backend.Observers);
 
-        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(backend.RecipientDeliveries).IsEqualTo(0);
         await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(backend.ShareCount).IsEqualTo(remaining);
+        if (mode == "share-create-late")
+        {
+            backend.CommitPendingShare();
+            await Assert.That(backend.ShareCount).IsEqualTo(1);
+        }
         await Assert.That(backend.ShareCreateRequests).IsEqualTo(1);
         await Assert.That(backend.ShareDeleteRequests).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("CreateShare", "good", "lost-response-no-replay", "observed", 1, 1)]
+    [Arguments("CreateShare", "good", "selected-contract", "observed", 1, 1)]
+    [Arguments("CreateShare", "good", "cancellation-boundary", "observed", 0, 0)]
+    [Arguments("CreateShare", "good", "denied-authority", "observed", 1, 0)]
+    [Arguments("CreateShare", "share-create-absent", "lost-response-no-replay", "effect-mismatch", 1, 0)]
+    [Arguments("CreateShare", "share-create-undecodable", "selected-contract", "contract-mismatch", 1, 1)]
+    [Arguments("DeleteShare", "share-create-drop-reply", "selected-contract", "missing-prerequisite", 1, 1)]
+    [Arguments("AccessShare", "share-create-undecodable", "selected-contract", "missing-prerequisite", 1, 1)]
+    public async Task OriginalCreationFenceSettlesLostOrRejectedCreate(string operation, string mode, string boundary,
+        string reason, int creates, int deletes)
+    {
+        await using var backend = new Backend(mode);
+        using var environment = Environment(backend.Origin);
+        var result = await RunAsync(environment, Definition("SharingOperations." + operation,
+            operation == "DeleteShare" ? "input.organizationId-shareId" : "password.omitted", boundary), backend.Observers);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.Passed).IsEqualTo(reason == "observed");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(backend.ShareCreateRequests).IsEqualTo(creates);
+        await Assert.That(backend.SetupShareDeletes).IsEqualTo(deletes);
+        await Assert.That(backend.SelectedShareRequests).IsEqualTo(0);
+        await Assert.That(backend.RecipientDeliveries).IsEqualTo(reason == "observed" && deletes == 1 ? 1 : 0);
+        await Assert.That(backend.ShareCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("DeleteShare", "share-create-late", "selected-contract", "observer-unavailable")]
+    [Arguments("DeleteShare", "share-create-late-undecodable", "selected-contract", "missing-prerequisite")]
+    [Arguments("CreateShare", "share-create-late", "lost-response-no-replay", "observer-unavailable")]
+    [Arguments("AccessShare", "share-create-substituted-id", "selected-contract", "effect-mismatch")]
+    [Arguments("CreateShare", "share-create-substituted-id", "selected-contract", "effect-mismatch")]
+    [Arguments("CreateShare", "share-create-extra-commit", "lost-response-no-replay", "observer-unavailable")]
+    [Arguments("CreateShare", "share-create-foreign-intent", "lost-response-no-replay", "observer-unavailable")]
+    [Arguments("CreateShare", "share-create-borrowed-id", "lost-response-no-replay", "observer-unavailable")]
+    public async Task UnprovenOriginalCreationNeverSelectsAnotherShare(string operation, string mode, string boundary, string reason)
+    {
+        await using var backend = new Backend(mode);
+        using var environment = Environment(backend.Origin);
+        bool borrowed = mode == "share-create-borrowed-id";
+        if (borrowed)
+        {
+            using var material = SecretMaterial.FromText("borrowed-fixture-material");
+            var before = await backend.ReadAsync(() => SharingOperations.CreateShare(Org, "borrowed-fixture", material, 5,
+                ShareAudience.Organization), Org, environment.Tokens(NativeIdentityRole.Setup), CancellationToken.None);
+            using var existing = before.Value;
+        }
+        var result = await RunAsync(environment, Definition("SharingOperations." + operation,
+            operation == "DeleteShare" ? "input.organizationId-shareId" : "password.omitted", boundary), backend.Observers);
+        await Assert.That(backend.ShareCreateRequests).IsEqualTo(borrowed ? 2 : 1);
+        await Assert.That(backend.ShareLookups).IsEqualTo(0);
+        await Assert.That(backend.ViewMeasurements).IsEqualTo(0);
+        await Assert.That(backend.SelectedShareRequests).IsEqualTo(0);
+        await Assert.That(backend.RecipientDeliveries).IsEqualTo(0);
+        await Assert.That(backend.ShareDeleteRequests).IsEqualTo(0);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.EffectObserved).IsFalse();
+        if (mode is "share-create-late" or "share-create-late-undecodable")
+        {
+            await Assert.That(backend.ShareCount).IsEqualTo(0);
+            backend.CommitPendingShare();
+        }
+        await Assert.That(backend.ShareCount).IsEqualTo(borrowed ? 2 : 1);
+    }
+
+    [Test]
+    [Arguments("DeleteShare", "lost-response-no-replay", "share-original-pending", "observer-unavailable")]
+    [Arguments("AccessShare", "lost-response-no-replay", "share-original-pending", "observer-unavailable")]
+    [Arguments("AccessShare", "selected-contract", "share-original-pending-bad-reply", "contract-mismatch")]
+    public async Task PendingShareOriginalBlocksRecipientAndCleanup(string operation, string boundary, string mode, string reason)
+    {
+        await using var backend = new Backend(mode);
+        using var environment = Environment(backend.Origin);
+        bool delete = operation == "DeleteShare";
+        var result = await RunAsync(environment, Definition("SharingOperations." + operation,
+            delete ? "input.organizationId-shareId" : "password.omitted", boundary), backend.Observers);
+        await Assert.That(backend.SetupShareDeletes).IsEqualTo(0);
+        await Assert.That(backend.RecipientDeliveries).IsEqualTo(0);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.EffectObserved).IsFalse();
+        await Assert.That(backend.ShareCount).IsEqualTo(1);
+        await Assert.That(backend.ShareDeleteRequests).IsEqualTo(delete ? 1 : 0);
+        await Assert.That(backend.SelectedShareRequests).IsEqualTo(1);
+        backend.CommitPendingShare();
+        await Assert.That(backend.ShareCount).IsEqualTo(delete ? 0 : 1);
+    }
+
+    [Test]
+    [Arguments("DeleteShare", "lost-response-no-replay")]
+    [Arguments("DeleteShare", "denied-authority")]
+    [Arguments("DeleteShare", "cancellation-boundary")]
+    [Arguments("AccessShare", "lost-response-no-replay")]
+    [Arguments("AccessShare", "denied-authority")]
+    [Arguments("AccessShare", "cancellation-boundary")]
+    public async Task SettledShareOriginalAllowsOnlyTheRemainingWork(string operation, string boundary)
+    {
+        await using var backend = new Backend("good");
+        using var environment = Environment(backend.Origin);
+        bool delete = operation == "DeleteShare", removed = delete && boundary == "lost-response-no-replay";
+        var result = await RunAsync(environment, Definition("SharingOperations." + operation,
+            delete ? "input.organizationId-shareId" : "password.omitted", boundary), backend.Observers);
+        await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(backend.SelectedShareRequests).IsEqualTo(boundary == "cancellation-boundary" ? 0 : 1);
+        await Assert.That(backend.RecipientDeliveries).IsEqualTo(removed ? 0 : 1);
+        await Assert.That(backend.SetupShareDeletes).IsEqualTo(removed ? 0 : 1);
+        await Assert.That(backend.ShareCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("DeleteShare", "input.organizationId-shareId")]
+    [Arguments("AccessShare", "password.omitted")]
+    public async Task RecipientLookupAloneCannotArmSelectedShareMutation(string operation, string variant)
+    {
+        await using var backend = new Backend("good");
+        using var environment = Environment(backend.Origin);
+        var lookupOnly = new InfisicalShareObserver(new(new InfisicalLifecycleObservers.Settings(
+            new("https://observer.invalid/"), "fixture-service", "fixture-observer", 1)), environment.CreateManagementClient());
+        var result = await RunAsync(environment, Definition("SharingOperations." + operation, variant),
+            new GovernanceObservers { Share = lookupOnly });
+        await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
+        await Assert.That(backend.ShareCreateRequests).IsEqualTo(0);
+        await Assert.That(backend.ShareDeleteRequests).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("share-delete-response-name-omitted")]
+    [Arguments("share-delete-response-name-null")]
+    public async Task CorroboratedShareDeletionAllowsAbsentResponseName(string mode)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+        NativeCaseResult result = await RunAsync(environment,
+            Definition("SharingOperations.GetShare", "selector.exact"), backend.Observers);
+
+        await Assert.That(backend.ShareDeleteRequests).IsEqualTo(1);
+        await Assert.That(backend.ShareCount).IsEqualTo(0);
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("observed");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
     }
 
     [Test]
@@ -241,6 +449,30 @@ public sealed class InfisicalGovernanceFamilyTests
     }
 
     [Test]
+    [Arguments(false, "good", "observed", 1, 0)]
+    [Arguments(true, "good", "observed", 1, 0)]
+    [Arguments(true, "audit-lost-provision", "observer-unavailable", 0, 1)]
+    [Arguments(false, "audit-wrong-ack", "missing-prerequisite", 0, 1)]
+    [Arguments(true, "audit-substituted-scope", "cleanup-incomplete", 1, 1)]
+    [Arguments(true, "audit-wrong-cleanup-receipt", "cleanup-incomplete", 1, 0)]
+    public async Task AuditCleanupRequiresAcknowledgedScope(
+        bool project, string mode, string reason, int calls, int remaining)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+        var result = await RunAsync(environment, Definition(project ? "GovernanceOperations.GetProjectAuditSettings" :
+            "GovernanceOperations.GetOrganizationAuditSettings", "eventClass.Authentication", "selected-contract"),
+            backend.Observers);
+
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(reason != "observed");
+        await Assert.That(backend.AuditRemovalCalls).IsEqualTo(calls);
+        await Assert.That(backend.AuditScopeCount).IsEqualTo(remaining);
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(reason == "observed");
+    }
+
+    [Test]
     [Arguments("SetOrganizationAuditSettings", "eventClass.Management")]
     [Arguments("SetOrganizationAuditSettings", "eventClass.DataAccess")]
     [Arguments("SetProjectAuditSettings", "eventClass.Management")]
@@ -273,7 +505,6 @@ public sealed class InfisicalGovernanceFamilyTests
     [Arguments("Create", "ProxiedServiceCreation.isEnabled.false", "selected-contract")]
     [Arguments("Create", "credential.static-secret", "denied-authority")]
     [Arguments("Create", "credential.static-secret", "cancellation-boundary")]
-    [Arguments("Create", "credential.static-secret", "lost-response-no-replay")]
     [Arguments("Delete", "input.organizationId-projectId-serviceId", "selected-contract")]
     [Arguments("Get", "selector.exact", "selected-contract")]
     [Arguments("GetByName", "secretPath.value", "selected-contract")]
@@ -287,6 +518,64 @@ public sealed class InfisicalGovernanceFamilyTests
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.ProjectCount).IsEqualTo(0);
         await Assert.That(backend.ProxyCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("Create", "independent-effect", "good", "observed", 0, false)]
+    [Arguments("Create", "denied-authority", "good", "observed", 0, false)]
+    [Arguments("Create", "cancellation-boundary", "good", "observed", 0, false)]
+    [Arguments("Create", "lost-response-no-replay", "good", "observer-unavailable", 1, true)]
+    [Arguments("Create", "independent-effect", "proxy-create-invalid-ack", "contract-mismatch", 1, true)]
+    [Arguments("Create", "independent-effect", "proxy-create-unresolved-empty", "contract-mismatch", 0, true)]
+    [Arguments("Get", "selected-contract", "proxy-create-invalid-ack", "missing-prerequisite", 1, true)]
+    [Arguments("Delete", "selected-contract", "proxy-create-invalid-ack", "missing-prerequisite", 1, true)]
+    [Arguments("Get", "selected-contract", "proxy-cleanup-substitution", "effect-mismatch", 2, true)]
+    [Arguments("Create", "independent-effect", "proxy-prepare-fails", "observer-unavailable", 0, false)]
+    [Arguments("Create", "independent-effect", "proxy-remove-fails", "cleanup-incomplete", 0, true)]
+    [Arguments("Create", "independent-effect", "proxy-prepare-and-remove-fail", "observer-unavailable", 0, true)]
+    public async Task OriginalProxyRequiresAcknowledgedFixtureOwnership(
+        string operation, string boundary, string mode, string reason, int remaining, bool retain)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin);
+        string variant = operation switch
+        {
+            "Create" => "credential.static-secret",
+            "Delete" => "input.organizationId-projectId-serviceId",
+            _ => "selector.exact"
+        };
+        var result = await RunAsync(environment, Definition("ProxiedServiceAdministrationOperations." + operation,
+            variant, boundary), backend.Observers);
+        bool prepareFailed = mode is "proxy-prepare-fails" or "proxy-prepare-and-remove-fail";
+        bool removeFailed = mode is "proxy-remove-fails" or "proxy-prepare-and-remove-fail";
+        bool delivered = operation == "Create" && boundary == "independent-effect" &&
+            mode is "good" or "proxy-remove-fails";
+        await Assert.That(backend.ProxySendCalls).IsEqualTo(delivered ? 2 : 0);
+        await Assert.That(backend.ProxyDeleteDispatches).IsEqualTo(delivered ? 1 : 0);
+        int creates = prepareFailed || boundary == "cancellation-boundary" ? 0 : 1;
+        await Assert.That(backend.ProxyCreateDispatches).IsEqualTo(creates);
+        if (operation != "Create" && mode == "proxy-create-invalid-ack")
+            await Assert.That(backend.ProxyExactReads).IsEqualTo(0);
+        await Assert.That(backend.ProxyCount).IsEqualTo(remaining);
+        await Assert.That(backend.ProxyFixtureCount).IsEqualTo(retain ? 1 : 0);
+        await Assert.That(backend.ProjectCount).IsEqualTo(retain ? 1 : 0);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed" || delivered);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(retain);
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(!retain);
+        if (prepareFailed || removeFailed)
+        {
+            var prepared = backend.ProxyPreparations.Single();
+            var removal = backend.ProxyFixtureRemovals.Single();
+            await Assert.That((removal.Project, removal.Name)).IsEqualTo(prepared);
+            await Assert.That(removal.FixturePresent).IsTrue();
+            await Assert.That(removal.Services).IsEqualTo(0);
+            if (removeFailed)
+                await Assert.That(backend.ProxyProjectDeletes.Count).IsEqualTo(0);
+            else
+                await Assert.That(backend.ProxyProjectDeletes.Single()).IsEqualTo((prepared.Project, 0));
+        }
     }
 
     [Test]
@@ -580,7 +869,7 @@ public sealed class InfisicalGovernanceFamilyTests
             proxy, delivery, new GatewayAgentFacts(protectedValue, protectedValue, GatewayAuthenticationMethod.Token, DateTimeOffset.UnixEpoch, 1),
             new GatewayEnrollmentFacts(protectedValue, 1, 1), new OwnedAuditScope(protectedValue, protectedValue, protectedValue),
             new AuditEventFacts(protectedValue, 1, [protectedValue], [AuditEventClass.Management]),
-            new AuditCleanupFacts(protectedValue, 0, 0), new ShareAccessFacts(protectedValue, 1)
+            new AuditCleanupFacts(new(protectedValue, protectedValue, protectedValue), 0, 0), new ShareAccessFacts(protectedValue, 1)
         })
         {
             await Assert.That(value.ToString()!.Contains(protectedValue, StringComparison.Ordinal)).IsFalse();
@@ -642,7 +931,7 @@ public sealed class InfisicalGovernanceFamilyTests
         }));
     }
 
-    private sealed class Backend : IAsyncDisposable, IGatewayAgentObserver, IShareRecipientObserver,
+    private sealed class Backend : IAsyncDisposable, IGatewayAgentObserver, IShareOriginalObserver,
         IAuditEventObserver, IProxyBackendObserver
     {
         private readonly string mode;
@@ -655,6 +944,18 @@ public sealed class InfisicalGovernanceFamilyTests
         private JsonObject? deletedService;
         private readonly Dictionary<string, string> shareValues = [], enrollmentTokens = [], proxyValues = [];
         private readonly Dictionary<string, int> issued = [], enrolled = [], views = [];
+        private Action? pendingShareCommit;
+        private readonly bool creationSettlementAvailable;
+        private ShareCreationArm? creationArm;
+        private bool creationFenced;
+        private int creationIngress, creationTerminal;
+        private readonly List<string> creationCommits = [];
+        private ShareOriginal? armedShare;
+        private bool shareFenced;
+        private int terminalShares, appliedShares;
+        internal int SelectedShareRequests { get; private set; }
+        internal int SetupShareDeletes { get; private set; }
+        internal int RecipientDeliveries { get; private set; }
         private readonly HashSet<string> expiredShares = [];
         private readonly Dictionary<string, List<AuditClassSetting>> auditSettings = [];
         private readonly Dictionary<string, OwnedAuditScope> auditScopes = [];
@@ -668,17 +969,43 @@ public sealed class InfisicalGovernanceFamilyTests
         public int AcceptedAgents { get; private set; }
         public int ProducedEvents { get; private set; }
         public int GatewayCount { get { lock (gate) return gateways.Count; } }
+        public string? CreatedGatewayId { get; private set; }
+        public string? CreatedGatewayName { get; private set; }
+        public string? UpdatedGatewayName { get; private set; }
+        public List<(string? Id, string Name)> GatewayRemovals { get; } = [];
+        public bool GatewayReadAfterRemoval { get; private set; }
         public int ShareCount { get { lock (gate) return shares.Count; } }
         public int ShareCreateRequests { get; private set; }
+        internal int ShareLookups { get; private set; }
+        internal int ViewMeasurements { get; private set; }
         public int ShareDeleteRequests { get; private set; }
+        internal void CommitPendingShare()
+        {
+            lock (gate)
+            {
+                var commit = pendingShareCommit ?? throw new InvalidOperationException("no-pending-share");
+                pendingShareCommit = null;
+                commit();
+            }
+        }
         public int ProjectCount { get { lock (gate) return projects.Count; } }
         public int ProxyCount { get { lock (gate) return services.Count; } }
+        public int ProxyFixtureCount { get { lock (gate) return proxyValues.Count; } }
+        public int ProxyCreateDispatches { get; private set; }
+        public int ProxyDeleteDispatches { get; private set; }
+        public int ProxyExactReads { get; private set; }
+        public int ProxySendCalls { get; private set; }
+        public List<(string Project, string Name)> ProxyPreparations { get; } = [];
+        public List<(string Project, string Name, bool FixturePresent, int Services)> ProxyFixtureRemovals { get; } = [];
+        public List<(string Project, int Fixtures)> ProxyProjectDeletes { get; } = [];
         public int AuditScopeCount { get { lock (gate) return auditSettings.Count; } }
         public int AuditProvisions { get; private set; }
+        public int AuditRemovalCalls { get; private set; }
 
-        public Backend(string mode)
+        public Backend(string mode, bool creationSettlementAvailable = true)
         {
             this.mode = mode;
+            this.creationSettlementAvailable = creationSettlementAvailable;
             listener.Start();
             Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
             accepting = AcceptAsync();
@@ -721,10 +1048,12 @@ public sealed class InfisicalGovernanceFamilyTests
                     string role = headers["Authorization"].Replace("Bearer ", "", StringComparison.Ordinal);
                     Uri uri = new(Origin, first[1]);
                     (int status, JsonObject response) reply;
-                    lock (gate) reply = Respond(first[0], uri, role, body);
+                    lock (gate) reply = Respond(first[0], uri, role, body, bytes);
                     byte[] response = Encoding.UTF8.GetBytes(reply.response.ToJsonString());
                     byte[] responseHeader = Encoding.ASCII.GetBytes($"HTTP/1.1 {reply.status} Response\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n");
                     await stream.WriteAsync(responseHeader, stop.Token);
+                    if (mode == "share-create-drop-reply" && uri.AbsolutePath == "/api/v1/shared-secrets" && first[0] == "POST")
+                        return; // Original committed; headers promise a body, but the socket closes before it.
                     await stream.WriteAsync(response, stop.Token);
                 }
                 catch (IOException) { }
@@ -732,11 +1061,21 @@ public sealed class InfisicalGovernanceFamilyTests
             }
         }
 
-        private (int, JsonObject) Respond(string method, Uri uri, string role, JsonObject body)
+        private (int, JsonObject) Respond(string method, Uri uri, string role, JsonObject body, byte[] bytes)
         {
+            string[] p = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length >= 3 && p[2] == "shared-secrets")
+                return ShareIngress(method, p, role, body, bytes);
+            if (p is [_, _, "projects", var projectId] && method == "DELETE")
+                ProxyProjectDeletes.Add((projectId, proxyValues.Count));
+            if (p is [_, _, "proxied-services"] && method == "POST") ProxyCreateDispatches++;
+            if (p is [_, _, "proxied-services", _])
+            {
+                if (method == "DELETE") ProxyDeleteDispatches++;
+                if (method == "GET") ProxyExactReads++;
+            }
             if (role == "denied-token" && !(mode == "share-denial" && uri.AbsolutePath.EndsWith("/access", StringComparison.Ordinal)))
                 return (403, new());
-            string[] p = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
             if (p[0] == "tunnel") return TunnelResponse(uri, p);
             if (method is "POST" or "PATCH" or "PUT" or "DELETE" && role == "administrative-token")
                 AdministrativeMutations++;
@@ -777,8 +1116,12 @@ public sealed class InfisicalGovernanceFamilyTests
                         ["directAddress"] = null
                     };
                     issued[id] = 0; enrolled[id] = 0;
+                    CreatedGatewayId = id;
+                    CreatedGatewayName = Text(gateways[id], "name");
                     return (200, Clone(gateways[id]));
                 }
+                if (method == "GET" && p[3] == CreatedGatewayId && GatewayRemovals.Count != 0)
+                    GatewayReadAfterRemoval = true;
                 if (!gateways.TryGetValue(p[3], out JsonObject? g)) return (404, new());
                 if (p.Length > 4)
                 {
@@ -787,10 +1130,14 @@ public sealed class InfisicalGovernanceFamilyTests
                     enrollmentTokens[p[3]] = material;
                     return (200, new() { ["token"] = material, ["expiresAt"] = "2099-01-01T00:00:00.000Z" });
                 }
-                if (method == "PATCH") g["name"] = body["name"]!.DeepClone();
+                if (method == "PATCH")
+                {
+                    g["name"] = body["name"]!.DeepClone();
+                    UpdatedGatewayName = Text(g, "name");
+                    if (mode == "gateway-other-candidate") AddGatewayReplacement(g, CreatedGatewayName!);
+                }
                 return (200, Clone(g));
             }
-            if (p[2] == "shared-secrets") return ShareResponse(method, p, body);
             if (uri.AbsolutePath.EndsWith("/audit-log-settings", StringComparison.Ordinal))
             {
                 string scope = p[2] == "organization" ? "organization" : p[3];
@@ -877,12 +1224,61 @@ public sealed class InfisicalGovernanceFamilyTests
             return (404, new());
         }
 
-        private (int, JsonObject) ShareResponse(string method, string[] p, JsonObject body)
+        private (int, JsonObject) ShareIngress(string method, string[] p, string role, JsonObject body, byte[] bytes)
         {
-            if (method == "DELETE") ShareDeleteRequests++;
-            if (p.Length == 3 && method == "POST")
+            if (method == "POST" && p.Length == 3)
             {
                 ShareCreateRequests++;
+                if (creationArm is { Intent: var creation })
+                {
+                    if (creationFenced || creation.Organization != Org || Text(body, "name") != creation.OwnedName ||
+                        role != creation.Role.ToString().ToLowerInvariant() + "-token" ||
+                        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)) != creation.InputHash)
+                        return (409, new());
+                    creationIngress++;
+                    if (role == "denied-token") { creationTerminal++; return (403, new()); }
+                }
+            }
+            if (method == "DELETE")
+            {
+                ShareDeleteRequests++;
+                if (role == "setup-token") SetupShareDeletes++;
+            }
+            bool delete = method == "DELETE" && p.Length == 4;
+            bool access = method == "POST" && p.Length == 5 && p[4] == "access";
+            bool selected = (delete || access) && (role == "administrative-token" ||
+                role == "denied-token" && !shareFenced && armedShare?.Case.Key.Case == "denied-authority");
+            if (selected) SelectedShareRequests++;
+            if (selected && armedShare is { } arm && (shareFenced || arm.ShareId != p[3] ||
+                arm.Case.Key.Operation.EndsWith(".DeleteShare", StringComparison.Ordinal) != delete)) return (409, new());
+            if (role == "denied-token" && !(mode == "share-denial" && p[^1] == "access"))
+            {
+                if (selected && !shareFenced) terminalShares++;
+                return (403, new());
+            }
+            if (method is "POST" or "DELETE" && role == "administrative-token") AdministrativeMutations++;
+            if (selected && mode == "share-original-pending" && method == "DELETE")
+            {
+                var response = ShareMetadata(shares[p[3]]);
+                pendingShareCommit = () => { shares.Remove(p[3]); shareValues.Remove(p[3]); terminalShares++; appliedShares++; };
+                return (200, response);
+            }
+            var reply = ShareResponse(method, p, body);
+            if (selected)
+            {
+                void Finish() { terminalShares++; if (reply.Item1 == 200) appliedShares++; }
+                // A view can already be visible while the original still has admitted work.
+                if (mode is "share-original-pending" or "share-original-pending-bad-reply") pendingShareCommit = Finish;
+                else Finish();
+                if (mode == "share-original-pending-bad-reply") reply.Item2["secretValue"] = "wrong-material";
+            }
+            return reply;
+        }
+
+        private (int, JsonObject) ShareResponse(string method, string[] p, JsonObject body)
+        {
+            if (p.Length == 3 && method == "POST")
+            {
                 string id = Guid.NewGuid().ToString();
                 JsonObject row = new()
                 {
@@ -904,17 +1300,23 @@ public sealed class InfisicalGovernanceFamilyTests
                     ["lastViewedAt"] = null,
                     ["userId"] = null
                 };
-                if (mode != "share-create-absent")
+                void CommitShare()
                 {
                     shares[id] = row;
                     shareValues[id] = Text(body, "secretValue"); views[id] = 0;
+                    if (creationArm is not null) { creationCommits.Add(id); creationTerminal++; }
                 }
+                if (mode is "share-create-late" or "share-create-late-undecodable") pendingShareCommit = CommitShare;
+                else if (mode != "share-create-absent") CommitShare();
+                else if (creationArm is not null) creationTerminal++;
                 if (mode == "share-cleanup-substitution")
                 {
                     var foreign = Clone(shares[id]); foreign["id"] = ForeignId; foreign["name"] = "unrelated";
                     shares[ForeignId] = foreign; shareValues[ForeignId] = "unrelated"; views[ForeignId] = 0;
                 }
                 JsonObject created = Clone(row);
+                if (creationArm is not null && mode == "share-create-substituted-id") created["id"] = ForeignId;
+                if (creationArm is not null && mode is ("share-create-undecodable" or "share-create-late-undecodable")) return (200, new());
                 created.Remove("isAuthorizedUser"); created.Remove("isPasswordProtected");
                 return (200, created);
             }
@@ -957,6 +1359,8 @@ public sealed class InfisicalGovernanceFamilyTests
                 if (mode == "share-delete-renamed") share["name"] = "renamed-original";
                 else { shares.Remove(p[3]); shareValues.Remove(p[3]); }
                 if (mode == "share-delete-response-renamed") result["name"] = "renamed-original";
+                if (mode == "share-delete-response-name-omitted") result.Remove("name");
+                if (mode == "share-delete-response-name-null") result["name"] = null;
             }
             else if (p.Length > 4)
             {
@@ -1062,6 +1466,7 @@ public sealed class InfisicalGovernanceFamilyTests
         {
             if (p.Length == 3 && method == "POST")
             {
+                if (mode == "proxy-create-unresolved-empty") return (503, new());
                 string id = Guid.NewGuid().ToString();
                 var credentials = new JsonArray(body["credentials"]!.AsArray().Select(n =>
                 {
@@ -1085,7 +1490,8 @@ public sealed class InfisicalGovernanceFamilyTests
                     var foreign = Clone(services[id]); foreign["id"] = ForeignId; foreign["name"] = "unrelated";
                     services[ForeignId] = foreign;
                 }
-                return (200, new() { ["service"] = Clone(services[id]) });
+                return mode == "proxy-create-invalid-ack" ? (200, new()) :
+                    (200, new() { ["service"] = Clone(services[id]) });
             }
             if (p.Length == 3)
             {
@@ -1156,7 +1562,15 @@ public sealed class InfisicalGovernanceFamilyTests
             IInfisicalTokenSource observer, CancellationToken token)
         {
             string? id;
-            lock (gate) id = gateways.Keys.SingleOrDefault(k => Text(gateways[k], "name") == name);
+            lock (gate)
+            {
+                id = gateways.Keys.SingleOrDefault(k => Text(gateways[k], "name") == name);
+                if (id == CreatedGatewayId && id is not null && mode == "gateway-replacement")
+                {
+                    id = AddGatewayReplacement(gateways[id], name);
+                    gateways.Remove(CreatedGatewayId!);
+                }
+            }
             if (id is null) return SecretOutcome<GatewaySummary>.Failure(SecretStatus.Absent);
             return await ReadAsync(() => GatewayAdministrationOperations.Get(organizationId, id), organizationId, observer, token);
         }
@@ -1192,22 +1606,45 @@ public sealed class InfisicalGovernanceFamilyTests
             lock (gate) return ValueTask.FromResult(new GatewayEnrollmentFacts(gatewayId, issued[gatewayId], enrolled[gatewayId]));
         }
 
-        public ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name, IInfisicalTokenSource setup,
+        public ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId, IInfisicalTokenSource setup,
             CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             lock (gate)
             {
+                GatewayRemovals.Add((expectedGatewayId, name));
                 string? id = gateways.Keys.SingleOrDefault(k => Text(gateways[k], "name") == name);
                 if (id is null) return ValueTask.FromResult(SecretStatus.Absent);
                 if (mode == "cleanup") return ValueTask.FromResult(SecretStatus.Denied);
+                if (mode == "gateway-removal-race")
+                {
+                    string replacement = AddGatewayReplacement(gateways[id], name);
+                    gateways.Remove(id);
+                    id = replacement;
+                }
+                if (id != expectedGatewayId) return ValueTask.FromResult(SecretStatus.Conflict);
+                if (mode == "gateway-renamed-after-removal")
+                {
+                    gateways[id]["name"] = "externally-renamed";
+                    return ValueTask.FromResult(SecretStatus.Success);
+                }
                 gateways.Remove(id); return ValueTask.FromResult(SecretStatus.Success);
             }
+        }
+
+        private string AddGatewayReplacement(JsonObject gateway, string name)
+        {
+            string id = Guid.NewGuid().ToString();
+            gateways[id] = Clone(gateway);
+            gateways[id]["id"] = id;
+            gateways[id]["name"] = name;
+            return id;
         }
 
         async ValueTask<SecretOutcome<SharedSecretMetadata>> IShareRecipientObserver.FindOwnedAsync(string organizationId,
             string name, IInfisicalTokenSource observer, CancellationToken token)
         {
+            ShareLookups++;
             SecretOutcome<ManagementPage<SharedSecretMetadata>> page = await ReadAsync(
                 () => SharingOperations.ListShares(organizationId), organizationId, observer, token);
             if (!page.IsSuccess) return SecretOutcome<SharedSecretMetadata>.Failure(page.Status);
@@ -1216,8 +1653,66 @@ public sealed class InfisicalGovernanceFamilyTests
                 SecretOutcome<SharedSecretMetadata>.Success(found);
         }
 
+        public ValueTask<ShareCreationArm> ArmCreationAsync(ShareCreation intent, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            lock (gate)
+            {
+                if (creationArm is not null || intent.Organization != Org || shares.Values.Any(s => Text(s, "name") == intent.OwnedName))
+                    throw new NativeCaseFailureException("observer-unavailable");
+                creationArm = new(intent, shares.Keys.ToImmutableHashSet(StringComparer.Ordinal));
+                return ValueTask.FromResult(creationArm);
+            }
+        }
+
+        public ValueTask<ShareCreationFence> FenceCreationAsync(ShareCreation intent, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            lock (gate)
+            {
+                if (creationArm is not { } arm || arm.Intent != intent || !creationSettlementAvailable)
+                    throw new NativeCaseFailureException("observer-unavailable");
+                creationFenced = true;
+                var facts = new ShareCreationFence(arm.Intent, creationIngress, creationTerminal, creationCommits.Count,
+                    creationCommits.Count == 1 ? creationCommits[0] : null, creationIngress == creationTerminal);
+                return ValueTask.FromResult(mode switch
+                {
+                    "share-create-borrowed-id" => facts with { CommittedId = arm.ExistingIds.Single() },
+                    "share-create-extra-commit" => facts with { Commits = 2 },
+                    "share-create-foreign-intent" => facts with { Intent = intent with { Nonce = "foreign" } },
+                    _ => facts
+                });
+            }
+        }
+
+        public ValueTask ArmAsync(ShareOriginal original, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            lock (gate)
+            {
+                if (armedShare is not null || !shares.TryGetValue(original.ShareId, out var share) ||
+                    Text(share, "orgId") != original.Organization || Text(share, "name") != original.OwnedName)
+                    throw new NativeCaseFailureException("observer-unavailable");
+                armedShare = original;
+            }
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask<ShareOriginalFence> FenceAsync(ShareOriginal original, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            lock (gate)
+            {
+                if (original != armedShare) throw new NativeCaseFailureException("observer-unavailable");
+                shareFenced = true;
+                return ValueTask.FromResult(new ShareOriginalFence(original, SelectedShareRequests,
+                    terminalShares, appliedShares, pendingShareCommit is null));
+            }
+        }
+
         public ValueTask<ShareAccessFacts> ObserveViewsAsync(string shareId, IInfisicalTokenSource observer, CancellationToken token)
         {
+            ViewMeasurements++;
             token.ThrowIfCancellationRequested();
             lock (gate) return ValueTask.FromResult(new ShareAccessFacts(shareId,
                 views[shareId] - (mode == "share-negative-baseline" ? 1 : 0)));
@@ -1234,6 +1729,7 @@ public sealed class InfisicalGovernanceFamilyTests
             string[]? emails;
             lock (gate)
             {
+                RecipientDeliveries++;
                 before = views[shareId];
                 expiry = DateTimeOffset.Parse(Text(shares[shareId], "expiresAt"), CultureInfo.InvariantCulture);
                 audience = Text(shares[shareId], "accessType") == "organization" ? ShareAudience.Organization : ShareAudience.Anyone;
@@ -1330,7 +1826,8 @@ public sealed class InfisicalGovernanceFamilyTests
                     new(AuditEventClass.DataAccess, true), new(AuditEventClass.Authentication, false),
                     new(AuditEventClass.Authorization, false)];
             }
-            return ValueTask.FromResult(scope);
+            if (mode == "audit-lost-provision") throw new NativeCaseFailureException("observer-unavailable");
+            return ValueTask.FromResult(mode == "audit-wrong-ack" ? scope with { OwnedName = "other" } : scope);
         }
 
         public ValueTask<TriggeredAuditEvent> TriggerAsync(OwnedAuditScope scope, AuditEventClass eventClass, string correlation,
@@ -1369,16 +1866,26 @@ public sealed class InfisicalGovernanceFamilyTests
                 auditSettings[scope.ProjectId ?? "organization"].Where(s => s.IsEnabled).Select(s => s.EventClass).ToArray()));
         }
 
-        public ValueTask<AuditCleanupFacts> RemoveOwnedAsync(string ownedName, IInfisicalTokenSource setup, CancellationToken token)
+        public ValueTask<AuditCleanupFacts> RemoveOwnedAsync(OwnedAuditScope scope, IInfisicalTokenSource setup, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             lock (gate)
             {
-                if (auditScopes.Remove(ownedName, out OwnedAuditScope? scope))
-                    auditSettings.Remove(scope.ProjectId ?? "organization");
-                auditEvents.Clear();
-                auditSelectors.Clear();
-                return ValueTask.FromResult(new AuditCleanupFacts(ownedName, auditScopes.Count, auditScopes.Count(s => s.Value.ProjectId is not null)));
+                AuditRemovalCalls++;
+                if (mode == "audit-substituted-scope" && auditScopes.TryGetValue(scope.OwnedName, out var original))
+                    auditScopes[scope.OwnedName] = original with { ProjectId = Guid.NewGuid().ToString("D") };
+                if (!auditScopes.TryGetValue(scope.OwnedName, out var actual) || actual != scope)
+                    throw new NativeCaseFailureException("cleanup-incomplete");
+                auditScopes.Remove(scope.OwnedName);
+                auditSettings.Remove(scope.ProjectId ?? "organization");
+                foreach (string id in auditSelectors.Values.Where(x => x.OrganizationId == scope.OrganizationId &&
+                    x.ProjectId == scope.ProjectId).Select(x => x.Id).ToArray())
+                {
+                    auditEvents.Remove(id);
+                    auditSelectors.Remove(id);
+                }
+                return ValueTask.FromResult(new AuditCleanupFacts(mode == "audit-wrong-cleanup-receipt" ?
+                    scope with { OrganizationId = "other" } : scope, 0, 0));
             }
         }
 
@@ -1386,9 +1893,16 @@ public sealed class InfisicalGovernanceFamilyTests
             string ownedName, IInfisicalTokenSource setup, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            lock (gate) proxyValues[ownedName] = Guid.NewGuid().ToString("N");
-            return ValueTask.FromResult(new ProxyCredentialFixture("WITNESS", "dynamic-witness", "password",
-                "backend.example.test", SecretMaterial.FromText(proxyValues[ownedName])));
+            lock (gate)
+            {
+                string value = Guid.NewGuid().ToString("N");
+                proxyValues[ownedName] = value;
+                ProxyPreparations.Add((projectId, ownedName));
+                if (mode is "proxy-prepare-fails" or "proxy-prepare-and-remove-fail")
+                    throw new NativeCaseFailureException("observer-unavailable");
+                return ValueTask.FromResult(new ProxyCredentialFixture("WITNESS", "dynamic-witness", "password",
+                    "backend.example.test", SecretMaterial.FromText(value)));
+            }
         }
 
         public ValueTask<ProxyBackendFacts> SendThroughAsync(string serviceId, string challenge, ProxiedServiceCredentialRole role,
@@ -1398,6 +1912,7 @@ public sealed class InfisicalGovernanceFamilyTests
         private async ValueTask<ProxyBackendFacts> SendProxyAsync(string serviceId, string challenge,
             IInfisicalTokenSource selectedIdentity, CancellationToken token)
         {
+            lock (gate) ProxySendCalls++;
             SecretOutcome<InfisicalAccessToken> result = await selectedIdentity.GetTokenAsync(token);
             using InfisicalAccessToken access = result.Value;
             using var http = new HttpClient();
@@ -1427,8 +1942,14 @@ public sealed class InfisicalGovernanceFamilyTests
             CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            lock (gate) proxyValues.Remove(ownedName);
-            return ValueTask.FromResult(SecretStatus.Absent);
+            lock (gate)
+            {
+                ProxyFixtureRemovals.Add((projectId, ownedName, proxyValues.ContainsKey(ownedName), services.Count));
+                if (mode is "proxy-remove-fails" or "proxy-prepare-and-remove-fail")
+                    return ValueTask.FromResult(SecretStatus.Unavailable);
+                proxyValues.Remove(ownedName);
+                return ValueTask.FromResult(SecretStatus.Absent);
+            }
         }
 
         internal async ValueTask<SecretOutcome<T>> ReadAsync<T>(Func<ManagementRequest<T>> factory, string organizationId,

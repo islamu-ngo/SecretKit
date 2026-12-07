@@ -33,9 +33,21 @@ public sealed class InfisicalWorkloadTransitionGateTests
         var result = (await NativeCaseRunner.RunAsync(registry, [d], CancellationToken.None)).Single();
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(provider.Source.Opens).IsEqualTo(1);
-        await Assert.That(provider.Source.Closes).IsEqualTo(1);
-        await Assert.That(provider.Source.Registrations).IsEqualTo(0);
-        await Assert.That(provider.Remaining).IsEqualTo(0);
+        await Assert.That(provider.Source.Recoveries).IsEqualTo(1);
+        bool quarantined = fault == "source-echo";
+        await Assert.That(provider.Source.Releases).IsEqualTo(quarantined ? 0 : 1);
+        await Assert.That(provider.Source.Registrations).IsEqualTo(quarantined ? 1 : 0);
+        if (quarantined)
+        {
+            await Assert.That(result.ReasonCode).IsEqualTo(generic ? "observer-unavailable" : "effect-mismatch");
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(provider.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(provider.Remaining).IsGreaterThan(0);
+        }
+        else
+        {
+            await Assert.That(provider.Remaining).IsEqualTo(0);
+        }
         await Assert.That(provider.BorrowedPreserved).IsTrue();
         await Assert.That(provider.Copies.All(b => b.All(v => v == 0))).IsTrue();
     }

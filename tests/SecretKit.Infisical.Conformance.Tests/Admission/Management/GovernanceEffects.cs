@@ -17,7 +17,7 @@ internal interface IAuditEventObserver
         string correlation, IInfisicalTokenSource runtime, CancellationToken token);
     ValueTask<AuditEventFacts> ObserveAsync(OwnedAuditScope scope, TriggeredAuditEvent triggered,
         IInfisicalTokenSource observer, CancellationToken token);
-    ValueTask<AuditCleanupFacts> RemoveOwnedAsync(string ownedName, IInfisicalTokenSource setup, CancellationToken token);
+    ValueTask<AuditCleanupFacts> RemoveOwnedAsync(OwnedAuditScope scope, IInfisicalTokenSource setup, CancellationToken token);
 }
 
 internal sealed record OwnedAuditScope([property: JsonIgnore] string OrganizationId,
@@ -43,7 +43,7 @@ internal sealed record AuditEventFacts([property: JsonIgnore] string Correlation
     public override string ToString() => "[AuditEventFacts]";
 }
 
-internal sealed record AuditCleanupFacts([property: JsonIgnore] string OwnedName, int RemainingOrganizations, int RemainingProjects)
+internal sealed record AuditCleanupFacts([property: JsonIgnore] OwnedAuditScope Scope, int RemainingOrganizations, int RemainingProjects)
 {
     public override string ToString() => "[AuditCleanupFacts]";
 }
@@ -62,6 +62,70 @@ internal interface IShareRecipientObserver
 internal sealed record ShareAccessFacts([property: JsonIgnore] string ShareId, int ConsumedViews)
 {
     public override string ToString() => "[ShareAccessFacts]";
+}
+
+// Optional independent original-request journal. Arming precedes the SDK send.
+// Fence observes/drains only that original; it never accesses or deletes a share.
+internal interface IShareOriginalObserver : IShareRecipientObserver
+{
+    ValueTask<ShareCreationArm> ArmCreationAsync(ShareCreation intent, CancellationToken token);
+    ValueTask<ShareCreationFence> FenceCreationAsync(ShareCreation intent, CancellationToken token);
+    ValueTask ArmAsync(ShareOriginal original, CancellationToken token);
+    ValueTask<ShareOriginalFence> FenceAsync(ShareOriginal original, CancellationToken token);
+}
+
+internal sealed record ShareCreation([property: JsonIgnore] NativeCaseDefinition Case,
+    [property: JsonIgnore] string Nonce, [property: JsonIgnore] string Organization, [property: JsonIgnore] string OwnedName,
+    NativeIdentityRole Role, [property: JsonIgnore] string InputHash)
+{
+    public override string ToString() => "[ShareCreation]";
+}
+
+internal sealed record ShareCreationArm([property: JsonIgnore] ShareCreation Intent,
+    [property: JsonIgnore] System.Collections.Immutable.ImmutableHashSet<string> ExistingIds)
+{
+    public override string ToString() => "[ShareCreationArm]";
+}
+
+internal sealed record ShareCreationFence([property: JsonIgnore] ShareCreation Intent, int Requests,
+    int TerminalRequests, int Commits, [property: JsonIgnore] string? CommittedId, bool ExcludesLateWork)
+{
+    internal bool AccountsFor(ShareCreationArm arm, DispatchEvidence disposition) =>
+        Intent == arm.Intent && ExcludesLateWork && Requests is 0 or 1 && TerminalRequests == Requests &&
+        Commits >= 0 && Commits <= Requests && (Commits == 0 ? CommittedId is null :
+            !string.IsNullOrWhiteSpace(CommittedId) && !CommittedId.Any(char.IsControl) &&
+            !arm.ExistingIds.Contains(CommittedId)) && (disposition switch
+            {
+                DispatchEvidence.NotDispatched => Requests == 0,
+                DispatchEvidence.Rejected or DispatchEvidence.Conflict => Requests == 1 && Commits == 0,
+                DispatchEvidence.Applied => Commits == 1,
+                DispatchEvidence.PossiblyDispatched or DispatchEvidence.Pending => Requests == 1,
+                _ => false
+            });
+    public override string ToString() => "[ShareCreationFence]";
+}
+
+internal sealed record ShareOriginal([property: JsonIgnore] NativeCaseDefinition Case,
+    [property: JsonIgnore] string Nonce, [property: JsonIgnore] string Organization,
+    [property: JsonIgnore] string ShareId, [property: JsonIgnore] string OwnedName)
+{
+    public override string ToString() => "[ShareOriginal]";
+}
+
+internal sealed record ShareOriginalFence([property: JsonIgnore] ShareOriginal Original, int Requests,
+    int TerminalRequests, int Applied, bool ExcludesLateWork)
+{
+    internal bool AccountsFor(ShareOriginal original, DispatchEvidence disposition) =>
+        Original == original && ExcludesLateWork && Requests is 0 or 1 && TerminalRequests == Requests &&
+        Applied >= 0 && Applied <= Requests && (disposition switch
+        {
+            DispatchEvidence.NotDispatched => Requests == 0,
+            DispatchEvidence.Rejected or DispatchEvidence.Conflict => Requests == 1 && Applied == 0,
+            DispatchEvidence.Applied => Applied == 1,
+            DispatchEvidence.PossiblyDispatched or DispatchEvidence.Pending => Requests == 1,
+            _ => false
+        });
+    public override string ToString() => "[ShareOriginalFence]";
 }
 
 internal sealed record ShareViewLimitFacts(
@@ -148,16 +212,19 @@ internal static class GovernanceEffects
             return;
         }
         string name = ProjectFamilyContext.FreshName();
+        OwnedAuditScope? acknowledged = null;
         c.Cleanup(async ct =>
         {
-            AuditCleanupFacts facts = await observer.RemoveOwnedAsync(name, c.Environment.Tokens(NativeIdentityRole.Setup), ct);
-            return facts.OwnedName == name && facts.RemainingOrganizations == 0 && facts.RemainingProjects == 0;
+            if (acknowledged is not { } owned) return false;
+            AuditCleanupFacts facts = await observer.RemoveOwnedAsync(owned, c.Environment.Tokens(NativeIdentityRole.Setup), ct);
+            return facts.Scope == owned && facts.RemainingOrganizations == 0 && facts.RemainingProjects == 0;
         });
         OwnedAuditScope scope = await observer.ProvisionAsync(name, project,
             c.Environment.Tokens(NativeIdentityRole.Setup), c.Environment.Tokens(NativeIdentityRole.Administrative),
             c.Environment.Tokens(NativeIdentityRole.Observer), token);
         c.Probe.Contract(scope.OwnedName == name && !string.IsNullOrWhiteSpace(scope.OrganizationId) &&
-            project == (scope.ProjectId is not null), NativeFailure.MissingPrerequisite);
+            (project ? !string.IsNullOrWhiteSpace(scope.ProjectId) : scope.ProjectId is null), NativeFailure.MissingPrerequisite);
+        acknowledged = scope;
         bool permanent = eventClass is AuditEventClass.Management or AuditEventClass.DataAccess;
         bool enabled = c.Variant != "isEnabled.false";
         Func<ManagementRequest<AuditSettings>> get = () => scope.ProjectId is null ?
@@ -307,6 +374,8 @@ internal static class GovernanceEffects
 
     private static async ValueTask SharingAsync(ProjectFamilyContext c, IShareRecipientObserver observer, CancellationToken token)
     {
+        var journal = observer as IShareOriginalObserver ?? throw new NativeCaseFailureException("observer-unavailable");
+        bool selectedMutation = c.Operation is "AccessShare" or "DeleteShare";
         string name = ProjectFamilyContext.FreshName(), v = c.Variant;
         using SecretMaterial material = SecretMaterial.FromText(ProjectFamilyContext.FreshName());
         // An Anyone branch uses an explicit proof so the negative recipient has a real denied counterexample.
@@ -323,7 +392,46 @@ internal static class GovernanceEffects
             _ => null
         };
         string? id = null;
-        DispatchEvidence? createDisposition = null;
+        Func<ManagementRequest<CreatedShare>> create = () => SharingOperations.CreateShare(c.OrganizationId, name,
+            material, 5, audience, views, password, external, emails);
+        bool selectedCreate = c.Operation == "CreateShare";
+        var role = !selectedCreate ? NativeIdentityRole.Setup : c.Definition.Key.Case == "denied-authority" ?
+            NativeIdentityRole.Denied : NativeIdentityRole.Administrative;
+        ShareCreation creation;
+        using (var request = create())
+            creation = new(c.Definition, Guid.NewGuid().ToString("N"), c.OrganizationId, name, role, request.Target.SecondaryId!);
+        ShareCreationArm? arm = null;
+        ManagementReceipt? createReceipt = null;
+        string? acknowledgedId = null;
+        ShareCreationFence? created = null;
+        async ValueTask<string?> SettleCreation(CancellationToken ct)
+        {
+            var facts = created ?? await journal.FenceCreationAsync(creation, ct);
+            if (arm is null || createReceipt is null || !facts.AccountsFor(arm, createReceipt.Evidence))
+                throw new NativeCaseFailureException("observer-unavailable");
+            // A terminal commit is fixed even if it contradicts the SDK reply.
+            created = facts;
+            if (acknowledgedId is not null && acknowledgedId != facts.CommittedId)
+                throw new NativeCaseFailureException("effect-mismatch");
+            return facts.CommittedId;
+        }
+        ShareOriginal? original = null;
+        ManagementReceipt? receipt = null;
+        ShareOriginalFence? terminal = null;
+        async ValueTask<ShareOriginalFence> Settle(CancellationToken ct)
+        {
+            if (original is null || receipt is null) throw new NativeCaseFailureException("contract-mismatch");
+            var facts = terminal ?? await journal.FenceAsync(original, ct);
+            if (!facts.AccountsFor(original, receipt.Evidence)) throw new NativeCaseFailureException("observer-unavailable");
+            return terminal = facts;
+        }
+        async ValueTask Complete(DispatchEvidence evidence, CancellationToken ct)
+        {
+            if (receipt?.Evidence != evidence) throw new NativeCaseFailureException("contract-mismatch");
+            var facts = await Settle(ct);
+            bool applied = c.Definition.Key.Case is "selected-contract" or "independent-effect" or "lost-response-no-replay";
+            c.Probe.Contract(facts.Applied == (applied ? 1 : 0), NativeFailure.EffectMismatch);
+        }
         // The recipient channel's lookup is corroborated by complete SDK inventory and an exact read when an ID is known.
         async ValueTask<bool> ShareAbsent(string? shareId, CancellationToken ct)
         {
@@ -334,14 +442,12 @@ internal static class GovernanceEffects
         }
         c.Cleanup(async ct =>
         {
-            string? originalId = id;
-            // Without the original ID, inventory proves neither ownership nor that an uncertain create has settled.
-            if (originalId is null && createDisposition is not (DispatchEvidence.NotDispatched or DispatchEvidence.Rejected))
-                return false;
+            string? originalId = await SettleCreation(ct);
+            bool alreadyDeleted = receipt is not null && (await Settle(ct)).Applied == 1 && c.Operation == "DeleteShare";
             SecretOutcome<SharedSecretMetadata> found = await observer.FindOwnedAsync(c.OrganizationId, name,
                 c.Environment.Tokens(NativeIdentityRole.Observer), ct);
             if (found.Status == SecretStatus.Absent) return await ShareAbsent(originalId, ct);
-            if (originalId is null || !found.IsSuccess || found.Value.Id != originalId || !MatchesScope(found.Value))
+            if (alreadyDeleted || originalId is null || !found.IsSuccess || found.Value.Id != originalId || !MatchesScope(found.Value))
                 return false;
             var inventory = await c.ExecuteAsync(() => SharingOperations.ListShares(c.OrganizationId),
                 NativeIdentityRole.Observer, ct);
@@ -354,18 +460,26 @@ internal static class GovernanceEffects
                 () => SharingOperations.DeleteShare(c.OrganizationId, originalId), NativeIdentityRole.Setup, ct);
             SecretOutcome<SharedSecretMetadata> absent = await observer.FindOwnedAsync(c.OrganizationId, name,
                 c.Environment.Tokens(NativeIdentityRole.Observer), ct);
-            return removed.IsSuccess && removed.Value.Name == name &&
+            return removed.IsSuccess && (removed.Value.Name is null || removed.Value.Name == name) &&
                 absent.Status == SecretStatus.Absent && await ShareAbsent(originalId, ct);
         });
-        Func<ManagementRequest<CreatedShare>> create = () => SharingOperations.CreateShare(c.OrganizationId, name,
-            material, 5, audience, views, password, external, emails);
-        if (c.Operation != "CreateShare")
+        var armed = await journal.ArmCreationAsync(creation, token);
+        c.Probe.Contract(armed.Intent == creation && armed.ExistingIds is not null, NativeFailure.ObserverUnavailable);
+        arm = armed;
+        if (!selectedCreate)
         {
-            using CreatedShare seed = await c.NeedAsync(create, NativeIdentityRole.Setup, token);
-            id = seed.Metadata.Id;
+            using CreatedShare seed = await c.NeedAsync(create, role, token, captured => createReceipt = captured);
+            acknowledgedId = seed.Metadata.Id;
+            c.Probe.Contract(createReceipt?.Evidence == DispatchEvidence.Applied && MatchesScope(seed.Metadata), NativeFailure.ContractMismatch);
+            id = await SettleCreation(token);
         }
         ShareAccessFacts? baseline = id is null ? null :
             await observer.ObserveViewsAsync(id, c.Environment.Tokens(NativeIdentityRole.Observer), token);
+        if (selectedMutation)
+        {
+            original = new(c.Definition, Guid.NewGuid().ToString("N"), c.OrganizationId, id!, name);
+            await journal.ArmAsync(original, token);
+        }
         bool MatchesScope(SharedSecretMetadata m) => m.Name == name &&
             m.OrganizationId.IsPresent && !m.OrganizationId.IsNull && m.OrganizationId.Value == c.OrganizationId;
         bool Match(SharedSecretMetadata m) => MatchesScope(m) && (id is null || m.Id == id) &&
@@ -411,22 +525,24 @@ internal static class GovernanceEffects
             case "CreateShare":
                 await c.CaseAsync(create, share =>
                 {
-                    if (!Match(share.Metadata)) return false;
-                    id = share.Metadata.Id;
-                    return true;
-                }, Observe, token, (evidence, _) =>
+                    acknowledgedId = share.Metadata.Id;
+                    return Match(share.Metadata);
+                }, Observe, token, async (evidence, ct) =>
                 {
-                    createDisposition = evidence;
-                    return ValueTask.CompletedTask;
-                }); break;
+                    c.Probe.Contract(createReceipt?.Evidence == evidence, NativeFailure.ContractMismatch);
+                    id = await SettleCreation(ct);
+                    bool applied = c.Definition.Key.Case is "selected-contract" or "independent-effect" or "lost-response-no-replay";
+                    c.Probe.Contract((id is not null) == applied, NativeFailure.EffectMismatch);
+                }, captured => createReceipt = captured); break;
             case "AccessShare":
                 await c.CaseAsync(() => SharingOperations.AccessShare(c.OrganizationId, id!, password),
                     value => Match(value.Metadata) && ProxiedServiceAdministrationEffects.SameMaterial(value.Material, material),
-                    Observe, token); break;
+                    Observe, token, Complete, captured => receipt = captured); break;
             case "GetShare":
                 await c.CaseAsync(() => SharingOperations.GetShare(c.OrganizationId, id!), Match, Observe, token); break;
             case "DeleteShare":
-                await c.CaseAsync(() => SharingOperations.DeleteShare(c.OrganizationId, id!), Match, Observe, token); break;
+                await c.CaseAsync(() => SharingOperations.DeleteShare(c.OrganizationId, id!), Match, Observe,
+                    token, Complete, captured => receipt = captured); break;
             case "ListShares":
                 await c.CaseAsync(() => SharingOperations.ListShares(c.OrganizationId),
                     page => page.IsComplete && page.Items.Count(Match) == 1, Observe, token); break;

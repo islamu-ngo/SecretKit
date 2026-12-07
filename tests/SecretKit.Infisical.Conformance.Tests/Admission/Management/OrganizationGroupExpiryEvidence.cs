@@ -24,6 +24,7 @@ internal sealed record OrganizationGroupExpiryAttempt(
     [property: JsonRequired] string CaseIdentity,
     [property: JsonRequired] string Operation,
     [property: JsonRequired] string ProviderVersion,
+    [property: JsonRequired] string DeploymentId,
     [property: JsonRequired] OrganizationGroupExpiryScopes Scopes,
     [property: JsonRequired] string GroupId,
     [property: JsonRequired] string OwnerMembershipId,

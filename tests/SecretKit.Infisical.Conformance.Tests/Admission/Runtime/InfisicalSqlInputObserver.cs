@@ -30,7 +30,8 @@ internal sealed class InfisicalSqlInputObserver : IInfisicalSqlInputObserver
         this.source = source;
     }
 
-    internal static InfisicalSqlInputObserver? FromInputs(NativeEnvironment environment, string family)
+    internal static InfisicalSqlInputObserver? FromInputs(NativeEnvironment environment, string family,
+        HttpMessageHandler? transport = null)
     {
         JsonElement input = environment.RequireFamilyInput(family);
         if (!input.TryGetProperty("observer", out JsonElement settings)) return null;
@@ -49,7 +50,7 @@ internal sealed class InfisicalSqlInputObserver : IInfisicalSqlInputObserver
             !settings.TryGetProperty("timeoutSeconds", out JsonElement timeout) ||
             timeout.ValueKind != JsonValueKind.Number || !timeout.TryGetInt32(out int seconds))
             throw new NativeCaseFailureException("missing-input");
-        return new(new(new(uri, credential.GetString()!, identity.GetString()!, seconds)), identity.GetString()!);
+        return new(new(new(uri, credential.GetString()!, identity.GetString()!, seconds), transport), identity.GetString()!);
     }
 
     public async ValueTask<SqlInputBinding> OpenAsync(SqlInputRootAttempt attempt,
@@ -195,18 +196,47 @@ internal sealed class InfisicalSqlInputObserver : IInfisicalSqlInputObserver
         finally { Release(); }
     }
 
-    public async ValueTask<SqlInputCleanup> CloseAsync(SqlInputRootAttempt attempt, CancellationToken token)
+    public async ValueTask<SqlInputRecovery> RecoverAsync(SqlInputRootAttempt attempt, CancellationToken token)
     {
-        Session session = Acquire(attempt, cleanup: true);
+        Session session = AcquireCleanup(attempt, release: false, releaseToken: null);
         try
         {
-            session.Closed = true;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            SqlInputRecovery facts;
+            try
+            {
+                facts = await Post<SqlInputRecovery>(session, "recover",
+                    writer => Write(writer, "attempt", session.Attempt), deadline.Token);
+            }
+            catch (Exception error) when (error is NativeCaseFailureException or OperationCanceledException)
+            { throw new NativeCaseFailureException("cleanup-incomplete"); }
+            if (facts.Attempt != session.Attempt || !Unique(events, facts.RecoveryId) ||
+                !Text(facts.RegistrationId) || !Next(session, facts.Sequence, facts.ObservedAt))
+                throw new NativeCaseFailureException("cleanup-incomplete");
+            if (facts.Releasable)
+                session.PendingFence = (facts.RecoveryId, SqlInputRelease.Fingerprint(facts));
+            return facts;
+        }
+        finally { Release(); }
+    }
+
+    public async ValueTask<SqlInputCleanup> ReleaseAsync(SqlInputRootAttempt attempt, SqlInputRelease release,
+        CancellationToken token)
+    {
+        if (release is null) throw new NativeCaseFailureException("cleanup-incomplete");
+        Session session = AcquireCleanup(attempt, release: true, releaseToken: release);
+        try
+        {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             SqlInputCleanup facts;
             try
             {
-                facts = await Post<SqlInputCleanup>(session, "close",
-                    writer => Write(writer, "attempt", session.Attempt), deadline.Token);
+                facts = await Post<SqlInputCleanup>(session, "release", writer =>
+                {
+                    Write(writer, "attempt", session.Attempt);
+                    writer.WriteString("recoveryId", release.RecoveryId);
+                    writer.WriteString("censusHash", release.CensusHash);
+                }, deadline.Token);
             }
             catch (Exception error) when (error is NativeCaseFailureException or OperationCanceledException)
             { throw new NativeCaseFailureException("cleanup-incomplete"); }
@@ -222,7 +252,7 @@ internal sealed class InfisicalSqlInputObserver : IInfisicalSqlInputObserver
     }
 
     private bool ValidRoot(SqlInputRootAttempt? value) => value is not null &&
-        Text(value.Id) && Text(value.CaseIdentity) && value.ProviderVersion == "v0.166.3" &&
+        Text(value.Id) && Text(value.CaseIdentity) && value.ProviderVersion == NativeEnvironment.AdmittedRuntimeRelease &&
         Text(value.DeploymentId) && Text(value.SourceProfile) && Text(value.RootNonce) &&
         Enum.IsDefined(value.Engine) && Guid.TryParseExact(value.ProjectId, "D", out Guid id) && id != Guid.Empty &&
         id.ToString("D") == value.ProjectId && Text(value.Environment) && Text(value.Folder) &&
@@ -236,13 +266,42 @@ internal sealed class InfisicalSqlInputObserver : IInfisicalSqlInputObserver
         throw Unavailable();
     }
 
-    private Session Acquire(SqlInputRootAttempt? attempt, bool cleanup = false)
+    private Session Acquire(SqlInputRootAttempt? attempt)
     {
         lock (sessions)
         {
             if (attempt is null || !Text(attempt.Id) || !sessions.TryGetValue(attempt.Id, out Session? session) ||
-                !ReferenceEquals(attempt, session.Attempt) || busy || session.Closed ||
-                !cleanup && (session.Unsettled || session.Binding is null)) throw Unavailable();
+                !ReferenceEquals(attempt, session.Attempt) || busy || session.Released || session.Recovering ||
+                session.Unsettled || session.Binding is null) throw Unavailable();
+            busy = true;
+            return session;
+        }
+    }
+
+    private Session AcquireCleanup(SqlInputRootAttempt? attempt, bool release, SqlInputRelease? releaseToken)
+    {
+        lock (sessions)
+        {
+            if (attempt is null || !Text(attempt.Id) || !sessions.TryGetValue(attempt.Id, out Session? session) ||
+                !ReferenceEquals(attempt, session.Attempt) || busy || session.Released)
+                throw new NativeCaseFailureException("cleanup-incomplete");
+            if (!release)
+            {
+                if (session.Recovering) throw new NativeCaseFailureException("cleanup-incomplete");
+                session.Recovering = true;
+                session.PendingFence = null;
+            }
+            else
+            {
+                if (!session.Recovering || releaseToken is null ||
+                    session.PendingFence is not { } fence ||
+                    fence.RecoveryId != releaseToken.RecoveryId ||
+                    fence.CensusHash != releaseToken.CensusHash)
+                    throw new NativeCaseFailureException("cleanup-incomplete");
+                // Single-use fence consumed unconditionally before dispatching destructive release.
+                session.PendingFence = null;
+                session.Released = true;
+            }
             busy = true;
             return session;
         }
@@ -289,10 +348,12 @@ internal sealed class InfisicalSqlInputObserver : IInfisicalSqlInputObserver
         internal SqlInputArm? Arm { get; set; }
         internal SqlInputFence? Fence { get; set; }
         internal HashSet<string> Phases { get; } = new(StringComparer.Ordinal);
-        internal long Sequence { get; set; }
+        internal long Sequence { get; set; } = -1;
         internal DateTimeOffset Time { get; set; }
         internal bool Unsettled { get; set; }
-        internal bool Closed { get; set; }
+        internal bool Recovering { get; set; }
+        internal bool Released { get; set; }
+        internal (string RecoveryId, string CensusHash)? PendingFence { get; set; }
         public override string ToString() => "[SqlInputSourceSession]";
     }
 }

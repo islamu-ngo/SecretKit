@@ -537,6 +537,11 @@ public sealed class InfisicalAuthenticationFieldTransitionTests
                     })
                 });
             }
+            if (method == "GET" && path is ["api", "v1", "projects", "roles", var roleId])
+            {
+                var role = roles.SingleOrDefault(r => r.Key.Id == roleId && projects.ContainsKey(r.Key.Project)).Value;
+                return role is null ? (404, new JsonObject()) : (200, Wrap("role", role));
+            }
             if (path[2] == "projects")
             {
                 if (method == "GET" && path.Length == 3)

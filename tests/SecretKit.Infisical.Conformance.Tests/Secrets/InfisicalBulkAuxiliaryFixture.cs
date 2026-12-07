@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -18,13 +19,15 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
     private readonly CancellationTokenSource shutdown = new();
     private readonly ConcurrentBag<Task> connections = [];
     private readonly Task accept;
-    private readonly byte[] storageKey = RandomNumberGenerator.GetBytes(32);
+    private readonly byte[] storageKey = GC.AllocateArray<byte>(32, pinned: true);
     private readonly Dictionary<string, Dictionary<string, StoredRow>> storage = [];
     private readonly Dictionary<string, BulkAuxiliaryRoot> roots = [];
     private readonly HashSet<string> sealedRoots = [];
     private readonly Dictionary<string, string> borrowed = new() { ["outside-root"] = "preserved" };
+    private int destructiveCleanupEntries;
     internal object Gate { get; } = new();
     internal string Fault { get; }
+    internal string SecondaryFault { get; set; } = "";
     internal Uri Origin { get; }
     internal InfisicalBulkAuxiliaryFixtureSource Source { get; }
     internal DateTimeOffset Now => new(2040, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -36,8 +39,9 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
     internal List<(string Folder, string Key, bool Delivered)> Materials { get; } = [];
     internal List<(string Role, bool Allowed)> Permissions { get; } = [];
     internal List<(string Root, bool Removed)> Cleanups { get; } = [];
+    internal int DestructiveCleanupEntries { get { lock (Gate) return destructiveCleanupEntries; } }
     internal int ResidualCount { get { lock (Gate) return storage.Count; } }
-    internal bool BorrowedPreserved => borrowed.Count == 1 && borrowed.GetValueOrDefault("outside-root") == "preserved";
+    internal bool BorrowedPreserved { get { lock (Gate) return borrowed.Count == 1 && borrowed.GetValueOrDefault("outside-root") == "preserved"; } }
 
     internal sealed record RequestEvent(string Id, string Root, string Method, string Shape,
         string Project, string Environment, string Folder, NativeIdentityRole Role, int Count);
@@ -48,13 +52,15 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
 
     internal InfisicalBulkAuxiliaryFixture(string fault = "")
     {
+        RandomNumberGenerator.Fill(storageKey);
         Fault = fault;
         listener.Start();
         Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
         Source = new(this);
         accept = AcceptAsync();
     }
-    internal NativeEnvironment Environment(object families)
+    internal NativeEnvironment Environment(object families,
+        IReadOnlyList<NativeProviderScope>? declaredScopes = null)
     {
         return NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
         {
@@ -66,7 +72,7 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
             administrative = "administrative",
             observer = "observer",
             families
-        }, BulkAuxiliaryContract.Options));
+        }, BulkAuxiliaryContract.Options), declaredScopes: declaredScopes);
     }
     internal void Open(BulkAuxiliaryRoot root, BulkAuxiliaryRow[] baseline)
     {
@@ -84,19 +90,39 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
         StorageReads.Add((root.Id, actual.Length));
         return actual;
     }
+    internal bool HasRoot(BulkAuxiliaryRoot root) =>
+        roots.TryGetValue(root.Id, out var stored) && stored == root && storage.ContainsKey(root.Folder);
+    internal string[] OwnedKeys(BulkAuxiliaryRoot root) =>
+        storage.TryGetValue(root.Folder, out var rows) ?
+            rows.Keys.Order(StringComparer.Ordinal).ToArray() : [];
     internal void Seal(BulkAuxiliaryRoot root) => sealedRoots.Add(root.Id);
-    internal bool Close(BulkAuxiliaryRoot root, bool settled)
+    internal void RecordLateRequest(string rootId)
     {
-        bool removed = false;
-        if (settled && Fault != "cleanup")
+        lock (Gate)
         {
-            if (storage.Remove(root.Folder, out var rows))
-                foreach (var row in rows.Values) Erase(row);
-            roots.Remove(root.Id);
-            removed = true;
+            if (roots.TryGetValue(rootId, out var root))
+                Requests.Add(new(Guid.NewGuid().ToString("D"), root.Id, root.Method, root.Shape,
+                    root.ProjectId, root.Environment, root.Folder, root.Role, 1));
         }
-        Cleanups.Add((root.Id, removed));
-        return removed;
+    }
+    internal void RecordBorrowedDamage()
+    {
+        lock (Gate) borrowed.Clear();
+    }
+    internal bool Release(BulkAuxiliaryRoot root)
+    {
+        if (Fault == "cleanup")
+        {
+            Cleanups.Add((root.Id, false));
+            return false;
+        }
+        destructiveCleanupEntries++;
+        if (storage.Remove(root.Folder, out var rows))
+            foreach (var row in rows.Values) Erase(row);
+        roots.Remove(root.Id);
+        sealedRoots.Remove(root.Id);
+        Cleanups.Add((root.Id, true));
+        return true;
     }
     private StoredRow Store(BulkAuxiliaryRow row, bool applyFault = false) => new(row.Key,
         Encrypt(row.Material), Encrypt(row.Comment),
@@ -112,7 +138,7 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
         row.Reminder is null ? null : Decrypt(row.Reminder), row.Days, row.Version);
     private byte[] Encrypt(byte[] plain)
     {
-        byte[] stored = new byte[plain.Length + 28];
+        byte[] stored = new byte[checked(plain.Length + 28)];
         RandomNumberGenerator.Fill(stored.AsSpan(0, 12));
         using var aes = new AesGcm(storageKey, 16);
         aes.Encrypt(stored.AsSpan(0, 12), plain, stored.AsSpan(28), stored.AsSpan(12, 16));
@@ -120,6 +146,7 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
     }
     private byte[] Decrypt(byte[] stored)
     {
+        if (stored.Length < 28) throw new CryptographicException("invalid-stored-payload");
         byte[] plain = new byte[stored.Length - 28];
         using var aes = new AesGcm(storageKey, 16);
         aes.Decrypt(stored.AsSpan(0, 12), stored.AsSpan(28), stored.AsSpan(12, 16), plain);
@@ -162,11 +189,15 @@ internal sealed class InfisicalBulkAuxiliaryFixture : IAsyncDisposable
                 }
                 string[] lines = Encoding.ASCII.GetString(headers.ToArray()).Split("\r\n");
                 string[] request = lines[0].Split(' ');
-                string role = lines.Single(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))
-                    .Split(' ').Last();
-                int length = int.Parse(lines.FirstOrDefault(l =>
-                    l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?.Split(':')[1] ?? "0");
-                if (length is < 0 or > 1024 * 1024) throw new InvalidOperationException("fixture-input");
+                string role = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))
+                    ?.Split(' ').Last() ?? "";
+                string? lengthHeader = lines.FirstOrDefault(l =>
+                    l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?.Split(':', 2)[1].Trim();
+                int length = 0;
+                if (lengthHeader is not null &&
+                    (!int.TryParse(lengthHeader, NumberStyles.None, CultureInfo.InvariantCulture, out length) ||
+                        length > 1024 * 1024))
+                    throw new InvalidOperationException("fixture-input");
                 body = new byte[length];
                 await stream.ReadExactlyAsync(body, shutdown.Token);
                 using var document = JsonDocument.Parse(length == 0 ? "{}"u8.ToArray() : body);

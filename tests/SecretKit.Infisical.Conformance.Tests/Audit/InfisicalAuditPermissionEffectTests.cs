@@ -53,6 +53,25 @@ public sealed class InfisicalAuditPermissionEffectTests
         select (operation, fault);
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task PublishedSeedRequiresUnambiguousCredentialIssuance(bool ambiguous)
+    {
+        await using var provider = new InfisicalAuditPermissionFixture(ambiguous ? "ambiguous-seed-issuance" : "");
+        var result = await RunAsync(provider, AuditPermissionContract.Operations.First(),
+            "permission.AuditLogs.read", "independent-effect");
+        await Assert.That(provider.HistoricalRows > 0).IsTrue();
+        await Assert.That(result.Passed).IsEqualTo(!ambiguous);
+        await Assert.That(result.EffectObserved).IsEqualTo(!ambiguous);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(ambiguous);
+        await Assert.That(result.ReasonCode).IsEqualTo(ambiguous ? "observer-unavailable" : "observed");
+        await Assert.That(provider.OriginalAttempts).IsEqualTo(ambiguous ? 0 : 1);
+        await Assert.That(provider.Closes).IsEqualTo(ambiguous ? 0 : 1);
+        if (ambiguous) await Assert.That(provider.Remaining).IsGreaterThan(0);
+        else await Clean(provider);
+    }
+
+    [Test]
     [Arguments("before", 0)]
     [Arguments("after", 1)]
     public async Task UnclaimedSignedReadIngressCannotCertifyAuditPermission(string window, int originals)
@@ -83,8 +102,16 @@ public sealed class InfisicalAuditPermissionEffectTests
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.CleanupIncomplete).IsEqualTo(reason == "cleanup-incomplete");
         await Assert.That(provider.Originals).IsEqualTo(originals);
-        await Assert.That(provider.Closes).IsEqualTo(1);
-        await Clean(provider);
+        if (reason == "cleanup-incomplete")
+        {
+            await Assert.That(provider.Closes).IsEqualTo(0);
+            await Assert.That(provider.Remaining).IsGreaterThan(0);
+        }
+        else
+        {
+            await Assert.That(provider.Closes).IsEqualTo(1);
+            await Clean(provider);
+        }
     }
 
     [Test]
@@ -94,7 +121,17 @@ public sealed class InfisicalAuditPermissionEffectTests
         await using var provider = new InfisicalAuditPermissionFixture(fault);
         var result = await RunAsync(provider, operation, "permission.AuditLogs.read", "independent-effect");
         await Assert.That(result.Passed).IsFalse().Because(fault);
-        await Assert.That(provider.Closes).IsEqualTo(1);
+        bool unverifiableRecovery = fault is "wrong-actor" or "wrong-credential" or "actor-kind" or "credential-wrong-actor" ||
+            fault == "ignored-policy" && !AuditPermissionContract.Create(operation) ||
+            fault == "wrong-role-binding" && AuditPermissionContract.Create(operation);
+        await Assert.That(provider.Closes).IsEqualTo(unverifiableRecovery ? 0 : 1);
+        if (unverifiableRecovery)
+        {
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(provider.Source.ReleaseAttempts).IsEqualTo(0);
+            await Assert.That(provider.Remaining).IsGreaterThan(0);
+            return;
+        }
         if (fault is "cleanup" or "borrowed-change" or "borrowed-history" or "history-rewrite")
             await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
         else await Clean(provider);
@@ -131,7 +168,7 @@ public sealed class InfisicalAuditPermissionEffectTests
             var trial = await AuditPermissionTrial.OpenAsync(provider.Source.CreateClient(), root, capability, t => retained = t, deadline.Token);
             await AuditPermissionEffects.WitnessAsync(environment, root, trial, false, deadline.Token);
             await trial.ArmAsync(deadline.Token);
-            var receipt = await AuditPermissionEffects.DispatchAsync(environment, root, trial.Plan, trial.Issued, deadline.Token);
+            var receipt = await AuditPermissionEffects.DispatchAsync(environment, root, trial, deadline.Token);
             await trial.SettleAsync(receipt, deadline.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome);
             await Assert.That(ReferenceEquals(receipt, trial.Original)).IsTrue();

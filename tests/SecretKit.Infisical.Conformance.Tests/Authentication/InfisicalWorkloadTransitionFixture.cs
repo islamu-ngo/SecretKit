@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -19,6 +20,7 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
         new("setup-principal", "runtime-principal", "denied-principal", "administrative-principal", "observer-principal");
     internal object Gate { get; } = new();
     internal string Fault { get; }
+    internal string SecondaryFault { get; set; } = "";
     internal Uri Origin { get; }
     internal InfisicalWorkloadTransitionFixtureSource Source { get; }
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
@@ -38,7 +40,7 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
     private WorkloadTransitionConfiguration? target, control;
     private string? window, arm;
     private bool creationFence, dispatchFence;
-    private int originals;
+    private int originals, destructiveCleanupEntries;
     private readonly WorkloadTransitionBorrowed[] baselineBorrowed = [new("project", "borrowed-project", "revision-1")];
     private WorkloadTransitionBorrowed[] borrowed = [new("project", "borrowed-project", "revision-1")];
     internal List<WorkloadTransitionIngress> Ingress { get; } = [];
@@ -49,15 +51,18 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
     internal List<WorkloadTransitionResource> Cleanup { get; } = [];
     internal List<string> LateRejections { get; } = [];
     internal ConcurrentBag<byte[]> Copies { get; } = [];
+    internal int DestructiveCleanupEntries { get { lock (Gate) return destructiveCleanupEntries; } }
     internal int Remaining { get { lock (Gate) return resources.Count; } }
-    internal bool BorrowedPreserved => WorkloadTransitionContract.Borrowed(baselineBorrowed, borrowed);
-    internal WorkloadTransitionResource[] Inventory => enrolled.ToArray();
-    internal WorkloadTransitionResource[] RemainingInventory => resources.Values.ToArray();
-    internal WorkloadTransitionBorrowed[] Borrowed => borrowed.ToArray();
-    internal WorkloadTransitionConfiguration Target => target!;
-    internal WorkloadTransitionConfiguration Control => control!;
-    internal int Originals => originals;
-    internal bool Owns(WorkloadTransitionRoot root) => owner is not null && WorkloadTransitionContract.SameRoot(owner, root);
+    internal bool BorrowedPreserved { get { lock (Gate) return WorkloadTransitionContract.Borrowed(baselineBorrowed, borrowed); } }
+    internal WorkloadTransitionResource[] Inventory { get { lock (Gate) return enrolled.ToArray(); } }
+    internal WorkloadTransitionResource[] RemainingInventory { get { lock (Gate) return resources.Values.ToArray(); } }
+    internal WorkloadTransitionBorrowed[] Borrowed { get { lock (Gate) return borrowed.ToArray(); } }
+    internal WorkloadTransitionConfiguration Target { get { lock (Gate) return target!; } }
+    internal WorkloadTransitionConfiguration Control { get { lock (Gate) return control!; } }
+    internal int Originals { get { lock (Gate) return originals; } }
+    internal bool Owns(WorkloadTransitionRoot root) { lock (Gate) return owner is not null && WorkloadTransitionContract.SameRoot(owner, root); }
+    internal void RecordBorrowedDamage() { lock (Gate) borrowed = [baselineBorrowed[0] with { Revision = "damaged" }]; }
+    internal void RecordLateOriginal() { lock (Gate) originals++; }
 
     internal InfisicalWorkloadTransitionFixture(string fault = "")
     {
@@ -67,17 +72,18 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
         Source = new(this);
         accept = AcceptAsync();
     }
-    internal NativeEnvironment Environment(object families) => NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
-    {
-        origin = Origin.AbsoluteUri,
-        allowLoopbackDevelopmentHttp = true,
-        setup = "setup",
-        runtime = "runtime",
-        denied = "denied",
-        administrative = "administrative",
-        observer = "observer",
-        families
-    }, WorkloadTransitionContract.Options));
+    internal NativeEnvironment Environment(object families,
+        IReadOnlyList<NativeProviderScope>? declaredScopes = null) => NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
+        {
+            origin = Origin.AbsoluteUri,
+            allowLoopbackDevelopmentHttp = true,
+            setup = "setup",
+            runtime = "runtime",
+            denied = "denied",
+            administrative = "administrative",
+            observer = "observer",
+            families
+        }, WorkloadTransitionContract.Options), declaredScopes: declaredScopes);
     internal void Reserve(WorkloadTransitionRoot root)
     {
         if (owner is not null || creationFence || Fault == "collision")
@@ -169,6 +175,7 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
     internal void Close()
     {
         creationFence = dispatchFence = true;
+        destructiveCleanupEntries++;
         foreach (var resource in enrolled.AsEnumerable().Reverse())
         {
             if (Fault == "cleanup-residual" && resource.Kind == "identity") continue;
@@ -214,9 +221,12 @@ internal sealed class InfisicalWorkloadTransitionFixture : IAsyncDisposable
                 }
                 string[] lines = Encoding.ASCII.GetString(header, 0, length).Split("\r\n");
                 string[] request = lines[0].Split(' ');
-                int size = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
-                    .Split(':')[1].Trim() ?? "0");
-                if (size is < 0 or > 131072) throw new InvalidOperationException("fixture-budget");
+                string? sizeHeader = lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
+                    .Split(':', 2)[1].Trim();
+                int size = 0;
+                if (sizeHeader is not null &&
+                    (!int.TryParse(sizeHeader, NumberStyles.None, CultureInfo.InvariantCulture, out size) || size > 131072))
+                    throw new InvalidOperationException("fixture-budget");
                 body = new byte[size]; Copies.Add(body);
                 await stream.ReadExactlyAsync(body, shutdown.Token);
                 string bearer = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?

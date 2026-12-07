@@ -14,7 +14,7 @@ internal static class TemporalPrivilegeEffects
             definition.Key.Operation.EndsWith("CreateTemporaryLegacyPrivilege", StringComparison.Ordinal));
 
     internal static async ValueTask ExecuteAsync(ProjectFamilyContext c, IPrivilegeExpiryObserver? observer,
-        CancellationToken token)
+        CancellationToken token, HttpMessageHandler? observerTransport = null)
     {
         bool injected = observer is not null;
         if (!c.Input.TryGetProperty("temporal", out JsonElement input) || input.ValueKind != JsonValueKind.Object ||
@@ -24,7 +24,7 @@ internal static class TemporalPrivilegeEffects
             lead is < 1 or > 300 || !input.TryGetProperty("sourceProfile", out var profile) ||
             profile.ValueKind != JsonValueKind.String || !Enum.TryParse<PrivilegeExpirySource>(
                 profile.GetString(), out var source) || !Enum.IsDefined(source) ||
-            source == PrivilegeExpirySource.ControlledFixture && !injected)
+            (source == PrivilegeExpirySource.ControlledFixture) != injected)
             throw new NativeCaseFailureException("missing-input");
         string duration = durationValue.GetString()!;
         int seconds = duration switch { "1m" => 60, "1h" => 3600, "1d" => 86400, _ => 0 };
@@ -39,7 +39,15 @@ internal static class TemporalPrivilegeEffects
         if (seconds == 0 || required is not null && duration != required ||
             source == PrivilegeExpirySource.NativeProvider && (duration != "1m" || budget.TotalSeconds < seconds + lead + 30))
             throw new NativeCaseFailureException("missing-input");
-        observer ??= InfisicalPrivilegeExpiryObserver.FromInputs(c.Environment, "C08-IM-IdentityPrivilegeChanges");
+        string? deployment = input.TryGetProperty("deploymentId", out var deploymentValue)
+            ? deploymentValue.ValueKind == JsonValueKind.String ? deploymentValue.GetString() : null
+            : injected ? "controlled-fixture" : null;
+        if (deployment is null || !Text(deployment))
+            throw new NativeCaseFailureException("missing-input");
+        if (!injected)
+            c.Probe.Contract(c.Environment.DeclaresScope(c.Definition.Key.Scope, deployment,
+                NativeEnvironment.AdmittedManagementRelease), NativeFailure.MissingInput);
+        observer ??= InfisicalPrivilegeExpiryObserver.FromInputs(c.Environment, "C08-IM-IdentityPrivilegeChanges", observerTransport);
         if (observer is null) throw new NativeCaseFailureException("observer-unavailable");
         if (!injected)
         {
@@ -67,14 +75,11 @@ internal static class TemporalPrivilegeEffects
         c.Probe.Contract(await Baseline(token), NativeFailure.MissingPrerequisite);
         var witness = await PermissionWitness.CreateAsync(c, token);
         c.Probe.Contract(await witness.ObserveAsync(false, token), NativeFailure.MissingPrerequisite);
-        string controlName = ProjectFamilyContext.FreshName();
-        c.OwnProject(controlName);
-        var controlProject = await c.NeedAsync(() => ProjectOperations.CreateProject(c.OrganizationId,
-            controlName, controlName, createDefaultEnvironments: false), NativeIdentityRole.Setup, token);
-        await c.AddObserversAsync(controlProject.Id, token);
-        await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId, controlProject.Id,
+        string controlProject = await c.CreateOwnedSetupProjectAsync(ProjectFamilyContext.FreshName(), token);
+        await c.AddObserversAsync(controlProject, token);
+        await c.NeedAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(c.OrganizationId, controlProject,
             principal, new MembershipRoleSelection(roles: [new("viewer")])), NativeIdentityRole.Setup, token);
-        var control = await ProjectCanary.CreateAsync(c, controlProject.Id, "witness", token);
+        var control = await ProjectCanary.CreateAsync(c, controlProject, "witness", token);
         c.Probe.Contract(await control.ReadAsync(NativeIdentityRole.Runtime, true, token), NativeFailure.MissingPrerequisite);
         string slug = ProjectFamilyContext.FreshName();
         string? id = null;
@@ -134,6 +139,7 @@ internal static class TemporalPrivilegeEffects
             NativeFailure.MissingPrerequisite);
         var attempt = new PrivilegeExpiryAttempt(Guid.NewGuid().ToString("N"), c.Definition.Key.Identity,
             c.Definition.Key.Operation, legacy ? PrivilegeExpiryVersion.LegacyV1 : PrivilegeExpiryVersion.ProjectV2,
+            NativeEnvironment.AdmittedManagementRelease, deployment,
             c.OrganizationId, c.ProjectId, c.ProjectSlug, principal, membership.Id, slug, id, source);
         var intent = new PrivilegeExpiryIntent(attempt, duration, lead);
         bool armed = false;

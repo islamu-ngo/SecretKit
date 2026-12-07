@@ -81,8 +81,10 @@ public sealed class InfisicalScopedAccessEffectTests
         {
             await using var backend = new Backend("good");
             var result = await RunAsync(backend, operation, variant, caseName);
-            await Assert.That(result.Passed).IsTrue().Because(operation + "|" + result.ReasonCode);
-            await Assert.That(backend.OwnedCount).IsEqualTo(0);
+            bool uncertainCreate = operation == "CreateGroup" && caseName == "lost-response-no-replay";
+            await Assert.That(result.Passed).IsEqualTo(!uncertainCreate).Because(operation + "|" + result.ReasonCode);
+            await Assert.That(result.CleanupIncomplete).IsEqualTo(uncertainCreate);
+            await Assert.That(backend.OwnedCount).IsEqualTo(uncertainCreate ? 1 : 0);
         }
     }
 
@@ -123,18 +125,146 @@ public sealed class InfisicalScopedAccessEffectTests
     }
 
     [Test]
-    [Arguments("setup-lost-group", "name.value")]
-    [Arguments("setup-lost-role", "role.value")]
-    public async Task LostSetupAcknowledgementStillRecoversOwnedCoordinates(string mode, string variant)
+    [Arguments("UpdateGroup", "independent-effect", "good", 1, 1, 0, 0, "observed", true, true)]
+    [Arguments("CreateGroup", "independent-effect", "good", 1, 1, 0, 0, "observed", true, true)]
+    [Arguments("UpdateGroup", "independent-effect", "setup-lost-role", 0, 0, 1, 0, "missing-prerequisite", false, false)]
+    [Arguments("UpdateGroup", "independent-effect", "setup-lost-role-empty", 0, 0, 0, 0, "missing-prerequisite", false, false)]
+    [Arguments("UpdateGroup", "independent-effect", "role-exact-drift", 0, 0, 1, 0, "missing-prerequisite", false, false)]
+    [Arguments("UpdateGroup", "independent-effect", "role-policy-drift", 0, 1, 0, 0, "missing-prerequisite", false, true)]
+    [Arguments("UpdateGroup", "independent-effect", "replace-role", 1, 0, 1, 0, "cleanup-incomplete", true, false)]
+    [Arguments("UpdateGroup", "independent-effect", "group-delete-fails", 1, 0, 1, 1, "cleanup-incomplete", true, false)]
+    [Arguments("UpdateGroup", "independent-effect", "group-delete-lost", 1, 0, 1, 0, "cleanup-incomplete", true, false)]
+    [Arguments("UpdateGroup", "lost-response-no-replay", "group-delete-fails", 1, 0, 1, 1, "cleanup-incomplete", true, false)]
+    [Arguments("CreateGroup", "lost-response-no-replay", "hidden-create", 1, 0, 1, 0, "observer-unavailable", false, false)]
+    [Arguments("UpdateGroup", "denied-authority", "group-delete-fails", 1, 1, 0, 1, "cleanup-incomplete", true, false)]
+    [Arguments("UpdateGroup", "cancellation-boundary", "group-delete-fails", 0, 1, 0, 1, "cleanup-incomplete", true, false)]
+    public async Task OriginalScopedReadRoleRequiresOwnedSeedAndGroupAbsence(string operation, string boundary,
+        string mode, int writes, int deletes, int roles, int groups, string reason, bool observed, bool cleanupCredit)
     {
         await using var backend = new Backend(mode);
-        var result = await RunAsync(backend, "UpdateGroup", variant);
-        await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
+        var result = await RunAsync(backend, operation, "role.value", boundary, cleanupCredit: cleanupCredit);
+        await Assert.That(backend.RoleCreateAttempts).IsEqualTo(1);
+        await Assert.That(backend.RoleBearingGroupAttempts).IsEqualTo(writes);
+        await Assert.That(backend.RoleDeleteAttempts).IsEqualTo(deletes);
+        await Assert.That(backend.RemainingRoles).IsEqualTo(roles);
+        await Assert.That(backend.RemainingGroups).IsEqualTo(groups);
+        await Assert.That(backend.RolePolicyDisagreements).IsEqualTo(mode == "role-policy-drift" ? 1 : 0);
+        if (mode is "group-delete-lost" or "role-policy-drift")
+            await Assert.That(backend.GroupDeleteAttempts).IsEqualTo(mode == "group-delete-lost" ? 1 : 0);
+        await Assert.That(backend.ReplacementDeleted).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(observed);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!cleanupCredit);
+    }
+
+    [Test]
+    [Arguments("CreateGroup", "slug.omitted", "independent-effect", "good", 1, 1, 2, 1, 0, "observed", false)]
+    [Arguments("CreateGroup", "slug.omitted", "lost-response-no-replay", "good", 1, 1, 0, 0, 1, "observer-unavailable", true)]
+    [Arguments("CreateGroup", "slug.omitted", "lost-response-no-replay", "hidden-create", 1, 1, 0, 0, 0, "observer-unavailable", true)]
+    [Arguments("CreateGroup", "slug.value", "independent-effect", "group-list-disagrees", 1, 0, 0, 0, 1, "effect-mismatch", true)]
+    [Arguments("GetGroup", "selector.exact", "independent-effect", "group-exact-disagrees", 1, 0, 0, 0, 1, "missing-prerequisite", true)]
+    [Arguments("UpdateGroup", "name.value", "independent-effect", "setup-lost-group", 1, 0, 0, 0, 1, "missing-prerequisite", true)]
+    [Arguments("UpdateGroup", "slug.omitted", "independent-effect", "good", 1, 0, 2, 1, 0, "observed", false)]
+    [Arguments("ListGroups", "collection.bounded", "independent-effect", "contrast-lost-group", 2, 0, 2, 1, 1, "missing-prerequisite", true)]
+    [Arguments("AvailableGroups", "selector.exact", "independent-effect", "contrast-exact-disagrees", 2, 0, 2, 1, 1, "missing-prerequisite", true)]
+    [Arguments("DeleteGroup", "input.organizationId-groupId", "independent-effect", "good", 1, 0, 2, 1, 0, "observed", false)]
+    [Arguments("DeleteGroup", "input.organizationId-groupId", "independent-effect", "delete-exact-visible", 1, 0, 2, 1, 0, "effect-mismatch", true)]
+    [Arguments("DeleteGroup", "input.organizationId-groupId", "independent-effect", "delete-coordinate-visible", 1, 0, 2, 1, 1, "effect-mismatch", true)]
+    public async Task OriginalScopedGroupsRequireCorroboratedOwnership(string operation, string variant, string boundary,
+        string mode, int creates, int omitted, int memberships, int deletes, int remaining, string reason, bool incomplete)
+    {
+        await using var backend = new Backend(mode);
+        var result = await RunAsync(backend, operation, variant, boundary);
+        await Assert.That(backend.GroupCreates).IsEqualTo(creates);
+        await Assert.That(backend.OmittedGroupSlugs).IsEqualTo(omitted);
+        await Assert.That(backend.GroupMembershipWriteAttempts).IsEqualTo(memberships);
+        await Assert.That(backend.GroupDeleteAttempts).IsEqualTo(deletes);
+        await Assert.That(backend.RemainingGroups).IsEqualTo(remaining);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(incomplete);
+    }
+
+    [Test]
+    public async Task OmittedGroupSlugStillFencesCleanupByObservedSlug()
+    {
+        await using var backend = new Backend("reuse-generated-slug");
+        var result = await RunAsync(backend, "CreateGroup", "slug.omitted");
+        await Assert.That(backend.OmittedGroupSlugs).IsEqualTo(1);
+        await Assert.That(backend.GroupMembershipWriteAttempts).IsEqualTo(2);
+        await Assert.That(backend.GroupDeleteAttempts).IsEqualTo(1);
+        await Assert.That(backend.ReplacementPresent).IsTrue();
+        await Assert.That(backend.ReplacementDeleted).IsFalse();
+        await Assert.That(result.EffectObserved).IsTrue();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+    }
+
+    [Test]
+    [Arguments("AddGroupIdentity", "input.organizationId-groupId-identityId", 2, 1)]
+    [Arguments("DeleteGroup", "input.organizationId-groupId", 2, 2)]
+    public async Task DeniedGroupMutationsStillCountAtIngress(string operation, string variant, int memberships, int deletes)
+    {
+        await using var backend = new Backend("good");
+        var result = await RunAsync(backend, operation, variant, "denied-authority");
+        await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
+        await Assert.That(backend.GroupMembershipWriteAttempts).IsEqualTo(memberships);
+        await Assert.That(backend.GroupDeleteAttempts).IsEqualTo(deletes);
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
     }
 
+    [Test]
+    [Arguments(2, "good")]
+    [Arguments(2, "uncertain")]
+    [Arguments(2, "conflicting")]
+    [Arguments(3, "good")]
+    [Arguments(3, "uncertain")]
+    [Arguments(3, "conflicting")]
+    public async Task OriginalScopedGroupProjectsRequireCorroboratedOwnership(int ordinal, string fault)
+    {
+        await using var backend = new Backend("good", ordinal, fault);
+        var result = await RunAsync(backend, ordinal == 2 ? "GetGroup" : "ListGroupProjects",
+            ordinal == 2 ? "selector.exact" : "selection.OrganizationAll");
+        bool healthy = fault == "good";
+        await Assert.That(backend.ProjectCreates).IsEqualTo(ordinal);
+        await Assert.That(backend.DisputedProjectWrites).IsEqualTo(0);
+        await Assert.That(backend.OwnedCount).IsEqualTo(healthy ? 0 : 1);
+        await Assert.That(backend.ProjectDeletes).IsEqualTo(healthy ? ordinal : ordinal - 1);
+        await Assert.That(result.ReasonCode).IsEqualTo(healthy ? "observed" : "missing-prerequisite");
+        await Assert.That(result.EffectObserved).IsEqualTo(healthy);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!healthy);
+    }
+
+    [Test]
+    [Arguments("ListGroupIdentities", "good", 1, new[] { 1 }, new int[0], "observed", true, true)]
+    [Arguments("AvailableIdentities", "good", 2, new[] { 2, 1 }, new int[0], "observed", true, true)]
+    [Arguments("ListGroupIdentities", "identity-uncertain-empty", 1, new int[0], new int[0], "missing-prerequisite", false, false)]
+    [Arguments("AvailableIdentities", "identity-uncertain-second", 2, new[] { 1 }, new[] { 2 }, "missing-prerequisite", false, false)]
+    [Arguments("AvailableIdentities", "identity-member-second", 2, new[] { 2, 1 }, new int[0], "observer-unavailable", false, true)]
+    [Arguments("ListGroupIdentities", "identity-hidden", 1, new int[0], new[] { 1 }, "cleanup-incomplete", true, false)]
+    [Arguments("ListGroupIdentities", "identity-duplicate", 1, new int[0], new[] { 1 }, "cleanup-incomplete", true, false)]
+    [Arguments("ListGroupIdentities", "identity-duplicate-after-delete", 1, new[] { 1 }, new int[0], "cleanup-incomplete", true, false)]
+    public async Task OriginalScopedContrastIdentitiesRequireAcknowledgedOwnership(string operation, string mode,
+        int creates, int[] deletes, int[] remaining, string reason, bool observed, bool cleanupCredit)
+    {
+        await using var backend = new Backend(mode);
+        var result = await RunAsync(backend, operation,
+            operation == "ListGroupIdentities" ? "filter.Unassigned" : "identityName.value",
+            cleanupCredit: cleanupCredit);
+        await Assert.That(backend.IdentityCreates).IsEqualTo(creates);
+        await Assert.That(backend.NoAccessSetupCreates).IsEqualTo(creates);
+        await Assert.That(backend.IdentityPatchAttempts).IsEqualTo(0);
+        await Assert.That(backend.IdentityDeleteOrdinals.ToArray()).IsEquivalentTo(deletes);
+        await Assert.That(backend.RemainingIdentityOrdinals).IsEquivalentTo(remaining);
+        await Assert.That(backend.SecondSeedRoleDisagreements).IsEqualTo(mode == "identity-member-second" ? 1 : 0);
+        await Assert.That(backend.SelectedIdentityReads).IsEqualTo(observed ? 1 : 0);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(observed);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!cleanupCredit);
+    }
+
     private static async Task<NativeCaseResult> RunAsync(Backend backend, string operation, string variant,
-        string caseName = "independent-effect", string? missing = null)
+        string caseName = "independent-effect", string? missing = null, bool? cleanupCredit = null)
     {
         var input = new Dictionary<string, string>
         {
@@ -172,7 +302,11 @@ public sealed class InfisicalScopedAccessEffectTests
         var registry = new NativeCaseRegistry();
         InfisicalPermissionFamilies.Register(registry, environment, [definition]);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        return (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
+        if (cleanupCredit is { } expected)
+            await Assert.That(environment.PrerequisiteResults([
+                new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(expected);
+        return result;
     }
 
     // Native-shaped HTTP state, including independently held organization eligibility.
@@ -186,6 +320,15 @@ public sealed class InfisicalScopedAccessEffectTests
         private readonly Dictionary<string, JsonObject> projects = [];
         private readonly Dictionary<string, JsonObject> roles = [];
         private readonly Dictionary<string, JsonObject> identities = [];
+        private readonly Dictionary<string, int> identityOrdinals = [];
+        internal int IdentityCreates { get; private set; }
+        internal int NoAccessSetupCreates { get; private set; }
+        internal int IdentityPatchAttempts { get; private set; }
+        internal List<int> IdentityDeleteOrdinals { get; } = [];
+        internal int[] RemainingIdentityOrdinals => identities.Keys.Where(identityOrdinals.ContainsKey)
+            .Select(id => identityOrdinals[id]).ToArray();
+        internal int SelectedIdentityReads { get; private set; }
+        internal int SecondSeedRoleDisagreements { get; private set; }
         private readonly Dictionary<string, string> users = new() { [Runtime] = "runtime-user", [User] = "zulu-user", [OtherUser] = "other-user" };
         private readonly HashSet<(string Group, string Principal, bool User)> groupMembers = [];
         private readonly HashSet<(string Project, string Group)> projectGroups = [];
@@ -195,15 +338,35 @@ public sealed class InfisicalScopedAccessEffectTests
         private bool selected;
         private string? observedSelectedGroupId;
         private bool replaced;
+        private JsonObject? deletedGroup;
+        private string? latestGroupId;
         private const string Replacement = "00000000-0000-0000-0000-000000000099";
         internal Uri Origin { get; }
         internal bool ReplacementDeleted { get; private set; }
         internal bool ReplacementPresent => groups.ContainsKey(Replacement) || roles.ContainsKey(Replacement);
         internal int OwnedCount => groups.Count + projects.Count + roles.Count + identities.Count - 1;
+        internal int RemainingGroups => groups.Count;
+        internal int GroupCreates { get; private set; }
+        internal int OmittedGroupSlugs { get; private set; }
+        internal int GroupMembershipWriteAttempts { get; private set; }
+        internal int GroupDeleteAttempts { get; private set; }
+        internal int RoleCreateAttempts { get; private set; }
+        internal int RoleDeleteAttempts { get; private set; }
+        internal int RoleBearingGroupAttempts { get; private set; }
+        internal int RolePolicyDisagreements { get; private set; }
+        internal int RemainingRoles => roles.Count;
+        internal int ProjectCreates { get; private set; }
+        internal int ProjectDeletes { get; private set; }
+        internal int DisputedProjectWrites { get; private set; }
+        private readonly int projectOrdinal;
+        private readonly string projectFault;
+        private string? disputedProject;
 
-        internal Backend(string mode)
+        internal Backend(string mode, int projectOrdinal = 0, string projectFault = "good")
         {
             this.mode = mode;
+            this.projectOrdinal = projectOrdinal;
+            this.projectFault = projectFault;
             identities[Runtime] = Identity(Runtime, "alpha-runtime");
             listener.Start();
             Origin = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
@@ -259,6 +422,31 @@ public sealed class InfisicalScopedAccessEffectTests
             string[] p = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToArray();
             var q = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Split('=', 2))
                 .ToLookup(s => s[0], s => Uri.UnescapeDataString(s[1]));
+            if (disputedProject is not null && method != "GET" && p is [_, _, "projects", var target, ..] &&
+                (target == disputedProject || target == Replacement)) DisputedProjectWrites++;
+            if ((method is "POST" or "DELETE" && p is ["api", "v1", "groups", _, "users" or "machine-identities", _]) ||
+                (method is "POST" or "PATCH" or "DELETE" && p is ["api", "v1", "projects", _, "memberships", "groups", _]))
+                GroupMembershipWriteAttempts++;
+            if (method == "DELETE" && p is ["api", "v1", "groups", _]) GroupDeleteAttempts++;
+            if (method == "POST" && p is ["api", "v1", "organization", "roles"]) RoleCreateAttempts++;
+            if (method == "DELETE" && p is ["api", "v1", "organization", "roles", _]) RoleDeleteAttempts++;
+            if (((method == "POST" && p is ["api", "v1", "groups"]) ||
+                 (method == "PATCH" && p is ["api", "v1", "groups", _])) &&
+                body["role"] is JsonValue requestedRole && requestedRole.GetValue<string>() != "no-access")
+                RoleBearingGroupAttempts++;
+            if (method == "POST" && p is ["api", "v1", "identities"])
+            {
+                IdentityCreates++;
+                if (credential == "setup" && body["role"]?.GetValue<string>() == "no-access") NoAccessSetupCreates++;
+            }
+            if (p is ["api", "v1", "identities", var identityTarget])
+            {
+                if (method == "PATCH") IdentityPatchAttempts++;
+                if (method == "DELETE") IdentityDeleteOrdinals.Add(identityOrdinals.GetValueOrDefault(identityTarget));
+            }
+            if (credential == "administrative" && method == "GET" &&
+                (p is ["api", "v1", "organization", "available-identities"] ||
+                 p is ["api", "v1", "groups", _, "machine-identities"])) SelectedIdentityReads++;
             if (credential == "denied") return (403, new JsonObject());
             if (credential == "administrative") selected = true;
             bool poison = credential == "administrative";
@@ -278,10 +466,33 @@ public sealed class InfisicalScopedAccessEffectTests
                 });
             if (p[2] == "identities")
             {
-                if (p.Length == 3 && method == "GET") return Page("identities", identities.Values.Select(i => IdentityMembership(i, false)));
+                if (p.Length == 3 && method == "GET")
+                {
+                    IEnumerable<JsonObject> rows = identities.Values;
+                    if (mode == "identity-hidden") rows = rows.Where(i => Text(i, "id") == Runtime);
+                    if (mode == "identity-duplicate" ||
+                        (mode == "identity-duplicate-after-delete" && IdentityDeleteOrdinals.Count > 0))
+                        rows = rows.Append(identities[Runtime]);
+                    return Page("identities", rows.Select(i => IdentityMembership(i, false)));
+                }
                 string id = p.Length == 3 ? Guid.NewGuid().ToString() : p[3];
-                if (method == "POST") identities[id] = Identity(id, Text(body, "name"));
+                if (method == "POST")
+                {
+                    identityOrdinals.Add(id, IdentityCreates);
+                    if (mode == "identity-uncertain-empty") return (503, new JsonObject());
+                    identities[id] = Identity(id, Text(body, "name"));
+                    if (mode == "identity-uncertain-second" && IdentityCreates == 2) return (503, new JsonObject());
+                }
                 if (!identities.TryGetValue(id, out var identity)) return (404, new JsonObject());
+                if (method == "GET" && credential == "observer" && mode == "identity-member-second" &&
+                    identityOrdinals.GetValueOrDefault(id) == 2 && SelectedIdentityReads == 0 &&
+                    SecondSeedRoleDisagreements == 0)
+                {
+                    JsonObject exact = IdentityMembership(identity, true);
+                    exact["role"] = "member";
+                    SecondSeedRoleDisagreements++;
+                    return (200, Wrap("identity", exact));
+                }
                 if (method == "DELETE") identities.Remove(id);
                 return (200, Wrap("identity", method == "GET" ? IdentityMembership(identity, true) :
                     method == "POST" ? Without(identity, "activeLockoutAuthMethods") : Fields(identity, "id", "orgId", "name", "createdAt", "updatedAt")));
@@ -296,6 +507,8 @@ public sealed class InfisicalScopedAccessEffectTests
             }
             if (p[2] == "organization" && p[3] == "roles")
             {
+                if (method == "GET" && p.Length == 4)
+                    return (200, new JsonObject { ["roles"] = Array(roles.Values.Select(r => Without(r, "permissions"))) });
                 if (selected && !replaced && mode == "replace-role" && method == "GET")
                 {
                     replaced = true;
@@ -308,6 +521,7 @@ public sealed class InfisicalScopedAccessEffectTests
                     roles.Keys.SingleOrDefault(i => Text(roles[i], "slug") == p[5]) : p[4];
                 if (method == "POST")
                 {
+                    if (mode == "setup-lost-role-empty") return (503, new JsonObject());
                     id = Guid.NewGuid().ToString();
                     roles[id] = Stamp(new JsonObject
                     {
@@ -320,6 +534,20 @@ public sealed class InfisicalScopedAccessEffectTests
                 }
                 if (id is null || !roles.TryGetValue(id, out var role)) return (404, new JsonObject());
                 if (method == "POST" && mode == "setup-lost-role") return (500, new JsonObject());
+                if (method == "GET" && p.Length == 5 && mode == "role-exact-drift")
+                {
+                    JsonObject wrong = role.DeepClone().AsObject();
+                    wrong["name"] = "other-fixture-role";
+                    return (200, Wrap("role", wrong));
+                }
+                if (method == "GET" && credential == "observer" && p.Length == 5 && mode == "role-policy-drift" &&
+                    RolePolicyDisagreements == 0)
+                {
+                    JsonObject wrong = role.DeepClone().AsObject();
+                    wrong["permissions"] = new JsonArray(new JsonObject { ["subject"] = "groups", ["action"] = "create" });
+                    RolePolicyDisagreements++;
+                    return (200, Wrap("role", wrong));
+                }
                 if (method == "DELETE") { roles.Remove(id); ReplacementDeleted |= id == Replacement; }
                 return (200, Wrap("role", role));
             }
@@ -372,6 +600,15 @@ public sealed class InfisicalScopedAccessEffectTests
                     ["environments"] = new JsonArray(),
                     ["deletedEnvironments"] = new JsonArray()
                 });
+                if (++ProjectCreates == projectOrdinal && projectFault != "good")
+                {
+                    disputedProject = id;
+                    if (projectFault == "uncertain") return (503, new JsonObject());
+                    var conflicting = projects[id].DeepClone().AsObject();
+                    conflicting["id"] = Replacement;
+                    conflicting["_id"] = Replacement;
+                    return (200, Wrap("project", conflicting));
+                }
                 return (200, Wrap("project", projects[id]));
             }
             string? projectId = p[3] == "slug" ? projects.Keys.SingleOrDefault(i => Text(projects[i], "slug") == p[4]) : p[3];
@@ -379,7 +616,7 @@ public sealed class InfisicalScopedAccessEffectTests
             if (p[3] == "slug") return (200, owner.DeepClone());
             if (p.Length == 4)
             {
-                if (method == "DELETE") projects.Remove(projectId);
+                if (method == "DELETE" && projects.Remove(projectId)) ProjectDeletes++;
                 return (200, Wrap("project", method == "DELETE" ? Without(owner, "_id", "environments", "deletedEnvironments") : owner));
             }
             if (p[4] == "environments") return (200, new JsonObject
@@ -433,28 +670,54 @@ public sealed class InfisicalScopedAccessEffectTests
                         original["id"] = Replacement;
                         groups[Replacement] = original;
                     }
-                    return (200, Array(Corrupt(groups.Values.Select(g => Without(g, "customRoleSlug")), poison)));
+                    return (200, Array(Corrupt(groups.Values.Select(g =>
+                    {
+                        JsonObject row = Without(g, "customRoleSlug");
+                        if (mode == "group-list-disagrees") row["slug"] = "different-group-slug";
+                        return row;
+                    }), poison)));
                 }
                 string id = Guid.NewGuid().ToString();
+                GroupCreates++;
+                latestGroupId = id;
+                bool omittedSlug = !body.ContainsKey("slug");
+                if (omittedSlug) OmittedGroupSlugs++;
                 string role = body["role"]?.GetValue<string>() ?? "no-access";
                 groups[id] = Stamp(new JsonObject
                 {
                     ["id"] = id,
                     ["orgId"] = Org,
                     ["name"] = body["name"]!.DeepClone(),
-                    ["slug"] = body["slug"]?.DeepClone() ?? body["name"]!.DeepClone(),
+                    ["slug"] = omittedSlug ? JsonValue.Create("fixture-generated-slug") : body["slug"]?.DeepClone(),
                     ["role"] = role,
                     ["customRoleSlug"] = role == "no-access" ? null : role
                 });
                 if (credential == "setup" && mode == "setup-lost-group") return (500, new JsonObject());
+                if (GroupCreates == 2 && mode == "contrast-lost-group") return (500, new JsonObject());
+                if (mode == "hidden-create")
+                {
+                    JsonObject ack = Without(groups[id], "role", "customRoleSlug");
+                    groups.Remove(id);
+                    return (200, ack);
+                }
                 return (200, Without(groups[id], "role", "customRoleSlug"));
             }
             string group = p[3];
+            if (p.Length == 4 && method == "GET" && credential == "observer" && mode == "delete-exact-visible" &&
+                deletedGroup is not null && group == latestGroupId)
+                return (200, deletedGroup.DeepClone());
             if (!groups.TryGetValue(group, out var value)) return (404, new JsonObject());
             if (p.Length == 4)
             {
                 if (method == "GET" && selected && credential == "observer")
                     observedSelectedGroupId = group;
+                if (method == "GET" && credential == "observer" && (mode == "group-exact-disagrees" ||
+                    mode == "contrast-exact-disagrees" && GroupCreates == 2 && group == latestGroupId))
+                {
+                    JsonObject wrong = value.DeepClone().AsObject();
+                    wrong["slug"] = "different-group-slug";
+                    return (200, wrong);
+                }
                 if (method == "PATCH")
                 {
                     foreach (var (key, item) in body) value[key] = item?.DeepClone();
@@ -462,9 +725,19 @@ public sealed class InfisicalScopedAccessEffectTests
                 }
                 if (method == "DELETE")
                 {
+                    if (mode == "group-delete-fails") return (503, new JsonObject());
                     groups.Remove(group);
                     groupMembers.RemoveWhere(m => m.Group == group);
+                    if (mode == "group-delete-lost") return (503, new JsonObject());
                     ReplacementDeleted |= group == Replacement;
+                    if (mode == "delete-exact-visible") deletedGroup = value.DeepClone().AsObject();
+                    if (mode is "delete-coordinate-visible" or "reuse-generated-slug")
+                    {
+                        JsonObject alias = value.DeepClone().AsObject();
+                        alias["id"] = Replacement;
+                        if (mode == "reuse-generated-slug") alias["name"] = "unrelated-fixture-name";
+                        groups.Add(Replacement, alias);
+                    }
                 }
                 return (200, method == "GET" ? value.DeepClone() : Without(value, "role", "customRoleSlug"));
             }

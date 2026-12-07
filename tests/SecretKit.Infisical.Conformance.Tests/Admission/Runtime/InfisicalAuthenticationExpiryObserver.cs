@@ -28,7 +28,8 @@ internal sealed class InfisicalAuthenticationExpiryObserver : IAuthenticationExp
         this.source = source;
     }
 
-    internal static InfisicalAuthenticationExpiryObserver? FromInputs(NativeEnvironment environment, string family)
+    internal static InfisicalAuthenticationExpiryObserver? FromInputs(NativeEnvironment environment, string family,
+        HttpMessageHandler? observerTransport = null)
     {
         JsonElement input = environment.RequireFamilyInput(family);
         if (!input.TryGetProperty("observer", out JsonElement settings)) return null;
@@ -49,7 +50,7 @@ internal sealed class InfisicalAuthenticationExpiryObserver : IAuthenticationExp
             timeout.ValueKind != JsonValueKind.Number || !timeout.TryGetInt32(out _))
             throw new NativeCaseFailureException("missing-input");
         var channel = new InfisicalLifecycleObservers(new(new(endpoint.GetString()!),
-            credential.GetString()!, identity.GetString()!, timeout.GetInt32()));
+            credential.GetString()!, identity.GetString()!, timeout.GetInt32()), observerTransport);
         return new(channel, identity.GetString()!);
     }
 
@@ -77,6 +78,7 @@ internal sealed class InfisicalAuthenticationExpiryObserver : IAuthenticationExp
                 throw Unavailable();
             session.Arm = arm;
             session.Sequence = arm.Cursor;
+            session.LastClosedAt = arm.ArmedAt;
             return arm;
         }
         finally { Release(session); }
@@ -89,7 +91,7 @@ internal sealed class InfisicalAuthenticationExpiryObserver : IAuthenticationExp
         Session session = Acquire(arm.Attempt);
         try
         {
-            if (!ReferenceEquals(session.Arm, arm) || session.CompletionStarted ||
+            if (!ReferenceEquals(session.Arm, arm) || session.CompletionStarted || session.Recovering ||
                 receipt != DispatchEvidence.Applied) throw Unavailable();
             // No replay, including after a committed operation loses its reply.
             session.CompletionStarted = true;
@@ -102,6 +104,7 @@ internal sealed class InfisicalAuthenticationExpiryObserver : IAuthenticationExp
             if (!ValidFence(binding, arm)) throw Unavailable();
             session.Binding = binding;
             session.Sequence = binding.Sequence;
+            session.LastClosedAt = binding.IssuedAt;
             return binding;
         }
         finally { Release(session); }
@@ -115,7 +118,7 @@ internal sealed class InfisicalAuthenticationExpiryObserver : IAuthenticationExp
         try
         {
             if (!ReferenceEquals(session.Binding, binding) || sample is null || !Enum.IsDefined(phase) ||
-                session.Failed || (int)phase != session.NextPhase) throw Unavailable();
+                session.Failed || session.Recovering || (int)phase != session.NextPhase) throw Unavailable();
             // Consume before dispatch so lost opens cannot be replayed.
             session.NextPhase++;
             AuthenticationExpiryWindow opened = await channel.PostAsync<AuthenticationExpiryWindow>(
@@ -125,8 +128,9 @@ internal sealed class InfisicalAuthenticationExpiryObserver : IAuthenticationExp
                     Write(writer, "phase", phase);
                     writer.WriteNumber("priorSequence", session.Sequence);
                 }, token);
-            AuthenticationExpiryWindow closed;
+            AuthenticationExpiryWindow? closed = null;
             T sampled;
+            bool primaryFailed = false;
             try
             {
                 if (!ValidWindow(opened, binding, phase) || opened.Sequence <= session.Sequence ||
@@ -138,24 +142,37 @@ internal sealed class InfisicalAuthenticationExpiryObserver : IAuthenticationExp
                 // Actual SDK access stays local, once, for the entire source window.
                 sampled = await sample(token);
             }
+            catch
+            {
+                primaryFailed = true;
+                throw;
+            }
             finally
             {
                 using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                bool windowClosed = false;
                 try
                 {
                     closed = await Post<AuthenticationExpiryWindow>("close-window", "window", opened, cleanup.Token);
-                    if (!ValidWindow(closed, binding, phase) || closed.WindowId != opened.WindowId ||
-                        closed.EventId != opened.EventId || closed.OpenedAt != opened.OpenedAt ||
-                        closed.Sequence <= Math.Max(session.Sequence, opened.Sequence) ||
-                        closed.ClosedAt < closed.OpenedAt)
-                        throw new NativeCaseFailureException("cleanup-incomplete");
-                    session.Sequence = closed.Sequence;
-                    session.LastClosedAt = closed.ClosedAt;
+                    if (ValidWindow(closed, binding, phase) && closed.WindowId == opened.WindowId &&
+                        closed.EventId == opened.EventId && closed.OpenedAt == opened.OpenedAt &&
+                        closed.Sequence > Math.Max(session.Sequence, opened.Sequence) &&
+                        closed.ClosedAt >= closed.OpenedAt)
+                    {
+                        session.Sequence = closed.Sequence;
+                        session.LastClosedAt = closed.ClosedAt;
+                        windowClosed = true;
+                    }
                 }
-                catch (Exception error) when (error is NativeCaseFailureException or OperationCanceledException)
-                { throw new NativeCaseFailureException("cleanup-incomplete"); }
+                catch (Exception) { }
+                if (!windowClosed)
+                {
+                    session.WindowCleanupIncomplete = true;
+                    if (!primaryFailed)
+                        throw new NativeCaseFailureException("cleanup-incomplete");
+                }
             }
-            return new(closed, sampled);
+            return new(closed!, sampled);
         }
         catch
         {
@@ -165,20 +182,64 @@ internal sealed class InfisicalAuthenticationExpiryObserver : IAuthenticationExp
         finally { Release(session); }
     }
 
-    public async ValueTask<AuthenticationExpiryCleanup> CloseAsync(AuthenticationExpiryAttempt attempt,
+    public async ValueTask<AuthenticationExpiryRecovery> RecoverAsync(AuthenticationExpiryAttempt attempt,
         CancellationToken token)
     {
         Session session = Acquire(attempt);
         try
         {
+            if (session.Recovering) throw new NativeCaseFailureException("cleanup-incomplete");
+            session.Recovering = true;
+            session.Fence = null;
             // Original attempt remains pinned even after lost Arm/Complete replies.
-            // Caller cancellation does not cancel this independently bounded cleanup.
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            AuthenticationExpiryCleanup facts;
-            try { facts = await Post<AuthenticationExpiryCleanup>("close", "attempt", session.Attempt, cleanup.Token); }
+            // Caller cancellation does not cancel this independently bounded recovery.
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            AuthenticationExpiryRecovery facts;
+            try { facts = await Post<AuthenticationExpiryRecovery>("recover", "attempt", session.Attempt, deadline.Token); }
             catch (Exception error) when (error is NativeCaseFailureException or OperationCanceledException)
             { throw new NativeCaseFailureException("cleanup-incomplete"); }
-            if (facts.Attempt != session.Attempt || !facts.Closed || !facts.LateCreationFenced ||
+            if (facts is null || facts.Attempt != session.Attempt || !Text(facts.RecoveryId) ||
+                facts.Sequence <= session.Sequence || !Utc(facts.RecoveredAt) ||
+                facts.RecoveredAt < session.LastClosedAt)
+                throw new NativeCaseFailureException("cleanup-incomplete");
+            session.Sequence = facts.Sequence;
+            session.LastClosedAt = facts.RecoveredAt;
+            if (facts.Releasable)
+                session.Fence = (facts.RecoveryId, AuthenticationExpiryRelease.Fingerprint(facts));
+            return facts;
+        }
+        finally { Release(session); }
+    }
+
+    public async ValueTask<AuthenticationExpiryCleanup> ReleaseAsync(AuthenticationExpiryAttempt attempt,
+        AuthenticationExpiryRelease release, CancellationToken token)
+    {
+        if (release is null) throw new NativeCaseFailureException("cleanup-incomplete");
+        Session session = Acquire(attempt);
+        try
+        {
+            if (!session.Recovering ||
+                session.Fence is not { } fence ||
+                fence.RecoveryId != release.RecoveryId ||
+                fence.CensusHash != release.CensusHash)
+                throw new NativeCaseFailureException("cleanup-incomplete");
+            // Single-use fence consumed unconditionally before dispatching destructive release.
+            session.Fence = null;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            AuthenticationExpiryCleanup facts;
+            try
+            {
+                facts = await channel.PostAsync<AuthenticationExpiryCleanup>("authentication-expiry/release",
+                    writer =>
+                    {
+                        Write(writer, "attempt", session.Attempt);
+                        writer.WriteString("recoveryId", release.RecoveryId);
+                        writer.WriteString("censusHash", release.CensusHash);
+                    }, deadline.Token);
+            }
+            catch (Exception error) when (error is NativeCaseFailureException or OperationCanceledException)
+            { throw new NativeCaseFailureException("cleanup-incomplete"); }
+            if (facts is null || facts.Attempt != session.Attempt || !facts.Closed || !facts.LateCreationFenced ||
                 !facts.MutationSettled || !facts.InventoryComplete || !facts.CorrelationKeyDestroyed ||
                 facts.RemainingRegistrations != 0 || facts.PendingDeliveries != 0)
                 throw new NativeCaseFailureException("cleanup-incomplete");
@@ -190,7 +251,7 @@ internal sealed class InfisicalAuthenticationExpiryObserver : IAuthenticationExp
 
     private bool ValidAttempt(AuthenticationExpiryAttempt attempt) =>
         attempt is not null && Text(attempt.Id) && Text(attempt.CaseIdentity) && Text(attempt.DeploymentId) &&
-        attempt.ProviderVersion == "v0.166.3" && Id(attempt.OrganizationId) && Id(attempt.IdentityId) &&
+        attempt.ProviderVersion == NativeEnvironment.AdmittedRuntimeRelease && Id(attempt.OrganizationId) && Id(attempt.IdentityId) &&
         attempt.Source == source && Text(attempt.AuthenticationMethod) && ValidPolicy(attempt.Policy) &&
         Positive(attempt.ExpectedExpiresIn) && Nonnegative(attempt.ExpectedReportedMaximumTtl) &&
         (attempt.Operation == InfisicalUniversalAuthenticationEffects.Operation &&
@@ -277,11 +338,14 @@ internal sealed class InfisicalAuthenticationExpiryObserver : IAuthenticationExp
         internal AuthenticationExpiryAttempt Attempt { get; } = attempt;
         internal AuthenticationExpiryArm? Arm { get; set; }
         internal AuthenticationExpiryFence? Binding { get; set; }
-        internal long Sequence { get; set; }
+        internal long Sequence { get; set; } = -1;
         internal DateTimeOffset LastClosedAt { get; set; }
         internal int NextPhase { get; set; }
         internal bool CompletionStarted { get; set; }
         internal bool Failed { get; set; }
+        internal bool WindowCleanupIncomplete { get; set; }
+        internal bool Recovering { get; set; }
+        internal (string RecoveryId, string CensusHash)? Fence { get; set; }
         internal bool Busy { get; set; }
         internal bool Closed { get; set; }
         internal HashSet<string> WindowIds { get; } = new(StringComparer.Ordinal);

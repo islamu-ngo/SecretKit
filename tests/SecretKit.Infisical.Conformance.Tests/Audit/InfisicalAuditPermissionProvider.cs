@@ -71,6 +71,7 @@ internal sealed partial class InfisicalAuditPermissionFixture
             }
             else if (privilege) result["isTemporary"] = false;
             else { result["name"] = plan.Slug; result[organization ? "orgId" : "projectId"] = organization ? Organization : Id(AuditPermissionPlan.Project); }
+            if (Fault.StartsWith("undecodable-original-", StringComparison.Ordinal)) return (200, new { });
             return (200, new JsonObject { [template ? "projectTemplate" : privilege ? "privilege" : "role"] = result });
         }
         if (settled && actor.Principal == Authorities.Setup && actor.Kind == MemberPermissionActorKind.Machine && policy is not null &&
@@ -123,6 +124,7 @@ internal sealed partial class InfisicalAuditPermissionFixture
         if (!org && assigned) CommitCreation(AuditPermissionPlan.Assignment, request);
         Record(request, actor, method, path, bytes, org ? AuditPermissionContract.RawHash(bytes) : WireHash(new object?[] { null, body }), true, "activation");
         commits.Add(new(request, revision, policy!));
+        if (Fault.StartsWith("undecodable-activation-", StringComparison.Ordinal)) return (200, new { });
         return org ? (200, new
         {
             membership = new

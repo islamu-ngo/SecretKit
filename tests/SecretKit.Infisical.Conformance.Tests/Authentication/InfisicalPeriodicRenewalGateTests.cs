@@ -23,7 +23,7 @@ public sealed class InfisicalPeriodicRenewalGateTests
         var result = (await NativeCaseRunner.RunAsync(registry, [row], deadline.Token)).Single();
         await Assert.That(result.Passed).IsTrue().Because(result.ReasonCode);
         await Assert.That(fixture.Source.Opens).IsEqualTo(1);
-        await Assert.That(fixture.Source.Closes).IsEqualTo(1);
+        await Assert.That((fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, 1));
     }
 
     private sealed class LegacyUnavailable : IInfisicalSessionLifetimeObserver

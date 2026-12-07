@@ -8,28 +8,63 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 internal sealed class InfisicalPeriodicRenewalFixtureSource(InfisicalPeriodicRenewalFixture fixture) : HttpMessageHandler
 {
+    private readonly object stateGate = new();
+    private readonly List<byte[]> buffers = [];
     private PeriodicRenewalRoot? root;
     private PeriodicRenewalBinding? binding;
     private PeriodicRenewalArm? arm;
     private SecretMaterial? copy;
     private long sequence;
     private string registration = "";
-    internal int Opens { get; private set; }
-    internal int Closes { get; private set; }
-    internal int Deliveries { get; private set; }
-    internal int Registrations { get; private set; }
-    internal bool CopiesDestroyed => copy is null;
-    internal PeriodicRenewalRoot? ClosedRoot { get; private set; }
-    internal PeriodicRenewalSettlement? Settlement { get; private set; }
-    internal List<byte[]> Buffers { get; } = [];
+    private int opens;
+    private int recoveries;
+    private int releases;
+    private int releaseRequests;
+    private int deliveries;
+    private int registrations;
+    private PeriodicRenewalStamp? recoveredStamp;
+    private PeriodicRenewalSettlement? settlement;
+    internal int Opens { get { lock (stateGate) return opens; } }
+    internal int Recoveries { get { lock (stateGate) return recoveries; } }
+    internal int Releases { get { lock (stateGate) return releases; } }
+    internal int ReleaseRequests { get { lock (stateGate) return releaseRequests; } }
+    internal int Deliveries { get { lock (stateGate) return deliveries; } }
+    internal int Registrations { get { lock (stateGate) return registrations; } }
+    internal bool CopiesDestroyed { get { lock (stateGate) return copy is null; } }
+    internal PeriodicRenewalRoot? OriginalRoot { get { lock (stateGate) return root; } }
+    internal PeriodicRenewalStamp? RecoveryFence => fixture.RecoveryFence;
+    internal PeriodicRenewalStamp? RecoveredStamp { get { lock (stateGate) return recoveredStamp; } }
+    internal PeriodicRenewalSettlement? Settlement { get { lock (stateGate) return settlement; } }
+    internal byte[][] Buffers { get { lock (stateGate) return buffers.ToArray(); } }
     internal Action<string, JsonObject>? Change { get; set; }
     internal InfisicalPeriodicRenewalSource Client() => new(new(
         new(new("https://source.invalid/private/"), "private-channel-token", "periodic-original-source", 15),
-        this, length => { var bytes = new byte[length]; Buffers.Add(bytes); return bytes; }),
+        this, length => { var bytes = new byte[length]; lock (stateGate) buffers.Add(bytes); return bytes; }),
         "periodic-original-source", PeriodicRenewalSourceKind.ControlledFixture);
 
-    private PeriodicRenewalStamp Stamp() => new(root!, registration, "event-" + ++sequence,
-        sequence, fixture.Clock.GetUtcNow(), "provider-application-clock");
+    private PeriodicRenewalStamp Stamp()
+    {
+        lock (stateGate)
+        {
+            long next = ++sequence;
+            return new(root!, registration, "event-" + next, next, fixture.Clock.GetUtcNow(), "provider-application-clock");
+        }
+    }
+
+    private (int Registrations, bool CopyRetained) ReadSourceState()
+    {
+        lock (stateGate) return (registrations, copy is not null);
+    }
+
+    private void ClearSourceState()
+    {
+        lock (stateGate)
+        {
+            copy?.Dispose();
+            copy = null;
+            registrations = 0;
+        }
+    }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
@@ -41,7 +76,8 @@ internal sealed class InfisicalPeriodicRenewalFixtureSource(InfisicalPeriodicRen
             using var document = JsonDocument.Parse(bytes);
             var body = document.RootElement;
             string route = request.RequestUri!.AbsolutePath.Split('/').Last();
-            object facts = route switch
+            if (route == "close") return new(HttpStatusCode.Gone);
+            object? facts = route switch
             {
                 "open" => Open(body),
                 "expire" => Expire(body),
@@ -49,9 +85,11 @@ internal sealed class InfisicalPeriodicRenewalFixtureSource(InfisicalPeriodicRen
                 "boundary" => await Boundary(body, token),
                 "settle" => await Settle(body, token),
                 "delivery" => Delivery(body),
-                "close" => await Close(body, token),
+                "recover" => await Recover(body, token),
+                "release" => Release(body),
                 _ => throw new InvalidOperationException("fixture-source-route")
             };
+            if (facts is null) return new(HttpStatusCode.Conflict);
             if (fixture.Mode == "lost-" + route) throw new HttpRequestException("controlled-reply-withheld");
             var node = JsonSerializer.SerializeToNode(facts, InfisicalPeriodicRenewalFixture.Json)!.AsObject();
             Change?.Invoke(route, node);
@@ -63,7 +101,7 @@ internal sealed class InfisicalPeriodicRenewalFixtureSource(InfisicalPeriodicRen
                 observedAt = DateTimeOffset.UtcNow,
                 facts = node
             }, InfisicalPeriodicRenewalFixture.Json);
-            Buffers.Add(response);
+            lock (stateGate) buffers.Add(response);
             return new(HttpStatusCode.OK) { Content = new PrivateContent(response) };
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
@@ -71,92 +109,119 @@ internal sealed class InfisicalPeriodicRenewalFixtureSource(InfisicalPeriodicRen
 
     private PeriodicRenewalBinding Open(JsonElement body)
     {
-        root = body.GetProperty("root").Deserialize<PeriodicRenewalRoot>(InfisicalPeriodicRenewalFixture.Json)!;
-        Opens++;
-        var credential = fixture.Open(root, body.GetProperty("borrowed").GetString()!,
+        var parsedRoot = body.GetProperty("root").Deserialize<PeriodicRenewalRoot>(InfisicalPeriodicRenewalFixture.Json)!;
+        var credential = fixture.Open(parsedRoot, body.GetProperty("borrowed").GetString()!,
             body.GetProperty("capability").GetString()!);
-        copy = credential.Material.Copy();
-        registration = Guid.NewGuid().ToString("N");
-        Registrations++;
-        return binding = new(Stamp(), credential.Handle, credential.Lifetime, true,
-            fixture.Mode != "echo-source", fixture.BorrowedPreserved);
+        bool preserved = fixture.BorrowedPreserved;
+        var lifetime = fixture.Current;
+        lock (stateGate)
+        {
+            root = parsedRoot;
+            opens++;
+            copy = credential.Material.Copy();
+            registration = Guid.NewGuid().ToString("N");
+            registrations++;
+            long next = ++sequence;
+            var stamp = new PeriodicRenewalStamp(root, registration, "event-" + next, next,
+                fixture.Clock.GetUtcNow(), "provider-application-clock");
+            return binding = new(stamp, credential.Handle, lifetime, true,
+                fixture.Mode != "echo-source", preserved);
+        }
     }
 
     private PeriodicRenewalExpiry Expire(JsonElement body)
     {
-        CheckBinding(body);
-        fixture.Clock.AdvanceTo(binding!.Lifetime.ExpiresAt);
-        return new(Stamp(), fixture.Current, true, fixture.BorrowedPreserved, true);
+        var currentBinding = CheckBinding(body);
+        fixture.Clock.AdvanceTo(currentBinding.Lifetime.ExpiresAt);
+        var current = fixture.Current;
+        bool preserved = fixture.BorrowedPreserved;
+        return new(Stamp(), current, true, preserved, true);
     }
 
     private PeriodicRenewalArm Arm(JsonElement body)
     {
-        CheckBinding(body);
-        return arm = new(Stamp(), binding!, fixture.Arm(), true, true, fixture.PendingWork);
+        var currentBinding = CheckBinding(body);
+        string armedWindow = fixture.Arm();
+        int pending = fixture.PendingWork;
+        lock (stateGate)
+            return arm = new(Stamp(), currentBinding, armedWindow, true, true, pending);
     }
 
     private async ValueTask<PeriodicRenewalArrival> Boundary(JsonElement body, CancellationToken token)
     {
         CheckArm(body);
         await fixture.Arrived.Task.WaitAsync(token);
-        var request = fixture.Requests.Single();
-        return new(Stamp(), request.Window, request.RequestId, request.CredentialHandle, root!.Boundary, true);
+        var request = fixture.OriginalRequest();
+        PeriodicRenewalRoot currentRoot;
+        lock (stateGate) currentRoot = root!;
+        return new(Stamp(), request.Window, request.RequestId, request.CredentialHandle, currentRoot.Boundary, true);
     }
 
     private async ValueTask<PeriodicRenewalSettlement> Settle(JsonElement body, CancellationToken token)
     {
-        CheckArm(body);
+        var currentArm = CheckArm(body);
         var receipt = body.GetProperty("receipt").Deserialize<PeriodicRenewalReceipt>(InfisicalPeriodicRenewalFixture.Json)!;
         await fixture.FenceAsync(token);
-        var captured = fixture.Captured;
-        var outcome = fixture.Commits.Count == 0 ? PeriodicRenewalOutcome.NonApplied :
-            fixture.Mode == "partial" ? PeriodicRenewalOutcome.Partial : PeriodicRenewalOutcome.Applied;
-        return Settlement = new(Stamp(), arm!, receipt, fixture.RequestId, fixture.SelectedHandle, outcome,
-            fixture.Requests.Count, fixture.Commits.Count, fixture.ForeignRequests, fixture.PendingWork, 0,
-            fixture.OriginalTerminal, fixture.Fenced, true, fixture.Requests.Count <= 1,
-            fixture.BorrowedPreserved, fixture.Current, captured?.Lifetime, captured?.Row, captured?.Handle);
+        var result = fixture.SettleSnapshot(currentArm, receipt, Stamp);
+        lock (stateGate) settlement = result;
+        return result;
     }
 
     private PeriodicRenewalDelivery Delivery(JsonElement body)
     {
         CheckArm(body);
-        Deliveries++;
-        var credential = fixture.Find(body.GetProperty("actual").GetString()!);
-        return new(Stamp(), fixture.Window, credential?.Row ?? "", credential?.Handle ?? "",
-            credential?.Lifetime ?? fixture.Baseline, credential is not null);
+        lock (stateGate) deliveries++;
+        return fixture.DeliverySnapshot(body.GetProperty("actual").GetString()!, Stamp);
     }
 
-    private async ValueTask<PeriodicRenewalCleanup> Close(JsonElement body, CancellationToken token)
+    private async ValueTask<PeriodicRenewalRecovery> Recover(JsonElement body, CancellationToken token)
     {
         var closing = body.GetProperty("root").Deserialize<PeriodicRenewalRoot>(InfisicalPeriodicRenewalFixture.Json)!;
-        if (closing != root) throw new InvalidOperationException("fixture-close-root");
-        Closes++;
-        ClosedRoot = closing;
-        await fixture.FenceAsync(token);
-        var before = fixture.Current;
-        bool ownedAbsent = fixture.CloseOwned();
-        copy?.Dispose();
-        copy = null;
-        Registrations = 0;
-        return new(closing, fixture.OriginalTerminal, fixture.Fenced && fixture.ForeignRequests == 0,
-            true, fixture.BorrowedPreserved, fixture.Current == before,
-            ownedAbsent && fixture.CapturedResources == 0, CopiesDestroyed,
-            Registrations, fixture.PendingWork, 0);
+        lock (stateGate)
+        {
+            PeriodicRenewalTrial.Require(closing == root && recoveries == 0, "cleanup-incomplete");
+            recoveries++;
+        }
+        var result = await fixture.RecoverAsync(closing, Stamp, ReadSourceState, token);
+        lock (stateGate) recoveredStamp = result.Stamp;
+        return result;
     }
 
-    private void CheckBinding(JsonElement body)
+    private PeriodicRenewalCleanup? Release(JsonElement body)
     {
-        if (body.GetProperty("binding").Deserialize<PeriodicRenewalBinding>(InfisicalPeriodicRenewalFixture.Json) != binding)
-            throw new InvalidOperationException("fixture-binding-substitution");
+        lock (stateGate) releaseRequests++;
+        var fence = body.GetProperty("fence").Deserialize<PeriodicRenewalStamp>(InfisicalPeriodicRenewalFixture.Json)!;
+        if (!body.TryGetProperty("censusHash", out var hash) || hash.ValueKind != JsonValueKind.String) return null;
+        var result = fixture.Release(fence, hash.GetString()!, ReadSourceState, ClearSourceState);
+        if (result is null) return null;
+        lock (stateGate) releases++;
+        return result;
     }
-    private void CheckArm(JsonElement body)
+
+    private PeriodicRenewalBinding CheckBinding(JsonElement body)
     {
-        if (body.GetProperty("arm").Deserialize<PeriodicRenewalArm>(InfisicalPeriodicRenewalFixture.Json) != arm)
-            throw new InvalidOperationException("fixture-arm-substitution");
+        var supplied = body.GetProperty("binding").Deserialize<PeriodicRenewalBinding>(InfisicalPeriodicRenewalFixture.Json);
+        lock (stateGate)
+        {
+            if (supplied != binding) throw new InvalidOperationException("fixture-binding-substitution");
+            return binding!;
+        }
     }
+
+    private PeriodicRenewalArm CheckArm(JsonElement body)
+    {
+        var supplied = body.GetProperty("arm").Deserialize<PeriodicRenewalArm>(InfisicalPeriodicRenewalFixture.Json);
+        lock (stateGate)
+        {
+            if (supplied != arm) throw new InvalidOperationException("fixture-arm-substitution");
+            return arm!;
+        }
+    }
+
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { copy?.Dispose(); copy = null; }
+        if (disposing)
+            lock (stateGate) { copy?.Dispose(); copy = null; }
         base.Dispose(disposing);
     }
     private sealed class PrivateContent : ByteArrayContent

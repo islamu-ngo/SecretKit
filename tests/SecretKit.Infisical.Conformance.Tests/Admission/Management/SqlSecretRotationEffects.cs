@@ -146,7 +146,7 @@ internal sealed class SqlSecretRotationEffects(SqlRotationDialect dialect)
                 var absent = await c.ExecuteAsync(() => dialect.GetByName(org, project,
                     f.Environment, f.SourcePath, f.Name), NativeIdentityRole.Observer, ct);
                 if (!await InfisicalDatabaseFamilies.RotationAbsentAsync(c, absent, () => dialect.List(org, project),
-                    f.Environment, f.SourcePath, f.Name, ct)) return false;
+                    f.Environment, f.SourcePath, f.Name, ct, deletedId: before.Id)) return false;
                 await InfisicalDatabaseFamilies.MappingAsync(c, f, f.Environment, f.SourcePath,
                     active.Username, active.Password, !deleteExpected, ct);
                 DatabaseAuthenticationMeasurement measured = rejected is null ?
@@ -232,7 +232,9 @@ internal sealed class SqlSecretRotationEffects(SqlRotationDialect dialect)
     private SqlSecretRotationUpdate Update(ProjectFamilyContext c, IDatabaseOwnedFixture f, SqlRotationParameters p)
     {
         string v = c.Variant;
-        bool nested = v.StartsWith(dialect.NestedUpdatePrefix, StringComparison.Ordinal) || v == "passwordRequirements.fractional-number";
+        bool nested = v.StartsWith("SqlRotationParameters.", StringComparison.Ordinal) ||
+            v.StartsWith("SqlRotationPasswordRequirements.", StringComparison.Ordinal) ||
+            v == "passwordRequirements.fractional-number";
         return new(name: v.EndsWith("name.value", StringComparison.Ordinal) ? f.Name + "-updated" : null,
             description: v.EndsWith("description.value", StringComparison.Ordinal) ? new(f.Name + "-updated") :
                 v == "description.null" ? new(null) : null,

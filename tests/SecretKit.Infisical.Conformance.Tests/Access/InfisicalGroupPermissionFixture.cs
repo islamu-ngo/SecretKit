@@ -317,6 +317,18 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         if (open && Fault == "intent-mutation") intents[0] = intents[0] with { Input = "changed" };
         var access = observe ? decisions.ToArray() : [];
         var storageChanges = observe ? changes.ToArray() : [];
+        var actionIngress = observe || step == GroupPermissionStep.Settle ? ingress.ToArray() : [];
+        if (step == GroupPermissionStep.Close)
+        {
+            if (Fault == "terminal-action-ingress")
+                actionIngress = [ingress.First(e => e.Phase == "action") with { Request = Guid.NewGuid().ToString("N") }];
+            if (Fault == "terminal-access-decision")
+                access = [decisions[0] with { Request = Guid.NewGuid().ToString("N") }];
+            if (Fault == "terminal-policy-commit")
+                committed = [commits.Single() with { Request = Guid.NewGuid().ToString("N") }];
+            if (Fault == "terminal-storage-change")
+                storageChanges = [changes[0] with { Request = Guid.NewGuid().ToString("N") }];
+        }
         if (step == GroupPermissionStep.ObserveBefore && Fault == "reuse-create-ingress")
         {
             var rows = plan.Window(false, GroupPermissionOutcome.NonApplied);
@@ -328,7 +340,7 @@ internal sealed class InfisicalGroupPermissionFixture : IAsyncDisposable
         var packet = new GroupPermissionPacket(
             Sign(step, GroupPermissionJournal.Ownership, new GroupPermissionOwner(intents, resources.Values.ToArray(), Borrowed(), true, true,
                 settled || closed, settled || closed, open && Fault == "pending-issuer" ? 1 : 0, closed ? 0 : 1, open ? actors : [])),
-            Sign(step, GroupPermissionJournal.Ingress, observe || step == GroupPermissionStep.Settle ? ingress.ToArray() : []),
+            Sign(step, GroupPermissionJournal.Ingress, actionIngress),
             Sign(step, GroupPermissionJournal.Policy, new GroupPermissionPolicies(allPolicies, committed)),
             Sign(step, GroupPermissionJournal.Storage, new GroupPermissionStorage(storage, inventory, storageChanges)),
             Sign(step, GroupPermissionJournal.Issuer, new GroupPermissionIssuance(issue, credentialRows)),

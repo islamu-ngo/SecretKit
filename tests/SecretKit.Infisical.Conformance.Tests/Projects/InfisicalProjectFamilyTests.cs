@@ -10,7 +10,7 @@ using SecretKit.TestFixtures;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
-public sealed class InfisicalProjectFamilyTests
+public sealed partial class InfisicalProjectFamilyTests
 {
     private const string Org = "00000000-0000-0000-0000-000000000001";
     private const string Admin = "00000000-0000-0000-0000-000000000002";
@@ -85,7 +85,8 @@ public sealed class InfisicalProjectFamilyTests
         var reference = new SecretReference(setup.Authority, address);
         await Assert.That((await new InfisicalSecretClient(setup).CreateAsync(reference, material, setup.CreateReceipt(reference), token)).IsSuccess).IsTrue();
         var attempt = new OrganizationGroupExpiryAttempt(Guid.NewGuid().ToString(), "fixture-" + method, method,
-            "fixture-v1", Backend.AuthenticatedOrganizationScopes(), group.Id, owner.Id, link.Id, role.Id, role.Slug,
+            NativeEnvironment.AdmittedManagementRelease, "fixture-deployment",
+            Backend.AuthenticatedOrganizationScopes(), group.Id, owner.Id, link.Id, role.Id, role.Slug,
             before?.Id, MembershipExpirySource.ControlledFixture, Enum.Parse<OrganizationGroupExpiredMetadata>(policy));
         OrganizationGroupExpiryArm arm = await source.ArmAsync(new(attempt, "1m", 5), token);
         Task<OrganizationGroupExpiryFence> terminal = source.CompleteAsync(arm, token).AsTask();
@@ -202,7 +203,8 @@ public sealed class InfisicalProjectFamilyTests
                 permissions: [new(OrganizationRoleSubject.Groups, OrganizationRoleAction.Read)])),
             "setup", Org, token)).Value;
         var attempt = new OrganizationGroupExpiryAttempt(Guid.NewGuid().ToString(), "lost-arm", "AddOrganizationGroup",
-            "fixture-v1", Backend.AuthenticatedOrganizationScopes(), group.Id, owner.Id,
+            NativeEnvironment.AdmittedManagementRelease, "fixture-deployment",
+            Backend.AuthenticatedOrganizationScopes(), group.Id, owner.Id,
             link.Id, role.Id, role.Slug, null, MembershipExpirySource.ControlledFixture,
             OrganizationGroupExpiredMetadata.RetainedInactive);
         bool lost = false;
@@ -577,32 +579,54 @@ public sealed class InfisicalProjectFamilyTests
     }
 
     [Test]
-    [Arguments("selected-contract")]
-    [Arguments("independent-effect")]
-    [Arguments("lost-response-no-replay")]
-    [Arguments("denied-authority")]
-    [Arguments("cancellation-boundary")]
-    public async Task ProjectCreationEnrolsObserverFromCreatorAndCleansWithoutReplay(string caseName)
+    [Arguments("selected-contract", "good")]
+    [Arguments("independent-effect", "good")]
+    [Arguments("lost-response-no-replay", "good")]
+    [Arguments("denied-authority", "good")]
+    [Arguments("cancellation-boundary", "good")]
+    [Arguments("independent-effect", "project-create-malformed")]
+    [Arguments("independent-effect", "project-create-foreign-id")]
+    [Arguments("independent-effect", "project-create-unavailable")]
+    [Arguments("setup", "project-create-malformed")]
+    [Arguments("setup", "project-create-foreign-id")]
+    [Arguments("setup", "project-create-unavailable")]
+    public async Task ProjectCreationEnrolsObserverFromCreatorAndCleansWithoutReplay(string caseName, string mode)
     {
-        await using var backend = new Backend("good");
+        await using var backend = new Backend(mode);
         using NativeEnvironment environment = Environment(backend.Origin);
 
-        NativeCaseResult result = await RunAsync(environment, Definition("ProjectOperations.CreateProject",
-            "createDefaultEnvironments.false", caseName));
+        bool setup = caseName == "setup";
+        NativeCaseResult result = await RunAsync(environment, setup ?
+            Definition("ProjectOperations.CreateTag", "input.organizationId-projectId-slug-color") :
+            Definition("ProjectOperations.CreateProject",
+                caseName == "lost-response-no-replay" ? "deleteProtection.true" : "createDefaultEnvironments.false", caseName));
 
-        bool created = caseName is not ("denied-authority" or "cancellation-boundary");
-        await Assert.That(result.ReasonCode).IsEqualTo("observed");
-        await Assert.That(result.CleanupIncomplete).IsFalse();
-        await Assert.That(backend.AdministrativeProjectCreates).IsEqualTo(created ? 1 : 0);
-        await Assert.That(backend.ProjectObserverEnrollments).IsEqualTo(created ? 1 : 0);
-        await Assert.That(backend.ProjectCount).IsEqualTo(0);
+        bool noCreate = caseName is "denied-authority" or "cancellation-boundary";
+        bool lost = caseName == "lost-response-no-replay";
+        bool acknowledged = mode == "good" && !noCreate && !lost;
+        bool uncertain = !acknowledged && !noCreate;
+        bool persisted = uncertain && mode != "project-create-unavailable";
+        bool foreign = mode == "project-create-foreign-id";
+        await Assert.That(backend.ProjectCreateDispatches).IsEqualTo(caseName == "cancellation-boundary" ? 0 : 1);
+        await Assert.That(backend.AdministrativeTagCreates).IsEqualTo(0);
+        await Assert.That(backend.ProjectEnrollmentDispatches).IsEqualTo(acknowledged ? 1 : 0);
+        await Assert.That(backend.ProjectProtectionClears).IsEqualTo(0);
+        await Assert.That(backend.ProjectDeleteDispatches).IsEqualTo(acknowledged ? 1 : 0);
+        await Assert.That(backend.ProjectObserverEnrollments).IsEqualTo(acknowledged ? 1 : 0);
+        await Assert.That(backend.ProjectCount).IsEqualTo((persisted ? 1 : 0) + (foreign ? 1 : 0));
+        if (foreign) await Assert.That(backend.ForeignProjectProtected).IsTrue();
+        await Assert.That(result.ReasonCode).IsEqualTo(setup ? "missing-prerequisite" :
+            lost ? "observer-unavailable" : uncertain ? "contract-mismatch" : "observed");
+        await Assert.That(result.Passed).IsEqualTo(!uncertain);
+        await Assert.That(result.EffectObserved).IsEqualTo(!uncertain);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(uncertain);
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(!uncertain);
         await Assert.That(environment.PrerequisiteResults([
             new("Infisical", "local", "selected-administrative-identity"),
+            new("Infisical", "local", "scoped-administrative-rights"),
             new("Infisical", "local", "separate-observer-identity"),
             new("Infisical", "local", "selected-runtime-identity")]).All(p => !p.Confirmed)).IsTrue();
-        if (caseName is "selected-contract" or "independent-effect")
-            await Assert.That(environment.PrerequisiteResults([
-                new("Infisical", "local", "scoped-administrative-rights")]).Single().Confirmed).IsTrue();
     }
 
     [Test]
@@ -614,10 +638,14 @@ public sealed class InfisicalProjectFamilyTests
         var context = new ProjectFamilyContext(environment, "Projects",
             Definition("ProjectOperations.CreateProject", "createDefaultEnvironments.false"), probe);
         string slug = ProjectFamilyContext.FreshName();
-        context.OwnProject(slug, owner: NativeIdentityRole.Administrative);
+        var ownership = context.OwnProjectCreate(slug, NativeIdentityRole.Administrative);
         ProjectSummary created = await context.NeedAsync(() => ProjectOperations.CreateProject(Org,
             slug, slug, deleteProtection: true, createDefaultEnvironments: false),
+            NativeIdentityRole.Administrative, CancellationToken.None, ownership.Capture);
+        ProjectSummary corroborated = await context.NeedAsync(() => ProjectOperations.GetProjectBySlug(Org, slug),
             NativeIdentityRole.Administrative, CancellationToken.None);
+        await Assert.That(corroborated.Id).IsEqualTo(created.Id);
+        await Assert.That(ownership.Acknowledge(created)).IsTrue();
         var hidden = await context.ExecuteAsync(() => ProjectOperations.GetProject(Org, created.Id),
             NativeIdentityRole.Observer, CancellationToken.None);
         await Assert.That(hidden.Status).IsEqualTo(SecretStatus.Denied);
@@ -643,29 +671,6 @@ public sealed class InfisicalProjectFamilyTests
         var absent = await context.ExecuteAsync(() => ProjectOperations.GetProject(Org, created.Id),
             NativeIdentityRole.Observer, CancellationToken.None);
         await Assert.That(AbsenceWitness.Concealed(absent)).IsTrue();
-    }
-
-    [Test]
-    [Arguments("project-create-malformed")]
-    [Arguments("project-create-foreign-id")]
-    public async Task InvalidCreateAcknowledgementsCannotAdoptAnotherProject(string mode)
-    {
-        await using var backend = new Backend(mode);
-        using NativeEnvironment environment = Environment(backend.Origin);
-
-        NativeCaseResult result = await RunAsync(environment, Definition("ProjectOperations.CreateProject",
-            "createDefaultEnvironments.false"));
-
-        await Assert.That(result.Passed).IsFalse();
-        await Assert.That(result.ReasonCode).IsEqualTo("contract-mismatch");
-        await Assert.That(backend.AdministrativeProjectCreates).IsEqualTo(1);
-        await Assert.That(result.CleanupIncomplete).IsEqualTo(mode == "project-create-foreign-id");
-        await Assert.That(backend.ProjectCount).IsEqualTo(mode == "project-create-foreign-id" ? 2 : 0);
-        if (mode == "project-create-foreign-id")
-        {
-            await Assert.That(backend.ForeignProjectProtected).IsTrue();
-            await Assert.That(backend.ProjectObserverEnrollments).IsEqualTo(0);
-        }
     }
 
     [Test]
@@ -734,6 +739,71 @@ public sealed class InfisicalProjectFamilyTests
     }
 
     [Test]
+    [Arguments("ListAvailableProjectIdentities", "persisted")]
+    [Arguments("ListAvailableProjectIdentities", "empty")]
+    [Arguments("ListAvailableProjectIdentities", "good")]
+    [Arguments("ListProjectIdentityMemberships", "persisted")]
+    [Arguments("ListProjectIdentityMemberships", "empty")]
+    [Arguments("ListProjectIdentityMemberships", "good")]
+    public async Task OriginalProjectIdentityListsRequireAcknowledgedSeed(string operation, string mode)
+    {
+        await using var backend = new Backend("list-seed-" + mode);
+        using var environment = Environment(backend.Origin);
+        var result = await RunAsync(environment, Definition("ProjectMembershipOperations." + operation, "identityName.value"));
+        bool healthy = mode == "good";
+        await Assert.That(backend.ListSeedRole).IsEqualTo("no-access");
+        await Assert.That(backend.ListSeedWrites.Count(method => method == "DELETE")).IsEqualTo(healthy ? 1 : 0);
+        if (!healthy) await Assert.That(backend.ListSeedWrites.Count).IsEqualTo(0);
+        await Assert.That(backend.ListSeedLinks).IsEqualTo(healthy && operation == "ListProjectIdentityMemberships" ? 1 : 0);
+        await Assert.That(backend.ListSeedSelectedReads).IsEqualTo(healthy ? 1 : 0);
+        await Assert.That(backend.ListSeedPresent).IsEqualTo(mode == "persisted");
+        await Assert.That(backend.ListSeedForeignUntouched).IsTrue();
+        await Assert.That(backend.OwnedProjectDeletes).IsEqualTo(1);
+        await Assert.That(backend.ProjectCount).IsEqualTo(0);
+        await Assert.That(result.ReasonCode).IsEqualTo(healthy ? "observed" : "missing-prerequisite");
+        await Assert.That(result.EffectObserved).IsEqualTo(healthy);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!healthy);
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(healthy);
+    }
+
+    [Test]
+    [Arguments("good", false, "observed", 0, 1, true)]
+    [Arguments("good", true, "observed", 0, 1, true)]
+    [Arguments("unknown-present", false, "missing-prerequisite", 1, 0, false)]
+    [Arguments("unknown-empty", true, "missing-prerequisite", 0, 0, false)]
+    [Arguments("wrong-ack", false, "missing-prerequisite", 1, 0, false)]
+    [Arguments("rejected", true, "missing-prerequisite", 0, 0, true)]
+    [Arguments("rejected-alias", false, "missing-prerequisite", 1, 0, false)]
+    [Arguments("alias-conflict", false, "cleanup-incomplete", 2, 0, false)]
+    [Arguments("exact-disagreement", false, "cleanup-incomplete", 1, 0, false)]
+    [Arguments("late-residue", true, "cleanup-incomplete", 1, 1, false)]
+    public async Task OriginalProjectGroupSeedRequiresAcknowledgedOwnership(string mode, bool temporal,
+        string reason, int remaining, int deletes, bool clean)
+    {
+        var clock = new AuthorizationClock();
+        await using var backend = new Backend((temporal ? "temporal-" : "") + "group-seed-" + mode, clock);
+        var expiry = temporal ? new ControlledExpiryObserver(backend, clock) : null;
+        using NativeEnvironment environment = Environment(backend.Origin, temporal: temporal);
+        var result = await RunAsync(environment, Definition("MembershipOperations.AddProjectGroup.Selection",
+            temporal ? "roles.relative-time" : "role-and-roles.supplied"), expiry);
+
+        bool setupSucceeded = reason != "missing-prerequisite";
+        await Assert.That(backend.GroupSeedDeletes.Count).IsEqualTo(deletes);
+        await Assert.That(backend.GroupSeedDeletes.All(d => d == (backend.GroupSeedId, "setup"))).IsTrue();
+        await Assert.That(backend.GroupSeedLinks).IsEqualTo(setupSucceeded ? 1 : 0);
+        await Assert.That(backend.GroupSeedSelectedMutations).IsEqualTo(setupSucceeded ? 1 : 0);
+        await Assert.That(backend.GroupCount).IsEqualTo(remaining);
+        await Assert.That(backend.OwnedProjectDeletes).IsEqualTo(temporal && setupSucceeded ? 2 : 1);
+        await Assert.That(backend.ProjectCount).IsEqualTo(temporal ? 1 : 0);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(setupSucceeded);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!clean);
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(clean);
+    }
+
+    [Test]
     [Arguments("AddProjectGroup.Selection", "role-and-roles.supplied")]
     [Arguments("AddProjectGroup.Roles", "roles.value")]
     [Arguments("UpdateProjectGroupRoles", "roles.permanent")]
@@ -767,6 +837,31 @@ public sealed class InfisicalProjectFamilyTests
         NativeCaseResult result = await RunAsync(environment, Definition(operation, variant));
         await Assert.That(result.ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.RuntimeReads).IsGreaterThan(0);
+    }
+
+    [Test]
+    [Arguments("roleSlugs.value", "mixed-extra-invite-role", "effect-mismatch")]
+    [Arguments("principals.emails-and-usernames", "mixed-extra-invite-role", "effect-mismatch")]
+    [Arguments("roleSlugs.value", "mixed-good", "observed")]
+    [Arguments("principals.emails-and-usernames", "mixed-good", "observed")]
+    [Arguments("roleSlugs.omitted", "mixed-default-invite-role", "observed")]
+    public async Task OriginalProjectInviteObservesExactExplicitViewer(string variant, string mode, string reason)
+    {
+        await using var backend = new Backend(mode);
+        using NativeEnvironment environment = Environment(backend.Origin, mixed: true);
+        var result = await RunAsync(environment, Definition("MembershipMutationOperations.InviteProjectMembers", variant));
+
+        await Assert.That(backend.AdministrativeMemberMutations).IsEqualTo(1);
+        await Assert.That(backend.FaultApplied).IsEqualTo(mode != "mixed-good");
+        await Assert.That(backend.FirstAllowedReads).IsGreaterThan(0);
+        if (variant == "principals.emails-and-usernames")
+            await Assert.That(backend.SecondAllowedReads).IsGreaterThan(1);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed");
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(backend.OwnedProjectDeletes).IsEqualTo(1);
+        await Assert.That(backend.ProjectCount).IsEqualTo(1);
+        await Assert.That(backend.UnrelatedStatePreserved).IsTrue();
     }
 
     [Test]
@@ -951,13 +1046,14 @@ public sealed class InfisicalProjectFamilyTests
         NativeCaseResult result = await RunAsync(environment,
             Definition("ProjectTemplateOperations.CreateProjectTemplate", "permissions.literal"));
         await Assert.That(result.Passed).IsTrue();
-        string[] measured = ["scoped-administrative-rights",
-            "selected-runtime-identity", "permission-policy-entitlement",
+        string[] measured = ["permission-policy-entitlement",
             "intended-principal-permission-observer", "approved-sandbox-cleanup"];
         await Assert.That(environment.PrerequisiteResults(measured.Select(p =>
             new NativePrerequisiteKey("Infisical", "local", p)).ToArray()).All(p => p.Confirmed)).IsTrue();
         await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "selected-runtime-identity"),
             new("Infisical", "local", "selected-administrative-identity"),
+            new("Infisical", "local", "scoped-administrative-rights"),
             new("Infisical", "local", "separate-observer-identity"),
             new("Infisical", "local", "primary-permission-response-shapes"),
             new("Infisical", "local", "owned-origin-api-revision")]).All(p => !p.Confirmed)).IsTrue();
@@ -994,6 +1090,37 @@ public sealed class InfisicalProjectFamilyTests
     }
 
     [Test]
+    [Arguments(false, "good", "observed", 0, false)]
+    [Arguments(false, "witness-malformed", "missing-prerequisite", 1, true)]
+    [Arguments(false, "foreign-id", "missing-prerequisite", 2, true)]
+    [Arguments(true, "good", "observed", 0, false)]
+    [Arguments(true, "unavailable", "effect-mismatch", 0, true)]
+    [Arguments(true, "probe-malformed", "effect-mismatch", 1, true)]
+    [Arguments(true, "applied", "effect-mismatch", 0, false)]
+    public async Task OriginalTemplateProjectCreatesRequireCorroboratedOwnership(
+        bool remove, string fault, string reason, int remaining, bool incomplete)
+    {
+        await using var backend = new Backend("template-project-" + fault);
+        using NativeEnvironment environment = Environment(backend.Origin);
+        NativeCaseResult result = await RunAsync(environment, remove
+            ? Definition("ProjectTemplateOperations.DeleteProjectTemplate", "response.conditions-unprojected")
+            : Definition("ProjectTemplateOperations.CreateProjectTemplate", "permissions.literal"));
+
+        await Assert.That(backend.ProjectCreateDispatches).IsEqualTo(remove ? 2 : 1);
+        if (incomplete) await Assert.That(backend.TemplateFaultProjectIdDispatches).IsEqualTo(0);
+        if (fault == "foreign-id") await Assert.That(backend.ForeignProjectProtected).IsTrue();
+        await Assert.That(backend.ProjectCount).IsEqualTo(remaining);
+        await Assert.That(backend.TemplateCount).IsEqualTo(0);
+        await Assert.That(backend.OwnedProjectDeletes).IsEqualTo(remove && fault == "applied" ? 2 :
+            remove || !incomplete ? 1 : 0);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.EffectObserved).IsEqualTo(reason == "observed");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(incomplete);
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(!incomplete);
+    }
+
+    [Test]
     public async Task UnsupportedObserversRemainExplicitFailures()
     {
         using NativeEnvironment environment = Environment(new Uri("http://127.0.0.1:1/"));
@@ -1020,7 +1147,9 @@ public sealed class InfisicalProjectFamilyTests
         using NativeEnvironment environment = Environment(backend.Origin);
         var result = await RunAsync(environment, Definition("ProjectOperations.CreateTag",
             "input.organizationId-projectId-slug-color"));
-        await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.Passed).IsFalse();
+        await Assert.That(result.ReasonCode).IsEqualTo("missing-prerequisite");
+        await Assert.That(result.CleanupIncomplete).IsTrue();
         await Assert.That(backend.ForeignProjectProtected).IsTrue();
         await Assert.That(backend.ProjectCount).IsEqualTo(2);
     }
@@ -1240,6 +1369,31 @@ public sealed class InfisicalProjectFamilyTests
     }
 
     [Test]
+    [Arguments("good")]
+    [Arguments("uncertain")]
+    [Arguments("conflicting")]
+    public async Task OriginalTemporalMembershipRequiresCorroboratedControlProject(string fault)
+    {
+        var clock = new AuthorizationClock();
+        await using var backend = new Backend("temporal-control-" + fault, clock);
+        var expiry = new ControlledExpiryObserver(backend, clock);
+        using NativeEnvironment environment = Environment(backend.Origin, temporal: true);
+        var result = await RunAsync(environment, Definition("MembershipOperations.AddProjectIdentity.Selection",
+            "roles.relative-time"), expiry);
+
+        bool healthy = fault == "good";
+        await Assert.That(backend.ProjectCreateDispatches).IsEqualTo(2);
+        await Assert.That(backend.OwnedProjectDeletes).IsEqualTo(healthy ? 2 : 1);
+        await Assert.That(backend.ProjectCount).IsEqualTo(healthy ? 1 : 2);
+        await Assert.That(backend.UnrelatedStatePreserved).IsTrue();
+        if (!healthy) await Assert.That(backend.DisputedControlWrites).IsEqualTo(0);
+        await Assert.That(expiry.Arm is not null).IsEqualTo(healthy);
+        await Assert.That(result.ReasonCode).IsEqualTo(healthy ? "observed" : "missing-prerequisite");
+        await Assert.That(result.EffectObserved).IsEqualTo(healthy);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!healthy);
+    }
+
+    [Test]
     [Arguments("unbound-attempt")]
     [Arguments("bad-phase")]
     [Arguments("bad-phase-time")]
@@ -1358,7 +1512,8 @@ public sealed class InfisicalProjectFamilyTests
                 setup.CreateReceipt(reference), token);
             await Assert.That(created.IsSuccess).IsTrue();
         }
-        var attempt = new MembershipExpiryAttempt(Guid.NewGuid().ToString(), "fixture-characterization", Org,
+        var attempt = new MembershipExpiryAttempt(Guid.NewGuid().ToString(), "fixture-characterization",
+            NativeEnvironment.AdmittedManagementRelease, "fixture-deployment", Org,
             project, MembershipExpiryPrincipal.Identity, Runtime, Runtime,
             backend.MembershipSnapshot(project, Runtime)!["id"]!.GetValue<string>(), MembershipExpirySource.ControlledFixture);
         MembershipExpiryArm arm = await expiry.ArmAsync(new(attempt, "1m", 5), token);
@@ -1433,6 +1588,7 @@ public sealed class InfisicalProjectFamilyTests
         await using var backend = new Backend("temporal-good", clock);
         var expiry = new ControlledExpiryObserver(backend, clock, "lost-arm");
         var attempt = new MembershipExpiryAttempt(Guid.NewGuid().ToString(), "lost-arm-characterization",
+            NativeEnvironment.AdmittedManagementRelease, "fixture-deployment",
             Org, Guid.NewGuid().ToString(), MembershipExpiryPrincipal.Identity, Runtime, Runtime, null,
             MembershipExpirySource.ControlledFixture);
         bool lost = false;
@@ -1583,11 +1739,14 @@ public sealed class InfisicalProjectFamilyTests
     [Test]
     [Arguments("AddOrganizationGroup")]
     [Arguments("UpdateOrganizationGroupRoles")]
-    public async Task OrganizationGroupTemporalNativeProfileRequiresInjectedSourceBeforeOwnership(string method)
+    public async Task OrganizationGroupTemporalNativeProfileRequiresConfiguredSourceBeforeOwnership(string method)
     {
         await using var backend = new Backend("ownership-temporal-good");
         using NativeEnvironment environment = Environment(backend.Origin, temporal: true,
-            organizationTemporalPolicy: "RetainedInactive", organizationTemporalFault: "native-without-source");
+            organizationTemporalPolicy: "RetainedInactive", organizationTemporalFault: "native-without-source",
+            organizationExpiryDeployment: ExpiryDeployment,
+            declarations: [new("local", "Infisical", ExpiryDeployment, NativeEnvironment.AdmittedManagementRelease,
+                "runtime", "observer", "setup", "denied", "administrative")]);
         var result = await RunAsync(environment, Definition("MembershipOperations." + method, "roles.relative-time"));
         await Assert.That(result.ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(result.Passed).IsFalse();
@@ -1960,7 +2119,9 @@ public sealed class InfisicalProjectFamilyTests
 
     private static NativeEnvironment Environment(Uri origin, bool inputs = true,
         bool mixed = false, string? secondaryFault = null, bool temporal = false, string? temporalFault = null,
-        string? ownerFault = null, string? organizationTemporalPolicy = null, string? organizationTemporalFault = null)
+        string? ownerFault = null, string? organizationTemporalPolicy = null, string? organizationTemporalFault = null,
+        InfisicalLifecycleObservers.Settings? organizationExpiryChannel = null, string? organizationExpiryDeployment = null,
+        IReadOnlyList<NativeProviderScope>? declarations = null, Action<JsonObject>? configureFamilies = null)
     {
         var families = new Dictionary<string, object>();
         if (inputs)
@@ -2106,7 +2267,13 @@ public sealed class InfisicalProjectFamilyTests
             if (organizationTemporalFault == "owner-alias-denied") scope["groupOwner"]!["observerIdentityId"] = Denied;
             if (organizationTemporalFault == "native-without-source") profile["sourceProfile"] = "NativeProvider";
         }
-        return NativeEnvironment.Create(JsonSerializer.SerializeToElement(settings));
+        if (organizationExpiryChannel is not null)
+            settings["families"]!["C08-IM-Memberships"]!["observer"] =
+                JsonSerializer.SerializeToNode(organizationExpiryChannel, ExpiryJson);
+        if (organizationExpiryDeployment is not null)
+            settings["families"]!["C08-IM-Memberships"]!["scopes"]!["local"]!["temporal"]!["deploymentId"] = organizationExpiryDeployment;
+        configureFamilies?.Invoke(settings["families"]!.AsObject());
+        return NativeEnvironment.Create(JsonSerializer.SerializeToElement(settings), declaredScopes: declarations);
     }
 
     private sealed class AuthorizationClock : TimeProvider
@@ -2518,6 +2685,8 @@ public sealed class InfisicalProjectFamilyTests
         internal ControlledExpiryObserver? ExpiryObserver { get; set; }
         internal ControlledOrganizationExpiryObserver? OrganizationExpiryObserver { get; set; }
         internal Uri Origin { get; }
+        internal int IngressWrites => Volatile.Read(ref ingressWrites);
+        private int ingressWrites;
         internal int AdministrativeTagCreates { get; private set; }
         internal int AdministrativeProjectCreates { get; private set; }
         internal int ProjectObserverEnrollments { get; private set; }
@@ -2531,6 +2700,29 @@ public sealed class InfisicalProjectFamilyTests
         internal int SecondMembershipReads { get; private set; }
         internal int DeniedCanaryReads { get; private set; }
         internal int OwnedProjectDeletes { get; private set; }
+        internal int ProjectCreateDispatches { get; private set; }
+        internal int DisputedControlWrites { get; private set; }
+        private string? disputedControlId;
+        internal int TemplateFaultProjectIdDispatches { get; private set; }
+        private string? templateFaultProjectId;
+        internal int ProjectEnrollmentDispatches { get; private set; }
+        internal int ProjectProtectionClears { get; private set; }
+        internal int ProjectDeleteDispatches { get; private set; }
+        private bool ListSeedTrial => mode.StartsWith("list-seed-", StringComparison.Ordinal);
+        private string? listSeedId;
+        private string? listSeedName;
+        internal string? ListSeedRole { get; private set; }
+        internal List<string> ListSeedWrites { get; } = [];
+        internal int ListSeedLinks { get; private set; }
+        internal int ListSeedSelectedReads { get; private set; }
+        internal bool ListSeedPresent { get; private set; }
+        internal bool ListSeedForeignUntouched { get; private set; } = true;
+        private string? GroupSeedMode => mode.StartsWith("group-seed-", StringComparison.Ordinal) ? mode[11..] :
+            mode.StartsWith("temporal-group-seed-", StringComparison.Ordinal) ? mode[20..] : null;
+        internal string? GroupSeedId { get; private set; }
+        internal List<(string Id, string Credential)> GroupSeedDeletes { get; } = [];
+        internal int GroupSeedLinks { get; private set; }
+        internal int GroupSeedSelectedMutations { get; private set; }
         internal int OwnerGroupCreates { get; private set; }
         internal int OwnerUnlinkDispatches { get; private set; }
         internal int TargetGroupMutations { get; private set; }
@@ -2753,6 +2945,8 @@ public sealed class InfisicalProjectFamilyTests
                     }
                     string[] lines = Encoding.ASCII.GetString(header.ToArray()).Split("\r\n");
                     string[] request = lines[0].Split(' ');
+                    if (request[0] is not ("GET" or "HEAD" or "OPTIONS"))
+                        Interlocked.Increment(ref ingressWrites);
                     string role = lines.Single(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase)).Split(' ').Last();
                     int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?.Split(':')[1] ?? "0");
                     if (length is < 0 or > 65536) throw new InvalidOperationException("fixture-input");
@@ -2763,6 +2957,23 @@ public sealed class InfisicalProjectFamilyTests
                     lock (projects)
                     {
                         var uri = new Uri(Origin, request[1]);
+                        string[] path = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                        if (disputedControlId is not null && request[0] != "GET" &&
+                            path is [_, _, "projects", var disputeTarget, ..] &&
+                            (disputeTarget == disputedControlId || disputeTarget == ForeignProjectId))
+                            DisputedControlWrites++;
+                        if (templateFaultProjectId is not null && path is [_, _, "projects", var target, ..] &&
+                            (target == templateFaultProjectId || target == ForeignProjectId))
+                            TemplateFaultProjectIdDispatches++;
+                        if (path is [_, _, "projects"] && request[0] == "POST") ProjectCreateDispatches++;
+                        if (path is [_, _, "projects", _, "memberships", "identities", _] && request[0] == "POST")
+                            ProjectEnrollmentDispatches++;
+                        if (path is [_, _, "projects", _])
+                        {
+                            if (request[0] == "PATCH" && body["hasDeleteProtection"]?.GetValue<bool>() == false)
+                                ProjectProtectionClears++;
+                            if (request[0] == "DELETE") ProjectDeleteDispatches++;
+                        }
                         response = Handle(request[0], uri, role, body);
                         ExpiryObserver?.Capture(request[0], uri, role, body, response.Status);
                         OrganizationExpiryObserver?.Capture(request[0], uri, role, body, response.Status);
@@ -2799,6 +3010,8 @@ public sealed class InfisicalProjectFamilyTests
             if (role == "runtime" && credentialExpiresAt is { } expires && clock.GetUtcNow() >= expires)
                 return (401, new JsonObject());
             string[] path = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (ListSeedTrial && path.Length >= 3 && path[2] == "identities")
+                return ListSeedIdentity(method, path, body);
             bool organizationEndpoint = path.Length >= 3 && (path[2] == "groups" ||
                 path[2] == "organization" || path[2] == "organizations");
             if (organizationEndpoint && (mode.StartsWith("ownership-", StringComparison.Ordinal) ||
@@ -2934,14 +3147,25 @@ public sealed class InfisicalProjectFamilyTests
             if (path.Length >= 5 && path[2] == "organizations" && path[3] == "memberships")
                 return OrganizationGroupResponse(method, path, body, uri);
             if (path.Length < 3 || path[2] != "projects") return (404, new JsonObject());
+            if (GroupSeedMode is not null && path is [_, _, "projects", _, "memberships", "groups", ..] &&
+                role == "administrative" && method != "GET") GroupSeedSelectedMutations++;
             if (path.Length == 3)
             {
                 if (method == "POST")
                 {
+                    if (mode == "project-create-unavailable") return (503, new JsonObject());
                     JsonObject? template = null;
-                    if (body["template"] is not null && !templates.TryGetValue(Text(body, "template"), out template))
+                    bool missingTemplate = body["template"] is not null &&
+                        !templates.TryGetValue(Text(body, "template"), out template);
+                    if (missingTemplate && mode == "template-project-unavailable") return (503, new JsonObject());
+                    if (missingTemplate && mode is not ("template-project-probe-malformed" or "template-project-applied"))
                         return (404, new JsonObject());
                     string id = Guid.NewGuid().ToString();
+                    bool templateMalformed = missingTemplate
+                        ? mode == "template-project-probe-malformed"
+                        : mode == "template-project-witness-malformed";
+                    bool templateForeign = mode == "template-project-foreign-id";
+                    if (templateMalformed || templateForeign) templateFaultProjectId = id;
                     var project = new JsonObject
                     {
                         ["id"] = id,
@@ -2966,6 +3190,15 @@ public sealed class InfisicalProjectFamilyTests
                     };
                     projects.Add(id, project);
                     projectCreators.Add(id, role);
+                    if (ProjectCreateDispatches == 2 && mode is "temporal-control-uncertain" or "temporal-control-conflicting")
+                    {
+                        disputedControlId = id;
+                        if (mode == "temporal-control-uncertain") return (503, new JsonObject());
+                        var conflicting = project.DeepClone().AsObject();
+                        conflicting["id"] = ForeignProjectId;
+                        conflicting["_id"] = ForeignProjectId;
+                        return (200, Wrap("project", conflicting));
+                    }
                     if (role == "administrative") AdministrativeProjectCreates++;
                     if (mode == "cleanup-substitution" && projects.Count == 1)
                     {
@@ -3014,13 +3247,13 @@ public sealed class InfisicalProjectFamilyTests
                                     }).ToArray())
                                 });
                     }
-                    if (mode is "project-create-malformed" or "project-create-foreign-id")
+                    if (mode is "project-create-malformed" or "project-create-foreign-id" || templateMalformed || templateForeign)
                     {
                         var acknowledgement = project.DeepClone().AsObject();
-                        string responseId = mode == "project-create-malformed" ? "" : ForeignProjectId;
+                        string responseId = mode == "project-create-malformed" || templateMalformed ? "" : ForeignProjectId;
                         acknowledgement["id"] = responseId;
                         acknowledgement["_id"] = responseId;
-                        if (mode == "project-create-foreign-id")
+                        if (responseId == ForeignProjectId)
                         {
                             var foreign = project.DeepClone().AsObject();
                             foreign["id"] = ForeignProjectId;
@@ -3244,28 +3477,38 @@ public sealed class InfisicalProjectFamilyTests
         {
             bool identity = path.Length > 5 && path[5] == "identities";
             bool group = path.Length > 5 && path[5] == "groups";
+            if (ListSeedTrial && method == "GET" && path.Length == 6 &&
+                path[5] is "identities" or "available-identities" && credential == "administrative")
+                ListSeedSelectedReads++;
+            if (ListSeedTrial && path.Length == 6 && path[5] == "available-identities" && method == "GET")
+                return (200, new JsonObject
+                {
+                    ["identities"] = new JsonArray(new JsonObject { ["id"] = listSeedId, ["name"] = listSeedName })
+                });
+            if (ListSeedTrial && identity && method == "POST" && path[^1] == listSeedId) ListSeedLinks++;
             if (identity && path.Length == 6 && method == "GET")
             {
                 var query = uri.Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2))
                     .ToDictionary(p => Uri.UnescapeDataString(p[0]), p => Uri.UnescapeDataString(p[1]));
                 var rows = members.Where(m => m.Key.Project == project &&
-                    m.Key.Principal is Setup or Admin or Observer or Runtime).Select(m => new JsonObject
-                    {
-                        ["id"] = m.Value["id"]!.DeepClone(),
-                        ["identityId"] = m.Key.Principal,
-                        ["createdAt"] = Date,
-                        ["updatedAt"] = Date,
-                        ["roles"] = m.Value["roles"]!.DeepClone(),
-                        ["identity"] = new JsonObject
+                    (ListSeedTrial ? m.Key.Principal == listSeedId :
+                        m.Key.Principal is Setup or Admin or Observer or Runtime)).Select(m => new JsonObject
                         {
-                            ["id"] = m.Key.Principal,
-                            ["name"] = "fixture",
-                            ["orgId"] = Org,
-                            ["projectId"] = null,
-                            ["authMethods"] = new JsonArray(),
-                            ["activeLockoutAuthMethods"] = new JsonArray()
-                        }
-                    }).ToArray();
+                            ["id"] = m.Value["id"]!.DeepClone(),
+                            ["identityId"] = m.Key.Principal,
+                            ["createdAt"] = Date,
+                            ["updatedAt"] = Date,
+                            ["roles"] = m.Value["roles"]!.DeepClone(),
+                            ["identity"] = new JsonObject
+                            {
+                                ["id"] = m.Key.Principal,
+                                ["name"] = ListSeedTrial ? listSeedName : "fixture",
+                                ["orgId"] = Org,
+                                ["projectId"] = null,
+                                ["authMethods"] = new JsonArray(),
+                                ["activeLockoutAuthMethods"] = new JsonArray()
+                            }
+                        }).ToArray();
                 return (200, new JsonObject
                 {
                     ["identityMemberships"] = new JsonArray(rows.Skip(int.Parse(query["offset"]))
@@ -3313,8 +3556,18 @@ public sealed class InfisicalProjectFamilyTests
                     foreach (string user in selected)
                     {
                         JsonObject? previous = members.GetValueOrDefault((project, user));
-                        JsonObject changedMember = previous ?? NewMembership(new JsonArray(
-                            new JsonObject { ["role"] = body["roleSlugs"]?[0]?.DeepClone() ?? JsonValue.Create("viewer") }));
+                        var roles = new JsonArray(new JsonObject
+                        {
+                            ["role"] = body["roleSlugs"]?[0]?.DeepClone() ?? JsonValue.Create("viewer")
+                        });
+                        if (administrative && method == "POST" && user == selected[^1] &&
+                            (mode == "mixed-extra-invite-role" && body["roleSlugs"] is JsonArray ||
+                             mode == "mixed-default-invite-role" && !body.ContainsKey("roleSlugs")))
+                        {
+                            roles.Add(new JsonObject { ["role"] = "no-access", ["isTemporary"] = false });
+                            FaultApplied = true;
+                        }
+                        JsonObject changedMember = previous ?? NewMembership(roles);
                         bool ignore = administrative && user == SecondUser && mode == "mixed-missing-second-membership";
                         if (ignore) FaultApplied = true;
                         else if (method == "POST") members[(project, user)] = changedMember;
@@ -3429,7 +3682,7 @@ public sealed class InfisicalProjectFamilyTests
                         ["identity"] = new JsonObject
                         {
                             ["id"] = principal,
-                            ["name"] = "fixture",
+                            ["name"] = ListSeedTrial && principal == listSeedId ? listSeedName : "fixture",
                             ["orgId"] = Org,
                             ["projectId"] = null,
                             ["authMethods"] = new JsonArray(),
@@ -3472,6 +3725,70 @@ public sealed class InfisicalProjectFamilyTests
                 })
             });
         }
+        private (int, JsonNode) ListSeedIdentity(string method, string[] path, JsonObject body)
+        {
+            JsonObject Identity(string id, string name) => new()
+            {
+                ["id"] = id,
+                ["name"] = name,
+                ["orgId"] = Org,
+                ["hasDeleteProtection"] = false,
+                ["createdAt"] = Date,
+                ["updatedAt"] = Date
+            };
+            JsonObject MembershipRow(string id, string name, bool exact)
+            {
+                var identity = Identity(id, name);
+                identity.Remove("createdAt");
+                identity.Remove("updatedAt");
+                if (!exact) identity.Remove("orgId");
+                identity["authMethods"] = new JsonArray();
+                if (exact) identity["activeLockoutAuthMethods"] = new JsonArray();
+                var row = new JsonObject
+                {
+                    ["id"] = id,
+                    ["identityId"] = id,
+                    ["orgId"] = Org,
+                    ["role"] = "no-access",
+                    ["createdAt"] = Date,
+                    ["updatedAt"] = Date,
+                    ["identity"] = identity
+                };
+                if (exact) row["metadata"] = new JsonArray();
+                return row;
+            }
+            if (path.Length == 3 && method == "POST")
+            {
+                ListSeedRole = Text(body, "role");
+                listSeedName = Text(body, "name");
+                listSeedId = Guid.NewGuid().ToString();
+                if (mode == "list-seed-empty") return (503, new JsonObject());
+                ListSeedPresent = true;
+                if (mode == "list-seed-persisted") return (200, new JsonObject());
+                var created = Identity(listSeedId, listSeedName);
+                created["authMethods"] = new JsonArray();
+                created["metadata"] = new JsonArray();
+                return (200, Wrap("identity", created));
+            }
+            if (path.Length == 3)
+            {
+                var rows = new JsonArray(MembershipRow(ForeignProjectId, "unrelated-fixture", false));
+                if (ListSeedPresent) rows.Add(MembershipRow(listSeedId!, listSeedName!, false));
+                return (200, new JsonObject { ["identities"] = rows, ["totalCount"] = rows.Count });
+            }
+            if (method is "PATCH" or "DELETE")
+            {
+                ListSeedWrites.Add(method);
+                if (path[3] == ForeignProjectId) ListSeedForeignUntouched = false;
+            }
+            if (!ListSeedPresent || path[3] != listSeedId) return (404, new JsonObject());
+            if (method == "GET") return (200, Wrap("identity", MembershipRow(listSeedId!, listSeedName!, true)));
+            if (method == "DELETE") ListSeedPresent = false;
+            var result = Identity(listSeedId!, listSeedName!);
+            if (method == "PATCH") result["metadata"] = new JsonArray();
+            return (200, Wrap("identity", result));
+        }
+
         private (int, JsonNode) GroupResponse(string method, string[] path, string credential, JsonObject body)
         {
             if (credential == "runtime" && !groupPrincipals.Any(g => g.Value == Runtime &&
@@ -3482,6 +3799,8 @@ public sealed class InfisicalProjectFamilyTests
             if (path.Length == 3)
             {
                 if (method == "GET") return (200, new JsonArray(groups.Values.Select(g => g.DeepClone()).ToArray()));
+                if (GroupSeedMode == "rejected") return (403, new JsonObject());
+                if (GroupSeedMode == "unknown-empty") return (500, new JsonObject());
                 string id = Guid.NewGuid().ToString();
                 var group = new JsonObject
                 {
@@ -3494,9 +3813,35 @@ public sealed class InfisicalProjectFamilyTests
                 };
                 groups.Add(id, group);
                 organizationGroups.Add(id, NewMembership(new JsonArray(new JsonObject { ["role"] = "no-access" })));
+                if (GroupSeedMode is { } fault)
+                {
+                    GroupSeedId = id;
+                    if (fault == "unknown-present") return (200, new JsonObject());
+                    if (fault == "wrong-ack")
+                    {
+                        var response = group.DeepClone().AsObject();
+                        response["name"] = "different-acknowledged-name";
+                        return (200, response);
+                    }
+                    if (fault == "rejected-alias")
+                    {
+                        group["slug"] = "different-slug";
+                        return (403, new JsonObject());
+                    }
+                    if (fault == "alias-conflict")
+                    {
+                        var alias = group.DeepClone().AsObject();
+                        string other = Guid.NewGuid().ToString();
+                        alias["id"] = other;
+                        alias["name"] = "different-name";
+                        groups.Add(other, alias);
+                    }
+                }
                 return (200, group.DeepClone());
             }
             string groupId = path[3];
+            if (GroupSeedMode is not null && method == "DELETE")
+                GroupSeedDeletes.Add((groupId, credential));
             if (!groups.TryGetValue(groupId, out JsonObject? found)) return (404, new JsonObject());
             if (method == "GET" && path.Length == 5 && path[4] == "members")
             {
@@ -3512,16 +3857,26 @@ public sealed class InfisicalProjectFamilyTests
             }
             if (path.Length > 4 && path[4] == "machine-identities")
             {
+                if (GroupSeedMode is not null) GroupSeedLinks++;
                 groupPrincipals[groupId] = path[5];
                 return (200, new JsonObject { ["id"] = Guid.NewGuid().ToString() });
             }
             JsonObject result = (JsonObject)found.DeepClone();
             if (method == "GET") result["customRoleSlug"] = null;
+            if (method == "GET" && GroupSeedMode == "exact-disagreement") result["slug"] = "different-exact-slug";
             if (method == "DELETE")
             {
                 groups.Remove(groupId);
                 organizationGroups.Remove(groupId);
                 groupPrincipals.Remove(groupId);
+                if (GroupSeedMode == "late-residue")
+                {
+                    var residue = found.DeepClone().AsObject();
+                    string other = Guid.NewGuid().ToString();
+                    residue["id"] = other;
+                    residue["slug"] = "different-slug";
+                    groups.Add(other, residue);
+                }
             }
             return (200, result);
         }

@@ -19,12 +19,14 @@ internal static class OrganizationMembershipsEffects
         Func<ManagementRequest<ManagementPage<OrganizationMembershipSummary>>> request = () =>
             OrganizationMembershipOperations.ListOrganizationMemberships(c.OrganizationId);
         ManagementPage<OrganizationMembershipSummary> prepared = await c.NeedAsync(request, NativeIdentityRole.Observer, token);
-        c.Probe.Contract(prepared.IsComplete && prepared.Items.Count(m => m.User?.Id == userId &&
+        static bool UniqueIds(ManagementPage<OrganizationMembershipSummary> page) =>
+            page.Items.Select(m => m.Id).Distinct(StringComparer.Ordinal).Count() == page.Items.Count;
+        c.Probe.Contract(prepared.IsComplete && UniqueIds(prepared) && prepared.Items.Count(m => m.User?.Id == userId &&
             m.User.Username == username) == 1, NativeFailure.MissingPrerequisite);
         var expected = prepared.Items.ToDictionary(m => m.Id,
             m => (m.User!.Id, m.User.Username, m.Role, m.IsActive, m.Status));
         bool Match(ManagementPage<OrganizationMembershipSummary> page) => page.IsComplete &&
-            page.Items.Count == expected.Count && page.Items.All(m => m.User is not null &&
+            page.Items.Count == expected.Count && UniqueIds(page) && page.Items.All(m => m.User is not null &&
                 expected.TryGetValue(m.Id, out var before) &&
                 before == (m.User.Id, m.User.Username, m.Role, m.IsActive, m.Status));
         await c.CaseAsync(request, Match, async (_, ct) =>

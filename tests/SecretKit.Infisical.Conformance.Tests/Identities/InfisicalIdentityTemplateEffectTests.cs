@@ -10,6 +10,81 @@ namespace SecretKit.Infisical.Conformance.Tests;
 public sealed class InfisicalIdentityTemplateEffectTests
 {
     [Test]
+    [Arguments("used", "independent-effect", "", false, true, true)]
+    [Arguments("usage-unavailable", "independent-effect", "", false, true, true)]
+    [Arguments("usage-incomplete", "independent-effect", "", false, true, true)]
+    [Arguments("already-absent", "independent-effect", "", false, false, false)]
+    [Arguments("usage-unavailable-once", "independent-effect", "setup", false, false, false)]
+    [Arguments("good", "independent-effect", "administrative", true, false, false)]
+    [Arguments("good", "lost-response-no-replay", "administrative", true, false, false)]
+    [Arguments("good", "denied-authority", "denied,setup", true, false, false)]
+    [Arguments("good", "cancellation-boundary", "setup", true, false, false)]
+    public async Task OriginalSelectedTemplateDeleteRequiresPresentUnusedTarget(string mode, string boundary,
+        string deletionRoles, bool effect, bool remains, bool cleanupIncomplete)
+    {
+        await using var backend = new Backend(mode);
+        var result = await RunAsync(backend, "DeleteIdentityTemplate", "response.authMethod.Oidc", boundary);
+
+        await Assert.That(string.Join(',', backend.TemplateDeletes.Select(x => x.Role))).IsEqualTo(deletionRoles);
+        await Assert.That(backend.TemplateDeletes.All(x => x.Id == backend.CreatedTemplateId)).IsTrue();
+        await Assert.That(backend.TemplateCount).IsEqualTo(remains ? 1 : 0);
+        await Assert.That(result.EffectObserved).IsEqualTo(effect);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(cleanupIncomplete);
+        await Assert.That(result.ReasonCode).IsEqualTo(effect ? "observed" : "missing-prerequisite");
+    }
+
+    [Test]
+    [Arguments("good", "lost-response-no-replay", "observer-unavailable", 1, 0, 0)]
+    [Arguments("missing-ack", "independent-effect", "contract-mismatch", 1, 0, 0)]
+    [Arguments("used", "independent-effect", "cleanup-incomplete", 1, 1, 0)]
+    [Arguments("usage-unavailable", "independent-effect", "cleanup-incomplete", 1, 1, 0)]
+    [Arguments("good", "independent-effect", "observed", 0, 1, 1)]
+    [Arguments("good", "denied-authority", "observed", 0, 0, 0)]
+    [Arguments("good", "cancellation-boundary", "observed", 0, 0, 0)]
+    [Arguments("bad-exact", "independent-effect", "cleanup-incomplete", 1, 1, 0)]
+    [Arguments("local-invalid", "independent-effect", "observed", 0, 0, 0)]
+    [Arguments("missing-seed", "independent-effect", "missing-prerequisite", 1, 0, 0)]
+    [Arguments("missing-peer", "independent-effect", "missing-prerequisite", 1, 0, 1)]
+    public async Task OriginalTemplateCleanupRequiresValidatedCreateOwnership(string mode, string boundary,
+        string reason, int remaining, int attaches, int deletes)
+    {
+        await using var backend = new Backend(mode);
+        var (operation, variant) = mode switch
+        {
+            "local-invalid" => ("CreateLdapIdentityTemplate", "IdentityTemplateLdapFields.url.omitted"),
+            "missing-seed" => ("GetIdentityTemplate", "selector.exact"),
+            "missing-peer" => ("ListIdentityTemplates", "authMethod.Oidc"),
+            _ => ("CreateIdentityTemplate", "IdentityTemplateOidcFields.boundAudiences.value")
+        };
+        var result = await RunAsync(backend, operation, variant, boundary);
+        await Assert.That(backend.TemplateCount).IsEqualTo(remaining);
+        await Assert.That(backend.AttachRequests).IsEqualTo(attaches);
+        await Assert.That(backend.DeleteRequests).IsEqualTo(deletes);
+        if (mode == "local-invalid") await Assert.That(backend.AdministrativeMutations).IsEqualTo(0);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(remaining != 0);
+    }
+
+    [Test]
+    [Arguments("CreateLdapIdentityTemplate", "IdentityTemplateLdapFields.bindPassword.value", "lost-response-no-replay", "good", "observer-unavailable", 0, 0, 0, 1)]
+    [Arguments("CreateLdapIdentityTemplate", "IdentityTemplateLdapFields.bindPassword.value", "independent-effect", "good", "observed", 2, 4, 1, 0)]
+    [Arguments("CreateLdapIdentityTemplate", "IdentityTemplateLdapFields.bindPassword.value", "denied-authority", "missing-setup-template-ack", "missing-prerequisite", 0, 0, 0, 1)]
+    [Arguments("UpdateIdentityTemplateConfiguration", "IdentityTemplateLdapFields.bindPassword.value", "independent-effect", "missing-setup-template-ack", "missing-prerequisite", 0, 0, 0, 1)]
+    public async Task OriginalLdapTemplateRequiresAcknowledgementBeforeAttachOrLogin(string operation, string variant,
+        string boundary, string mode, string reason, int attaches, int logins, int deletes, int remaining)
+    {
+        await using var fixture = new LdapIdentityFixture(mode);
+        var result = await fixture.RunAsync(operation, variant, boundary);
+        await Assert.That(fixture.Source.Opened && fixture.Source.Closed).IsTrue();
+        await Assert.That(fixture.AttachRequests).IsEqualTo(attaches);
+        await Assert.That(fixture.LoginRequests).IsEqualTo(logins);
+        await Assert.That(fixture.TemplateDeleteRequests).IsEqualTo(deletes);
+        await Assert.That(fixture.ResidualCount).IsEqualTo(remaining);
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(remaining != 0);
+    }
+
+    [Test]
     public async Task LdapAllValidCreationVariantsConsumeTheirProtectedCredential()
     {
         string operation = "i.management.IdentityTemplateOperations.CreateLdapIdentityTemplate";
@@ -21,11 +96,17 @@ public sealed class InfisicalIdentityTemplateEffectTests
             {
                 await using var fixture = new LdapIdentityFixture("good");
                 var result = await fixture.RunAsync("CreateLdapIdentityTemplate", variant, caseName);
-                if (!result.Passed)
+                bool lostCreate = caseName == "lost-response-no-replay";
+                if (result.ReasonCode != (lostCreate ? "observer-unavailable" : "observed"))
                     throw new InvalidOperationException(variant + "/" + caseName + "/" + result.ReasonCode);
                 await Assert.That(fixture.Source.Opened && fixture.Source.Closed).IsTrue();
-                await Assert.That(fixture.ResidualCount).IsEqualTo(0);
-                if (caseName is "selected-contract" or "independent-effect" or "lost-response-no-replay")
+                await Assert.That(fixture.ResidualCount).IsEqualTo(lostCreate ? 1 : 0);
+                if (lostCreate)
+                {
+                    await Assert.That(result.CleanupIncomplete).IsTrue();
+                    await Assert.That(fixture.AttachRequests + fixture.LoginRequests + fixture.TemplateDeleteRequests).IsEqualTo(0);
+                }
+                else if (caseName is "selected-contract" or "independent-effect")
                     await Assert.That(fixture.Source.SuccessfulIdentityCount).IsEqualTo(2);
             }
     }
@@ -177,8 +258,14 @@ public sealed class InfisicalIdentityTemplateEffectTests
     {
         await using var backend = new Backend("good");
         var result = await RunAsync(backend, operation, variant, caseName);
-        await Assert.That(result.ReasonCode).IsEqualTo("observed");
-        await Assert.That(backend.TemplateCount).IsEqualTo(0);
+        bool lostCreate = caseName == "lost-response-no-replay" && operation == "CreateIdentityTemplate";
+        await Assert.That(result.ReasonCode).IsEqualTo(lostCreate ? "observer-unavailable" : "observed");
+        await Assert.That(backend.TemplateCount).IsEqualTo(lostCreate ? 1 : 0);
+        if (lostCreate)
+        {
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(backend.AttachRequests + backend.DeleteRequests).IsEqualTo(0);
+        }
         await Assert.That(backend.AdministrativeMutations).IsEqualTo(
             caseName is "cancellation-boundary" or "denied-authority" ? 0 :
             operation.StartsWith("Create", StringComparison.Ordinal) || operation.StartsWith("Update", StringComparison.Ordinal) ? 1 : 0);
@@ -254,6 +341,12 @@ public sealed class InfisicalIdentityTemplateEffectTests
         internal Uri Origin { get; }
         internal bool ForeignDeleted { get; private set; }
         internal int AdministrativeMutations { get; private set; }
+        internal int AttachRequests { get; private set; }
+        internal int DeleteRequests { get; private set; }
+        internal List<(string Role, string Id)> TemplateDeletes { get; } = [];
+        internal string? CreatedTemplateId { get; private set; }
+        private int usageRequests;
+        private bool usageRead;
         internal int TemplateCount => templates.Count;
 
         internal Backend(string mode)
@@ -292,9 +385,13 @@ public sealed class InfisicalIdentityTemplateEffectTests
                     string role = lines.Single(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))
                         .Split(' ')[^1];
                     string method = request[0];
+                    var uri = new Uri(Origin, request[1]);
+                    string[] route = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                    if (method == "DELETE" && route is ["api", "v1", "identity-templates", var templateId])
+                        TemplateDeletes.Add((role, templateId));
                     if (role == "administrative" && method != "GET") AdministrativeMutations++;
                     (int status, JsonNode payload) = role == "denied" ? (403, new JsonObject())
-                        : Handle(new Uri(Origin, request[1]), method, role, body);
+                        : Handle(uri, method, role, body);
                     byte[] bytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
                     try
                     {
@@ -316,6 +413,7 @@ public sealed class InfisicalIdentityTemplateEffectTests
                 if (method == "POST" && path.Length == 3)
                 {
                     string id = Guid.NewGuid().ToString();
+                    CreatedTemplateId = id;
                     var fields = body["templateFields"]!.DeepClone().AsObject();
                     string kind = body["authMethod"]!.GetValue<string>();
                     if (kind == "ldap") { fields.Remove("bindPass"); fields["hasBindPass"] = true; }
@@ -336,7 +434,8 @@ public sealed class InfisicalIdentityTemplateEffectTests
                         ["createdAt"] = Date,
                         ["updatedAt"] = Date
                     };
-                    return (200, templates[id].DeepClone());
+                    return (200, mode is "missing-ack" or "missing-seed" || mode == "missing-peer" && templates.Count == 2
+                        ? new JsonObject() : templates[id].DeepClone());
                 }
                 if (path.Length == 3 || path[^1] == "search")
                 {
@@ -357,7 +456,17 @@ public sealed class InfisicalIdentityTemplateEffectTests
                         : new JsonObject { ["templates"] = new JsonArray(rows.ToArray()), ["totalCount"] = rows.Count });
                 }
                 string selected = path[3];
-                if (path[^1] == "usage") return (200, new JsonArray());
+                if (path[^1] == "usage")
+                {
+                    usageRequests++;
+                    if (mode == "usage-unavailable" || mode == "usage-unavailable-once" && usageRequests == 1)
+                        return (500, new JsonObject());
+                    if (mode == "usage-incomplete") return (200, new JsonObject { ["totalCount"] = 1, ["items"] = new JsonArray() });
+                    if (mode == "used") return (200, new JsonArray(new JsonObject
+                    { ["identityId"] = ForeignId, ["identityName"] = "fixture-consumer" }));
+                    return (200, new JsonArray());
+                }
+                if (method == "DELETE") DeleteRequests++;
                 if (method == "DELETE" && selected == ForeignId)
                 {
                     ForeignDeleted = true;
@@ -385,7 +494,16 @@ public sealed class InfisicalIdentityTemplateEffectTests
                     templates.Remove(selected);
                     return (200, new JsonObject { ["message"] = "deleted" });
                 }
-                return (200, template.DeepClone());
+                var exact = template.DeepClone().AsObject();
+                if (mode == "already-absent" && method == "GET" && role == "observer")
+                    templates.Remove(selected); // The setup read succeeds; the subsequent preflight sees absence.
+                if (mode == "bad-exact" && method == "GET" && role == "observer")
+                {
+                    // The effect and fresh consumer see a good row; cleanup sees a discrepancy.
+                    if (usageRead) exact["name"] = "fixture-disputed-name";
+                    if (AttachRequests != 0) usageRead = true;
+                }
+                return (200, exact);
             }
             if (path[2] == "auth")
             {
@@ -393,6 +511,7 @@ public sealed class InfisicalIdentityTemplateEffectTests
                 bool kubernetes = path[3] == "kubernetes-auth";
                 if (method == "POST")
                 {
+                    AttachRequests++;
                     string template = body["templateId"]!.GetValue<string>();
                     var value = templates[template]["templateFields"]!.DeepClone().AsObject();
                     value["templateId"] = template;
@@ -456,6 +575,28 @@ public sealed class InfisicalIdentityTemplateEffectTests
                         ["updatedAt"] = Date
                     };
                 if (!identities.TryGetValue(id, out var identity)) return (404, new JsonObject());
+                if (method == "GET")
+                {
+                    var detail = identity.DeepClone().AsObject();
+                    detail.Remove("metadata");
+                    detail.Remove("createdAt");
+                    detail.Remove("updatedAt");
+                    detail["activeLockoutAuthMethods"] = new JsonArray();
+                    return (200, new JsonObject
+                    {
+                        ["identity"] = new JsonObject
+                        {
+                            ["id"] = id,
+                            ["identityId"] = id,
+                            ["orgId"] = Org,
+                            ["role"] = "member",
+                            ["createdAt"] = Date,
+                            ["updatedAt"] = Date,
+                            ["identity"] = detail,
+                            ["metadata"] = new JsonArray()
+                        }
+                    });
+                }
                 if (method == "DELETE") { identities.Remove(id); auth.Remove(id); }
                 var returned = identity.DeepClone().AsObject();
                 if (method is "PATCH" or "DELETE") returned.Remove("authMethods");

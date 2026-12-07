@@ -8,6 +8,7 @@ internal static class ProxyPatchEffects
 {
     internal static async ValueTask ExecuteAsync(ProjectFamilyContext c, GovernanceObservers observers, CancellationToken token)
     {
+        var admission = ProxyPatchTrial.Admit(c, observers);
         var backend = observers.Proxy ?? InfisicalProxyObserver.FromInputs(c.Environment) ??
             throw new NativeCaseFailureException("missing-input");
         ProxyPatchTrial? retainedTrial = null;
@@ -26,7 +27,7 @@ internal static class ProxyPatchEffects
         string renamed = ProjectFamilyContext.FreshName();
         // First registered, last cleaned: the journal proves all original work
         // settled after SDK resources and references have been removed.
-        var trial = await ProxyPatchTrial.OpenAsync(c, environment, name, renamed, observers.ProxyPatch,
+        var trial = await ProxyPatchTrial.OpenAsync(c, environment, name, renamed, admission,
             opened => retainedTrial = opened, token);
         string[] fixtureNames = [name + "-first", name + "-second", name + "-selected"];
         foreach (string owned in fixtureNames)

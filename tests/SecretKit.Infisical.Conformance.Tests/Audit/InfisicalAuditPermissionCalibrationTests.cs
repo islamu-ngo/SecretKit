@@ -26,6 +26,9 @@ public sealed class InfisicalAuditPermissionCalibrationTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45)); using var cap = SecretMaterial.FromText("audit-capability");
         var root = provider.Root(operation, action, boundary); var plan = new AuditPermissionPlan(root); var source = provider.Source.CreateClient();
         using var verifier = new AuditPermissionVerifier(root); var ownership = new AuditPermissionOwnership(root, plan);
+        var custody = new List<AuditPermissionSeedAttempt>(); var publication = new AuditPermissionPublicationProof(root, plan);
+        var writes = new List<AuditPermissionWriteAttempt>(); AuditPermissionPolicy[] beforePolicy = [];
+        string? membershipBeforeActivation = null;
         AuditPermissionIssued? issued = null;
         bool org = operation.EndsWith("OrganizationRole", StringComparison.Ordinal), template = operation.Contains("ProjectTemplate", StringComparison.Ordinal),
             privilege = operation.Contains("IdentityPrivilegeChange", StringComparison.Ordinal), create = operation.Split('.').Last().StartsWith("Create", StringComparison.Ordinal),
@@ -118,13 +121,23 @@ public sealed class InfisicalAuditPermissionCalibrationTests
         }
         finally
         {
-            try { Check(await source.StepAsync(root, AuditPermissionStep.Close, null, CancellationToken.None), AuditPermissionStep.Close); }
+            try
+            {
+                foreach (var step in new[] { AuditPermissionStep.Recover, AuditPermissionStep.Release })
+                {
+                    var packet = await source.StepAsync(root, step, null, CancellationToken.None);
+                    Check(packet, step); publication.Check(packet, true); publication.CheckAttempts(packet, custody);
+                    if (step == AuditPermissionStep.Recover) publication.CheckPolicyWrites(packet, writes, beforePolicy, null, membershipBeforeActivation);
+                }
+            }
             finally { issued?.Erase(); }
         }
         await InfisicalAuditPermissionEffectTests.Clean(provider);
         void Check(AuditPermissionPacket packet, AuditPermissionStep step)
         {
             verifier.Check(packet, step); ownership.Check(packet, step);
+            if (step == AuditPermissionStep.Arm) beforePolicy = packet.Policy.Payload.Content.Inventory;
+            if (step == AuditPermissionStep.Settle) membershipBeforeActivation = AuditPermissionContract.Hash(packet.Membership.Payload.Content);
             if (issued is not null) issued = issued with { Bindings = packet.Storage.Payload.Content.Bindings };
         }
         async Task<AuditPermissionReceipt> Original<T>(ManagementRequest<T> request, bool setup = false) where T : notnull
@@ -132,6 +145,7 @@ public sealed class InfisicalAuditPermissionCalibrationTests
             using (request)
             {
                 var client = env.CreateManagementClient(); var receipt = client.CreateReceipt(request);
+                writes.Add(AuditPermissionEffects.PolicyAttempt(root, plan, issued!, setup, request.Target.SecondaryId!, receipt));
                 var identity = setup ? NativeIdentityRole.Setup : boundary == "denied-authority" ? NativeIdentityRole.Denied : NativeIdentityRole.Administrative;
                 var barrier = !setup && boundary == "cancellation-boundary" ? new ProjectTokenBarrier(env.Tokens(identity)) : null;
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
@@ -170,7 +184,11 @@ public sealed class InfisicalAuditPermissionCalibrationTests
                     new(seed.Name, seed.Slug, new("closed-seed"), []));
                 var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Setup, issued.Id(seed.Organization), request.Target.ProjectId);
                 var receipt = client.CreateReceipt(request);
+                var seedAttempt = new AuditPermissionSeedAttempt(seed, root, org ? "/api/v1/organization/roles" :
+                    "/api/v1/projects/" + issued.Id(seed.Project) + "/roles", request.Target.SecondaryId!, receipt);
+                custody.Add(seedAttempt);
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
+                if (result.IsSuccess) seedAttempt.AcknowledgedId = result.Value.Id;
                 await Assert.That(result.IsSuccess).IsTrue(); await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
                 await Assert.That(result.Value.Permissions is { Count: 0 }).IsTrue();
                 seeded.Add(seed.Key, (result.Value.Id, request.Target.SecondaryId!));

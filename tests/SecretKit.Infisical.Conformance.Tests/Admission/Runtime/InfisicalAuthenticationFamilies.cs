@@ -136,7 +136,7 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
         clients = Enum.GetValues<NativeIdentityRole>().Select(environment.CreateClient).ToArray();
     }
 
-    internal async ValueTask InitializeAsync(CancellationToken token)
+    internal async ValueTask InitializeAsync(CancellationToken token, bool manageCleanup = true)
     {
         using var identityRequest = IdentityOperations.GetOrganizationIdentity(input.OrganizationId, input.IdentityId);
         SecretOutcome<IdentitySummary> identity = await ReadAsync(identityRequest, NativeIdentityRole.Observer, token);
@@ -146,7 +146,7 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
         // Only the independently identified, cleanup-authorized resource is ever deleted.
         ManagementPage<TokenAuthToken> baseline = await TokensAsync(token);
         probe.Contract(baseline.IsComplete && baseline.Items.Count == 0, NativeFailure.MissingPrerequisite);
-        owned = true;
+        owned = manageCleanup;
         await ReadSecretAsync(clients[(int)NativeIdentityRole.Setup], input.AllowedKey,
             SecretStatus.Success, token);
         await ReadSecretAsync(clients[(int)NativeIdentityRole.Runtime], input.AllowedKey,
@@ -176,7 +176,7 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
 
     internal async ValueTask ObserveLoginAsync(InfisicalAccessToken issued, double ttl, double maximum,
         string method, CancellationToken token, AuthenticationExpiryTrial? trial = null,
-        DispatchEvidence receipt = DispatchEvidence.NotDispatched)
+        DispatchEvidence receipt = DispatchEvidence.NotDispatched, bool recordEffect = true)
     {
         probe.Contract(ttl == input.ExpectedExpiresIn && maximum == input.ExpectedReportedMaximumTtl,
             NativeFailure.ContractMismatch);
@@ -184,7 +184,7 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
         {
             await trial.ObserveAsync(issued.Material, ttl, maximum, receipt,
                 (binding, phase, ct) => SampleExpiryAsync(issued.Material, binding, phase, ct), token);
-            probe.Effect(NativeObservation.Matched);
+            if (recordEffect) probe.Effect(NativeObservation.Matched);
             return;
         }
         await using var consumer = new InfisicalConnection(environment.Origin, new AuthenticationTokenSource(issued.Material), Network);
@@ -286,11 +286,12 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
         CancellationToken token, bool recordEffect = true)
     {
         ManagementPage<TokenAuthToken> rows = await TokensAsync(token);
-        TokenAuthToken? row = rows.Items.SingleOrDefault(t => t.Id == issued.Metadata.Id);
-        probe.Contract(rows.Items.Count == 1 && row is not null && row.IdentityId == input.IdentityId &&
+        probe.Contract(rows.Items.Count == 1, NativeFailure.EffectMismatch);
+        TokenAuthToken row = rows.Items[0];
+        probe.Contract(row.Id == issued.Metadata.Id && row.IdentityId == input.IdentityId &&
             row.IsAccessTokenRevoked is not null && (revoked is null || row.IsAccessTokenRevoked == revoked),
             NativeFailure.EffectMismatch);
-        await ReadWithTokenAsync(issued.AccessToken, row!.IsAccessTokenRevoked == true ?
+        await ReadWithTokenAsync(issued.AccessToken, row.IsAccessTokenRevoked == true ?
             SecretStatus.Denied : SecretStatus.Success, token);
         if (recordEffect) probe.Effect(NativeObservation.Matched);
     }
@@ -305,7 +306,8 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
         if (read.IsSuccess)
         {
             using SecretRead value = read.Value;
-            match &= value.Material.Reveal() == input.ExpectedValue;
+            match &= value.Material.Use(input.ExpectedValue,
+                static (actual, expected) => actual.SequenceEqual(expected.AsSpan()));
         }
         if (!match)
             probe.Effect(read.Status is SecretStatus.Unknown or SecretStatus.Unavailable ?

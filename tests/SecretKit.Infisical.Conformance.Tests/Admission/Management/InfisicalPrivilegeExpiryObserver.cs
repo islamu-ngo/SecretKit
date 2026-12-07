@@ -23,7 +23,8 @@ internal sealed class InfisicalPrivilegeExpiryObserver : IPrivilegeExpiryObserve
         this.source = source;
     }
 
-    internal static InfisicalPrivilegeExpiryObserver? FromInputs(NativeEnvironment environment, string family)
+    internal static InfisicalPrivilegeExpiryObserver? FromInputs(NativeEnvironment environment, string family,
+        HttpMessageHandler? transport = null)
     {
         JsonElement input = environment.RequireFamilyInput(family);
         if (!input.TryGetProperty("observer", out JsonElement settings)) return null;
@@ -44,7 +45,7 @@ internal sealed class InfisicalPrivilegeExpiryObserver : IPrivilegeExpiryObserve
             timeout.ValueKind != JsonValueKind.Number || !timeout.TryGetInt32(out _))
             throw new NativeCaseFailureException("missing-input");
         var channel = new InfisicalLifecycleObservers(new(new(endpoint.GetString()!),
-            credential.GetString()!, identity.GetString()!, timeout.GetInt32()));
+            credential.GetString()!, identity.GetString()!, timeout.GetInt32()), transport);
         return new(channel, identity.GetString()!);
     }
 
@@ -178,6 +179,7 @@ internal sealed class InfisicalPrivilegeExpiryObserver : IPrivilegeExpiryObserve
     private bool ValidIntent(PrivilegeExpiryIntent intent) =>
         intent is not null && intent.Attempt is { } attempt && Text(attempt.Id) && Text(attempt.CaseIdentity) &&
         Text(attempt.Operation) && Enum.IsDefined(attempt.Version) &&
+        attempt.ProviderVersion == NativeEnvironment.AdmittedManagementRelease && Text(attempt.DeploymentId) &&
         Text(attempt.OrganizationId) && Text(attempt.ProjectId) && Text(attempt.ProjectSlug) &&
         Text(attempt.IdentityId) && Text(attempt.MembershipId) && Text(attempt.PrivilegeSlug) &&
         (attempt.ExistingPrivilegeId is null || Text(attempt.ExistingPrivilegeId)) &&

@@ -19,7 +19,7 @@ public sealed class InfisicalLdapLoginObserverTests
     private static readonly DateTimeOffset Clock = DateTimeOffset.UnixEpoch.AddDays(1);
     private const string Id = "00000000-0000-0000-0000-000000000001";
     private static LdapDirectoryAttempt Attempt() =>
-        new("directory", "case", "v0.166.3", "deployment", Id, "owned-root", "ldaps://directory.invalid",
+        new("directory", "case", NativeEnvironment.AdmittedManagementRelease, "deployment", Id, "owned-root", "ldaps://directory.invalid",
             "cn=service,ou=owned-root", "ou=owned-root", "user", LdapLoginSource.ControlledFixture);
     private static LdapDirectoryCredentials Credentials()
     {
@@ -555,7 +555,7 @@ public sealed class InfisicalLdapLoginObserverTests
         var observer = service.Observer();
         var attempt = mode switch
         {
-            "version" => Attempt() with { ProviderVersion = "v0.166.4" },
+            "version" => Attempt() with { ProviderVersion = "v0.166.3" },
             "source" => Attempt() with { Source = (LdapLoginSource)99 },
             "organization" => Attempt() with { OrganizationId = "not-uuid" },
             "url" => Attempt() with { Url = "https://directory.invalid" },

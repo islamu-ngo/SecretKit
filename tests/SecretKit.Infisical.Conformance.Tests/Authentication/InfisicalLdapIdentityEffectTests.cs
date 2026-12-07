@@ -59,6 +59,9 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
     internal string Mode { get; }
     internal LdapFixtureSource Source { get; }
     internal int SelectedMutations { get; private set; }
+    internal int AttachRequests { get; private set; }
+    internal int TemplateDeleteRequests { get; private set; }
+    internal int LoginRequests { get; private set; }
     internal int AllowedReads { get; private set; }
     internal int DeniedReads { get; private set; }
     internal int AscendingSearches { get; private set; }
@@ -76,10 +79,13 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
         string? Metadata, DateTimeOffset? At, SecretStatus Status, string Name, string Template, string Membership);
     internal List<LoginEvent> Logins { get; } = [];
 
-    internal LdapIdentityFixture(string mode)
+    internal (int Matching, int Returned, int Reported) SelectedPage => backend.SelectedPage;
+    internal int[] ObserverLastLoginOffsets(string direction) => backend.ObserverLastLoginOffsets(direction);
+
+    internal LdapIdentityFixture(string mode, (int Matching, int Reported)? lastLoginBoundary = null)
     {
         Mode = mode;
-        backend = new(mode == "inventory-incomplete" ? mode : "good") { Ldap = this };
+        backend = new(mode == "inventory-incomplete" ? mode : "good") { Ldap = this, LastLoginBoundary = lastLoginBoundary };
         Source = new(this);
         foreach (string project in new[] { allowedProject, deniedProject })
         {
@@ -198,6 +204,7 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
                     ["updatedAt"] = Date
                 };
                 RecordMutation(id, role);
+                if (Mode == "missing-setup-template-ack" && role == "setup") return (200, new JsonObject());
                 return (200, templates[id].DeepClone());
             }
             if (path.Length == 3 || path[^1] == "search")
@@ -232,6 +239,7 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
             }
             if (method == "DELETE")
             {
+                TemplateDeleteRequests++;
                 if (Mode == "cleanup-failure") return (403, new JsonObject());
                 templates.Remove(selected); templatePasswords.Remove(selected);
                 return (200, new JsonObject { ["message"] = "deleted" });
@@ -244,6 +252,7 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
             string identity = path[^1];
             if (method == "POST")
             {
+                AttachRequests++;
                 string template = Text(body, "templateId");
                 consumers[identity] = (template, Mode == "fresh-consumer-wrong" ? WrongService : templatePasswords[template]);
                 backend.identities[identity]["authMethods"] = new JsonArray("ldap-auth");
@@ -333,6 +342,7 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
 
     private (int, JsonNode) Login(JsonObject body)
     {
+        LoginRequests++;
         string identity = Text(body, "identityId");
         bool service = consumers.TryGetValue(identity, out var config) && config.Password == ServicePassword;
         bool user = service && Text(body, "username") == "login-user" &&

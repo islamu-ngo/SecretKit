@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -34,11 +35,14 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
     internal List<Session> Sessions { get; } = [];
     internal List<Issued> Issuances { get; } = [];
     internal List<Mutation> Mutations { get; } = [];
+    private int providerMutationRequests;
+    internal int ProviderMutationRequests => Volatile.Read(ref providerMutationRequests);
     internal int FolderDeleteRequests { get; private set; }
     internal int DefinitionDeleteRequests { get; private set; }
     internal int LeaseDeleteRequests { get; private set; }
     internal Guid? CleanupReplacementId { get; private set; }
     internal Guid? CleanupReplacementLeaseId { get; private set; }
+    internal Guid? UnownedLeaseId { get; private set; }
     internal bool BorrowedRootIntact { get; private set; } = true;
     internal int ResidualCount { get { lock (folders) return definitions.Count + folders.Count + leases.Count + principals.Count; } }
     internal int RuntimeMutations => Mutations.Count(m => m.Role == "runtime");
@@ -58,6 +62,8 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
     internal int DefinitionCount { get { lock (folders) return definitions.Count; } }
     internal int LeaseCount { get { lock (folders) return leases.Count; } }
     internal int PrincipalCount { get { lock (folders) return principals.Count; } }
+    internal int FolderCount { get { lock (folders) return folders.Count; } }
+    internal void MarkBorrowedDamaged() { lock (folders) BorrowedRootIntact = false; }
     internal InfisicalSqlInputEffectSource Source { get; }
 
     internal InfisicalSqlInputEffectFixture(NativeSqlEngine engine, string mode = "good")
@@ -121,6 +127,8 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
                 }
                 string[] lines = Encoding.ASCII.GetString(headers.ToArray()).Split("\r\n");
                 string[] request = lines[0].Split(' ');
+                if (request[0] is "POST" or "PUT" or "PATCH" or "DELETE")
+                    Interlocked.Increment(ref providerMutationRequests);
                 string role = lines.FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?
                     .Split(' ').Last() ?? "";
                 int length = int.Parse(lines.FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))?
@@ -131,7 +139,7 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
                 var body = length == 0 ? new JsonObject() : JsonNode.Parse(bytes)!.AsObject();
                 (int Status, object Payload) result;
                 lock (folders) result = Handle(request[0], new(Origin, request[1]), role, body);
-                Array.Clear(bytes);
+                CryptographicOperations.ZeroMemory(bytes);
                 if (mode == "lost-seed" && role == "setup" && request[0] == "POST" &&
                     request[1] == "/api/v1/dynamic-secrets" && result.Status == 200)
                     return;
@@ -140,7 +148,7 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
                     $"HTTP/1.1 {result.Status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {response.Length}\r\nConnection: close\r\n\r\n"),
                     shutdown.Token);
                 await stream.WriteAsync(response, shutdown.Token);
-                Array.Clear(response);
+                CryptographicOperations.ZeroMemory(response);
             }
             catch (IOException) { }
             catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
@@ -196,6 +204,7 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
                 folders.Single(f => f.Value.Path == Text(body, "path")).Key,
                 Text(body, "defaultTTL"), Text(body, "maxTTL"), inputs,
                 body["metadata"]?.DeepClone(), body["usernameTemplate"]?.DeepClone());
+            definition = definition with { CommitSequence = sequence + 1 };
             definitions.Add(name, definition);
             Mutations.Add(new(++sequence, role, true, name, definition.Id.ToString()));
             return (200, new { dynamicSecret = Projection(definition) });
@@ -261,6 +270,15 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
                 CleanupReplacementId = replacement.Id;
                 CleanupReplacementLeaseId = reassigned.Id;
             }
+            if (!observingCleanup && mode == "cleanup-unowned-lease")
+            {
+                var existing = leases.Values.First(lease => lease.Definition == selected.Id);
+                Guid id = Guid.NewGuid();
+                var other = existing with { Id = id, User = "other-" + id.ToString("N"), Password = id.ToString("N") };
+                leases.Add(id, other);
+                principals.Add(other.User, other);
+                UnownedLeaseId = id;
+            }
             observingCleanup = true;
         }
         if (method == "GET" && observingCleanup && role == "observer" && mode == "cleanup-definition-mismatch")
@@ -276,6 +294,7 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
             {
                 selected = selected with
                 {
+                    CommitSequence = sequence + 1,
                     Inputs = merged,
                     DefaultTtl = data["defaultTTL"]?.GetValue<string>() ?? selected.DefaultTtl,
                     Metadata = data.ContainsKey("metadata") ? data["metadata"]?.DeepClone() : selected.Metadata,
@@ -318,6 +337,8 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
             var record = definitions.Values.Single(d => d.Id == definition);
             return new()
             {
+                ["committedDefinitionId"] = record.Id,
+                ["commitSequence"] = record.CommitSequence,
                 ["committedInputs"] = record.Inputs.DeepClone(),
                 ["metadata"] = record.Metadata?.DeepClone(),
                 ["usernameTemplate"] = record.UsernameTemplate?.DeepClone(),
@@ -355,10 +376,7 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
         token.ThrowIfCancellationRequested();
         lock (folders)
         {
-            bool authenticated = principals.TryGetValue(username.Reveal(), out var principal) &&
-                principal.Password == password.Reveal() && principal.Id == coordinate.LeaseId &&
-                principal.Definition == coordinate.DefinitionId && principal.Engine == coordinate.Engine &&
-                principal.Host == coordinate.Host && principal.Port == coordinate.Port && principal.Database == coordinate.Database;
+            bool authenticated = MatchPrincipalLocked(username, password, coordinate, out _);
             return ValueTask.FromResult(authenticated && action == "select" ? SecretStatus.Success : SecretStatus.Denied);
         }
     }
@@ -369,14 +387,44 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
         token.ThrowIfCancellationRequested();
         lock (folders)
         {
-            bool accepted = principals.TryGetValue(username.Reveal(), out var principal) &&
-                principal.Password == password.Reveal() && principal.Id == coordinate.LeaseId &&
-                principal.Definition == coordinate.DefinitionId && principal.Engine == coordinate.Engine &&
-                principal.Host == coordinate.Host && principal.Port == coordinate.Port && principal.Database == coordinate.Database;
+            bool accepted = MatchPrincipalLocked(username, password, coordinate, out var principal);
             return ValueTask.FromResult(new DynamicBackendFacts(coordinate,
                 accepted ? BackendAuthentication.Accepted : BackendAuthentication.Rejected,
                 accepted ? ["select"] : [], accepted ? ["write"] : [], accepted ? principal!.Expires : null));
         }
+    }
+
+    private bool MatchPrincipalLocked(SecretMaterial username, SecretMaterial password,
+        DynamicBackendCoordinate coordinate, out Issued? matched)
+    {
+        foreach (var candidate in principals.Values)
+        {
+            if (candidate.Id != coordinate.LeaseId || candidate.Definition != coordinate.DefinitionId ||
+                candidate.Engine != coordinate.Engine || candidate.Host != coordinate.Host ||
+                candidate.Port != coordinate.Port || candidate.Database != coordinate.Database)
+                continue;
+            byte[] expectedUser = Encoding.UTF8.GetBytes(candidate.User);
+            byte[] expectedPassword = Encoding.UTF8.GetBytes(candidate.Password);
+            try
+            {
+                bool userMatches = username.UseUtf8(expectedUser, static (actual, expected) =>
+                    actual.Length == expected.Length && CryptographicOperations.FixedTimeEquals(actual, expected));
+                bool passwordMatches = password.UseUtf8(expectedPassword, static (actual, expected) =>
+                    actual.Length == expected.Length && CryptographicOperations.FixedTimeEquals(actual, expected));
+                if (userMatches && passwordMatches)
+                {
+                    matched = candidate;
+                    return true;
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(expectedUser);
+                CryptographicOperations.ZeroMemory(expectedPassword);
+            }
+        }
+        matched = null;
+        return false;
     }
 
     private JsonObject Folder(string id, string? pathField = null, bool includeScope = false)
@@ -433,7 +481,7 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
     }
 
     private sealed record Definition(Guid Id, string Name, string FolderId, string DefaultTtl,
-        string MaximumTtl, JsonObject Inputs, JsonNode? Metadata, JsonNode? UsernameTemplate);
+        string MaximumTtl, JsonObject Inputs, JsonNode? Metadata, JsonNode? UsernameTemplate, long CommitSequence = 0);
     internal sealed record Issued(Guid Id, Guid Definition, string User, string Password, NativeSqlEngine Engine,
         string Host, int Port, string Database, DateTimeOffset Expires, string CreationStatement)
     {

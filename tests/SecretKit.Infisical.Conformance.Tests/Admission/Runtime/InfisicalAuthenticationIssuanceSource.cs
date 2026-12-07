@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using SecretKit.Core;
 
@@ -15,30 +14,34 @@ internal sealed class InfisicalAuthenticationIssuanceSource(InfisicalLifecycleOb
     public AuthenticationIssuanceKind Kind => kind;
     private readonly object gate = new();
     private readonly Dictionary<string, Session> sessions = [];
+    private readonly HashSet<string> nonces = new(StringComparer.Ordinal);
     private sealed class Session(string hash)
     {
         internal string Hash { get; } = hash;
         internal int Stage;
-        internal bool Busy, Failed, Closed, Captured;
+        internal bool Busy, Failed, Closed, Released, Captured;
+        internal (string RecoverEvent, string CensusHash)? Fence;
     }
     public async ValueTask<AuthenticationIssuancePacket> StepAsync(AuthenticationIssuanceRoot root,
         AuthenticationIssuanceStep step, SecretMaterial? capability, ReadOnlyMemory<byte> correlationKey,
         CancellationToken token)
     {
+        AuthenticationIssuanceContract.Require(step is not (AuthenticationIssuanceStep.Close or
+            AuthenticationIssuanceStep.Recover or AuthenticationIssuanceStep.Release));
         Session session;
         lock (gate)
         {
             string hash = AuthenticationIssuanceContract.Hash(root);
             if (step == AuthenticationIssuanceStep.Reserve)
                 AuthenticationIssuanceContract.Require(root.Source == Identity && root.Kind == Kind &&
+                    !sessions.ContainsKey(root.Id) && nonces.Add(root.Nonce) &&
                     sessions.TryAdd(root.Id, new(hash)), "missing-input");
             AuthenticationIssuanceContract.Require(sessions.TryGetValue(root.Id, out var candidate) &&
                 candidate.Hash == hash && !candidate.Busy && !candidate.Closed &&
-                (step == AuthenticationIssuanceStep.Close || !candidate.Failed && candidate.Stage == (int)step) &&
+                !candidate.Failed && candidate.Stage == (int)step &&
                 (step == AuthenticationIssuanceStep.Arm ? correlationKey.Length == 32 : correlationKey.IsEmpty));
             session = candidate!; session.Busy = session.Failed = true;
-            if (step == AuthenticationIssuanceStep.Close) session.Closed = true;
-            else session.Stage++;
+            session.Stage++;
         }
         try
         {
@@ -48,11 +51,65 @@ internal sealed class InfisicalAuthenticationIssuanceSource(InfisicalLifecycleOb
                 w.WriteNumber("step", (int)step);
                 if (!correlationKey.IsEmpty) w.WriteBase64String("correlationKey", correlationKey.Span);
                 if (capability is not null)
-                {
-                    char[] chars = capability.ExportCharacters();
-                    try { w.WriteString("capability", chars); }
-                    finally { Array.Clear(chars); }
-                }
+                    capability.Use(w, static (value, writer) => writer.WriteString("capability", value));
+            }, token);
+            lock (gate) session.Failed = false;
+            return packet;
+        }
+        finally { lock (gate) session.Busy = false; }
+    }
+    public async ValueTask<AuthenticationIssuancePacket> RecoverAsync(AuthenticationIssuanceRoot root, CancellationToken token)
+    {
+        Session session;
+        lock (gate)
+        {
+            string hash = AuthenticationIssuanceContract.Hash(root);
+            AuthenticationIssuanceContract.Require(sessions.TryGetValue(root.Id, out var candidate) &&
+                candidate.Hash == hash && !candidate.Busy && !candidate.Closed, "cleanup-incomplete");
+            session = candidate!;
+            session.Busy = session.Failed = session.Closed = true;
+        }
+        try
+        {
+            var packet = await channel.PostAsync<AuthenticationIssuancePacket>("authentication-issuance/step", w =>
+            {
+                w.WritePropertyName("root"); JsonSerializer.Serialize(w, root, AuthenticationIssuanceContract.Options);
+                w.WriteNumber("step", (int)AuthenticationIssuanceStep.Recover);
+            }, token);
+            if (AuthenticationIssuanceCensus.Releasable(root, packet))
+            {
+                var census = AuthenticationIssuanceCensus.From(packet);
+                lock (gate) session.Fence = (census.RecoverEvent, census.Fingerprint());
+            }
+            lock (gate) session.Failed = false;
+            return packet;
+        }
+        finally { lock (gate) session.Busy = false; }
+    }
+    public async ValueTask<AuthenticationIssuancePacket> ReleaseAsync(AuthenticationIssuanceRoot root,
+        AuthenticationIssuanceRelease release, CancellationToken token)
+    {
+        Session session;
+        lock (gate)
+        {
+            string hash = AuthenticationIssuanceContract.Hash(root);
+            AuthenticationIssuanceContract.Require(sessions.TryGetValue(root.Id, out var candidate) &&
+                candidate.Hash == hash && !candidate.Busy && candidate.Closed && !candidate.Released &&
+                candidate.Fence is { } fence && fence.RecoverEvent == release.RecoverEvent &&
+                fence.CensusHash == release.CensusHash, "cleanup-incomplete");
+            session = candidate!;
+            session.Fence = null;
+            session.Released = true;
+            session.Busy = session.Failed = true;
+        }
+        try
+        {
+            var packet = await channel.PostAsync<AuthenticationIssuancePacket>("authentication-issuance/step", w =>
+            {
+                w.WritePropertyName("root"); JsonSerializer.Serialize(w, root, AuthenticationIssuanceContract.Options);
+                w.WriteNumber("step", (int)AuthenticationIssuanceStep.Release);
+                w.WriteString("recoverEvent", release.RecoverEvent);
+                w.WriteString("censusHash", release.CensusHash);
             }, token);
             lock (gate) session.Failed = false;
             return packet;
@@ -77,22 +134,19 @@ internal sealed class InfisicalAuthenticationIssuanceSource(InfisicalLifecycleOb
                 w.WritePropertyName("root"); JsonSerializer.Serialize(w, root, AuthenticationIssuanceContract.Options);
                 w.WriteString("captureEvent", captureEvent);
             }, token);
-            char[]? chars = null;
             try
             {
                 AuthenticationIssuanceContract.Require(result.CaptureEvent == captureEvent &&
                     result.Material.Length is > 0 and <= 16384 &&
                     result.Material.All(b => b > 32 && b < 127));
-                chars = Encoding.UTF8.GetChars(result.Material);
                 token.ThrowIfCancellationRequested();
-                var captured = new AuthenticationIssuanceCaptured(result.CaptureEvent, SecretMaterial.FromText(chars));
+                var captured = new AuthenticationIssuanceCaptured(result.CaptureEvent, SecretMaterial.FromUtf8(result.Material));
                 lock (gate) session.Failed = false;
                 return captured;
             }
             finally
             {
                 CryptographicOperations.ZeroMemory(result.Material);
-                if (chars is not null) Array.Clear(chars);
             }
         }
         finally { lock (gate) session.Busy = false; }

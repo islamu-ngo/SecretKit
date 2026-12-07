@@ -18,10 +18,13 @@ internal sealed class InfisicalRotationMutationFixtureSource(InfisicalRotationMu
     internal List<byte[]> Buffers { get; } = [];
     internal int Opens { get; private set; }
     internal int Arms { get; private set; }
-    internal int Closes { get; private set; }
+    internal int Recoveries { get; private set; }
+    internal int Releases { get; private set; }
+    internal int ReleaseRequests { get; private set; }
     internal int Registrations { get; private set; }
     internal RotationMutationRoot? OriginalRoot => root;
-    internal RotationMutationRoot? ClosedRoot { get; private set; }
+    internal RotationMutationStamp? RecoveryFence => fixture.RecoveryFence;
+    internal RotationMutationStamp? RecoveredStamp { get; private set; }
     internal RotationMutationSettlement? Settlement { get; private set; }
     internal Action<string, JsonObject>? Change { get; set; }
     internal InfisicalRotationMutationSource Client() => new(new(
@@ -40,15 +43,18 @@ internal sealed class InfisicalRotationMutationFixtureSource(InfisicalRotationMu
             using var document = JsonDocument.Parse(bodyBytes);
             var body = document.RootElement;
             string route = request.RequestUri!.AbsolutePath.Split('/').Last();
-            object facts = route switch
+            if (route == "close") return new(HttpStatusCode.Gone);
+            object? facts = route switch
             {
                 "open" => Open(body),
                 "arm" => Arm(body),
                 "settle" => await Settle(body, token),
                 "authenticate" => Authenticate(body),
-                "close" => await Close(body, token),
+                "recover" => await Recover(body, token),
+                "release" => Release(body),
                 _ => throw new InvalidOperationException("fixture-route")
             };
+            if (facts is null) return new(HttpStatusCode.Conflict);
             if (fixture.Mode == "lost-" + route) throw new HttpRequestException("controlled-source-response-withheld");
             var node = JsonSerializer.SerializeToNode(facts, InfisicalRotationMutationFixture.Json)!.AsObject();
             Change?.Invoke(route, node);
@@ -78,7 +84,7 @@ internal sealed class InfisicalRotationMutationFixtureSource(InfisicalRotationMu
         Registrations++;
         return binding = new(Stamp(), true, true, true, true, fixture.IdentityInventoryQualified,
             fixture.Mode != "echo-source", fixture.SetupAuthenticationJournal[0],
-            !fixture.SetupAuthenticationJournal[1], fixture.SetupAuthenticationJournal[2]);
+            !fixture.SetupAuthenticationJournal[1], fixture.SetupAuthenticationJournal[2], fixture.Ownership());
     }
 
     private RotationMutationArm Arm(JsonElement body)
@@ -111,8 +117,8 @@ internal sealed class InfisicalRotationMutationFixtureSource(InfisicalRotationMu
                 RotationMutationEvent.None,
             fixture.AttributedAttempt, fixture.SchedulerJournal.Count == 1,
             fixture.Mode != "native-clock", fixture.OriginalTerminal && fixture.Pending == 0,
-            fixture.QueuedDeliveries, fixture.OpportunityBaseline, fixture.Generation, fixture.Fields(fixture.Generation),
-            fixture.HistoryComplete, fixture.PreviousAccepted, fixture.OverwrittenRetired, fixture.IdentityInventoryQualified);
+            fixture.QueuedDeliveries, fixture.Label(fixture.OpportunityBaseline), fixture.Label(fixture.Generation), fixture.Fields(fixture.Generation),
+            fixture.HistoryComplete, fixture.PreviousAccepted, fixture.OverwrittenRetired, fixture.IdentityInventoryQualified, fixture.Ownership());
     }
 
     private RotationMutationAuthentication Authenticate(JsonElement body)
@@ -130,13 +136,24 @@ internal sealed class InfisicalRotationMutationFixtureSource(InfisicalRotationMu
             allowed ? ["read"] : [], denied ? ["write"] : []);
     }
 
-    private async ValueTask<RotationMutationCleanup> Close(JsonElement body, CancellationToken token)
+    private async ValueTask<RotationMutationRecovery> Recover(JsonElement body, CancellationToken token)
     {
         var original = body.GetProperty("root").Deserialize<RotationMutationRoot>(InfisicalRotationMutationFixture.Json)!;
-        RotationMaterialTrial.Require(original == root, "cleanup-incomplete");
-        Closes++;
-        ClosedRoot = original;
-        var result = await fixture.CleanupAsync(original, token);
+        RotationMaterialTrial.Require(original == root && Recoveries == 0, "cleanup-incomplete");
+        Recoveries++;
+        var result = await fixture.RecoverAsync(Stamp(), Registrations, token);
+        RecoveredStamp = result.Stamp;
+        return result;
+    }
+
+    private RotationMutationCleanup? Release(JsonElement body)
+    {
+        ReleaseRequests++;
+        var fence = body.GetProperty("fence").Deserialize<RotationMutationStamp>(InfisicalRotationMutationFixture.Json)!;
+        if (!body.TryGetProperty("censusHash", out var hash) || hash.ValueKind != JsonValueKind.String) return null;
+        var result = fixture.Release(fence, hash.GetString()!, Registrations);
+        if (result is null) return null;
+        Releases++;
         Registrations = 0;
         return result;
     }

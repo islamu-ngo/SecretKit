@@ -18,7 +18,7 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
         var input = fixture.Input();
         var row = InfisicalPeriodicRenewalTests.Row("RenewAsync", "lifetime.Finite", "independent-effect");
         var root = new PeriodicRenewalRoot(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, row.Key.Operation, row.Key.Variant, row.Key.Case, "v0.166.3",
+            row.Key.Identity, row.Key.Operation, row.Key.Variant, row.Key.Case, NativeEnvironment.AdmittedRuntimeRelease,
             input.Deployment, input.SourceIdentity, input.Epoch, input.Source, input.IdentityId,
             input.TokenRow, true, PeriodicRenewalBoundary.None);
         using var borrowed = SecretMaterial.FromText("runtime");
@@ -47,11 +47,18 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
         }
         finally
         {
-            var cleanup = await source.CloseAsync(root, deadline.Token);
-            // A foreign attempt is not hidden by a complete/empty snapshot.
-            await Assert.That(cleanup.ExcludesLateWork).IsFalse();
-            await Assert.That(cleanup.OriginalTerminal && cleanup.OwnedCapturedResourcesAbsent &&
-                cleanup.BorrowedIdentityAndGrants && cleanup.QualifiedLifetimePreserved).IsTrue();
+            var recovery = await source.RecoverAsync(root, deadline.Token);
+            // A foreign attempt is not hidden by a complete/empty snapshot and cannot authorize removal.
+            await Assert.That(recovery.ExcludesLateWork).IsFalse();
+            await Assert.That(recovery.Releasable).IsFalse();
+            await Assert.That(recovery.ForeignRequests).IsEqualTo(1);
+            await Assert.That(recovery.OriginalTerminal && recovery.BorrowedIdentityAndGrants &&
+                recovery.OwnedCaptures.Length == 1).IsTrue();
+            await Assert.That(fixture.Source.RecoveryFence).IsNull();
+            await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+            await Assert.That(fixture.CapturedResources).IsEqualTo(1);
+            await Assert.That(fixture.Source.Registrations).IsEqualTo(1);
+            await Assert.That(fixture.Source.CopiesDestroyed).IsFalse();
         }
 
         InfisicalPeriodicTokenSession Session() => new(fixture.Origin, borrowed, fixture.SessionInput().Evidence,
@@ -74,18 +81,24 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
         bool interrupted = dispatch && boundary is "cancellation-boundary" or "lost-response-no-replay";
         var source = fixture.Source.Client();
         var root = new PeriodicRenewalRoot(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, row.Key.Operation, variant, boundary, "v0.166.3", input.Deployment,
+            row.Key.Identity, row.Key.Operation, variant, boundary, NativeEnvironment.AdmittedRuntimeRelease, input.Deployment,
             input.SourceIdentity, input.Epoch, input.Source, input.IdentityId, input.TokenRow, dispatch,
             !interrupted ? PeriodicRenewalBoundary.None : boundary == "cancellation-boundary" ?
                 PeriodicRenewalBoundary.RequestCaptured : PeriodicRenewalBoundary.ResponseWithheld);
         using var borrowed = SecretMaterial.FromText(boundary == "denied-authority" ? "denied" : "runtime");
         using var capability = SecretMaterial.FromText(input.Capability);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        PeriodicRenewalBinding? opened = null;
+        PeriodicRenewalArm? armed = null;
+        PeriodicRenewalArrival? arrived = null;
+        PeriodicRenewalSettlement? accepted = null;
+        PeriodicRenewalReceipt? local = null;
+        bool armAttempted = false;
         PeriodicRenewalCleanup? cleanup = null;
         // Root and cleanup owner precede Open, without using the production trial.
         try
         {
-            var binding = await source.OpenAsync(root, borrowed, capability, deadline.Token);
+            var binding = opened = await source.OpenAsync(root, borrowed, capability, deadline.Token);
             await Assert.That(binding.Lifetime).IsEqualTo(fixture.Baseline);
             await Assert.That(binding.ExactCredentialRowJoin && binding.IndependentJournal).IsTrue();
             await using var session = new InfisicalPeriodicTokenSession(fixture.Origin,
@@ -97,7 +110,8 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
                 await Assert.That(expiry.NaturalExpiry && expiry.InjectedClock).IsTrue();
                 await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.Expired);
             }
-            var arm = await source.ArmAsync(binding, deadline.Token);
+            armAttempted = true;
+            var arm = armed = await source.ArmAsync(binding, deadline.Token);
             InfisicalAccessToken? actual = null;
             SecretStatus status = SecretStatus.Unknown;
             try
@@ -107,7 +121,7 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
                     Task<PeriodicRenewalArrival> arrival = source.AwaitBoundaryAsync(arm, deadline.Token).AsTask();
                     using var waiter = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
                     Task<SecretOutcome<InfisicalTokenRenewal>> execution = session.RenewAsync(waiter.Token).AsTask();
-                    var signal = await arrival;
+                    var signal = arrived = await arrival;
                     await Assert.That(signal.RequestId).IsEqualTo(fixture.Requests.Single().RequestId);
                     await Assert.That(signal.CredentialHandle).IsEqualTo(binding.CredentialHandle);
                     waiter.Cancel();
@@ -137,8 +151,8 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
                 }
                 await session.StopAsync();
                 var original = session.LastRenewal;
-                var receipt = new PeriodicRenewalReceipt(original?.Evidence, status);
-                var settled = await source.SettleAsync(arm, receipt, deadline.Token);
+                var receipt = local = new PeriodicRenewalReceipt(original?.Evidence, status);
+                var settled = accepted = await source.SettleAsync(arm, receipt, deadline.Token);
                 bool committed = dispatch && boundary is not ("denied-authority" or "cancellation-boundary");
                 await Assert.That(fixture.Requests.Count).IsEqualTo(dispatch ? 1 : 0);
                 await Assert.That(fixture.Commits.Count).IsEqualTo(committed ? 1 : 0);
@@ -186,7 +200,9 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
                     await Assert.That(await Read(observer, "allowed")).IsEqualTo(SecretStatus.Success);
                 }
                 else await Assert.That(fixture.Source.Deliveries).IsEqualTo(0);
-                cleanup = await source.CloseAsync(root, deadline.Token);
+                var recovered = await source.RecoverAsync(root, deadline.Token);
+                var release = PeriodicRenewalRelease.Admit(root, fixture.Baseline, recovered, local, opened, armed, arrived, accepted, armAttempted);
+                cleanup = await source.ReleaseAsync(release, deadline.Token);
                 await Assert.That(ReferenceEquals(original, session.LastRenewal) &&
                     receipt.Evidence == session.LastRenewal?.Evidence).IsTrue();
             }
@@ -194,13 +210,23 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
         }
         finally
         {
-            cleanup ??= await source.CloseAsync(root, CancellationToken.None);
+            if (cleanup is null)
+            {
+                try
+                {
+                    var recovered = await source.RecoverAsync(root, CancellationToken.None);
+                    var release = PeriodicRenewalRelease.Admit(root, fixture.Baseline, recovered, local, opened, armed, arrived, accepted, armAttempted);
+                    cleanup = await source.ReleaseAsync(release, CancellationToken.None);
+                }
+                catch (Exception) { }
+            }
         }
-        await Assert.That(cleanup.OriginalTerminal && cleanup.ExcludesLateWork &&
+        await Assert.That(cleanup).IsNotNull();
+        await Assert.That(cleanup!.OriginalTerminal && cleanup.ExcludesLateWork &&
             cleanup.BorrowedIdentityAndGrants && cleanup.QualifiedLifetimePreserved &&
             cleanup.OwnedCapturedResourcesAbsent && cleanup.PrivateCopiesDestroyed).IsTrue();
         await Assert.That(fixture.Source.Opens).IsEqualTo(1);
-        await Assert.That(fixture.Source.Closes).IsEqualTo(1);
+        await Assert.That((fixture.Source.Recoveries, fixture.Source.Releases)).IsEqualTo((1, 1));
         await Assert.That(fixture.CapturedResources + fixture.Source.Registrations + fixture.PendingWork).IsEqualTo(0);
         await Assert.That(fixture.Source.Buffers.All(b => b.All(v => v == 0))).IsTrue();
 

@@ -16,7 +16,8 @@ internal static class AuthenticationIssuanceEffects
 {
     internal static async ValueTask<AuthenticationIssuanceTrial?> OpenAsync(NativeEnvironment environment,
         NativeCaseDefinition definition, AuthenticationFixtureInput fixture, string method,
-        IAuthenticationIssuanceSource? supplied, Action<AuthenticationIssuanceTrial> retain, CancellationToken token)
+        IAuthenticationIssuanceSource? supplied, Action<AuthenticationIssuanceTrial> retain, CancellationToken token,
+        HttpMessageHandler? observerTransport = null)
     {
         if (!AuthenticationIssuanceContract.Owns(definition) ||
             !AuthenticationIssuanceContract.Interrupted(definition.Key.Case)) return null;
@@ -34,8 +35,11 @@ internal static class AuthenticationIssuanceEffects
         AuthenticationIssuanceContract.ValidateProfile(input.Profile);
         AuthenticationIssuanceContract.Require(AuthenticationIssuanceContract.Text(input.Capability) &&
             AuthenticationIssuanceContract.Text(input.ObserverIdentity), "missing-input");
+        if (supplied is null)
+            AuthenticationIssuanceContract.Require(environment.DeclaresScope(definition.Key.Scope,
+                input.Profile.Deployment, NativeEnvironment.AdmittedRuntimeRelease), "missing-input");
         var source = supplied ?? new InfisicalAuthenticationIssuanceSource(
-            new(input.Observer), input.Observer.Identity);
+            new(input.Observer, observerTransport), input.Observer.Identity);
         var root = new AuthenticationIssuanceRoot(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"),
             environment.Origin.AbsoluteUri, definition.Key.Operation, definition.Member, definition.Key.Variant,
             definition.Key.Case, definition.Key.Scope, source.Identity, source.Kind, input.Profile,
@@ -46,11 +50,10 @@ internal static class AuthenticationIssuanceEffects
         return await AuthenticationIssuanceTrial.OpenAsync(source, root, capability, retain, token);
     }
     internal static async ValueTask ObserveAsync(AuthenticationIssuanceTrial trial, NativeEnvironment environment,
-        AuthenticationFixtureInput fixture, NativeCaseProbe probe, CancellationToken token)
+        AuthenticationFixtureInput fixture, CancellationToken token)
     {
         await trial.SettleAsync(token);
         using var expected = SecretMaterial.FromText(fixture.ExpectedValue);
         await trial.ObserveAsync(environment, expected, token);
-        probe.Effect(NativeObservation.Matched);
     }
 }

@@ -75,6 +75,139 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task DeniedProofPacketMustMatchBeforeFixtureSetup(bool mismatchedStrategy)
+    {
+        await using var server = new InfisicalAuthenticationIssuanceServer { HoldResponse = false };
+        var definition = new NativeCaseDefinition(new("Infisical", InfisicalProofAuthenticationEffects.Operation,
+            "proof.Jwt", "local", "denied-authority"), InfisicalProofAuthenticationEffects.Member);
+        using var environment = Environment(server, definition, true,
+            deniedStrategy: mismatchedStrategy ? "oidc" : null);
+        var registry = new NativeCaseRegistry();
+        InfisicalAuthenticationFamilies.Register(registry, environment, [definition]);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
+
+        await Assert.That(result.ReasonCode).IsEqualTo(mismatchedStrategy ? "missing-input" : "observed");
+        await Assert.That(result.Passed).IsEqualTo(!mismatchedStrategy);
+        await Assert.That(result.EffectObserved).IsEqualTo(!mismatchedStrategy);
+        await Assert.That(server.SetupIdentityReads).IsEqualTo(mismatchedStrategy ? 0 : 1);
+        await Assert.That(server.Logins).IsEqualTo(mismatchedStrategy ? 0 : 1);
+        await Assert.That(server.Applied).IsFalse();
+        await Assert.That(server.Exists).IsEqualTo(mismatchedStrategy);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task PendingRecoveryCannotAuthorizeIssuanceRemoval(bool proof)
+    {
+        await using var fixture = new InfisicalAuthenticationIssuanceFixture { Fault = "recover-pending-issuer" };
+        var root = fixture.Root(proof ? "proof.Jwt" : "organizationSlug.omitted", proof);
+        var definition = new NativeCaseDefinition(new("Infisical", root.Operation, root.Variant, "local",
+            "lost-response-no-replay"), root.Member);
+        using var environment = Environment(fixture.Server, definition, proof, fixture);
+        var registry = new NativeCaseRegistry();
+        InfisicalAuthenticationFamilies.Register(registry, environment, [definition], issuanceSource: fixture.Source);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
+        await Assert.That(fixture.Server.Logins).IsEqualTo(1);
+        await Assert.That(fixture.Server.Applied).IsTrue();
+        await Assert.That(fixture.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Releases).IsEqualTo(0);
+        await Assert.That(fixture.HasRecoveryGrant).IsFalse();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Server.Exists && !fixture.Server.Revoked && !fixture.Closed).IsTrue();
+        await Assert.That(result.Passed || result.EffectObserved).IsFalse();
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
+    }
+
+    [Test]
+    [Arguments(false, "omitted-capture", "observer-unavailable")]
+    [Arguments(true, "wrong-credential", "effect-mismatch")]
+    [Arguments(false, "lost-open", "observer-unavailable")]
+    public async Task RejectedIssuanceRecoveryRetainsPrimaryDiagnosisAndOriginalLogin(
+        bool proof, string fault, string expectedReason)
+    {
+        await using var fixture = new InfisicalAuthenticationIssuanceFixture { Fault = fault };
+        fixture.SecondaryFault = "recover-pending-issuer";
+        var root = fixture.Root(proof ? "proof.Jwt" : "organizationSlug.omitted", proof);
+        var definition = new NativeCaseDefinition(new("Infisical", root.Operation, root.Variant, "local",
+            "lost-response-no-replay"), root.Member);
+        using var environment = Environment(fixture.Server, definition, proof, fixture);
+        var registry = new NativeCaseRegistry();
+        InfisicalAuthenticationFamilies.Register(registry, environment, [definition], issuanceSource: fixture.Source);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var result = (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
+        await Assert.That(fixture.Server.Logins).IsEqualTo(fault == "lost-open" ? 0 : 1);
+        await Assert.That(result.ReasonCode).IsEqualTo(expectedReason);
+        await Assert.That(result.CleanupIncomplete).IsTrue();
+        await Assert.That(result.Passed || result.EffectObserved).IsFalse();
+        await Assert.That(fixture.Recoveries).IsEqualTo(1);
+        await Assert.That(fixture.Releases).IsEqualTo(0);
+        await Assert.That(fixture.HasRecoveryGrant).IsFalse();
+        await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        await Assert.That(fixture.Server.Exists && !fixture.Server.Revoked && !fixture.Closed).IsTrue();
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
+    }
+
+    [Test]
+    [Arguments("matching")]
+    [Arguments("stale")]
+    [Arguments("other-deployment")]
+    [Arguments("other-scope")]
+    [Arguments("missing")]
+    public async Task NativeAuthenticationIssuanceChecksScopeBeforeCapabilityBearingReserve(string declaration)
+    {
+        await using var fixture = new InfisicalAuthenticationIssuanceFixture();
+        var root = fixture.Root("organizationSlug.omitted", false, "lost-response-no-replay");
+        var definition = new NativeCaseDefinition(new("Infisical", root.Operation, root.Variant, "local",
+            "lost-response-no-replay"), root.Member);
+        NativeProviderScope[] scopes = declaration switch
+        {
+            "matching" => [new("local", "Infisical", "owned-local", NativeEnvironment.AdmittedRuntimeRelease,
+                "runtime", "observer", "setup", "denied", "administrative")],
+            "stale" => [new("local", "Infisical", "owned-local", "v0.166.3",
+                "runtime", "observer", "setup", "denied", "administrative")],
+            "other-deployment" => [new("local", "Infisical", "other-deployment", NativeEnvironment.AdmittedRuntimeRelease,
+                "runtime", "observer", "setup", "denied", "administrative")],
+            "other-scope" => [new("other-scope", "Infisical", "owned-local", NativeEnvironment.AdmittedRuntimeRelease,
+                "runtime", "observer", "setup", "denied", "administrative")],
+            _ => []
+        };
+        using var environment = Environment(fixture.Server, definition, false, fixture, declaredScopes: scopes);
+        AuthenticationIssuanceTrial? trial = null;
+        string? reason = null;
+        try
+        {
+            await AuthenticationIssuanceEffects.OpenAsync(environment, definition, Fixture(), "universal-auth",
+                supplied: null, value => trial = value, CancellationToken.None, observerTransport: fixture.Transport);
+        }
+        catch (NativeCaseFailureException error) { reason = error.Message; }
+        finally { if (trial is not null) await trial.DisposeAsync(); }
+
+        if (declaration == "matching")
+        {
+            await Assert.That(reason).IsNull();
+            await Assert.That(trial).IsNotNull();
+            await InfisicalAuthenticationIssuanceTests.ReleasedAsync(fixture);
+        }
+        else
+        {
+            await Assert.That(reason).IsEqualTo("missing-input");
+            await Assert.That(trial).IsNull();
+            await Assert.That(fixture.Server.Exists).IsFalse();
+            await Assert.That(fixture.Recoveries).IsEqualTo(0);
+            await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        }
+    }
+
+    [Test]
     [Arguments(false, "wrong-credential", "effect-mismatch")]
     [Arguments(true, "wrong-credential", "effect-mismatch")]
     [Arguments(false, "omitted-capture", "observer-unavailable")]
@@ -132,12 +265,13 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
         600, 1200, 0, 600, 1200, AuthenticationApiRevision.AuthV1IdentitiesV1SecretsV4);
 
     private static NativeEnvironment Environment(InfisicalAuthenticationIssuanceServer server,
-        NativeCaseDefinition definition, bool proof, InfisicalAuthenticationIssuanceFixture? issuance = null)
+        NativeCaseDefinition definition, bool proof, InfisicalAuthenticationIssuanceFixture? issuance = null,
+        string? deniedStrategy = null, IReadOnlyList<NativeProviderScope>? declaredScopes = null)
     {
         bool tls = definition.Key.Variant == "proof.TlsCertificate.host-mtls";
-        object Fields(string jwt) => new
+        object Fields(string jwt, string? strategyOverride = null) => new
         {
-            strategy = InfisicalAuthenticationIssuanceFixture.Method(definition.Key.Variant)[..^5],
+            strategy = strategyOverride ?? InfisicalAuthenticationIssuanceFixture.Method(definition.Key.Variant)[..^5],
             jwt,
             certificate = tls ? server.Packet(jwt == "denied-proof") : null,
             iamRequestBody = jwt,
@@ -167,7 +301,7 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
             fixture = selectedFixture,
             organizationSlug = slug,
             proof = Fields("original-proof"),
-            deniedProof = Fields("denied-proof")
+            deniedProof = Fields("denied-proof", deniedStrategy)
         } :
             new
             {
@@ -209,6 +343,6 @@ public sealed class InfisicalAuthenticationIssuanceOriginalTests
             administrative = "administrative",
             observer = "observer",
             families
-        }, new JsonSerializerOptions(NativeRunProtocol.JsonOptions) { IgnoreReadOnlyProperties = false }), server.ControlOrigin);
+        }, new JsonSerializerOptions(NativeRunProtocol.JsonOptions) { IgnoreReadOnlyProperties = false }), server.ControlOrigin, declaredScopes);
     }
 }

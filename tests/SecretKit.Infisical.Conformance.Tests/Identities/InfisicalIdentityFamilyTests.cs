@@ -30,6 +30,62 @@ public sealed class InfisicalIdentityFamilyTests
     }
 
     [Test]
+    [Arguments(false, "missing-ack")]
+    [Arguments(true, "missing-ack")]
+    [Arguments(false, "unknown-empty")]
+    [Arguments(true, "unknown-empty")]
+    [Arguments(false, "wrong-ack-name")]
+    [Arguments(true, "wrong-ack-name")]
+    [Arguments(false, "unexpected-before")]
+    [Arguments(true, "unexpected-before")]
+    [Arguments(false, "unexpected-after")]
+    [Arguments(true, "unexpected-after")]
+    [Arguments(false, "alias-conflict")]
+    [Arguments(true, "alias-conflict")]
+    [Arguments(false, "rename")]
+    [Arguments(true, "rename")]
+    [Arguments(false, "rejected")]
+    [Arguments(true, "rejected")]
+    [Arguments(false, "not-dispatched")]
+    [Arguments(true, "not-dispatched")]
+    public async Task CleanupRequiresAcknowledgedIdentityAndCompleteScopedAbsence(bool project, string scenario)
+    {
+        await using var backend = new Backend(scenario);
+        using var environment = Environment(backend.Origin);
+        bool update = scenario is "alias-conflict" or "rename";
+        string operation = (update ? "Update" : "Create") + (project ? "ProjectIdentity" : "OrganizationIdentity");
+        string caseName = scenario switch
+        {
+            "rejected" => "denied-authority",
+            "not-dispatched" => "cancellation-boundary",
+            _ => "independent-effect"
+        };
+        var result = await RunAsync(environment, Definition("IdentityOperations." + operation, "metadata.value", caseName));
+        bool clean = scenario is "rename" or "rejected" or "not-dispatched";
+        string reason = scenario switch
+        {
+            "missing-ack" or "unknown-empty" or "wrong-ack-name" => "contract-mismatch",
+            _ => clean ? "observed" : "cleanup-incomplete"
+        };
+        await Assert.That(result.ReasonCode).IsEqualTo(reason);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!clean);
+        await Assert.That(environment.PrerequisiteResults([
+            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsEqualTo(clean);
+        await Assert.That(backend.IdentityCount).IsEqualTo(scenario switch
+        {
+            "alias-conflict" => 2,
+            "missing-ack" or "wrong-ack-name" or "unexpected-before" or "unexpected-after" => 1,
+            _ => 0
+        });
+        await Assert.That(backend.ProjectCount).IsEqualTo(0);
+        await Assert.That(backend.ForeignMutations).IsEqualTo(0);
+        await Assert.That(backend.IdentityCleanupMutations).IsEqualTo(scenario is "rename" or "unexpected-after" ? 2 : 0);
+        if (clean || scenario is "unexpected-before" or "unexpected-after" or "alias-conflict")
+            await Assert.That(backend.UnfilteredIdentityInventories).IsGreaterThanOrEqualTo(
+                scenario is "rename" or "unexpected-after" ? 2 : 1);
+    }
+
+    [Test]
     [Arguments("UpdateOrganizationIdentity", "deleteProtection.false", "ignore-clear")]
     [Arguments("UpdateProjectIdentity", "deleteProtection.false", "ignore-clear")]
     [Arguments("UpdateOrganizationIdentity", "deleteProtection.omitted", "clear-omitted")]
@@ -56,6 +112,28 @@ public sealed class InfisicalIdentityFamilyTests
         using var environment = Environment(backend.Origin);
         var result = await RunAsync(environment, Definition("IdentityOperations." + operation, variant, "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo(reason).Because(result.ReasonCode);
+        await Assert.That(backend.OwnedCount).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("ListOrganizationIdentities", "collection.bounded", "post-selection-list-reordered")]
+    [Arguments("ListOrganizationIdentities", "collection.bounded", "post-selection-list-omission")]
+    [Arguments("ListOrganizationIdentities", "collection.bounded", "post-selection-list-nonseed-omission")]
+    [Arguments("ListProjectIdentities", "search.omitted", "post-selection-list-reordered")]
+    [Arguments("ListProjectIdentities", "search.omitted", "post-selection-list-omission")]
+    [Arguments("ListProjectIdentities", "search.value", "post-selection-list-reordered")]
+    [Arguments("ListProjectIdentities", "search.value", "post-selection-list-omission")]
+    public async Task IdentityListRequiresMatchingObserverInventoryAfterSelection(string operation, string variant, string mode)
+    {
+        await using var backend = new Backend(mode);
+        using var environment = Environment(backend.Origin);
+        var result = await RunAsync(environment, Definition("IdentityOperations." + operation, variant, "independent-effect"));
+
+        bool omitted = mode != "post-selection-list-reordered";
+        await Assert.That(result.ReasonCode).IsEqualTo(omitted ? "effect-mismatch" : "observed");
+        await Assert.That(result.EffectObserved).IsEqualTo(!omitted);
+        await Assert.That(result.CleanupIncomplete).IsFalse();
+        await Assert.That(backend.AdministrativeIdentityLists).IsEqualTo(1);
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
     }
 
@@ -191,11 +269,43 @@ public sealed class InfisicalIdentityFamilyTests
                     using NativeEnvironment environment = Environment(backend.Origin, variant: variant);
                     var definition = new NativeCaseDefinition(new("Infisical", operation, variant, "local", caseName), binding.Member);
                     var result = await RunAsync(environment, definition);
-                    string expected = InfisicalIdentityFamilies.UnavailableReason(definition) is null ? "observed" : "observer-unavailable";
+                    bool lostResponse = caseName == "lost-response-no-replay";
+                    bool unacknowledgedCreate = lostResponse &&
+                        operation is "i.management.IdentityOperations.CreateOrganizationIdentity" or
+                            "i.management.IdentityOperations.CreateProjectIdentity";
+                    bool invalidLdapCreate = operation == "i.management.IdentityTemplateOperations.CreateLdapIdentityTemplate" &&
+                        variant is ("IdentityTemplateLdapFields.url.omitted" or "IdentityTemplateLdapFields.bindDn.omitted" or
+                            "IdentityTemplateLdapFields.bindPassword.omitted" or "IdentityTemplateLdapFields.searchBase.omitted");
+                    bool unacknowledgedTemplate = lostResponse && (operation is
+                        "i.management.IdentityTemplateOperations.CreateIdentityTemplate" or
+                        "i.management.IdentityTemplateOperations.CreateKubernetesIdentityTemplate" ||
+                        operation == "i.management.IdentityTemplateOperations.CreateLdapIdentityTemplate" && !invalidLdapCreate);
+                    string expected = unacknowledgedCreate ? "cleanup-incomplete" :
+                        unacknowledgedTemplate || InfisicalIdentityFamilies.UnavailableReason(definition) is not null
+                            ? "observer-unavailable" : "observed";
                     // Only material-free machine labels are assertion context.
                     if (result.ReasonCode != expected)
                         throw new InvalidOperationException(operation + "|" + variant + "|" + caseName + "|" + result.ReasonCode);
-                    await Assert.That(backend.OwnedCount).IsEqualTo(0);
+                    await Assert.That(backend.OwnedCount).IsEqualTo(unacknowledgedCreate || unacknowledgedTemplate ? 1 : 0);
+                    await Assert.That(backend.ProjectCount).IsEqualTo(0);
+                    if (unacknowledgedCreate)
+                    {
+                        await Assert.That(result.CleanupIncomplete).IsTrue();
+                        await Assert.That(backend.IdentityCleanupMutations).IsEqualTo(0);
+                    }
+                    if (unacknowledgedTemplate)
+                    {
+                        await Assert.That(result.EffectObserved).IsFalse();
+                        await Assert.That(result.CleanupIncomplete).IsTrue();
+                        await Assert.That(backend.TemplateCount).IsEqualTo(1);
+                        await Assert.That(backend.TemplateAttachmentAttempts).IsEqualTo(0);
+                        await Assert.That(backend.TemplateDeletionAttempts).IsEqualTo(0);
+                        await Assert.That(backend.AdministrativeMutations).IsEqualTo(1);
+                        await Assert.That(environment.PrerequisiteResults([
+                            new("Infisical", "local", "approved-sandbox-cleanup")]).Single().Confirmed).IsFalse();
+                    }
+                    if (invalidLdapCreate)
+                        await Assert.That(backend.TemplateCreateAttempts).IsEqualTo(0);
                     await Assert.That(backend.AdministrativeMutations).IsLessThanOrEqualTo(
                         caseName is "denied-authority" or "cancellation-boundary" ? 0 : 1);
                 }
@@ -235,7 +345,9 @@ public sealed class InfisicalIdentityFamilyTests
             Definition("IdentityOperations.CreateOrganizationIdentity", "metadata.value", "independent-effect"));
         await Assert.That(result.ReasonCode).IsEqualTo(reason);
         await Assert.That(result.Passed).IsFalse();
-        if (mode != "cleanup") await Assert.That(backend.OwnedCount).IsEqualTo(0);
+        await Assert.That(backend.OwnedCount).IsEqualTo(mode == "drift" ? 0 : 1);
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(mode != "drift");
+        if (mode == "coordinate") await Assert.That(backend.IdentityCleanupMutations).IsEqualTo(0);
     }
 
     private static NativeCaseDefinition Definition(string operation, string variant, string caseName)
@@ -327,9 +439,19 @@ public sealed class InfisicalIdentityFamilyTests
         private const string ForeignId = "00000000-0000-0000-0000-000000000099";
         private bool identityObserved;
         private bool inventoryCorrupted;
+        private bool identityDeleteAttempted;
         internal Uri Origin { get; }
         internal int AdministrativeMutations { get; private set; }
+        internal int AdministrativeIdentityLists { get; private set; }
+        internal int TemplateCreateAttempts { get; private set; }
+        internal int TemplateAttachmentAttempts { get; private set; }
+        internal int TemplateDeletionAttempts { get; private set; }
         internal int ForeignMutations { get; private set; }
+        internal int IdentityCleanupMutations { get; private set; }
+        internal int UnfilteredIdentityInventories { get; private set; }
+        internal int IdentityCount { get { lock (identities) return identities.Count; } }
+        internal int ProjectCount { get { lock (identities) return projects.Count; } }
+        internal int TemplateCount { get { lock (identities) return templates.Count; } }
         internal bool ForeignIdentityPresent { get { lock (identities) return identities.ContainsKey(ForeignId); } }
         internal int OwnedCount { get { lock (identities) return identities.Count + projects.Count + templates.Count + auth.Count; } }
         internal Backend(string mode)
@@ -383,8 +505,14 @@ public sealed class InfisicalIdentityFamilyTests
         }
         private (int, JsonNode) Handle(string method, Uri uri, string role, JsonObject body)
         {
-            if (role == "denied") return (403, new JsonObject());
             string[] path = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (method == "POST" && path is ["api", "v1", "identity-templates"])
+                TemplateCreateAttempts++;
+            if (method == "POST" && path is ["api", "v1", "auth", _, "identities", _] && body.ContainsKey("templateId"))
+                TemplateAttachmentAttempts++;
+            if (method == "DELETE" && path is ["api", "v1", "identity-templates", _])
+                TemplateDeletionAttempts++;
+            if (role == "denied") return (403, new JsonObject());
             Dictionary<string, string> query = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
                 .Select(q => q.Split('=', 2)).ToDictionary(q => q[0], q => Uri.UnescapeDataString(q[1]));
             if (role == "administrative" && method != "GET" && !uri.AbsolutePath.Contains("/search", StringComparison.Ordinal))
@@ -476,6 +604,8 @@ public sealed class InfisicalIdentityFamilyTests
             bool collection = project is null ? path.Length == 3 : path.Length == 5;
             if (collection && method == "GET")
             {
+                if (role == "administrative") AdministrativeIdentityLists++;
+                if (role == "observer" && !query.ContainsKey("search")) UnfilteredIdentityInventories++;
                 var rows = identities.Values.Where(i => i["projectId"]?.GetValue<string>() == project &&
                     (mode == "ignore-list-search" && role == "administrative" ||
                     !query.TryGetValue("search", out string? search) || Text(i, "name").Contains(search, StringComparison.Ordinal)))
@@ -485,6 +615,24 @@ public sealed class InfisicalIdentityFamilyTests
                 {
                     inventoryCorrupted = true;
                     rows = mode == "duplicate-list" ? [.. rows, rows[0].DeepClone()] : rows[..^1];
+                }
+                if (!inventoryCorrupted && role == "observer" && AdministrativeIdentityLists == 1 && rows.Length > 1 &&
+                    mode is "post-selection-list-omission" or "post-selection-list-reordered")
+                {
+                    inventoryCorrupted = true;
+                    rows = mode == "post-selection-list-omission" ? rows[1..] : rows.Reverse().ToArray();
+                }
+                if (mode == "post-selection-list-nonseed-omission" && project is null && rows.Length > 1)
+                {
+                    if (AdministrativeIdentityLists == 0 || role == "administrative")
+                    {
+                        JsonObject peer = rows[0].DeepClone().AsObject();
+                        peer["id"] = ForeignId;
+                        peer["identityId"] = ForeignId;
+                        peer["identity"]!["id"] = ForeignId;
+                        peer["identity"]!["name"] = "nonseed-peer";
+                        rows = [.. rows, peer];
+                    }
                 }
                 if (mode == "identity-substitution" && identityObserved)
                 {
@@ -499,6 +647,7 @@ public sealed class InfisicalIdentityFamilyTests
             string id = collection ? Guid.NewGuid().ToString() : path[^1];
             if (method == "POST")
             {
+                if (mode == "unknown-empty" && role == "administrative") return (500, new JsonObject());
                 identities[id] = new()
                 {
                     ["id"] = id,
@@ -520,13 +669,22 @@ public sealed class InfisicalIdentityFamilyTests
                     identities[ForeignId]["id"] = ForeignId;
                     identities[ForeignId]["name"] = "unrelated";
                 }
+                if (mode == "missing-ack" && role == "administrative") return (200, new JsonObject());
             }
+            if (role == "observer" && method == "GET" && mode == "unexpected-after" && identityDeleteAttempted)
+                return (404, new JsonObject());
+            if (role == "setup" && method is "PATCH" or "DELETE") IdentityCleanupMutations++;
             if (!identities.TryGetValue(id, out var identity)) return (404, new JsonObject());
             if (id == ForeignId && method is "PATCH" or "DELETE") ForeignMutations++;
             if (mode == "identity-substitution" && role == "observer" && method == "GET" && id != ForeignId)
                 identityObserved = true;
             if (method == "PATCH")
             {
+                if (mode == "alias-conflict" && role == "administrative" && body.ContainsKey("name"))
+                {
+                    identities[ForeignId] = (JsonObject)identity.DeepClone();
+                    identities[ForeignId]["id"] = ForeignId;
+                }
                 foreach (string field in new[] { "name", "hasDeleteProtection" })
                     if (body.ContainsKey(field) && !(mode == "ignore-clear" && role == "administrative" &&
                         field == "hasDeleteProtection" && body[field]!.GetValue<bool>() == false))
@@ -536,7 +694,12 @@ public sealed class InfisicalIdentityFamilyTests
                 if (body.ContainsKey("role")) identity["fixtureRole"] = body["role"]?.DeepClone();
                 if (body.ContainsKey("metadata")) identity["metadata"] = Metadata(body["metadata"]!.AsArray());
             }
-            if (method == "DELETE" && mode != "cleanup")
+            if (method == "DELETE" && mode == "unexpected-after")
+            {
+                identityDeleteAttempted = true;
+                identity["name"] = "unexpected-fixture-name";
+            }
+            else if (method == "DELETE" && mode != "cleanup")
             {
                 identities.Remove(id);
                 auth.Remove(id);
@@ -555,6 +718,10 @@ public sealed class InfisicalIdentityFamilyTests
             }
             if (method == "GET" && mode == "drift") value["metadata"] = new JsonArray();
             if (role == "administrative" && mode == "coordinate") value["orgId"] = "wrong";
+            if (role == "administrative" && method == "POST" && mode == "wrong-ack-name")
+                value["name"] = "unexpected-fixture-name";
+            if (role == "observer" && method == "GET" && mode == "unexpected-before")
+                identity["name"] = "unexpected-fixture-name";
             // Organization GET uses an outer membership; mutations return the native identity.
             return (200, new JsonObject
             {

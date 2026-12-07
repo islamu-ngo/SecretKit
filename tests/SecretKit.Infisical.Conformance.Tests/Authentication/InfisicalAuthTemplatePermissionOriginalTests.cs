@@ -43,9 +43,21 @@ public sealed class InfisicalAuthTemplatePermissionOriginalTests
         await using var fixture = new InfisicalAuthTemplatePermissionFixture(fault);
         var result = await ConfiguredAsync(fixture, operation, (AuthTemplatePermissionAction)action, "independent-effect", true);
         await Assert.That(result.Passed).IsFalse().Because(fault);
-        await Assert.That(fixture.Closes).IsEqualTo(1);
+        await Assert.That(fixture.Recoveries).IsEqualTo(1);
         if (fault is "cleanup" or "borrowed-change")
+        {
             await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+            await Assert.That(result.CleanupIncomplete).IsTrue();
+            await Assert.That(fixture.Registrations).IsEqualTo(1);
+            await Assert.That(fixture.Remaining).IsGreaterThan(0);
+            if (fault == "borrowed-change")
+                await Assert.That(fixture.DestructiveCleanupEntries).IsEqualTo(0);
+        }
+        else if (InfisicalAuthTemplatePermissionEffectTests.IsUncausalJournalFault(fault))
+        {
+            await InfisicalAuthTemplatePermissionEffectTests.Quarantined(fixture, result);
+            await Assert.That(fixture.BorrowedPreserved).IsTrue();
+        }
         else await InfisicalAuthTemplatePermissionEffectTests.Clean(fixture);
     }
 
@@ -126,7 +138,8 @@ public sealed class InfisicalAuthTemplatePermissionOriginalTests
         {
             var trial = await AuthTemplatePermissionTrial.OpenAsync(fixture.Source.CreateClient(), root, cap, t => retained = t, deadline.Token);
             await AuthTemplatePermissionEffects.WitnessAsync(env, trial, false, deadline.Token); await trial.ArmAsync(deadline.Token);
-            var receipt = await AuthTemplatePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued, deadline.Token);
+            var receipt = await AuthTemplatePermissionEffects.DispatchAsync(env, root, trial.Plan, trial.Issued,
+                deadline.Token, trial.AttachOriginalReceipt);
             await trial.SettleAsync(receipt, deadline.Token);
             await Assert.That((int)trial.Outcome).IsEqualTo(outcome);
             await Assert.That(ReferenceEquals(receipt, trial.Original)).IsTrue();

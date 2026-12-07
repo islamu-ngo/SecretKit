@@ -22,7 +22,8 @@ internal sealed class InfisicalOrganizationGroupExpiryObserver : IOrganizationGr
         this.source = source;
     }
 
-    internal static InfisicalOrganizationGroupExpiryObserver? FromInputs(NativeEnvironment environment, string family)
+    internal static InfisicalOrganizationGroupExpiryObserver? FromInputs(NativeEnvironment environment, string family,
+        HttpMessageHandler? transport = null)
     {
         JsonElement input = environment.RequireFamilyInput(family);
         if (!input.TryGetProperty("observer", out JsonElement settings)) return null;
@@ -42,7 +43,7 @@ internal sealed class InfisicalOrganizationGroupExpiryObserver : IOrganizationGr
             !settings.TryGetProperty("timeoutSeconds", out JsonElement timeout) ||
             timeout.ValueKind != JsonValueKind.Number || !timeout.TryGetInt32(out _))
             throw new NativeCaseFailureException("missing-input");
-        var channel = InfisicalLifecycleObservers.FromInputs(environment, family);
+        var channel = InfisicalLifecycleObservers.FromInputs(environment, family, transport);
         return channel is null ? null : new(channel, identity.GetString()!);
     }
 
@@ -176,7 +177,8 @@ internal sealed class InfisicalOrganizationGroupExpiryObserver : IOrganizationGr
 
     private bool ValidIntent(OrganizationGroupExpiryIntent intent) =>
         intent is not null && intent.Attempt is { } attempt && Text(attempt.Id) && Text(attempt.CaseIdentity) &&
-        attempt.ProviderVersion == "v0.166.3" && ValidScopes(attempt.Scopes) && Id(attempt.GroupId) &&
+        attempt.ProviderVersion == NativeEnvironment.AdmittedManagementRelease &&
+        Text(attempt.DeploymentId) && ValidScopes(attempt.Scopes) && Id(attempt.GroupId) &&
         Text(attempt.OwnerMembershipId) && Text(attempt.RuntimeLinkId) && Text(attempt.RoleId) && Text(attempt.RoleSlug) &&
         (attempt.Operation switch
         {

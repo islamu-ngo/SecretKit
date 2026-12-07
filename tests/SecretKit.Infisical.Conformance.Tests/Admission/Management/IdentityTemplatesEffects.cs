@@ -32,7 +32,8 @@ internal static class IdentityTemplatesEffects
         bool unlink = c.Operation is "DeleteIdentityTemplateUsage" or "DeleteIdentityTemplateUsages";
         bool usage = unlink || c.Operation == "GetIdentityTemplateUsage";
         bool delete = c.Operation == "DeleteIdentityTemplate";
-        Action<string> acknowledge = Own(c, method, update ? [name, changed] : [name]);
+        string? newName = update && c.Variant != "name.omitted" ? changed : null;
+        var ownedTemplate = new OwnedIdentityTemplate(c, method, name, newName);
         using TemplateFields selected = IdentityTemplateVariantsEffects.Build(c, method,
             c.Operation == "UpdateIdentityTemplateConfiguration");
         if (create && method == IdentityTemplateAuthMethod.Ldap &&
@@ -41,25 +42,23 @@ internal static class IdentityTemplatesEffects
         {
             bool rejected = false;
             try { using var invalid = Create(c, name, selected.Fields); }
-            catch (ArgumentException) { rejected = true; }
+            catch (ArgumentException) { rejected = true; ownedTemplate.RejectLocally(); }
             c.Probe.Contract(rejected, NativeFailure.ContractMismatch);
-            var absent = await c.NeedAsync(() => IdentityTemplateOperations.ListIdentityTemplates(c.OrganizationId,
-                method), NativeIdentityRole.Observer, token);
-            c.Probe.Effect(absent.IsComplete && absent.Items.All(x => x.Name != name)
+            c.Probe.Effect(ownedTemplate.Omits(await ownedTemplate.Inventory(token))
                 ? NativeObservation.Matched : NativeObservation.Mismatched);
             return;
         }
 
         string id = "";
         IdentityTemplateSummary? baseline = null;
-        string? newName = update && c.Variant != "name.omitted" ? changed : null;
         if (!create)
         {
             using TemplateFields setup = IdentityTemplateVariantsEffects.Build(c, method, false, baseline: true,
                 desired: c.Operation == "UpdateIdentityTemplateConfiguration" ? selected : null);
-            var prepared = await c.NeedAsync(() => Create(c, name, setup.Fields), NativeIdentityRole.Setup, token);
+            var prepared = await c.NeedAsync(() => Create(c, name, setup.Fields), NativeIdentityRole.Setup, token,
+                ownedTemplate.Capture);
+            c.Probe.Contract(ownedTemplate.Acknowledge(prepared), NativeFailure.MissingPrerequisite);
             id = prepared.Id;
-            acknowledge(id);
             baseline = await c.NeedAsync(() => IdentityTemplateOperations.GetIdentityTemplate(c.OrganizationId, id),
                 NativeIdentityRole.Observer, token);
             if (c.Operation == "UpdateIdentityTemplateConfiguration")
@@ -77,22 +76,24 @@ internal static class IdentityTemplatesEffects
         {
             ownedPositives.Add(baseline!);
             string peerName = name + "-peer";
-            Action<string> peerOwnership = Own(c, method, [peerName]);
+            var peerOwnership = new OwnedIdentityTemplate(c, method, peerName);
             using TemplateFields peerFields = IdentityTemplateVariantsEffects.Build(c, method, false, baseline: true);
-            var peer = await c.NeedAsync(() => Create(c, peerName, peerFields.Fields), NativeIdentityRole.Setup, token);
-            peerOwnership(peer.Id);
+            var peer = await c.NeedAsync(() => Create(c, peerName, peerFields.Fields), NativeIdentityRole.Setup, token,
+                peerOwnership.Capture);
+            c.Probe.Contract(peerOwnership.Acknowledge(peer), NativeFailure.MissingPrerequisite);
             ownedPositives.Add(await c.NeedAsync(() => IdentityTemplateOperations.GetIdentityTemplate(c.OrganizationId,
                 peer.Id), NativeIdentityRole.Observer, token));
             string otherName = ProjectFamilyContext.FreshName();
             IdentityTemplateAuthMethod otherMethod = c.Operation == "ListIdentityTemplates"
                 ? method == IdentityTemplateAuthMethod.Oidc ? IdentityTemplateAuthMethod.Kubernetes : IdentityTemplateAuthMethod.Oidc
                 : method;
-            Action<string> otherOwnership = Own(c, otherMethod, [otherName]);
+            var otherOwnership = new OwnedIdentityTemplate(c, otherMethod, otherName);
             using TemplateFields otherFields = c.Operation == "ListIdentityTemplates" && otherMethod == IdentityTemplateAuthMethod.Kubernetes
                 ? new(new IdentityTemplateKubernetesFields(), [])
                 : IdentityTemplateVariantsEffects.Build(c, otherMethod, false, baseline: true);
-            var other = await c.NeedAsync(() => Create(c, otherName, otherFields.Fields), NativeIdentityRole.Setup, token);
-            otherOwnership(other.Id);
+            var other = await c.NeedAsync(() => Create(c, otherName, otherFields.Fields), NativeIdentityRole.Setup, token,
+                otherOwnership.Capture);
+            c.Probe.Contract(otherOwnership.Acknowledge(other), NativeFailure.MissingPrerequisite);
             other = await c.NeedAsync(() => IdentityTemplateOperations.GetIdentityTemplate(c.OrganizationId, other.Id),
                 NativeIdentityRole.Observer, token);
             if (c.Operation == "SearchIdentityTemplates" && c.Variant == "search.omitted") ownedPositives.Add(other);
@@ -119,6 +120,7 @@ internal static class IdentityTemplatesEffects
 
         async ValueTask<bool> Observe(bool applied, CancellationToken t)
         {
+            string observedId = id;
             if (create)
             {
                 var list = await c.NeedAsync(() => IdentityTemplateOperations.ListIdentityTemplates(c.OrganizationId,
@@ -128,9 +130,9 @@ internal static class IdentityTemplatesEffects
                 if (!applied) return found.Length == 0;
                 if (found.Length != 1) return false;
                 if (id.Length != 0 && id != found[0].Id) return false;
-                id = found[0].Id;
+                observedId = found[0].Id;
             }
-            var read = await c.ExecuteAsync(() => IdentityTemplateOperations.GetIdentityTemplate(c.OrganizationId, id),
+            var read = await c.ExecuteAsync(() => IdentityTemplateOperations.GetIdentityTemplate(c.OrganizationId, observedId),
                 NativeIdentityRole.Observer, t);
             if (delete && applied)
                 return await c.AbsentAsync(read, () => IdentityTemplateOperations.ListIdentityTemplates(c.OrganizationId, method),
@@ -167,7 +169,8 @@ internal static class IdentityTemplatesEffects
             }
             if (applied && (create || update))
             {
-                if (selected.HasUnavailableContents) throw new NativeCaseFailureException("observer-unavailable");
+                if (ownedTemplate.Id is null || selected.HasUnavailableContents)
+                    throw new NativeCaseFailureException("observer-unavailable");
                 // Consumer acceptance is a separate attachment and observer GET on a fresh identity.
                 // It proves template consumption, not external issuer authentication or permission.
                 var consumer = await IdentitiesEffects.PrepareOrganizationAsync(c, ProjectFamilyContext.FreshName(), t);
@@ -181,12 +184,13 @@ internal static class IdentityTemplatesEffects
         bool Match(IdentityTemplateSummary value)
         {
             if (!create) return value.Id == id;
-            acknowledge(value.Id);
+            if (!ownedTemplate.Acknowledge(value)) return false;
             id = value.Id;
-            return value.Name == name && value.AuthMethod == method;
+            return true;
         }
         if (create)
-            await c.CaseAsync(() => Create(c, name, selected.Fields), Match, Observe, token);
+            await c.CaseAsync(() => Create(c, name, selected.Fields), Match, Observe, token,
+                captureReceipt: ownedTemplate.Capture);
         else if (c.Operation == "UpdateIdentityTemplateConfiguration")
             await c.CaseAsync(() => IdentityTemplateOperations.UpdateIdentityTemplateConfiguration(
                 c.OrganizationId, id, selected.Fields, newName), Match, Observe, token);
@@ -194,8 +198,12 @@ internal static class IdentityTemplatesEffects
             await c.CaseAsync(() => IdentityTemplateOperations.UpdateIdentityTemplate(c.OrganizationId, id, newName),
                 Match, Observe, token);
         else if (delete)
+        {
+            c.Probe.Contract(await ownedTemplate.CheckDeletionAsync(token) == OwnedIdentityTemplate.DeletionReadiness.Ready,
+                NativeFailure.MissingPrerequisite);
             await c.CaseAsync(() => IdentityTemplateOperations.DeleteIdentityTemplate(c.OrganizationId, id),
                 _ => true, Observe, token);
+        }
         else if (unlink)
             await c.CaseAsync(() => c.Operation == "DeleteIdentityTemplateUsage"
                 ? IdentityTemplateOperations.DeleteIdentityTemplateUsage(c.OrganizationId, id, identities[0])
@@ -227,7 +235,7 @@ internal static class IdentityTemplatesEffects
         bool selectedMutation = c.Definition.Key.Case is "selected-contract" or "independent-effect" or "lost-response-no-replay";
         bool changeCredential = !omit && selectedMutation;
         string name = ProjectFamilyContext.FreshName(), changed = ProjectFamilyContext.FreshName();
-        Action<string> acknowledge = Own(c, IdentityTemplateAuthMethod.Ldap, [name, changed]);
+        var ownedTemplate = new OwnedIdentityTemplate(c, IdentityTemplateAuthMethod.Ldap, name, create ? null : changed);
         using TemplateFields selected = IdentityTemplateVariantsEffects.Build(c, IdentityTemplateAuthMethod.Ldap, !create);
         string id = "";
         string? linked = null;
@@ -251,9 +259,10 @@ internal static class IdentityTemplatesEffects
             using var setup = new IdentityTemplateLdapFields(trial.Directory.Attempt.Url,
                 trial.Directory.Attempt.BindDn, oldPassword, trial.Directory.Attempt.SearchBase,
                 c.Optional("ldapCaCertificate"));
-            var prepared = await c.NeedAsync(() => Create(c, name, setup), NativeIdentityRole.Setup, token);
+            var prepared = await c.NeedAsync(() => Create(c, name, setup), NativeIdentityRole.Setup, token,
+                ownedTemplate.Capture);
+            c.Probe.Contract(ownedTemplate.Acknowledge(prepared), NativeFailure.MissingPrerequisite);
             id = prepared.Id;
-            acknowledge(id);
             baseline = await c.NeedAsync(() => IdentityTemplateOperations.GetIdentityTemplate(c.OrganizationId, id),
                 NativeIdentityRole.Observer, token);
             linked = (await IdentitiesEffects.PrepareOrganizationAsync(c, ProjectFamilyContext.FreshName(), token)).Id;
@@ -283,6 +292,7 @@ internal static class IdentityTemplatesEffects
             omit ? null : LdapServiceCredential.Rotated, token);
         async ValueTask<bool> Observe(bool applied, CancellationToken ct)
         {
+            string observedId = id;
             if (create)
             {
                 var page = await c.NeedAsync(() => IdentityTemplateOperations.ListIdentityTemplates(
@@ -301,16 +311,16 @@ internal static class IdentityTemplatesEffects
                     return true;
                 }
                 if (owned.Length != 1 || id.Length != 0 && id != owned[0].Id) return false;
-                id = owned[0].Id;
-                acknowledge(id);
+                observedId = owned[0].Id;
             }
-            var read = await c.NeedAsync(() => IdentityTemplateOperations.GetIdentityTemplate(c.OrganizationId, id),
+            var read = await c.NeedAsync(() => IdentityTemplateOperations.GetIdentityTemplate(c.OrganizationId, observedId),
                 NativeIdentityRole.Observer, ct);
             if (read.Name != (applied && !create ? changed : name) ||
                 read.AuthMethod != IdentityTemplateAuthMethod.Ldap ||
                 applied && !selected.Matches(read) ||
                 baseline is not null && !Preserved(baseline, read, applied ? selected.Expected.Keys : []))
                 return false;
+            if (ownedTemplate.Id is null) throw new NativeCaseFailureException("observer-unavailable");
             if (linked is not null)
             {
                 await trial.LoginAsync(linked, id, applied ? accepted : LdapServiceCredential.Original,
@@ -335,13 +345,13 @@ internal static class IdentityTemplatesEffects
         bool Match(IdentityTemplateSummary result)
         {
             if (!create) return result.Id == id;
+            if (!ownedTemplate.Acknowledge(result)) return false;
             id = result.Id;
-            acknowledge(id);
-            return result.Name == name && result.AuthMethod == IdentityTemplateAuthMethod.Ldap;
+            return true;
         }
         if (create)
             await c.CaseAsync(() => Create(c, name, selected.Fields), Match, Observe, token,
-                (receipt, ct) => trial.CompleteTemplateAsync(arm, receipt, ct));
+                (receipt, ct) => trial.CompleteTemplateAsync(arm, receipt, ct), ownedTemplate.Capture);
         else
             await c.CaseAsync(() => IdentityTemplateOperations.UpdateIdentityTemplateConfiguration(
                 c.OrganizationId, id, selected.Fields, changed), Match, Observe, token,
@@ -356,43 +366,6 @@ internal static class IdentityTemplatesEffects
             IdentityTemplateKubernetesFields kubernetes => IdentityTemplateOperations.CreateKubernetesIdentityTemplate(c.OrganizationId, name, kubernetes),
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
-
-    internal static Action<string> Own(ProjectFamilyContext c, IdentityTemplateAuthMethod method, string[] names)
-    {
-        string? acknowledgedId = null;
-        c.Cleanup(async token =>
-        {
-            var list = await c.ExecuteAsync(() => IdentityTemplateOperations.ListIdentityTemplates(c.OrganizationId, method),
-                NativeIdentityRole.Observer, token);
-            if (!list.IsSuccess || !list.Value.IsComplete) return false;
-            var owned = list.Value.Items.Where(x => names.Contains(x.Name)).ToArray();
-            if (owned.Length > 1) return false;
-            if (acknowledgedId is not null && owned.Any(x => x.Id != acknowledgedId)) return false;
-            if (acknowledgedId is not null && owned.Length == 0)
-            {
-                var missing = await c.ExecuteAsync(() => IdentityTemplateOperations.GetIdentityTemplate(
-                    c.OrganizationId, acknowledgedId), NativeIdentityRole.Observer, token);
-                return AbsenceWitness.Holds(missing, list,
-                    new AbsenceTarget<IdentityTemplateSummary>(acknowledgedId, null, x => x.Id, x => x.Name));
-            }
-            foreach (var template in owned)
-            {
-                var usages = await c.ExecuteAsync(() => IdentityTemplateOperations.GetIdentityTemplateUsage(
-                    c.OrganizationId, template.Id), NativeIdentityRole.Observer, token);
-                if (!usages.IsSuccess || !usages.Value.IsComplete || usages.Value.Items.Count != 0) return false;
-                var deleted = await c.ExecuteAsync(() => IdentityTemplateOperations.DeleteIdentityTemplate(c.OrganizationId,
-                    template.Id), NativeIdentityRole.Setup, token);
-                var absent = await c.ExecuteAsync(() => IdentityTemplateOperations.GetIdentityTemplate(c.OrganizationId,
-                    template.Id), NativeIdentityRole.Observer, token);
-                if (!deleted.IsSuccess || !AbsenceWitness.Concealed(absent)) return false;
-            }
-            var observed = await c.ExecuteAsync(() => IdentityTemplateOperations.ListIdentityTemplates(c.OrganizationId, method),
-                NativeIdentityRole.Observer, token);
-            return observed.IsSuccess && observed.Value.IsComplete && observed.Value.Items.All(x => !names.Contains(x.Name) &&
-                owned.All(o => o.Id != x.Id));
-        });
-        return id => acknowledgedId = id;
-    }
 
     internal static async ValueTask AttachAsync(ProjectFamilyContext c, IdentityTemplateAuthMethod method,
         string template, string identity, CancellationToken token)

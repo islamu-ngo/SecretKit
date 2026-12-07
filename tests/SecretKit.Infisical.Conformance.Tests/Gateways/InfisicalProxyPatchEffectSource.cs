@@ -15,6 +15,7 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
     private readonly Dictionary<string, Session> sessions = [];
     internal int Opens { get; private set; }
     internal int Observations { get; private set; }
+    internal ProxyPatchObservation? LastObservation { get; private set; }
     internal int Registrations => sessions.Count;
     internal bool PrivateCopiesDestroyed => sessions.Count == 0 && fixture.PrivateCopiesDestroyed;
     internal readonly List<ProxyPatchFence> Fences = [];
@@ -34,11 +35,13 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
             return new(HttpStatusCode.Forbidden);
         if (fixture.Mode == "arm-refused" && request.RequestUri!.AbsolutePath.EndsWith("/arm", StringComparison.Ordinal))
             return new(HttpStatusCode.Forbidden);
+        string? wrongChallenge = null, wrongSurface = null;
         if (request.RequestUri!.AbsolutePath.EndsWith("/observe", StringComparison.Ordinal))
         {
             var fence = Read<ProxyPatchFence>(command, "fence");
             var storage = fixture.Storage(fence.ServiceId);
             if (storage is not null)
+            {
                 foreach (JsonObject row in storage["credentials"]!.AsArray().Cast<JsonObject>())
                 {
                     var role = row["role"]!.GetValue<string>() == "header-rewrite" ?
@@ -49,6 +52,20 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
                     using var allowed = await fixture.SendThroughAsync(fence.ServiceId, challenge, role, surface, new Tokens("runtime-token"), token);
                     using var denied = await fixture.SendThroughAsync(fence.ServiceId, challenge, role, surface, new Tokens("denied-token"), token);
                 }
+                foreach (var surface in Enum.GetValues<ProxiedServiceSubstitutionSurface>())
+                {
+                    string candidate = surface.ToString().ToLowerInvariant();
+                    if (ConfiguresSubstitution(storage, candidate)) continue;
+                    wrongSurface = candidate;
+                    wrongChallenge = Guid.NewGuid().ToString("N");
+                    if (fixture.Mode != "missing-wrong-field" || fence.Arm.Operation != "Update")
+                    {
+                        using var negative = await fixture.SendThroughAsync(fence.ServiceId, wrongChallenge,
+                            ProxiedServiceCredentialRole.CredentialSubstitution, surface, new Tokens("runtime-token"), token);
+                    }
+                    break;
+                }
+            }
         }
         object facts;
         lock (fixture.Gate)
@@ -58,7 +75,8 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
                 "open" => Open(Read<ProxyPatchRootAttempt>(command, "attempt")),
                 "arm" => Arm(command),
                 "complete" => Complete(Read<ProxyPatchArm>(command, "arm"), Read<DispatchEvidence>(command, "receipt")),
-                "observe" => Observe(Read<ProxyPatchBinding>(command, "binding"), Read<ProxyPatchFence>(command, "fence")),
+                "observe" => Observe(Read<ProxyPatchBinding>(command, "binding"), Read<ProxyPatchFence>(command, "fence"),
+                    wrongChallenge, wrongSurface),
                 "close" => Close(Read<ProxyPatchRootAttempt>(command, "attempt")),
                 _ => throw new NativeCaseFailureException("observer-unavailable")
             };
@@ -127,7 +145,13 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
         return fence;
     }
 
-    private ProxyPatchObservation Observe(ProxyPatchBinding binding, ProxyPatchFence fence)
+    private static bool ConfiguresSubstitution(JsonObject storage, string surface) =>
+        storage["credentials"]!.AsArray().Cast<JsonObject>().Any(row =>
+            row["role"]!.GetValue<string>() == "credential-substitution" &&
+            (row["substitutionSurfaces"] is JsonArray { Count: > 0 } surfaces
+                ? surfaces.Any(s => s!.GetValue<string>() == surface) : surface == "header"));
+
+    private ProxyPatchObservation Observe(ProxyPatchBinding binding, ProxyPatchFence fence, string? wrongChallenge, string? wrongSurface)
     {
         var session = Get(binding);
         if (!session.Arms.TryGetValue(fence.Arm.AttemptId, out var captured) || captured.Fence != fence)
@@ -147,7 +171,7 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
             !actual["credentials"]!.AsArray().Any(r => r!["id"]!.GetValue<string>() ==
                 captured.Baseline["credentials"]![1]!["id"]!.GetValue<string>());
         var deliveries = fixture.Deliveries.Where(d => d.Sequence > fence.Sequence && d.ServiceId == fence.ServiceId).ToArray();
-        var allowed = deliveries.Where(d => d.Actor == "runtime-token").ToArray();
+        var allowed = deliveries.Where(d => d.Actor == "runtime-token" && d.Challenge != wrongChallenge).ToArray();
         var denied = deliveries.Where(d => d.Actor == "denied-token").ToArray();
         bool enabled = actual?["isEnabled"]?.GetValue<bool>() == true;
         bool Matches(InfisicalProxyPatchEffectFixture.DeliveryEvent delivery)
@@ -163,14 +187,18 @@ internal sealed class InfisicalProxyPatchEffectSource(InfisicalProxyPatchEffectF
                 delivery.Requests == 0 && delivery.Value is null;
         }
         bool runtime = allowed.Length > 0 && allowed.All(Matches);
-        bool wrong = allowed.Length > 0 && allowed.All(Matches);
+        var negative = deliveries.Where(d => d.Challenge == wrongChallenge).ToArray();
+        bool wrong = wrongChallenge is not null && wrongSurface is not null &&
+            expected is not null && !ConfiguresSubstitution(expected, wrongSurface) &&
+            negative is [{ Actor: "runtime-token", RequestedRole: "credential-substitution", Requests: 0, Value: null } sample] &&
+            sample.RequestedSurface == wrongSurface;
         bool deniedAbsent = denied.Length > 0 && denied.All(d => d.Requests == 0 && d.Value is null);
         bool authority = (!fence.Applied || fence.OriginalReferencesValidated) &&
             fixture.Validations.Where(v => v.Sequence > fence.Arm.Cursor && v.ServiceId == fence.ServiceId)
                 .All(v => v.Action == (fence.Arm.Operation == "Create" ? "Create" : "Edit") &&
                     v.Privilege is "None" or "ReadValue" or "Lease" &&
                     (!v.Accepted || v.Privilege != "Lease" || v.Brokerable && v.Entitled));
-        return new(binding, fence.ServiceId, fence.Arm.AttemptId, Guid.NewGuid().ToString("N"),
+        return LastObservation = new(binding, fence.ServiceId, fence.Arm.AttemptId, Guid.NewGuid().ToString("N"),
             fixture.Tick(), fixture.Now, true, rows, options, omitted, removed, runtime, wrong,
             deniedAbsent, authority, fixture.BorrowedStatePreserved);
     }

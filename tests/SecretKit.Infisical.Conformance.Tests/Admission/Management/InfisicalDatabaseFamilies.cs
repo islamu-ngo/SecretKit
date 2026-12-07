@@ -121,6 +121,7 @@ internal static class InfisicalDatabaseFamilies
         };
         ProjectFamilyContext? context = null;
         IDatabaseOwnedFixture? fixture = null;
+        bool projectCleanupSafe = true;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         try
@@ -135,8 +136,10 @@ internal static class InfisicalDatabaseFamilies
                 await ProjectConnectionsEffects.ExecuteAsync(context, deadline.Token);
             else
             {
-                await context.EnsureProjectAsync(deadline.Token, runtimeMember: true);
+                await context.EnsureProjectAsync(deadline.Token, runtimeMember: true,
+                    mayRemove: () => projectCleanupSafe);
                 string name = ProjectFamilyContext.FreshName();
+                projectCleanupSafe = false;
                 fixture = await fixtures!.CreateAsync(environment, d, context.ProjectId, context.Input, name, deadline.Token);
                 if (UnavailableReason(d) is not null && fixture.SqlRotationPatch is null)
                     probe.Effect(NativeObservation.Unavailable);
@@ -203,8 +206,9 @@ internal static class InfisicalDatabaseFamilies
                     try { await fixture.DisposeAsync(); }
                     catch (Exception) { clean = false; }
                 }
+                projectCleanupSafe = clean;
             }
-            // Project cleanup is independent of backend cleanup and of operation cancellation.
+            // Retain the containing project until its fixture has reconciled and released.
             try { if (context is not null) await context.CleanupAsync(); }
             finally { probe.Contract(clean, NativeFailure.CleanupIncomplete); }
         }
@@ -221,14 +225,15 @@ internal static class InfisicalDatabaseFamilies
     // that environment and path. A moved rotation legitimately keeps its name at the destination.
     internal static async ValueTask<bool> RotationAbsentAsync(ProjectFamilyContext c,
         SecretOutcome<SqlSecretRotationSummary> exact, Func<ManagementRequest<SqlSecretRotationList>> inventory,
-        string environment, string path, string name, CancellationToken token)
+        string environment, string path, string name, CancellationToken token, string? deletedId = null)
     {
         if (exact.IsSuccess) exact.Value.Dispose();
         var listed = await c.ExecuteAsync(inventory, NativeIdentityRole.Observer, token);
         try
         {
             return AbsenceWitness.Concealed(exact) && listed.IsSuccess && listed.Value.IsComplete &&
-                !listed.Value.Items.Any(r => r.Name == name && r.Environment == environment && r.SecretPath == path);
+                 !listed.Value.Items.Any(r => (deletedId is not null && r.Id == deletedId) ||
+                     (r.Name == name && r.Environment == environment && r.SecretPath == path));
         }
         finally { if (listed.IsSuccess) listed.Value.Dispose(); }
     }

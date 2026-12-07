@@ -18,6 +18,8 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
     private bool settled;
     private bool authenticated;
     private bool closed;
+    private InfisicalRotationReceipt? live;
+    private RotationMutationReceipt? returned;
     internal RotationMutationRoot Root { get; }
     internal RotationMutationBinding Binding { get; private set; } = null!;
     internal RotationMutationArm Arm { get; private set; } = null!;
@@ -34,7 +36,7 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
 
     internal static async ValueTask<RotationMutationTrial> OpenAsync(IInfisicalRotationMutationSource source,
         RotationMutationInput input, NativeCaseDefinition row, InfisicalRotationAction action,
-        InfisicalRotationPrecondition precondition, CancellationToken token)
+        InfisicalRotationPrecondition precondition, NativeCaseProbe probe, CancellationToken token)
     {
         var m = input.Material;
         Require(RotationMaterialTrial.Text(m.DeploymentId) && RotationMaterialTrial.Text(m.SourceIdentity) &&
@@ -53,7 +55,7 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
                 row.Key.Variant == "profile." + m.Profile), "missing-input");
         var packet = new RotationMaterialPacket(m.Profile, m.Kind, m.Generation, m.Fields);
         var materialRoot = new RotationMaterialRoot(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, "v0.166.3", m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
+            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, m.DeploymentId, m.SourceIdentity, m.ClockEpoch, m.Source,
             m.ProjectId, m.Environment, m.Folder, m.RotationId, m.Profile, m.Kind, m.Generation);
         var root = new RotationMutationRoot(materialRoot, Guid.NewGuid().ToString("N"), action, precondition);
         var trial = new RotationMutationTrial(source, input, root, packet);
@@ -66,15 +68,22 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
             Require(binding.OwnedSetup && binding.SetupSettled && binding.ConfigurationAndMappingMatch &&
                 binding.ExactMaterialKnown && binding.CompleteBackendInventory && binding.IndependentJournals &&
                 binding.AdminAccepted && binding.WrongAdminRejected && binding.ValidAdminRechecked);
+            trial.RequireOpenOwnership(binding);
             trial.Binding = binding;
             return trial;
         }
-        catch { await trial.DisposeAsync(); throw; }
+        catch
+        {
+            try { await trial.DisposeAsync(); }
+            catch (Exception) { probe.MarkCleanupIncomplete(); }
+            throw;
+        }
     }
 
-    internal async ValueTask ArmAsync(CancellationToken token)
+    internal async ValueTask ArmAsync(InfisicalRotationReceipt receipt, CancellationToken token)
     {
-        Require(!closed && !armed);
+        Require(!closed && !armed && receipt.Action == Root.Action && receipt.Dispatch == InfisicalRotationDispatch.NotDispatched);
+        live = receipt;
         armed = true;
         using var deadline = Deadline(token);
         var arm = await source.ArmAsync(Binding, deadline.Token);
@@ -83,6 +92,8 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
             arm.Stamp.RegistrationId != Binding.Stamp.RegistrationId);
         Arm = arm;
     }
+    internal RotationMutationReceipt Snapshot(SecretStatus status) =>
+        returned = RotationMutationReceipt.Capture(Root, live ?? throw new NativeCaseFailureException("contract-mismatch"), status);
 
     internal async ValueTask<RotationMaterialInput> SettleAsync(RotationMutationReceipt receipt, CancellationToken token)
     {
@@ -123,13 +134,15 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
 
         long initialGeneration = input.Material.Generation;
         bool changed = s.Generation != initialGeneration;
+        // Even a partial original outcome must include the already-accounted queued work.
+        Require(s.Generation >= initialGeneration &&
+            s.Generation - initialGeneration >= s.QueuedBackendDeliveries, "effect-mismatch");
         if (s.Outcome != RotationMutationOutcome.Partial)
         {
             int originalAdvance = s.Outcome == RotationMutationOutcome.Applied &&
                 Root.Action != InfisicalRotationAction.DisableAutomaticRotation ? 1 : 0;
-            int totalAdvance = s.QueuedBackendDeliveries + originalAdvance;
-            Require(initialGeneration <= long.MaxValue - totalAdvance &&
-                s.Generation == initialGeneration + totalAdvance, "effect-mismatch");
+            Require(s.Generation - initialGeneration == (long)s.QueuedBackendDeliveries + originalAdvance,
+                "effect-mismatch");
         }
         if (s.Outcome == RotationMutationOutcome.Applied)
         {
@@ -173,6 +186,9 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
             }
             finally { CryptographicOperations.ZeroMemory(before); CryptographicOperations.ZeroMemory(after); }
         }
+        Require(s.Ownership.Continues(Binding.Ownership) && s.Ownership.AccountsForRetirements(Root, s.Generation, s.QueuedBackendDeliveries) &&
+            s.Ownership.Generations.Length > 0 &&
+            s.Ownership.Generations[^1].Generation == s.Generation, "effect-mismatch");
         Settlement = s;
         return input.Material with { Generation = s.Generation, Fields = s.Fields };
     }
@@ -203,14 +219,32 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
         try
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var c = await source.CloseAsync(Root, deadline.Token);
+            RotationMutationReceipt? Current() => live is null ? null :
+                RotationMutationReceipt.Capture(Root, live, returned?.Status ?? SecretStatus.Unknown);
+            var local = Current();
+            Require(returned is null || returned == local, "cleanup-incomplete");
+            var recovery = await source.RecoverAsync(Root, deadline.Token);
+            Stamp(recovery.Stamp, Arm?.Stamp.RegistrationId ?? (armed ? null : Binding?.Stamp.RegistrationId));
+            Require((Arm is null || recovery.Registrations == 2) && (armed || recovery.Registrations == 1) &&
+                Current() == local, "cleanup-incomplete");
+            var release = RotationMutationRelease.Admit(Root, input, recovery, local, Settlement, Binding);
+            var c = await source.ReleaseAsync(release, deadline.Token);
             Require(c.Root == Root && c.OriginalTerminal && c.ExcludesLateWork && c.CompleteInventory &&
                 c.CapturedSetsRetired && c.OwnedIdentitiesAbsent && c.OwnedResourcesAbsent &&
                 c.NativeSetupAbsent && c.MappedSecretsAbsent && c.BorrowedPreserved && c.PrivateDestroyed &&
-                c.Registrations == 0 && c.PendingDeliveries == 0 && c.PendingWork == 0, "cleanup-incomplete");
+                c.Registrations == 0 && c.PendingDeliveries == 0 && c.PendingWork == 0 && Current() == local, "cleanup-incomplete");
         }
         catch (Exception) { throw new NativeCaseFailureException("cleanup-incomplete"); }
         finally { baseline.Dispose(); }
+    }
+
+    private void RequireOpenOwnership(RotationMutationBinding binding)
+    {
+        var o = binding.Ownership;
+        Require(o.Retirements.Length == 0 && o.Generations.Length == 2 && o.Generations[0].Generation == Root.Material.Generation - 1 &&
+            o.Generations[1].Generation == Root.Material.Generation && o.OwnedResources.Contains(o.SetupResource) &&
+            o.Generations.All(g => RotationMaterialTrial.Text(g.Identity) && RotationMaterialTrial.Text(g.Resource) &&
+                o.OwnedIdentities.Contains(g.Identity) && o.OwnedResources.Contains(g.Resource)));
     }
 
     private void Stamp(RotationMutationStamp stamp, string? registration = null)

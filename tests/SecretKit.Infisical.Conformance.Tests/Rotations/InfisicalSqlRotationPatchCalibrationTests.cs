@@ -26,8 +26,6 @@ public sealed class InfisicalSqlRotationPatchCalibrationTests
         await using var fixture = await store.CreateAsync(environment, definition, c.ProjectId, c.Input,
             name, CancellationToken.None);
         var lease = (InfisicalSqlRotationPatchFixture.Lease)fixture;
-        var binding = lease.SqlRotationPatch!.Binding;
-        await lease.Source.OpenAsync(binding, CancellationToken.None);
         try
         {
             switch (profile)
@@ -72,7 +70,7 @@ public sealed class InfisicalSqlRotationPatchCalibrationTests
         }
         finally
         {
-            await lease.SqlRotationPatch.RecoverAsync(CancellationToken.None);
+            await lease.SqlRotationPatch!.RecoverAsync(CancellationToken.None);
             await lease.CleanupAsync(CancellationToken.None);
             await lease.SqlRotationPatch.CloseAsync(CancellationToken.None);
             await c.CleanupAsync();
@@ -88,11 +86,9 @@ public sealed class InfisicalSqlRotationPatchCalibrationTests
     private static async Task CalibrateAsync<T>(ProjectFamilyContext c, InfisicalSqlRotationPatchFixture.Lease lease,
         Func<ManagementRequest<T>> creation, Func<string, ManagementRequest<T>> patch, Func<T, string> id) where T : notnull
     {
-        T created = await c.NeedAsync(creation, NativeIdentityRole.Setup, CancellationToken.None);
-        string rotation;
-        try { rotation = id(created); }
-        finally { if (created is IDisposable owned) owned.Dispose(); }
-        var binding = lease.SqlRotationPatch!.Binding;
+        var trial = lease.SqlRotationPatch!;
+        string rotation = await trial.SeedAsync(c, creation, id, CancellationToken.None);
+        var binding = trial.Binding;
         using var before = await lease.Source.ReadAsync(binding, rotation, CancellationToken.None);
         await Assert.That(before.Statement!.Reveal()).IsEqualTo("owned-original-statement");
         await Assert.That(before.Configuration.PasswordRequirements!.AllowedSymbols).IsEqualTo("!@");

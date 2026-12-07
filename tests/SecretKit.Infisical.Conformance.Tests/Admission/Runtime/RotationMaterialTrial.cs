@@ -5,9 +5,10 @@ using SecretKit.TestFixtures;
 namespace SecretKit.Infisical.Conformance.Tests;
 
 // Source injection never bypasses host qualification. The immutable local root
-// and cleanup owner exist before Open; Close does not depend on its reply.
+// and cleanup owner exist before Open; Recover/Release does not depend on Open's reply.
 internal sealed class RotationMaterialTrial : IAsyncDisposable
 {
+    private readonly object gate = new();
     private readonly IInfisicalRotationMaterialSource source;
     private readonly RotationMaterialInput input;
     private readonly RotationMaterialPacket packet;
@@ -16,8 +17,11 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
     private long sequence = -1;
     private DateTimeOffset at;
     private bool armed;
+    private bool readAttempted;
+    private SecretStatus? observedStatus;
     private bool authenticated;
     private bool completed;
+    private RotationMaterialWindow? acceptedWindow;
     private bool closed;
     internal RotationMaterialRoot Root { get; }
     internal RotationMaterialBinding Binding { get; private set; } = null!;
@@ -33,7 +37,7 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
     }
 
     internal static async ValueTask<RotationMaterialTrial> OpenAsync(IInfisicalRotationMaterialSource source,
-        RotationMaterialInput input, NativeCaseDefinition row, CancellationToken token)
+        RotationMaterialInput input, NativeCaseDefinition row, NativeCaseProbe probe, CancellationToken token)
     {
         Require(input is not null && source is not null, "missing-input");
         Require(Text(input.DeploymentId) && Text(input.SourceIdentity) && Text(input.ClockEpoch) &&
@@ -49,7 +53,7 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
                 row.Key.Variant == "profile." + input.Profile), "missing-input");
         var packet = new RotationMaterialPacket(input.Profile, input.Kind, input.Generation, input.Fields);
         var root = new RotationMaterialRoot(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("N"),
-            row.Key.Identity, "v0.166.3", input.DeploymentId, input.SourceIdentity, input.ClockEpoch,
+            row.Key.Identity, NativeEnvironment.AdmittedRuntimeRelease, input.DeploymentId, input.SourceIdentity, input.ClockEpoch,
             input.Source, input.ProjectId, input.Environment, input.Folder, input.RotationId,
             input.Profile, input.Kind, input.Generation);
         var trial = new RotationMaterialTrial(source, input, root, packet);
@@ -68,15 +72,19 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
         }
         catch
         {
-            await trial.DisposeAsync();
+            try { await trial.DisposeAsync(); }
+            catch (Exception) { probe.MarkCleanupIncomplete(); }
             throw;
         }
     }
 
     internal async ValueTask ArmAsync(CancellationToken token)
     {
-        Require(!closed && !armed);
-        armed = true; // Consume before the await; unknown arm still belongs to Root.
+        lock (gate)
+        {
+            Require(!closed && !armed);
+            armed = true; // Consume before the await; unknown arm still belongs to Root.
+        }
         using var deadline = Deadline(token);
         var facts = await source.ArmAsync(Binding, deadline.Token);
         Stamp(facts.Stamp, newRegistration: true);
@@ -84,10 +92,31 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
         Arm = facts;
     }
 
+    internal void MarkReadAttempted()
+    {
+        lock (gate)
+        {
+            Require(!closed && armed && !readAttempted, "contract-mismatch");
+            readAttempted = true;
+        }
+    }
+
+    internal void RecordObservedStatus(SecretStatus status)
+    {
+        lock (gate)
+        {
+            Require(!closed && readAttempted && observedStatus is null, "contract-mismatch");
+            observedStatus = status;
+        }
+    }
+
     internal async ValueTask AuthenticateAsync(RotationMaterialPacket actual, CancellationToken token)
     {
-        Require(!closed && armed && Arm is not null && !authenticated);
-        authenticated = true;
+        lock (gate)
+        {
+            Require(!closed && armed && Arm is not null && !authenticated);
+            authenticated = true;
+        }
         Require(actual.Profile == Root.Profile && actual.Kind == Root.Kind && actual.Generation == Root.Generation,
             "effect-mismatch");
         Require(actual.Matches(packet), "effect-mismatch");
@@ -105,8 +134,13 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
 
     internal async ValueTask CompleteAsync(SecretStatus status, CancellationToken token)
     {
-        Require(!closed && armed && Arm is not null && authenticated && !completed);
-        completed = true;
+        lock (gate)
+        {
+            Require(!closed && armed && Arm is not null && authenticated && !completed);
+            completed = true;
+            if (!readAttempted) readAttempted = true;
+            observedStatus ??= status;
+        }
         using var deadline = Deadline(token);
         var facts = await source.CompleteAsync(Arm!, status, deadline.Token);
         Stamp(facts.Stamp);
@@ -116,16 +150,35 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
             facts.PendingDeliveries == 0 && facts.PendingWork == 0);
         Require(facts.ConfigurationUnchanged && facts.MappingUnchanged && facts.MaterialUnchanged &&
             facts.BackendInventoryUnchanged, "effect-mismatch");
+        lock (gate) acceptedWindow = facts;
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (closed) return;
-        closed = true;
+        bool currentReadAttempted;
+        SecretStatus? currentObservedStatus;
+        RotationMaterialWindow? currentWindow;
+        long currentSequence;
+        DateTimeOffset currentAt;
+        HashSet<string> seenEvents;
+        lock (gate)
+        {
+            if (closed) return;
+            closed = true;
+            currentReadAttempted = readAttempted;
+            currentObservedStatus = observedStatus;
+            currentWindow = acceptedWindow;
+            currentSequence = sequence;
+            currentAt = at;
+            seenEvents = new(events, StringComparer.Ordinal);
+        }
         try
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var facts = await source.CloseAsync(Root, deadline.Token);
+            var recovery = await source.RecoverAsync(Root, deadline.Token);
+            var release = RotationMaterialRelease.Admit(Root, recovery, currentReadAttempted,
+                currentObservedStatus, currentWindow, currentSequence, currentAt, seenEvents);
+            var facts = await source.ReleaseAsync(Root, release, deadline.Token);
             Require(facts.Root == Root && facts.OriginalSettled && facts.ExcludesLateWork &&
                 facts.OwnedSetupAbsent && facts.MappedSecretsAbsent && facts.BackendResourcesAbsent &&
                 facts.CapturedMaterialRetired && facts.BorrowedPreserved && facts.PrivateDestroyed &&
@@ -139,12 +192,15 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
 
     private void Stamp(RotationMaterialStamp? stamp, bool newRegistration = false)
     {
-        Require(stamp is not null && stamp.Root == Root && stamp.ClockAuthority == "provider-application-clock" &&
-            Text(stamp.EventId) && events.Add(stamp.EventId) && Text(stamp.RegistrationId) &&
-            (newRegistration ? registrations.Add(stamp.RegistrationId) : stamp.RegistrationId == Arm.Stamp.RegistrationId) &&
-            stamp.Sequence > sequence && stamp.At != default && stamp.At.Offset == TimeSpan.Zero && stamp.At >= at);
-        sequence = stamp!.Sequence;
-        at = stamp.At;
+        lock (gate)
+        {
+            Require(stamp is not null && stamp.Root == Root && stamp.ClockAuthority == "provider-application-clock" &&
+                Text(stamp.EventId) && events.Add(stamp.EventId) && Text(stamp.RegistrationId) &&
+                (newRegistration ? registrations.Add(stamp.RegistrationId) : stamp.RegistrationId == Arm.Stamp.RegistrationId) &&
+                stamp.Sequence > sequence && stamp.At != default && stamp.At.Offset == TimeSpan.Zero && stamp.At >= at);
+            sequence = stamp!.Sequence;
+            at = stamp.At;
+        }
     }
     private CancellationTokenSource Deadline(CancellationToken token)
     {

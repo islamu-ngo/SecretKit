@@ -36,11 +36,12 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
     private readonly List<string> cache = [];
     private readonly Dictionary<string, RSA> verifierKeys = new(StringComparer.Ordinal);
     private bool overlap, fenced, armed, closed;
-    private int pending;
+    private int pending, foreignRequests, extraPending, destructiveCleanupEntries;
     private string window = "";
     private string identity = Identity;
     private TaskCompletionSource terminal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly string mode;
+    internal string SecondaryFault { get; set; } = "";
     internal Uri Origin { get; }
     internal Uri BundleOrigin { get; }
     internal string CaPem => ca.ExportCertificatePem();
@@ -52,10 +53,11 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
     internal List<string> Terminals { get; } = [];
     internal List<LoginEntry> Logins { get; } = [];
     internal List<string> Tokens { get; } = [];
-    internal int ForeignRequests { get; private set; }
+    internal int ForeignRequests { get { lock (gate) return foreignRequests; } }
+    internal int DestructiveCleanupEntries { get { lock (gate) return destructiveCleanupEntries; } }
     internal bool BorrowedPreserved => true; // provider never writes the selected credentials
     internal bool Fenced { get { lock (gate) return fenced; } }
-    internal int Pending { get { lock (gate) return pending; } }
+    internal int Pending { get { lock (gate) return pending + extraPending; } }
     internal bool OwnedAbsent { get { lock (gate) return closed && cache.Count == 0 && Tokens.Count == 0; } }
     internal int OwnedManagementResources => backend.IdentityCount + backend.ProjectCount;
     internal sealed record IssuerEntry(string Key, string Proof, string Digest);
@@ -63,6 +65,9 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
     internal sealed record CacheEntry(string Window, string Request, string Revision, string[] Keys);
     internal sealed record RequestEntry(string Window, string Id, bool Denied);
     internal sealed record LoginEntry(string Digest, bool Allowed, string? TokenId);
+    internal sealed record FixtureSnapshot(string[] CachedKeys, int Requests, int Fetches, int CacheCommits,
+        int ForeignRequests, int Pending, bool Terminal, bool Fenced, bool Armed, string? Window,
+        int IssuedTokens, bool BorrowedPreserved);
 
     internal InfisicalSpiffeRefreshFixture(string mode = "good")
     {
@@ -109,7 +114,8 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
         publisherLoop = PublisherLoopAsync();
     }
 
-    internal SpiffeRefreshInput Input()
+    internal SpiffeRefreshInput Input(SpiffeRefreshSourceKind source = SpiffeRefreshSourceKind.ControlledFixture,
+        string deployment = "controlled-provider", string revision = "independent-local-functional-contract-1")
     {
         using var old = Jwt("old");
         using var next = Jwt("new");
@@ -117,8 +123,7 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
         using var domain = Jwt("wrong-domain");
         using var audience = Jwt("wrong-audience");
         return new(new(new("https://source.invalid/private/"), "channel", "refresh-source", 20),
-            "controlled-provider", "exclusive-capability", SpiffeRefreshSourceKind.ControlledFixture,
-            "independent-local-functional-contract-1",
+            deployment, "exclusive-capability", source, revision,
             BundleOrigin.AbsoluteUri, CaPem, Domain, Subject, Audience, old.Reveal(), next.Reveal(), wrong.Reveal(),
             domain.Reveal(), audience.Reveal());
     }
@@ -181,12 +186,43 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
         lock (gate)
         {
             if (!fenced || pending != 0) throw new InvalidOperationException("fixture-not-terminal");
+            destructiveCleanupEntries++;
             closed = true;
             cache.Clear();
             foreach (RSA key in verifierKeys.Values) key.Dispose();
             verifierKeys.Clear();
             backend.RetireProofTokens(Tokens);
             Tokens.Clear();
+        }
+    }
+    internal void RecordForeignIngress()
+    {
+        lock (gate) foreignRequests++;
+    }
+    internal void RecordPendingWork()
+    {
+        lock (gate) extraPending++;
+    }
+    internal FixtureSnapshot Snapshot()
+    {
+        lock (gate)
+        {
+            int fetches = armed ? Bundles.Count(b => b.Window == window) : 0;
+            int commits = armed ? Cache.Count(c => c.Window == window) : 0;
+            int totalPending = pending + extraPending + (SecondaryFault == "recover-pending" ? 1 : 0);
+            return new(cache.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
+                Requests.Count, fetches, commits, foreignRequests, totalPending,
+                Terminals.Count == Requests.Count, fenced, armed, armed ? window : null,
+                Tokens.Count, BorrowedPreserved);
+        }
+    }
+    internal (int Index, LoginEntry Entry, bool IssuerMatched) FindProofLogin(string digest, string proof)
+    {
+        lock (gate)
+        {
+            int index = Logins.FindLastIndex(l => l.Digest == digest);
+            bool issuerMatched = Issuer.Any(i => i.Digest == digest && i.Proof == proof);
+            return (index, index >= 0 ? Logins[index] : new("", false, null), issuerMatched);
         }
     }
     internal bool HasKey(string key) { lock (gate) return cache.Contains(key); }
@@ -301,7 +337,7 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
             {
                 if (!armed || fenced || Requests.Count != 0)
                 {
-                    ForeignRequests++;
+                    foreignRequests++;
                     context.Response.StatusCode = 403;
                     return;
                 }
@@ -326,7 +362,9 @@ internal sealed class InfisicalSpiffeRefreshFixture : IAsyncDisposable
         }
         if (path == $"/api/v1/auth/spiffe-auth/identities/{identity}" && request.HttpMethod is "GET" or "POST")
         {
-            if (request.HttpMethod == "POST" || cache.Count == 0) await FetchAsync("baseline", token);
+            bool emptyCache;
+            lock (gate) emptyCache = cache.Count == 0;
+            if (request.HttpMethod == "POST" || emptyCache) await FetchAsync("baseline", token);
             await ReplyAsync(context, auth == "Bearer denied" ? 403 : 200, Configuration(), token);
             return;
         }
