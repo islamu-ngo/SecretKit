@@ -126,12 +126,12 @@ Put only the five original unsigned `.nupkg` files in a dedicated directory.
 Do not include symbol archives, Azure/management packages, nested directories,
 or other files. The nine-package tests still use their own complete
 candidate directory. The source-owned profile currently selects
-`0.2.0-integration.3`; this does not change the global/default version or public
+`0.2.0-integration.4`; this does not change the global/default version or public
 candidate. Build that exact version and pack the five originals into a fresh,
 previously absent directory separately from the default nine-package originals:
 
 ```bash
-local_version=0.2.0-integration.3
+local_version=0.2.0-integration.4
 dotnet build SecretKit.slnx --configuration Release --no-restore -p:Version="$local_version"
 for package in SecretKit.Core SecretKit.Infisical SecretKit.Extensions.Configuration SecretKit.Extensions.Hosting SecretKit.Extensions.Hosting.Infisical; do
   dotnet pack "src/$package/$package.csproj" --configuration Release --no-build --no-restore \
@@ -200,7 +200,7 @@ originals from the repository root:
 
 ```bash
 SECRETKIT_LOCAL_CANDIDATE_DIRECTORY="$PWD/artifacts/infisical-originals" \
-SECRETKIT_LOCAL_CANDIDATE_VERSION=0.2.0-integration.3 \
+SECRETKIT_LOCAL_CANDIDATE_VERSION=0.2.0-integration.4 \
 SECRETKIT_LOCAL_QUALIFICATION_DIRECTORY="$PWD/artifacts/infisical-record" \
 SECRETKIT_LOCAL_INSTALL_REPORTS="$PWD/artifacts/infisical-installations" \
 dotnet tests/SecretKit.Package.Tests/bin/Release/net10.0/SecretKit.Package.Tests.dll \
@@ -255,7 +255,7 @@ an empty isolated cache; do not substitute the maintainer's absolute-path test
 configuration. Select exact bracketed versions, for example:
 
 ```xml
-<PackageReference Include="SecretKit.Infisical" Version="[0.2.0-integration.3]" />
+<PackageReference Include="SecretKit.Infisical" Version="[0.2.0-integration.4]" />
 ```
 
 The independently optional Configuration/Hosting packages use that same exact

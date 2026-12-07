@@ -4,17 +4,17 @@
     "net10.0": {
       "SecretKit.Core": {
         "type": "Direct",
-        "requested": "[0.2.0-integration.3, 0.2.0-integration.3]",
-        "resolved": "0.2.0-integration.3",
-        "contentHash": "N1d3M+6iCUNgfzzk9WoQgHHqpYfsiHUDVuv5ivAqkaKTZIk9ToxZVypMOofLiwDJQNREsOveBWFbgMokWxaTvg=="
+        "requested": "[0.2.0-integration.4, 0.2.0-integration.4]",
+        "resolved": "0.2.0-integration.4",
+        "contentHash": "IVdVDlNDMFKvnxLyk1iXg0a333TTR91IL5ZGEhwF7HCtSOgudiBHn9vmwHj7omvfLwGTKXJ+6n39xUhZNp2roQ=="
       },
       "SecretKit.Infisical": {
         "type": "Direct",
-        "requested": "[0.2.0-integration.3, 0.2.0-integration.3]",
-        "resolved": "0.2.0-integration.3",
-        "contentHash": "MBPnifb7n96AzF9PmJ+6hSOwPrmmnJNhlujDqqOqf8odOWrzTbcbksjNm63KVoMA3olmN6ZhKvmYi8K9VqnBjg==",
+        "requested": "[0.2.0-integration.4, 0.2.0-integration.4]",
+        "resolved": "0.2.0-integration.4",
+        "contentHash": "xYgW7uKaMkW61lNeIxLN5podxckZNEbp+irW9XcLk1SXeqKwpt7An6jmWzqJhVQPPnwI0S2Euebq7ZnwRKwhCg==",
         "dependencies": {
-          "SecretKit.Core": "0.2.0-integration.3"
+          "SecretKit.Core": "0.2.0-integration.4"
         }
       }
     }

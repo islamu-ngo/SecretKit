@@ -288,7 +288,7 @@ internal sealed class DemoProcess(string? diagnosticCapture = null,
             "Microsoft.Extensions.Telemetry/10.11.1",
             "Microsoft.Extensions.Telemetry.Abstractions/10.11.1",
             "System.Threading.RateLimiting/8.0.0",
-            "Polly.Core/8.4.2",
+            "Polly.Core/8.6.6",
             "Polly.Extensions/8.4.2",
             "Polly.RateLimiting/8.4.2"
         };

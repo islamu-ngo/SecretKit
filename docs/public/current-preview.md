@@ -106,7 +106,7 @@ and do not change any qualification denominator.
 ## Candidate and version authority
 
 The tracked [local profile](../internal/local/infisical-runtime.json) selects
-`0.2.0-integration.3`, five packages (Core, Infisical, Configuration, Hosting and Hosting.Infisical),
+`0.2.0-integration.4`, five packages (Core, Infisical, Configuration, Hosting and Hosting.Infisical),
 eight native members and the S01-S16 scenario denominator. Configuration and
 Hosting are independently optional for applications. This profile is distinct
 from the nine-package family and the default `0.1.0-preview.1` version in

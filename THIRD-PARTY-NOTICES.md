@@ -22,7 +22,8 @@ No copied third-party source is included in these packages.
 
 The nine library locks resolve 59 external package/version pairs, excluding the
 three private build tools. The table below records that union; an individual
-consumer resolves only its selected package graph. Both solution locked restores
+consumer resolves only its selected package graph. Before the Polly.Core update
+recorded below, both solution locked restores
 passed with NuGetAudit enabled for all dependencies at low severity. All 59
 cached archives passed native NuGet signature verification, and its content
 hashes matched the locks and restored metadata. Separately, archive SHA-512
@@ -70,7 +71,7 @@ are distinct identities. All restored sources were nuget.org.
 | Microsoft.Identity.Client | 4.90.0 | MIT |
 | Microsoft.Identity.Client.Extensions.Msal | 4.90.0 | MIT |
 | Microsoft.IdentityModel.Abstractions | 8.14.0 | MIT |
-| Polly.Core | 8.4.2 | BSD-3-Clause |
+| Polly.Core | 8.6.6 | BSD-3-Clause |
 | Polly.Extensions | 8.4.2 | BSD-3-Clause |
 | Polly.RateLimiting | 8.4.2 | BSD-3-Clause |
 | System.ClientModel | 1.16.0 | MIT |
@@ -412,7 +413,7 @@ Microsoft.Extensions.Primitives 10.0.13 gBWYLF7cPvAbIkhm58A7a2/1g2KsRX3Sy07IOkpA
 Microsoft.Extensions.Resilience 10.11.1 a35YKyoQOqUmyxCwl651DeRbNJkUw5paByR+mKVYbft2bAmmfjIYrIAM6YifyzWTPAI3Bl/2kuzmehhfZaVlVA==
 Microsoft.Extensions.Telemetry 10.11.1 gWZ3qCu3NprnTD8d0YkGzyJLCdKgawA1N2k1ocCG1m04ld1UvhAwq72vyoJaR61VSU8hCURLDl7tyXaobp5KKw==
 Microsoft.Extensions.Telemetry.Abstractions 10.11.1 cXvAbEa3vjvaV91i6ftgfj+EdlgjNKKko70z7WO8YVpO46grduJKoGMGDwCX2Q893wL3UXzjJ5y2W2mScjIXYQ==
-Polly.Core 8.4.2 1iLyP8P4WHnv5Ajz1XR8WT8qjlkiN2JmmE31heAAVBG2jsW1teWHkFZVTXO2srZz5wuI/1lJU8cqpfPd3OSVAA==
+Polly.Core 8.6.6 N6rd+nik0C09YR9wItcsFNFN8HSHxQ7+x+/lU7zIdG8KlSpo3IHs/ijIblEus8mPcJ92kL/Sdt/ViboYiFXxmw==
 Polly.Extensions 8.4.2 BG6kei2BTU0veYirm84tRCI8FEq24Zo9JexWdzU+oFyYKUQPkXyKCfyygwgTOz4KXzxeHTPe1HvOGhuQQmOaQQ==
 Polly.RateLimiting 8.4.2 6AMnfwK1I25jb3JMpkcHkfWElHA4S1+mCNmQgXVTJZX+AySxasV3v8xCwEeVHSZalAM6Ywv0RM50o38rLa0Cig==
 System.Threading.RateLimiting 8.0.0 ixhwz8JQm1n+6qf8WzbMMfhBAT51Kq0U/71YGhR2bGyDnDERdGbmQF6A8HDwpkp+ntVie832Yiz9xmPs63OPKA==
@@ -420,7 +421,21 @@ Microsoft.Extensions.Configuration 10.0.13 qL83vRaljmu8SJUWaEtVLNCLHb01vUi2pS7FL
 Microsoft.Extensions.DependencyInjection 10.0.13 OcGo3d8uimoqH/jTbvu/T31v64F3EDnhLuHA2bw4rF/b4d3oruiAQ+qT30BAwtGNyYWLKMAAagcezJy0RX0lKg==
 ```
 
-Polly.Core, Polly.Extensions and Polly.RateLimiting 8.4.2 use BSD-3-Clause:
+Reviewed offline on 2026-12-03: Hosting directly selects Polly.Core 8.6.6
+for the validator synchronization fix documented in Polly 8.5.1. The cached
+nuget.org archive's nuspec records App vNext revision
+`016dd909db880b9d8d07954ff5f4ea3cc1e11c67` and BSD-3-Clause. The `net8.0`
+asset group selected by `net10.0` adds no dependencies. Polly.Extensions and
+Polly.RateLimiting remain at 8.4.2. The NuGet content hash for Polly.Core is
+`lCBL9mmhF9TZxHG3beVRkyjlLohkIC464xIAq7J7Y59C+z42hmsdUaeCKl2SIAYertOUU5TeBXyQDLDQGIKePQ==`.
+The bundled `LICENSE` has SHA-256
+`eae3ccee9064911010c23fe3d3c9fca687a6631f8452bfb11b939afbc89ba5a0`.
+Retain it with the original package when redistributing. Offline metadata
+and hash checks do not establish current advisory or signature clearance.
+
+Polly.Core 8.6.6, Polly.Extensions 8.4.2 and Polly.RateLimiting 8.4.2 use BSD-3-Clause:
+
+Copyright (c) 2015-2025, App vNext (Polly.Core bundled license)
 
 Copyright (c) 2024, App vNext
 

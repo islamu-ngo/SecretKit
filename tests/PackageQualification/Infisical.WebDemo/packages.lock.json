@@ -4,26 +4,26 @@
     "net10.0": {
       "SecretKit.Core": {
         "type": "Direct",
-        "requested": "[0.2.0-integration.3, 0.2.0-integration.3]",
-        "resolved": "0.2.0-integration.3",
-        "contentHash": "N1d3M+6iCUNgfzzk9WoQgHHqpYfsiHUDVuv5ivAqkaKTZIk9ToxZVypMOofLiwDJQNREsOveBWFbgMokWxaTvg=="
+        "requested": "[0.2.0-integration.4, 0.2.0-integration.4]",
+        "resolved": "0.2.0-integration.4",
+        "contentHash": "IVdVDlNDMFKvnxLyk1iXg0a333TTR91IL5ZGEhwF7HCtSOgudiBHn9vmwHj7omvfLwGTKXJ+6n39xUhZNp2roQ=="
       },
       "SecretKit.Extensions.Configuration": {
         "type": "Direct",
-        "requested": "[0.2.0-integration.3, 0.2.0-integration.3]",
-        "resolved": "0.2.0-integration.3",
-        "contentHash": "5cnDt0vSjxh5KQZwL62kNH5i2r4H4y9eU7IThM2RCd8LMAYLw8vlE7ZpthQQSuAzdmR3Ant5prYs4K6aalClpg==",
+        "requested": "[0.2.0-integration.4, 0.2.0-integration.4]",
+        "resolved": "0.2.0-integration.4",
+        "contentHash": "XjBf3Uk1qhLM5NlUbIZuRhKgy0PE40m7+/hpQuhnRdxjjMXKwrBWsEWl1L5p5KI/NYm27GSzTrhFBjDifemWOw==",
         "dependencies": {
-          "SecretKit.Core": "0.2.0-integration.3"
+          "SecretKit.Core": "0.2.0-integration.4"
         }
       },
       "SecretKit.Infisical": {
         "type": "Direct",
-        "requested": "[0.2.0-integration.3, 0.2.0-integration.3]",
-        "resolved": "0.2.0-integration.3",
-        "contentHash": "MBPnifb7n96AzF9PmJ+6hSOwPrmmnJNhlujDqqOqf8odOWrzTbcbksjNm63KVoMA3olmN6ZhKvmYi8K9VqnBjg==",
+        "requested": "[0.2.0-integration.4, 0.2.0-integration.4]",
+        "resolved": "0.2.0-integration.4",
+        "contentHash": "xYgW7uKaMkW61lNeIxLN5podxckZNEbp+irW9XcLk1SXeqKwpt7An6jmWzqJhVQPPnwI0S2Euebq7ZnwRKwhCg==",
         "dependencies": {
-          "SecretKit.Core": "0.2.0-integration.3"
+          "SecretKit.Core": "0.2.0-integration.4"
         }
       }
     }

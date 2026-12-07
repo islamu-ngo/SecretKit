@@ -34,29 +34,29 @@
       },
       "SecretKit.Core": {
         "type": "Direct",
-        "requested": "[0.2.0-integration.3, 0.2.0-integration.3]",
-        "resolved": "0.2.0-integration.3",
-        "contentHash": "N1d3M+6iCUNgfzzk9WoQgHHqpYfsiHUDVuv5ivAqkaKTZIk9ToxZVypMOofLiwDJQNREsOveBWFbgMokWxaTvg=="
+        "requested": "[0.2.0-integration.4, 0.2.0-integration.4]",
+        "resolved": "0.2.0-integration.4",
+        "contentHash": "IVdVDlNDMFKvnxLyk1iXg0a333TTR91IL5ZGEhwF7HCtSOgudiBHn9vmwHj7omvfLwGTKXJ+6n39xUhZNp2roQ=="
       },
       "SecretKit.Extensions.Hosting": {
         "type": "Direct",
-        "requested": "[0.2.0-integration.3, 0.2.0-integration.3]",
-        "resolved": "0.2.0-integration.3",
-        "contentHash": "lA64i/0TlNLg2bXTQy04DyWOgxHSzuA70OY+szfhjNnHI92LBiAM21t5TipkyOIFCDoABMdazZKeSsXrIck20w==",
+        "requested": "[0.2.0-integration.4, 0.2.0-integration.4]",
+        "resolved": "0.2.0-integration.4",
+        "contentHash": "/5GNFIWd3O0+8xloVJHAeUzXBld8fymWLVNGnrjRBdJrOd85Bv/Fx9i5YP5HKK8DA1Z5KyiHMKfM4E6yxdxgUA==",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection": "10.0.13",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.13",
           "Microsoft.Extensions.Http": "10.0.13",
           "Microsoft.Extensions.Http.Resilience": "10.11.1",
-          "Polly.Core": "8.4.2",
-          "SecretKit.Core": "0.2.0-integration.3"
+          "Polly.Core": "8.6.6",
+          "SecretKit.Core": "0.2.0-integration.4"
         }
       },
       "SecretKit.Extensions.Hosting.Infisical": {
         "type": "Direct",
-        "requested": "[0.2.0-integration.3, 0.2.0-integration.3]",
-        "resolved": "0.2.0-integration.3",
-        "contentHash": "z6PeW75KAyPhiN6qXu8fXMcDFvG+LTyOS97wSPyqicy2IMDPV1GaRXECYq8C1lD/yHraXNrEsH95bf8sVoJX7A==",
+        "requested": "[0.2.0-integration.4, 0.2.0-integration.4]",
+        "resolved": "0.2.0-integration.4",
+        "contentHash": "wPi7BBEc3yxx6yNdf/RsxIeWuhkVaIcBByTgztvnyCZ+mbWDd2ZJ798sc8s7FnDLwGogXy9oTMnhrqDRVol0AA==",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.13",
           "Microsoft.Extensions.Diagnostics.HealthChecks": "10.0.12",
@@ -64,18 +64,18 @@
           "Microsoft.Extensions.Hosting.Abstractions": "10.0.13",
           "Microsoft.Extensions.Logging.Abstractions": "10.0.13",
           "Microsoft.Extensions.Options": "10.0.13",
-          "SecretKit.Core": "0.2.0-integration.3",
-          "SecretKit.Extensions.Hosting": "0.2.0-integration.3",
-          "SecretKit.Infisical": "0.2.0-integration.3"
+          "SecretKit.Core": "0.2.0-integration.4",
+          "SecretKit.Extensions.Hosting": "0.2.0-integration.4",
+          "SecretKit.Infisical": "0.2.0-integration.4"
         }
       },
       "SecretKit.Infisical": {
         "type": "Direct",
-        "requested": "[0.2.0-integration.3, 0.2.0-integration.3]",
-        "resolved": "0.2.0-integration.3",
-        "contentHash": "MBPnifb7n96AzF9PmJ+6hSOwPrmmnJNhlujDqqOqf8odOWrzTbcbksjNm63KVoMA3olmN6ZhKvmYi8K9VqnBjg==",
+        "requested": "[0.2.0-integration.4, 0.2.0-integration.4]",
+        "resolved": "0.2.0-integration.4",
+        "contentHash": "xYgW7uKaMkW61lNeIxLN5podxckZNEbp+irW9XcLk1SXeqKwpt7An6jmWzqJhVQPPnwI0S2Euebq7ZnwRKwhCg==",
         "dependencies": {
-          "SecretKit.Core": "0.2.0-integration.3"
+          "SecretKit.Core": "0.2.0-integration.4"
         }
       },
       "Microsoft.Extensions.AmbientMetadata.Application": {
@@ -454,8 +454,8 @@
       },
       "Polly.Core": {
         "type": "Transitive",
-        "resolved": "8.4.2",
-        "contentHash": "BpE2I6HBYYA5tF0Vn4eoQOGYTYIK1BlF5EXVgkWGn3mqUUjbXAr13J6fZVbp7Q3epRR8yshacBMlsHMhpOiV3g=="
+        "resolved": "8.6.6",
+        "contentHash": "lCBL9mmhF9TZxHG3beVRkyjlLohkIC464xIAq7J7Y59C+z42hmsdUaeCKl2SIAYertOUU5TeBXyQDLDQGIKePQ=="
       },
       "Polly.Extensions": {
         "type": "Transitive",

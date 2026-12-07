@@ -28,7 +28,7 @@ source-mapped NuGet configuration, matching generated lock and fresh cache.
 From the SecretKit checkout, set `SECRETKIT_FEED_CONFIG` to that configuration:
 
 ```sh
-version=0.2.0-integration.3
+version=0.2.0-integration.4
 export NUGET_PACKAGES="$(mktemp -d)"
 dotnet restore tests/PackageQualification/Infisical.WebDemo/Infisical.WebDemo.csproj --locked-mode \
   --configfile "$SECRETKIT_FEED_CONFIG" -p:SecretKitCandidateVersion="$version"

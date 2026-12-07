@@ -20,7 +20,7 @@ five original archives and a source-mapped NuGet configuration. From this
 directory, set `SECRETKIT_FEED_CONFIG` to that configuration:
 
 ```sh
-version=0.2.0-integration.3
+version=0.2.0-integration.4
 export NUGET_PACKAGES="$(mktemp -d)"
 dotnet restore Infisical.WorkerDemo.csproj --locked-mode \
   --configfile "$SECRETKIT_FEED_CONFIG" -p:SecretKitCandidateVersion="$version"
@@ -30,7 +30,7 @@ dotnet bin/Release/net10.0/Infisical.WorkerDemo.dll --help
 dotnet bin/Release/net10.0/Infisical.WorkerDemo.dll run --maintain
 ```
 
-The generated lock selects `0.2.0-integration.3`; another candidate requires
+The generated lock selects `0.2.0-integration.4`; another candidate requires
 deliberate lock regeneration/review. The app-only Generic Host is exactly
 `10.0.12`. Default invocation and `--help` do no input, host or provider I/O.
 

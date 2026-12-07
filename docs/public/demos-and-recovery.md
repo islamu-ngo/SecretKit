@@ -168,8 +168,8 @@ the Core/Configuration APIs and sample lifecycle, not the native adapter.
 From the checkout, after the Demo.Tests build lease is available:
 
 ```sh
-export SECRETKIT_DEMO_CANDIDATE_DIRECTORY="$PWD/artifacts/infisical-integration-quality/candidate-3/originals"
-export SECRETKIT_DEMO_CANDIDATE_VERSION=0.2.0-integration.3
+export SECRETKIT_DEMO_CANDIDATE_DIRECTORY="$PWD/artifacts/infisical-originals"
+export SECRETKIT_DEMO_CANDIDATE_VERSION=0.2.0-integration.4
 dotnet build tests/SecretKit.Demo.Tests/SecretKit.Demo.Tests.csproj -c Release --no-restore \
   -p:Version="$SECRETKIT_DEMO_CANDIDATE_VERSION"
 dotnet tests/SecretKit.Demo.Tests/bin/Release/net10.0/SecretKit.Demo.Tests.dll \

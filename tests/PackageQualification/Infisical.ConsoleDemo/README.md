@@ -18,12 +18,12 @@ provide the selected token (`DemoTokenSource`) and serialize results (`DemoOutpu
 ## Restore and run
 
 Use the pinned .NET SDK and the selected candidate's reviewed local feed; see
-the [local package guide](../../docs/public/local-packages.md) to prepare it.
+the [local package guide](../../../docs/public/local-packages.md) to prepare it.
 Set `SECRETKIT_FEED_CONFIG` to its source-mapped `NuGet.Config` and
 `SECRETKIT_INPUT_FILE` to a protected input file. From this directory:
 
 ```bash
-version=0.1.0-local.20261024.1
+version=0.2.0-integration.4
 export NUGET_PACKAGES="$(mktemp -d)"
 dotnet restore --locked-mode --configfile "$SECRETKIT_FEED_CONFIG" -p:SecretKitCandidateVersion="$version"
 dotnet build --configuration Release --no-restore -p:SecretKitCandidateVersion="$version"
@@ -66,6 +66,6 @@ write to discover its effect; reconcile through authorized provider observations
 Readback alone may not identify the writer, and pending approval is not activation.
 
 Protect stdin files and host diagnostics: disposal cannot clear ordinary strings,
-terminal history or dumps. The [shared demo guide](../../docs/public/demos-and-recovery.md)
+terminal history or dumps. The [shared demo guide](../../../docs/public/demos-and-recovery.md)
 covers recovery and controlled evidence; live permissions and platforms remain
 separate qualification gates.
