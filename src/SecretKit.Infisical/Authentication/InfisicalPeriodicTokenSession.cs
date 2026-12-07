@@ -194,7 +194,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
     private readonly InfisicalTransportBinding _binding;
 
     private DateTimeOffset? LifetimeLimit => _lifetime.Lifetime == InfisicalTokenLifetime.Finite
-        ? _lifetime.OriginalIssuedAt + _lifetime.ReportedMaximumTtl
+        ? _lifetime.OriginalIssuedAt.ToUniversalTime() + _lifetime.ReportedMaximumTtl
         : _lifetime.AbsoluteLifetimeLimit;
 
     private bool EstablishLifetime()
@@ -208,7 +208,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         {
             if (_lifetime.ReportedMaximumTtl <= TimeSpan.Zero || _lifetime.Period is not null ||
                 _lifetime.AbsoluteLifetimeLimit is not null ||
-                _lifetime.OriginalIssuedAt > DateTimeOffset.MaxValue - _lifetime.ReportedMaximumTtl)
+                _lifetime.ReportedMaximumTtl > DateTimeOffset.MaxValue - _lifetime.OriginalIssuedAt)
                 return false;
         }
         else if (_lifetime.Lifetime == InfisicalTokenLifetime.Periodic)

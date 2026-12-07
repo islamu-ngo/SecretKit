@@ -106,6 +106,39 @@ public sealed class UniversalAuthenticationTests
         await Assert.That(session.LastRenewal).IsNull();
     }
 
+    [Test]
+    public async Task FiniteLifetimePositiveOffsetNearMaxValueDoesNotOverflow()
+    {
+        var issued = new DateTimeOffset(9999, 12, 31, 23, 0, 0, TimeSpan.FromHours(2));
+        var clock = new Clock { Now = issued.AddMinutes(10) };
+        using var material = SecretMaterial.FromText("offset-canary");
+
+        var withinMax = new InfisicalTokenLifetimeEvidence
+        {
+            OriginalIssuedAt = issued,
+            ExpiresAt = issued.AddMinutes(30),
+            Lifetime = InfisicalTokenLifetime.Finite,
+            ReportedMaximumTtl = TimeSpan.FromHours(2)
+        };
+        await using var ready = new InfisicalPeriodicTokenSession(new("https://auth.test"), material, withinMax,
+            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), timeProvider: clock);
+        await Assert.That(ready.State).IsEqualTo(InfisicalTokenSessionState.Ready);
+        var read = await ready.GetTokenAsync(CancellationToken.None);
+        await Assert.That(read.IsSuccess).IsTrue();
+        read.Value.Dispose();
+
+        var pastMax = new InfisicalTokenLifetimeEvidence
+        {
+            OriginalIssuedAt = issued,
+            ExpiresAt = issued.AddMinutes(30),
+            Lifetime = InfisicalTokenLifetime.Finite,
+            ReportedMaximumTtl = TimeSpan.FromHours(4)
+        };
+        await using var recovery = new InfisicalPeriodicTokenSession(new("https://auth.test"), material, pastMax,
+            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), timeProvider: clock);
+        await Assert.That(recovery.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
+    }
+
     private static InfisicalTokenLifetimeEvidence PeriodicEvidence(InfisicalUniversalLogin login) => new()
     {
         OriginalIssuedAt = login.RequestStartedAt,

@@ -211,6 +211,50 @@ public sealed class IdentityAuthenticationTests
     }
 
     [Test]
+    [Arguments("token-get", true)]
+    [Arguments("token-get", false)]
+    [Arguments("secret-get", true)]
+    [Arguments("secret-get", false)]
+    public async Task ExactCredentialGetRequiresReturnedRowIdToMatch(string operation, bool matchingId)
+    {
+        var (method, path, response) = CredentialWire(operation);
+        bool token = operation == "token-get";
+        string requestedId = token ? "token" : "secret";
+        if (!matchingId)
+        {
+            JsonObject envelope = JsonNode.Parse(response)!.AsObject();
+            envelope[token ? "token" : "clientSecretData"]!.AsObject()["id"] = "different-row";
+            response = envelope.ToJsonString();
+        }
+        var wire = new Wire(method, path, response);
+        using var transport = Transport(wire);
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
+
+        if (token)
+            await Verify(IdentityAuthenticationOperations.GetToken("org", requestedId),
+                new("org", resourceId: requestedId), static row => row.Id);
+        else
+            await Verify(IdentityAuthenticationOperations.GetUniversalClientSecret("org", IdentityId, requestedId),
+                new("org", resourceId: IdentityId, secondaryId: requestedId), static row => row.Id);
+
+        await Assert.That(wire.Requests).IsEqualTo(1);
+        await Assert.That(wire.Body).IsNull();
+
+        async Task Verify<T>(ManagementRequest<T> request, ManagementTarget target, Func<T, string> rowId)
+            where T : notnull
+        {
+            using (request)
+            {
+                var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
+                await Assert.That(result.Status).IsEqualTo(matchingId ? SecretStatus.Success : SecretStatus.Invalid);
+                if (matchingId)
+                    await Assert.That(rowId(result.Value)).IsEqualTo(requestedId);
+            }
+        }
+    }
+
+    [Test]
     [Arguments("policy")]
     [Arguments("secret")]
     [Arguments("token")]

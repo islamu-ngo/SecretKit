@@ -470,7 +470,7 @@
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalPeriodicTokenSession.cs",
-      "sha256": "dcf64421aa0a0fb938647590142931d1d70050b9aa68841e92791b079901238f"
+      "sha256": "32c625b799f43f9a0df50cb2781761149aac9f47449eaeb6223a41c0e16cab0d"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalProofAuthentication.cs",
