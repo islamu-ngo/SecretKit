@@ -12,8 +12,9 @@ functionality, configuration export and optional host lifecycle. Design ambition
 later in this document do not establish live provider qualification.
 
 The [Infisical local readiness contract](INFISICAL_LOCAL_READINESS.md) now owns
-immediate delivery requirements. Eight packages exist, but the planned local
-application profile selects Core, Infisical and optional configuration/hosting.
+immediate delivery requirements. Nine packages exist (see the table below); the
+planned local application profile selects Core, Infisical and optional
+configuration/hosting.
 Azure and management remain retained work. No Event-specific binding, bootstrap,
 Data Protection admission or activation service belongs in shipped packages.
 The [local profile decision](adr/ADR-002-infisical-local-qualification.md)

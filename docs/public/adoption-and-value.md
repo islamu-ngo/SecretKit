@@ -92,11 +92,13 @@ timer-based string reloads well, but leave two production gaps:
 For an Azure-Key-Vault-only closed-source application, current preview gaps
 neutralize much of that advantage right now:
 
-- **Heap strings remain on AKV and Infisical wire edges:** `SecretMaterial`
-  currently stores an unpinned `char[]` and rents unpinned `ArrayPool` slices,
-  while `AzureKeyVaultClient` wraps `SecretClient` (which requires `string` on
-  `GetSecretAsync` and `SetSecretAsync`). See
-  [Security and resource ownership](security-and-ownership.md#plaintext-is-an-explicit-boundary).
+- **Heap strings remain on AKV and Infisical wire edges (target: reduced):**
+  `SecretMaterial` currently stores an unpinned `char[]`; the remediation targets
+  zeroized byte buffers, but `AzureKeyVaultClient` still wraps `SecretClient`,
+  whose `GetSecretAsync`/`SetSecretAsync` require `string`. Those wire-edge
+  strings remain unavoidable copies. See
+  [Security and resource ownership](security-and-ownership.md#plaintext-is-an-explicit-boundary)
+  and the [target memory model](security-and-ownership.md#target-memory-model-after-architecture-quality-remediation).
 - **Non-AOT Azure packages:** The Azure runtime, management and Hosting
   packages do not set `IsAotCompatible`; host registration does not change
   the underlying Azure SDK or qualify a downstream NativeAOT application.

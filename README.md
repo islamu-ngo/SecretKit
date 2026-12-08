@@ -26,19 +26,23 @@
 
 </div>
 
+**TL;DR.** SecretKit is an in-process .NET 10 library family for explicitly selected Infisical and Azure Key Vault access. It gives you owned, disposable secret material, closed failure outcomes and explicit mutation receipts instead of ambient strings. It is a development preview: not production-ready, not published, and live provider conformance is unverified.
+
+## Choose your path
+
+- **Evaluating SecretKit** → [Adoption and value](docs/public/adoption-and-value.md) — what the moat is, what it is not, and honest preview blockers.
+- **Integrating SecretKit** → [Quick Start](#quick-start) below, then [getting started](docs/public/getting-started.md).
+- **Contributing** → [CONTRIBUTING.md](CONTRIBUTING.md), [PROJECTS.md](PROJECTS.md) and [AGENTS.md](AGENTS.md).
+
 ## About SecretKit
 
-Most .NET secret access returns a `string` that a DI container copies, a log line formats, an exception retains, and process memory keeps with no owner. The failure is rarely a broken provider call; it is ambient authority and unowned material.
+### What it is
 
-SecretKit takes a narrower position:
+- A .NET 10 library family for explicit, disposable secret access through Infisical and Azure Key Vault.
+- Authority is an instance, not a name; material has an owner; outcomes are closed and material-free.
+- A narrow seam between an authorized .NET application and a secret store — not a vault, process-isolation boundary or deployment orchestrator.
 
-- **Authority is an instance, not a name.** A `SecretReference` belongs to one client instance by object identity. Matching coordinates do not transfer authority; a replacement client needs new references.
-- **Material has an owner.** Successful reads return independently disposable buffers. `Use` / `UseUtf8` lend a temporary snapshot to a callback and clear it when the callback ends; `Reveal` and configuration export deliberately step outside that protection into ordinary managed strings.
-- **Outcomes are closed and material-free.** Absence, denial, expiry, cancellation and unavailability stay distinct. `TryGetSecretAsync` returns `null` only for explicit absence; everything else remains a failure.
-- **Native semantics survive.** Supported writes, revisions, rotation and administration stay typed and provider-native rather than flattened into a lowest-common-denominator abstraction.
-- **Nothing is inferred.** No fallback principal, discovery of administrative identities, material cache, background worker, vendor CLI launch or automatic replay of an uncertain mutation.
-
-### The trust chain
+### How it works
 
 ```text
 host-selected credential ─▶ selected provider client ─▶ provider response
@@ -47,11 +51,19 @@ host-selected credential ─▶ selected provider client ─▶ provider respons
                                                      ─▶ optional plaintext boundary
 ```
 
+Most .NET secret access returns a `string` that a DI container copies, a log line formats, an exception retains and process memory keeps with no owner. SecretKit takes the narrower position that authority is an instance and material has an owner:
+
+- **Authority is an instance, not a name.** A `SecretReference` belongs to one client instance by object identity. Matching coordinates do not transfer authority; a replacement client needs new references.
+- **Material has an owner.** Successful reads return independently disposable buffers. `Use` / `UseUtf8` lend a temporary snapshot to a callback and clear it when the callback ends; `Reveal` and configuration export deliberately step outside that protection into ordinary managed strings.
+- **Outcomes are closed and material-free.** Absence, denial, expiry, cancellation and unavailability stay distinct. `TryGetSecretAsync` returns `null` only for explicit absence; everything else remains a failure.
+- **Native semantics survive.** Supported writes, revisions, rotation and administration stay typed and provider-native rather than flattened into a lowest-common-denominator abstraction.
+- **Nothing is inferred.** No fallback principal, discovery of administrative identities, material cache, background worker, vendor CLI launch or automatic replay of an uncertain mutation.
+
 The application chooses origin, identity, allowed coordinates and tenant binding. The provider enforces remote permission. SecretKit checks the admitted response and scope of the operation you selected — it does not infer your authorization policy, activate your services or converge your deployment.
 
 SecretKit is deliberately **not** a vault, a process-isolation boundary, a deployment orchestrator or a forensic-erasure guarantee. It is the narrow, explicit seam between an authorized .NET application and a secret store.
 
----
+The `i-vsd` reading of this design, including why one organization's identity must never authorize another's request, is recorded in [`islamic-value-sensitive-design/`](islamic-value-sensitive-design/workstreams/i-vsd-secretkit-sdk.md).
 
 ## ✨ Highlights
 
@@ -61,25 +73,13 @@ SecretKit is deliberately **not** a vault, a process-isolation boundary, a deplo
 - **🔌 Composition you opt into:** Registration performs no network I/O; startup admission, health checks, keyed isolation and configuration export are explicit choices.
 - **🧩 No umbrella dependency:** Runtime reads need `SecretKit.Infisical` plus Core. Management, configuration and hosting are separate selections.
 - **📚 Runnable examples over prose:** Seven onboarding samples plus package-only console, worker and web harnesses for the installed-package path.
-- **🧭 A stated boundary per operation:** Identity, scope, networking, material lifetime, export, mutations and health each have explicit library behavior and host responsibility.
-- **🛡 Fail-closed writes:** Supported mutations retain caller-held pre-dispatch receipts; an uncertain response is never silently retried.
 - **🔍 Evidence kept separate from claims:** Source, offline, installed-archive, native, platform and publication evidence levels are never conflated.
-- **📉 Honest support statements:** Inventory is not delivery, approval is not application, configuration is not replication, and a native acknowledgement is not a downstream effect.
-- **🕌 Values examined in the open:** Provider responsibility assessments under Islamic Value-Sensitive Design live in the repository, including risks that block a release.
-- **📜 A repository contract, not folklore:** [`AGENTS.md`](AGENTS.md) owns invariants and verification; [`PROJECTS.md`](PROJECTS.md) maps each package to its owner and test suite.
-- **🎯 Source navigation by task:** The [AI agent reading map](docs/public/ai-agents.md) points at exact declarations and test slices.
-- **🧪 Deterministic tests only:** TUnit with `Microsoft.Testing.Platform`, exact event barriers and injected time — never sleeps, mock-call mirroring or timing polls.
-- **🧱 Greenfield freedom, stated plainly:** Breaking changes are permitted during development; no compatibility aliases or migration guarantees are invented.
 
----
+More on values, tests and greenfield freedom: [Adoption and value](docs/public/adoption-and-value.md), [current preview](docs/public/current-preview.md).
 
 ## 🧭 Architecture
 
 Core defines the shared vocabulary. Providers depend inward on Core and preserve native behavior. Composition is optional and never implied by a package reference: dependency direction is always provider → Core, never the reverse. Package ownership is listed in [Packages](#packages).
-
-The `i-vsd` reading of this design, including why one organization's identity must never authorize another's request, is recorded in [`islamic-value-sensitive-design/`](islamic-value-sensitive-design/workstreams/i-vsd-secretkit-sdk.md).
-
----
 
 ## 📦 Packages
 
@@ -105,12 +105,11 @@ Ordinary Infisical reads need `SecretKit.Infisical` and its Core dependency. Con
 - **Trimming / AOT:** Core, Infisical, Infisical.Management, Configuration, Hosting and Hosting.Infisical set `IsAotCompatible`; all three Azure packages remain non-AOT.
 - **SBOM:** Every Release `.nupkg` embeds a filtered SPDX 2.2 manifest (`Microsoft.Sbom.Targets 4.1.13`).
 - **Publication:** No public NuGet release exists; local packages are the supported evaluation path.
+- **HTTP:** `HttpClient`; Infisical wire code generated at build time with NSwag. **Serialization:** System.Text.Json (strict UTF-8 ownership). **Tests:** TUnit with `Microsoft.Testing.Platform`.
 
 A version string, a successful pack or a relocatable feed does not establish an installed or native-qualified candidate. See [local packages](docs/public/local-packages.md) for the exact source, profile, record-bytes and archive-hash binding.
 
----
-
-## Quick Start
+## 🚀 Quick Start
 
 The [QuickStart sample](samples/QuickStart/Program.cs) uses synthetic in-memory material. It requires no account and performs no provider writes. To use a real provider, follow [local package installation](docs/public/local-packages.md) and supply your own authorized identity and trusted origin.
 
@@ -188,121 +187,62 @@ For a client that must be validated before activation, use `SecretGenerationCoor
 
 Package installation and recovery harnesses live under [tests/PackageQualification](tests/PackageQualification/) — a console reader/writer, a Generic Host worker and a loopback-only web host — separate from onboarding. Their controlled process and HTTP observations are not native qualification. See [demos and recovery](docs/public/demos-and-recovery.md).
 
----
-
-## 🧩 Provider Support
+## Provider Support
 
 Implemented subsets are real but incomplete: every row below has controlled offline coverage, live evidence is narrower, and no row grants a caller permission. Authoritative tables, exact source links and per-family limits: [provider support](docs/public/provider-support.md).
 
-### Infisical runtime and native families
+- **Infisical:** common reads and selected writes, qualified raw revisions, Universal and proof authentication, token lifetime, organization surface, imports and references, dynamic secrets, SQL rotation. Approval administration, access requests, point-in-time recovery, insights and webhook administration remain `ContractNotEstablished`.
+- **Azure Key Vault data plane:** `AzureKeyVaultClient` selects the stable `2025-07-01` API version with a host-supplied `TokenCredential`; covers common reads and inventory, `SetSecret`, exact-version material and metadata, properties, delete/recover, deleted-secret metadata, purge, backup and restore. Consumption rejects disabled, not-yet-valid and expired material.
+- **Administration:** separately authorized Infisical projects/access/identities/roles/governance/auth/SQL rotation/gateways and Azure vault/access/networking/roles/notifications/audit. The 35-family Azure management inventory describes supported operations, not granted permissions or live verification.
+- **Database credentials:** typed Infisical credential generation and rotation support only. No shipped package contains a database driver or ODBC helper; MySQL support does not qualify MariaDB. See [database credentials](docs/public/database-credentials.md).
+- **Evidence levels:** source/offline, installed archive, native, platform/publication — never conflated. Azure live data-plane, lifecycle and administration remain unverified; Azure packages remain non-AOT.
 
-Common reads and selected writes, qualified raw revisions, Universal and proof authentication, token lifetime, organization surface, imports and references, dynamic secrets, SQL rotation. Approval administration, access requests, point-in-time recovery, insights and webhook administration remain `ContractNotEstablished` with permission unchecked — static capability evidence, not callable administrative stubs.
-
-### Separately authorized administration
-
-Infisical projects, access, identities, roles and governance; authentication configuration; SQL rotation and gateways; Azure vault, access, networking, roles, notifications and audit. Azure management's 35-family inventory describes supported operations, not granted permissions or live verification. Existing connection references are not the removed third-party connector catalog.
-
-### Azure Key Vault data plane
-
-`AzureKeyVaultClient` selects the stable `2025-07-01` API version and a host-supplied `TokenCredential`. It covers common reads and inventory, `SetSecret`, exact-version material and metadata, properties, delete/recover with explicit status checks, deleted-secret metadata, purge, backup and restore.
-
-Consumption rejects disabled, not-yet-valid and expired material; native exact-version inspection follows a different validity contract. Empty tag dictionaries explicitly clear tags while null omits them. `SetSecret` has no mandatory create-only, version-match or version-targeted support, and a lifecycle acknowledgement does not prove immediate disappearance or readiness. Public, US Government and China origin syntax is not sovereign-cloud conformance; management is public-cloud only. Azure live data-plane, lifecycle and administration remain unverified.
-
-### Database credentials are not database clients
-
-Database APIs mean typed Infisical credential generation and rotation support. No shipped package contains a database driver or ODBC helper, and MySQL support does not qualify MariaDB. Core keeps returned material opaque. See [database credentials](docs/public/database-credentials.md).
-
-### Read evidence correctly
-
-| Level | What it establishes | What it never establishes |
-| --- | --- | --- |
-| **Source and offline** | Implementation scope and controlled behavior through public seams | Installed archives, native provider effects or platform support |
-| **Installed archive** | Exact package originals install and run in an isolated consumer | Remote conformance or entitlements |
-| **Native** | Observed behavior against an authorized provider deployment | Complete editions, permissions or another tenant's policy |
-| **Platform / publication** | A specific OS, architecture or authority to publish | Anything about an untested matrix or a future release |
-
-The Infisical local ledger separates offline proof protocols, the 17-case development-functional acceptance set and the 21-case full native qualification. Historical counts and dates stay in the [development checkpoints](docs/internal/compatibility/development-checkpoints.md) rather than being presented as a current passing total. Complete permissions, editions, external issuers, SQL backends, replication, gateway deployment, Azure effects, hosted multi-OS execution, trimming and NativeAOT remain separate gates.
-
-The broad third-party connection and sync catalog is [removed](docs/public/connector-scope-decision.md); native SQL rotation and existing gateway/proxy administration remain. Frozen Infisical research stays `ContractResearchOnly` and is not current admission.
-
----
+The broad third-party connection and sync catalog is [removed](docs/public/connector-scope-decision.md); native SQL rotation and existing gateway/proxy administration remain. Frozen Infisical research stays `ContractResearchOnly`.
 
 ## 🔐 Security and Ownership
 
-| Boundary | Library behavior | Host responsibility |
-| --- | --- | --- |
-| Identity | Uses only explicitly supplied credentials and token sources | Inject least-privilege runtime identities; select administration separately |
-| Scope | Binds references to client instances and checks returned coordinates | Authorize tenant-to-project, vault, environment and path mappings |
-| Networking | Safe mode preserves TLS and restricts SDK networking; host-controlled mode borrows the chosen pipeline | Choose the mode and own DNS, proxy, trust policy, instrumentation and reachability |
-| Secret lifetime | Owns disposable character buffers and independent read copies | Dispose reads and manage any copies consumers make |
-| Configuration | Exports strings explicitly and publishes local generations | Precedence, debug views, options serialization, reload scheduling and activation |
-| Mutations | Preserves caller-held dispatch evidence without automatic replay | Authorization, durable reconciliation, approvals and cleanup |
-| Application health | Exposes bounded operation and maintenance evidence | Readiness, freshness, downstream verification and replica policy |
+**Security at a glance.** Credentials, origin and authority are explicit host choices; installing a package grants no access. SecretKit never launches vendor CLIs or other processes. Dispose owned reads and material; callback spans cannot outlive their callback. Diagnostic classifications exclude secret values, credentials and protected coordinates. Cancellation propagates; mutation receipts retain dispatch evidence and uncertain writes must not be replayed automatically. A local generation is not a remote multi-key transaction, fleet convergence or proof of downstream readiness. Offline success is not live provider, entitlement, platform or production qualification.
 
-- Credentials, origin and authority are explicit host choices. Installing a package grants no access.
-- SecretKit never launches vendor CLIs or other processes. A host may still pick a CLI-backed credential such as `AzureCliCredential`; SecretKit only sees the resulting `TokenCredential` ([ADR-006](docs/internal/adr/ADR-006-configurator-provisioning-and-credential-sources.md)).
-- Dispose owned reads and material. Callback spans cannot outlive their callback.
-- Diagnostic classifications exclude secret values, credentials and protected coordinates; host instrumentation and exported strings remain host responsibilities.
-- Cancellation propagates. Mutation receipts retain dispatch evidence; uncertain writes must not be replayed automatically.
-- A local generation is not a remote multi-key transaction, fleet convergence or proof of downstream readiness.
-- Offline success is not live provider, entitlement, platform or production qualification.
-
-Review host diagnostics, configuration debug views, exception sinks and downstream clients before exporting plaintext. Default-surface capture does not authorize recording complete requests, authorization headers, exported values or process memory. The nonpackable demo diagnostic observer is a test fixture, not a production redaction component. The tested surfaces and unqualified combinations are recorded in the [runtime adoption security contract](docs/internal/RUNTIME_ADOPTION_SECURITY.md); the full reasoning is in [security and resource ownership](docs/public/security-and-ownership.md).
+Full boundary table, plaintext-boundary reasoning and threat model: [security and resource ownership](docs/public/security-and-ownership.md), [THREAT_MODEL.md](docs/internal/THREAT_MODEL.md), [runtime adoption security contract](docs/internal/RUNTIME_ADOPTION_SECURITY.md).
 
 ### FAQ
 
 #### Why use SecretKit when `Infisical.Sdk` and `Azure.Security.KeyVault.Secrets` already exist?
 
-SecretKit is not pitched as a generic CRUD wrapper for simple startup settings. Its concrete value depends on the workload:
-
-- **Multi-backend self-hosted applications and operator tools** (such as ISLAMU Event or ISLAMU Configurator): operators pick Infisical or Azure Key Vault, and the application keeps one explicit material-ownership, outcome, redaction and generation-reload discipline without spawning vendor CLIs ([ADR-006](docs/internal/adr/ADR-006-configurator-provisioning-and-credential-sources.md)).
-- **Infisical `.NET 10` applications:** `SecretKit.Infisical` provides per-call `CancellationToken` propagation, cooperative `OperationTimeout` budgets, injectable `HttpMessageHandler` / private-CA trust options (`SafeWithPrivateTrust`, `HostControlled`), and typed auth/dynamic/rotation/import/bulk contracts that were missing from `Infisical.Sdk` `3.0.4` ([SDK assessment](docs/internal/providers/infisical-sdk-assessment.md)).
-- **Live-rotating or high-assurance apps (including single-provider Azure Key Vault workloads):** Unlike `AddAzureKeyVault` timer reloads (`ReloadInterval`), `SecretSnapshotLoader` and `SecretGenerationCoordinator<TClient>` collect complete valid secret sets, validate replacement clients before cutover, enforce `FailClosed` or `BoundedLastKnown` policies, and wait for active `SecretGenerationLease<TClient>` work to drain before disposing old clients — paired with fail-closed guardrails (`SecretAuthority`, disabled write retries, `MutationReceipt`, `Enabled`/`NotBefore`/`ExpiresOn` consumption checks, `EmptyTagsPolicy` and redacted formatting).
+SecretKit is not a generic CRUD wrapper for simple startup settings; its value is workload-dependent — multi-backend self-hosted apps and operator tools (one explicit material-ownership, outcome, redaction and generation-reload discipline, no vendor CLI spawning), Infisical .NET 10 apps (per-call `CancellationToken`, cooperative `OperationTimeout`, injectable `HttpMessageHandler`/private-CA trust, typed auth/dynamic/rotation/import/bulk contracts missing from `Infisical.Sdk` 3.0.4), and live-rotating/high-assurance apps (`SecretSnapshotLoader` and `SecretGenerationCoordinator<TClient>` collect, validate and drain before cutover, with fail-closed guardrails). Details: [SDK assessment](docs/internal/providers/infisical-sdk-assessment.md), [ADR-006](docs/internal/adr/ADR-006-configurator-provisioning-and-credential-sources.md).
 
 #### Does SecretKit eliminate vendor lock-in?
 
-**No.** `SecretKit.Core` intentionally abstracts only reads (`ISecretReader`), value-free metadata inventory (`ISecretInventory`), authority-bound references, bounded outcomes and dispatch receipts. Coordinates (`InfisicalSecretAddress` vs `AzureSecretAddress`), writes, dynamic credential leases, rotation, backups and authentication stay provider-native ([ADR-001](docs/internal/adr/ADR-001-capability-aware-secret-sdk.md)). Real-world migrations remain dominated by IAM/RBAC, infrastructure and key/folder topology.
+**No.** `SecretKit.Core` abstracts only reads (`ISecretReader`), value-free metadata inventory (`ISecretInventory`), authority-bound references, bounded outcomes and dispatch receipts. Coordinates, writes, dynamic credential leases, rotation, backups and authentication stay provider-native ([ADR-001](docs/internal/adr/ADR-001-capability-aware-secret-sdk.md)). Real-world migrations remain dominated by IAM/RBAC, infrastructure and key/folder topology.
 
 #### Does `SecretMaterial` guarantee secrets never appear as `string`s in process memory?
 
-**No.** In the current preview, `SecretMaterial` provides **logical ownership, disposal gating, default `ToString()`/JSON redaction and explicit reveal boundaries**, not zero-string GC immunity or enclave secrecy. `SecretMaterial` currently stores an unpinned `char[]` and rents unpinned `ArrayPool` snapshots, `InfisicalClient` decodes JSON values via `.GetString()` before wrapping, and `AzureKeyVaultClient` wraps `SecretClient` whose API requires `System.String` on both reads and `SetSecret` writes. See [plaintext boundaries](docs/public/security-and-ownership.md#plaintext-is-an-explicit-boundary).
+**No, not today — and not fully even after remediation.** `SecretMaterial` provides logical ownership, disposal gating, default `ToString()`/JSON redaction and explicit reveal boundaries. Phase 7 of the architecture-quality remediation targets zeroized byte buffers (`CryptographicOperations.ZeroMemory`) with pinned storage where feasible, constant-time comparison and redaction verified by tests, but cannot remove managed strings created by provider SDKs or by explicit `Reveal()`/configuration export: `InfisicalClient` decodes JSON values through `.GetString()` before wrapping and `AzureKeyVaultClient` wraps `SecretClient`, whose `KeyVaultSecret.Value` and `SetSecretAsync` require `System.String`. Those wire-edge and export strings remain unavoidable copies whose lifetime the host owns. See [plaintext boundaries](docs/public/security-and-ownership.md#plaintext-is-an-explicit-boundary) and the [threat model](docs/internal/THREAT_MODEL.md).
 
 #### When should a closed-source, Azure-Key-Vault-only team *not* adopt SecretKit today?
 
-If you only need simple startup configuration or basic Key Vault secret CRUD, consider Microsoft's `Azure.Security.KeyVault.Secrets` and `AddAzureKeyVault`. SecretKit excludes Keys, Certificates, and Managed HSM. SecretKit's [Azure Hosting adapter](src/SecretKit.Extensions.Hosting.AzureKeyVault/) registers an explicitly selected client and offers local configuration health checks; those checks do not contact the vault or establish readiness. The Azure packages remain non-AOT, and live Azure verification is open. See [Adoption and value](docs/public/adoption-and-value.md#why-akv-only-closed-source-teams-should-wait-today) and the [Azure provider limits](docs/public/providers/azure-key-vault.md#known-preview-limitations-and-gaps).
+If you only need simple startup configuration or basic Key Vault secret CRUD, consider Microsoft's `Azure.Security.KeyVault.Secrets` and `AddAzureKeyVault`. SecretKit excludes Keys, Certificates and Managed HSM. The Azure Hosting adapter registers an explicitly selected client and offers local configuration health checks that do not contact the vault or establish readiness. The Azure packages remain non-AOT, and live Azure verification is open. See [Adoption and value](docs/public/adoption-and-value.md#why-akv-only-closed-source-teams-should-wait-today) and [Azure provider limits](docs/public/providers/azure-key-vault.md#known-preview-limitations-and-gaps).
 
 #### Does SecretKit cover Keys, Certificates, Managed HSM or database drivers?
 
 **No.** SecretKit covers secret values/metadata and provider-native secret lifecycle or credential-generation APIs only. No database driver ships in any package; see [database credentials](docs/public/database-credentials.md).
 
----
+## Verification
 
-## 🧪 Verification
-
-Run from the SecretKit repository root with the SDK pinned in [`global.json`](global.json). Restore and rebuild first when inputs changed.
+Run from the SecretKit repository root with the SDK pinned in [`global.json`](global.json). Full command matrix, focused inner loops and release-tool lanes: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
 dotnet restore SecretKit.slnx --locked-mode
 dotnet build SecretKit.slnx --configuration Release --no-restore
 dotnet test --solution SecretKit.slnx --configuration Release --no-build
-dotnet format SecretKit.slnx --verify-no-changes --verbosity quiet
-dotnet pack SecretKit.slnx --configuration Release --no-build --output artifacts/packages
 ```
 
-These commands build local artifacts; they do not publish a release.
-
-- **Test stack:** TUnit with `Microsoft.Testing.Platform` — not the VSTest runner — under a positive minimum test count.
+- **Test stack:** TUnit with `Microsoft.Testing.Platform` — not the VSTest runner.
 - **Async tests:** Exact event barriers and injected time; never sleeps or timing-dependent polling.
 - **Assertions:** Behavior through the public adapter/transport seam and resulting state, never mock call counts.
-- **Focused loops:** Per-project build and test via [PROJECTS.md](PROJECTS.md); they never replace the full SDK exit checks.
 - **Documentation changes:** Relative-link, formatting and path/command validation instead of product builds.
-- **CI:** [Credential-free SDK verification][ci-link] runs the format and verification lanes on `ubuntu-24.04`, `windows-2025` and `macos-15` runners.
 
-Skipping a test never manufactures a passing support claim. Missing identities, entitlements, cloud coverage and publisher rights are recorded as open gates, not assumed away. Live verification requires an environment you own or are explicitly authorized to use, with separately selected identities.
-
-Release-tool lanes go further than the solution build: `verification ordinary`, `verification prepare-local`, `verification post-pack` and `verification offline-conformance` own fixed cohort-derived selectors and positive discovery floors. Their exact ownership and archive handling are described in [local packages](docs/public/local-packages.md).
-
----
+Skipping a test never manufactures a passing support claim. Missing identities, entitlements, cloud coverage and publisher rights are recorded as open gates, not assumed away.
 
 ## 📚 Documentation: Public Guides vs. Internal Contracts
 
@@ -312,22 +252,17 @@ Public pages state implemented behavior for adopters. Internal pages carry archi
 
 | Task | Start with |
 | --- | --- |
-| **Install and first run** | [Getting started](docs/public/getting-started.md), [local packages](docs/public/local-packages.md) |
-| **Read values and own them** | [Core API](docs/public/core-api.md), [Infisical](docs/public/providers/infisical.md), [Azure Key Vault](docs/public/providers/azure-key-vault.md) |
-| **Collect settings and replace generations** | [Configuration and runtime](docs/public/configuration-and-runtime.md) |
-| **Compose login, renewal and shutdown** | [Authentication and hosting](docs/public/authentication-and-hosting.md) |
-| **Administer separately** | [Management](docs/public/providers/management.md) |
-| **Operate and diagnose** | [Operations and compatibility](docs/public/operations-and-compatibility.md), [troubleshooting](docs/public/troubleshooting.md), [demos and recovery](docs/public/demos-and-recovery.md) |
-| **Build operator tooling** | [Interactive hosts](docs/public/interactive-hosts.md) |
-| **Check a claim** | [Current preview](docs/public/current-preview.md), [provider support](docs/public/provider-support.md), [scope and orchestration](docs/public/scope-and-orchestration.md) |
-| **Justify adoption** | [Adoption and value](docs/public/adoption-and-value.md), [connector scope decision](docs/public/connector-scope-decision.md) |
-| **Work with an AI agent** | [Reading map for AI coding agents](docs/public/ai-agents.md) |
+| **Start** | [Getting started](docs/public/getting-started.md), [local packages](docs/public/local-packages.md), [current preview](docs/public/current-preview.md) |
+| **Use** | [Core API](docs/public/core-api.md), [Infisical](docs/public/providers/infisical.md), [Azure Key Vault](docs/public/providers/azure-key-vault.md), [Configuration and runtime](docs/public/configuration-and-runtime.md) |
+| **Operate** | [Authentication and hosting](docs/public/authentication-and-hosting.md), [Management](docs/public/providers/management.md), [Operations and compatibility](docs/public/operations-and-compatibility.md), [Troubleshooting](docs/public/troubleshooting.md) |
+| **Decide** | [Adoption and value](docs/public/adoption-and-value.md), [Provider support](docs/public/provider-support.md), [Scope and orchestration](docs/public/scope-and-orchestration.md), [Connector scope decision](docs/public/connector-scope-decision.md) |
+| **Agent work** | [Reading map for AI coding agents](docs/public/ai-agents.md) |
 
 ### Internal contracts
 
 Architecture, runtime contracts, ADRs, readiness, qualification evidence, delivery and security surfaces live under [docs/internal/](docs/internal/README.md). Start with [docs/README.md](docs/README.md) and [docs/internal/README.md](docs/internal/README.md).
 
-## 🤝 Contributing
+## Contributing
 
 The immediate priority is [Infisical-first local readiness](docs/internal/INFISICAL_LOCAL_READINESS.md); Azure and selected administration remain retained work.
 
@@ -339,43 +274,17 @@ The immediate priority is [Infisical-first local readiness](docs/internal/INFISI
 4. Report vulnerabilities privately through [SECURITY.md](SECURITY.md), including fixes discovered in forks.
 5. Find your change's owner and tests in [PROJECTS.md](PROJECTS.md), then the invariants in [AGENTS.md](AGENTS.md).
 
-**Non-Technical:**
-- 🐛 [Report bugs][issues-link]
-- 💡 [Suggest features][issues-link]
-- 📖 [Improve public documentation](docs/README.md)
-- 📣 Spread the word in your community
-
-**Technical:**
-- 💻 Fix bugs & implement features
-- 🧪 Add deterministic tests through the affected public seam
-- 📊 Measure and document provider support honestly
-- 🎨 Improve samples and operator tooling
+Full workflow, verification matrix and PR expectations: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Keep Core BCL-only, keep provider-native features typed, and preserve explicit identity selection, material ownership, cancellation, bounded responses and mutation uncertainty. Label proposed behavior, implemented subsets, offline evidence and live conformance separately — and never put real credentials, values, sensitive coordinates or personal data in examples, fixtures, logs or attachments.
 
-Pull requests describe the problem, resulting behavior, affected packages and actual verification, including omissions and remaining provider or platform gates. Follow the [pull request template](.github/PULL_REQUEST_TEMPLATE.md) and disclose AI assistance. Participation follows the [Code of Conduct](CODE_OF_CONDUCT.md).
-
----
-
-## 🛡️ Security Disclosure
+## Security Disclosure
 
 Report vulnerabilities privately to [security@openislamu.org](mailto:security@openislamu.org). Do not open a public issue or pull request containing an undisclosed vulnerability, and coordinate security fixes from forks through the same channel.
 
 Include the affected package and version or commit; the .NET SDK, OS and provider version where relevant; a minimal reproduction using synthetic material and sanitized coordinates; expected and observed behavior with impact; and whether the evidence comes from a controlled transport or an authorized live provider. Never send real tokens, credentials, secret values, confidential coordinates or personal data.
 
 Maintainers assess the report and coordinate disclosure and a fix where applicable. No response-time SLA or bounty is promised, and this unpublished preview has no stable-release support window or security certification. Test only environments you own or have explicit permission to assess. Full policy: [SECURITY.md](SECURITY.md).
-
----
-
-## Community
-
-Join the ISLAMU community on [Discord][discord-link] and our [GitHub Discussions][github-discussions-link]. We follow a [Code of Conduct][code-of-conduct] in all our community channels.
-
-Ask in [issues][issues-link] with the package, version, sanitized failure category and a minimal reproduction. Concrete failures are how the support statements stay honest.
-
-> Give us a Star ⭐️
-
----
 
 ## Contributors
 
@@ -388,44 +297,13 @@ Ask in [issues][issues-link] with the package, version, sanitized failure catego
 
 I am deeply grateful to all our amazing contributors.
 
----
+## Community & Support
 
-## 💖 Sponsors
+Join the ISLAMU community on [Discord][discord-link] and [GitHub Discussions][github-discussions-link]; we follow the [Code of Conduct][code-of-conduct]. Report bugs and proposals via [issues][issues-link] with package, version and a minimal reproduction. Security: [SECURITY.md](SECURITY.md). Contact: [contact@openislamu.org][contact-email]. Privacy: [privacy policy][privacy-policy-link].
 
-Support ISLAMU SecretKit's ongoing development, infrastructure, and open-source mission by becoming a financial sponsor.
+**Sponsors:** [monthly][stripe-monthly-link] · [one-time][stripe-oneoff-link] · corporate inquiries [contact@openislamu.org][contact-email]. **In-kind:** GitBook, Sonar Gitar. **Tools:** CodeRabbit, Codecov, Socket.dev, Imgbot, Coverity, SonarQube Cloud. **Thanks to:** .NET, Microsoft.Extensions, Azure SDK for .NET, Infisical, TUnit, GitHub Actions, Shields.io. **Sustainability:** ISLAMU is built by one person on personal time and funds; ISLAMU (ASBL en formation) is becoming the steward.
 
-- **Monthly Support:** [👉 Support Monthly via Stripe][stripe-monthly-link]
-- **One-Time Contribution:** [👉 Donate Once via Stripe][stripe-oneoff-link]
-
-> 💼 To discuss corporate sponsorship, custom invoicing, or enterprise partnerships, email us at [contact@openislamu.org][contact-email].
-
----
-
-## 🤝 In-Kind Supporters
-
-Special thanks to the organizations providing free tooling, infrastructure, and licenses to support ISLAMU's open-source development:
-
-| Organization | Contribution & Usage |
-| :---: | --- |
-| [**GitBook**](https://www.gitbook.com) | Generously provides their Community Plan to host and power our public documentation. |
-| [**Sonar Gitar**](https://gitar.ai) | Generously provides their Gitar Open Source Program to empower our development with AI code review. |
-
-> If your organization would like to support ISLAMU SecretKit with in-kind tooling, infrastructure, or software licenses, please reach out to us at [contact@openislamu.org][contact-email].
-
----
-
-## 🧰 Public-Repository Tools
-
-We appreciate these generally available public-repository tools. They are not project-specific sponsorships.
-
-- [CodeRabbit](https://www.coderabbit.ai/): AI code reviews for pull requests.
-- [Codecov](https://about.codecov.io/): Test coverage reporting.
-- [Socket.dev](https://socket.dev/): Dependency security analysis.
-- [Imgbot](https://imgbot.net/): Automated image optimization.
-- [Coverity](https://scan.coverity.com/): Static analysis code scanning you can trust.
-- [SonarQube Cloud](https://www.sonarsource.com/products/sonarqube/cloud/): Code quality and security analysis.
-
----
+> Give us a Star ⭐️
 
 ## ISLAMU Solutions
 
@@ -436,60 +314,15 @@ SecretKit is part of the [ISLAMU][islamu-org-link] open-source ecosystem, alongs
 - [I-VSD][ivsd-repo-link]: Islamic Value Sensitive Design: A Framework for Provider-Mediated Software Solutions
 - [SecretKit][secretkit-repo-link]: Unified secret management SDK for .NET
 
----
+## License and Provenance
 
-## 🙏 Acknowledgements
+Released under the [MIT License](LICENSE). Copyright (c) 2026 ISLAMU. Dependencies and generated artifacts retain their own terms; resolved versions, licenses and provenance records live in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The ISLAMU logo files under `assets/images/adopters/ISLAMU/` carry their own [license](assets/images/adopters/ISLAMU/LICENSE.md): CC BY 4.0, with no trademark rights in the ISLAMU name or logos granted. Contributions must be original material licensable under MIT — SecretKit does not import Event's AGPL license or Configurator's implementation, does not copy vendor code, tests or expressive schemas, and designs from supported public-interface facts with repository-native structure.
 
-- [.NET](https://dotnet.microsoft.com) and the `Microsoft.Extensions.*` packages: runtime, configuration, hosting and health abstractions.
-- [Azure SDK for .NET](https://github.com/Azure/azure-sdk-for-net): Key Vault data-plane and resource-management clients.
-- [Infisical](https://infisical.com): the secret-management platform whose public API facts this SDK implements against.
-- [TUnit](https://tunit.dev): the test framework behind every offline suite.
-- [GitHub Actions](https://github.com/features/actions) and [Shields.io](https://shields.io): verification and documentation presentation.
+## Status & Roadmap
 
----
+Current implemented boundary and unresolved verification: [current preview](docs/public/current-preview.md). Provider and platform gates: [provider support](docs/public/provider-support.md). Internal roadmap and readiness: [docs/internal/README.md](docs/internal/README.md).
 
-## 🌱 Sustainability
-
-ISLAMU is built by one person — **Amir Akrari** — entirely on personal free time and personal funds. **ISLAMU (ASBL en formation)** (a non-profit association in formation in Belgium) is being established as the operational and legal steward of all ISLAMU open-source projects. Sustainability is built on fundraising and grants, ranked sponsorship tiers, official partnerships and fleet tooling, and professional consulting — never on a hosted SaaS competing with partners.
-
-If you are a company or institution that wants to support this work, reach out at [contact@openislamu.org][contact-email] or start a conversation in our [Discord][discord-link].
-
----
-
-## 📞 Contact
-
-For any question or problem reporting, please consider opening a [new issue][issues-link] or send an email to [contact@openislamu.org][contact-email] or create a new post in our [Discord Server][discord-link].
-
-## Privacy Policy
-
-You can find details [here][privacy-policy-link].
-
----
-
-## 📄 License and Provenance
-
-Released under the [MIT License](LICENSE):
-
-> Copyright (c) 2026 ISLAMU
-
-Dependencies and generated artifacts retain their own terms; resolved versions, licenses and provenance records live in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The ISLAMU logo files under `assets/images/adopters/ISLAMU/` carry their own [license](assets/images/adopters/ISLAMU/LICENSE.md): CC BY 4.0, with no trademark rights in the ISLAMU name or logos granted. Contributions must be original material licensable under MIT — SecretKit does not import Event's AGPL license or Configurator's implementation, does not copy vendor code, tests or expressive schemas, and designs from supported public-interface facts with repository-native structure.
-
----
-
-## 🏗️ Technology Stack
-
-| Layer | Technology |
-| --- | --- |
-| Runtime | .NET 10, SDK 10.0.404 |
-| Architecture | BCL-only core; provider packages depend inward on Core |
-| HTTP | `HttpClient`; Infisical wire code generated at build time with NSwag |
-| Azure | Azure SDK for .NET (Key Vault data plane and resource management) |
-| Configuration | Microsoft.Extensions.Configuration |
-| Hosting | Microsoft.Extensions.Hosting and health abstractions |
-| Serialization | System.Text.Json (strict UTF-8 ownership) |
-| Tests | TUnit with Microsoft.Testing.Platform |
-| SBOM | Microsoft.Sbom.Targets 4.1.13 (SPDX 2.2) |
-| Packaging | .nupkg with embedded README and THIRD-PARTY-NOTICES |
+**Where to go next:** [License](#license-and-provenance) · [Security](#security-and-ownership) · [Contributing](#contributing) · [Discord][discord-link] · [Sponsors](#community--support)
 
 ---
 

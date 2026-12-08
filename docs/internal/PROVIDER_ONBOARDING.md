@@ -45,6 +45,7 @@ fresh access check reports only the bounded status and disposes successful mater
 ```csharp
 using SecretKit.Core;
 
+// Current preview uses SecretStatus; the remediation (D3) replaces it with SecretError.
 static async ValueTask<SecretStatus> CheckAccessAsync(
     ISecretReader reader, SecretReference reference, CancellationToken cancellationToken)
 {

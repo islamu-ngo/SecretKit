@@ -5,6 +5,12 @@
 > **Owner:** SecretKit maintainers
 > **Last verified:** 2026-11-01 source review and 20 passing offline Core tests; no native qualification
 > **Source anchors:** [Core source](../../src/SecretKit.Core/), [Core tests](../../tests/SecretKit.Core.Tests/)
+>
+> **Remediation note (target state):** The architecture-quality remediation (ADR-008)
+> replaces the public `SecretStatus`/`SecretFailureReason` pair with a single closed
+> `SecretError` (Code, Category, IsRetryable, RetryAfter, CorrelationId), removes
+> `TryGetSecretAsync`, and moves `SecretMaterial` toward zeroized byte buffers.
+> Until the remediation lands, the types below describe the current preview.
 
 `SecretKit.Core` defines common reads, metadata, material ownership and bounded
 outcomes. It uses only the BCL. Authentication, remote coordinates, writes and

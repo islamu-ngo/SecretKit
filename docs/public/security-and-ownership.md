@@ -116,6 +116,19 @@ captures or host logs. Default SDK formatting/serialization omits protected
 material and coordinates; that protection does not carry over to strings or
 arbitrary host serializers.
 
+### Target memory model after architecture-quality remediation
+
+The remediation (Phase 7, D16) moves `SecretMaterial` toward byte buffers
+(`byte[]` / `ReadOnlyMemory<byte>`) that are zeroized via
+`CryptographicOperations.ZeroMemory` on dispose, pinned where feasible, with a
+documented maximum size (default 1 MiB) and no `SecureString`. Constant-time
+comparison (`CryptographicOperations.FixedTimeEquals`), `RandomNumberGenerator`
+only, AEAD with unique nonces and redaction verified by tests become
+build-breaking conventions. Managed strings at `Reveal()` and configuration
+export, and wire-edge strings required by provider SDKs (Infisical JSON decode,
+Azure `SecretClient`), remain unavoidable copies whose lifetime the host owns;
+these are documented as boundaries, not erased by the SDK.
+
 For explicit `IConfiguration` export:
 
 1. Map only the required consumer keys to destination keys.

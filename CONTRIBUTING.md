@@ -31,6 +31,12 @@ clone-root `.env` described by [`.env.example`](.env.example);
 [local Podman scripts](eng/live-infisical/) provide a disposable loopback sandbox.
 Select remote authority explicitly and retain entitlement failures as open gates.
 
+## Ways to contribute
+
+**Non-technical:** report bugs, suggest features, improve public documentation, spread the word in your community.
+
+**Technical:** fix bugs and implement features, add deterministic tests through the affected public seam, measure and document provider support honestly, improve samples and operator tooling.
+
 ## Make a focused change
 
 Keep Core BCL-only and provider-native features typed. Preserve explicit identity selection, material ownership, cancellation, bounded responses, and mutation uncertainty. Do not introduce hidden workers, principal fallback, mutation replay, or plaintext logging.
@@ -41,13 +47,17 @@ Keep public usage guidance and internal contracts consistent. Label proposed beh
 
 ## Verification and pull requests
 
-For SDK changes, run the checks in [AGENTS.md](AGENTS.md):
+Run from the SecretKit repository root with the SDK pinned in [global.json](global.json). Restore and rebuild first when inputs changed.
 
 ```bash
+dotnet restore SecretKit.slnx --locked-mode
+dotnet build SecretKit.slnx --configuration Release --no-restore
 dotnet test --solution SecretKit.slnx --configuration Release --no-build
 dotnet format SecretKit.slnx --verify-no-changes --verbosity quiet
 dotnet pack SecretKit.slnx --configuration Release --no-build --output artifacts/packages
 ```
+
+These commands build local artifacts; they do not publish a release. The full matrix, focused inner loops and release-tool lanes are owned by [AGENTS.md](AGENTS.md) and [PROJECTS.md](PROJECTS.md); they never replace the full SDK exit checks.
 
 Restore and rebuild first when inputs changed. Use [PROJECTS.md](PROJECTS.md) for focused inner-loop tests; the full repository checks remain the SDK handoff baseline. Regenerate dependency locks through package tooling and review the resolved graph and notices.
 

@@ -317,7 +317,7 @@ Null explicitly represents lost in-memory credentials, not a request to log in.
 
 `GetTokenAsync` checks cancellation and local deadlines and returns an independent
 copy; it does not renew. A valid token inside its renewal window remains usable
-in `RenewalDue`. Expiry or recovery-required returns `SecretStatus.RecoveryRequired`;
+in `RenewalDue`. Expiry or recovery-required returns a `SecretError` with code `RecoveryRequired` (target state; currently `SecretStatus.RecoveryRequired`);
 a stopped session rejects further use.
 
 `RenewAsync(CancellationToken)` returns `SecretOutcome<InfisicalTokenRenewal>`
