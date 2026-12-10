@@ -236,17 +236,39 @@ with their original owners.
 ### Register without acquisition
 
 In the conventional `Microsoft.Extensions.DependencyInjection` namespace,
-`services.AddInfisicalRuntime(runtime)` registers the already opened owner and
-its narrow reader/inventory/client/token contracts as borrowed instances.
-Resolution starts no login, read or worker and does not transfer disposal.
+`services.AddInfisicalRuntime(runtime)` registers an application-owned runtime
+and its connection, reader, inventory, and concrete client views as borrowed
+instances. The runtime can be deferred: registration and resolution of these
+aliases do not access the token session, start login or reads, or transfer
+disposal ownership.
+
+**Migration:** borrowed registration no longer adds
+`InfisicalPeriodicTokenSession` or `IInfisicalTokenSource` to DI. Consumers that
+need token access should use their explicitly selected host-owned
+`InfisicalRuntimeSession.TokenSession` after authentication. This remains
+borrowed access; dispose the runtime, not the token session independently.
+Registrations the host supplies for those interfaces or types are not changed.
 
 `services.AddInfisicalAuthenticationMaintenance(runtime, shutdownTimeout)`
 explicitly adds one container-owned helper as `IHostedService` and `IHealthCheck`.
-Only actual host start starts scheduling. Identical owner/budget registration is
-idempotent; conflicting owners or budgets reject. Host stop ends the selected
+Only actual host start starts scheduling. The helper accesses the selected
+runtime's token session when resolved, so explicitly authenticate a deferred
+runtime before resolving the helper (including through host startup or health
+resolution). Registration itself does not authenticate. Identical owner/budget
+registration is idempotent; conflicting owners or budgets reject. Host stop ends the selected
 session generation; the application still disposes its aggregate after shutdown.
 Use asynchronous disposal for a standalone provider that resolved the helper.
 The package remains Infisical-specific and does not install application readiness.
+
+SecretKit validates the relevant descriptors already present on the standard
+`IServiceCollection` in one pass per registration call, before adding its
+descriptors or invoking the owned options callback. Native DI, options, and
+health framework registration and resolution still follow their own rules.
+Unrelated unkeyed readers and inventories can coexist; a conflicting existing
+registration under the same explicit key is rejected. This is not a reservation
+against later host changes. Compose registrations serially, configure options
+without mutating the collection from the callback, and avoid replacing or
+appending conflicting aliases after registration.
 
 Authentication/session constructors accept network options, optional
 `TimeProvider`, and the shared `network.Transport` selection. SafeDefault uses

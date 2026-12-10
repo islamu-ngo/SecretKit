@@ -91,6 +91,13 @@ observations until its lexical scope is disposed, so nested runtime observers
 cannot distort a surrounding operation's measured interval. Neither seam
 starts provider work or grants identity or administrative authority.
 
+Diagnostic callbacks run synchronously on the emitting thread. The SDK
+isolates the caller's ambient Activity during observer dispatch and correlates
+completed spans using trace and span identifiers and flags, without carrying
+the caller's baggage or tracestate into the emitted span. This is not a
+sandbox for listeners or isolation of arbitrary application `AsyncLocal`
+values.
+
 Ordinary diagnostic callback failures remain isolated. A fatal timing or listener
 failure before result publication propagates after unpublished material is
 disposed. Diagnostics cannot replace caller cancellation, a result already
@@ -139,6 +146,22 @@ A returned material owner outlives client disposal. Check `IsSuccess` before
 accessing `Value`; dispose `Value` when successful. Provider failures are bounded
 `SecretOutcome<T>` values; cancellation propagates as cancellation.
 
+Use scoped `ReadAsync` in place of the removed `TryGetSecretAsync` helper.
+The portable read status for an Infisical resource response is:
+
+| HTTP response | `SecretStatus` |
+| --- | --- |
+| 400, 422 | `Invalid` |
+| 401, 403 | `Denied` |
+| 404 | `Unknown` with `NotFoundOrInaccessible` |
+| 409 | `Conflict` |
+| 429 | `Throttled` |
+| 5xx | `Unavailable` |
+
+A caller's 404 cannot distinguish a missing key from a concealed one, and
+inventory omission is not proof of absence. An independent observer's
+confirmation in conformance does not change the caller's `Unknown` outcome.
+
 ## Raw revision versus resolved material
 
 `ReadNativeAsync(reference, cancellationToken)` returns disposable
@@ -162,7 +185,20 @@ dependency changes. Source:
 [revision](../../../src/SecretKit.Infisical/Secrets/InfisicalSecretRevision.cs);
 evidence: [InfisicalRevisionTests](../../../tests/SecretKit.Infisical.Tests/InfisicalRevisionTests.cs).
 
-`InspectAsync(new InfisicalInventoryScope(client.Authority, projectId,
+For one key, call `connection.CreateScope(projectId, environment, folder)`, then
+`scope.InspectAsync(key, maximumItems: 1000, cancellationToken: cancellationToken)`.
+The connection selects both capabilities, and scope creation validates coordinates
+without I/O. There is no public constructor for supplying separate capabilities.
+
+The outer outcome describes the scan. A successful scan returns
+`InfisicalScopedInspection`: `Selection` is the selected key's metadata outcome,
+and `IsComplete` and `MaximumItems` describe that same scan. A key can be
+selected from a partial scan. An omitted key remains `Unknown` /
+`NotFoundOrInaccessible` even if `IsComplete` is true. A failed scan has no
+inspection value or completeness. The item limit is 1–10,000; the inspection
+returns no other entries or secret material and does not establish read permission.
+
+For folder-wide metadata, `InspectAsync(new InfisicalInventoryScope(client.Authority, projectId,
 environment, folder, maximumItems: 1000), cancellationToken)` returns value-free
 direct-folder metadata, without recursion, expansion or lease acquisition.
 The scope accepts 1..10,000 items; completeness is an observation, not a snapshot.

@@ -7,7 +7,7 @@ for implemented subsets and live-verification limits.
 
 ## Read one key
 
-Integration fragment: `client` is your authorized `InfisicalSecretClient`; all coordinates
+Integration fragment: `client` is your authorized `InfisicalConnection`; all coordinates
 and cancellation come from your host.
 
 ```csharp
@@ -18,8 +18,10 @@ using var read = await scope.GetSecretAsync(key, cancellationToken);
 int length = read.Material.Use(static characters => characters.Length);
 ```
 
-`ReadAsync` preserves explicit outcomes; `TryGetSecretAsync` returns `null` only
-for absence. `InspectAsync` remains metadata-only. A scope fixes coordinates;
+Use `ReadAsync` instead of the removed `TryGetSecretAsync` helper. A resource
+404 remains `Unknown` / `NotFoundOrInaccessible`, not `Absent`. Use
+`GetSecretAsync` when any failed outcome should throw.
+`InspectAsync` remains metadata-only. A scope fixes coordinates;
 it does not grant additional permissions or select another identity.
 
 Use `PrepareCreate` or `PrepareUpdateValue` on the native client to retain one

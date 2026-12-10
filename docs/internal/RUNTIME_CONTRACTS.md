@@ -18,6 +18,23 @@ Strict acceptance validates required evidence, types and scope; authentication
 permits bounded additive fields while rejecting duplicate members. It is not a
 universal unknown-field rejection rule.
 
+### Diagnostic observation boundary
+
+Completed-operation spans, counters and durations use `ActivitySource` and
+`Meter` with closed, material-free fields. A synchronous observer boundary
+isolates the caller's ambient Activity, keeps caller baggage and tracestate
+out of the callback's ambient Activity and emitted span, and restores the
+caller's ambient Activity identity. It does not isolate arbitrary `AsyncLocal`
+values or undo listener side effects on application objects.
+
+Dynamic and rotation owners explicitly hold completed observations until
+their lifecycle or drain permits are released. Lexical buffering remains for
+nested operations reached through application callbacks and for the public
+`InfisicalDiagnostics.Defer()` composition contract. Nested observations keep
+their own completed intervals; reentrant observers do not recursively export.
+Measurements remain independent of span sampling. Observers do not replace
+primary cancellation or faults, or reclaim a result after custody has passed.
+
 Hosting freezes a selected Infisical runtime at resolution; options reload
 cannot change its principal. Replacement requires an explicitly admitted new
 runtime and fresh authority-bound references, host-directed handover and
@@ -34,6 +51,21 @@ construction remains capped at 64 KiB independently of execution selection.
 Azure null tags omit metadata changes; an empty dictionary explicitly clears
 tags, with controlled readback and no-replay tests rather than live certification.
 Exact source/test anchors and the limits of those observations are in ADR-005.
+
+Each `AzureKeyVaultClient` serializes its value writes and native lifecycle
+mutations. Reads, inventory, backup and lifecycle status use a separate SDK
+pipeline with the same selected credential and guarded transport. They do not
+wait for a write or acquire its receipt. A different client has its own write
+pipeline; this is not a lock on the remote vault.
+
+Only the issuing client and exact reference can spend a receipt's single
+attempt. An admitted attempt canceled before dispatch (including while waiting
+for another write) cannot be reused, but its evidence stays `NotDispatched`.
+The body-free credential challenge does not change it. Only the authenticated
+handoff of the bound SDK message at the admitted origin, revision, method and
+path advances it to `PossiblyDispatched`. A lost response leaves the effect
+uncertain and does not permit replay. Host credential or transport callbacks
+must not await a nested write on the same client while holding its write turn.
 
 The [local readiness contract](INFISICAL_LOCAL_READINESS.md) distinguishes
 common read/version behavior from qualified native identity/revision.
@@ -103,6 +135,27 @@ Clearing SDK-owned buffers would be best effort within those buffers, not secure
 
 ## Snapshots, Freshness And Coherence
 
+Snapshot storage and application-client generations share one internal pin
+counter. Publication starts with one pin. Under the owner's gate, acquiring a
+handle or lease retains a live pin; detaching the current generation prevents
+new acquisitions through that owner and drops its publication pin. Only the
+transition from one pin to zero claims cleanup. Zero cannot be reopened.
+
+- A snapshot handle keeps its dictionary readable after replacement. Final
+  release synchronously clears the owned reads; copies already returned belong
+  to their callers.
+- An application lease takes a separate pin for each executing callback, so
+  disposing the lease cannot retire the client beneath that callback. The
+  coordinator and lease still enforce activation revision and admission deadline;
+  final release runs asynchronous client retirement, with its own completion
+  and diagnostics. Retirement failure of an old client does not undo a new publication.
+
+An Infisical access token is an **independent copy**, not a pin. Renewal,
+expiry, recovery and stop govern the session's own material; local stop is
+not remote revocation. Explicit hosted maintenance schedules and joins renewal
+work. Neither caller-held tokens nor the hosted worker delay credential
+invalidation through the Configuration pin counter.
+
 Integration-quality collection distinguishes declared required selections from
 optional selections. Only optional Absent can coexist with successful material
 in a complete generation. An absence-only generation is valid and replaces old
@@ -118,8 +171,15 @@ bounded before allocation/copy; these are not total-heap guarantees.
 
 A contiguous ordinal window bounds staged work. Reduction and material accounting
 follow declaration order regardless of completion order. A terminal failure
-stops further admission without canceling earlier ordinals; started work drains
-and rejected material is disposed. Caller cancellation wins over deadline, which
+stops further admission without canceling earlier ordinals. Caller cancellation
+or the collection deadline interrupts the ordered wait. Cleanup of all unreduced
+slots shares a single 100 ms grace on the injected clock. Already-started reads
+retain their tokens and the loader's admission capacity until their outcomes have
+been observed and any delivered material disposed. Late cleanup cannot publish,
+change `LastAttempt`, or replace the primary error. Re-entry during settlement
+returns `Unavailable/CollectionLimitExceeded` before starting reads. This is a
+per-loader bound, not a way to terminate non-cooperative provider I/O.
+Caller cancellation wins over deadline, which
 wins over ordinary failure before publication. Unexpected reader cancellation
 without a canceled operation is a sanitized transport failure. Before publishing
 once, recheck exact references, validity, expiry, cancellation and retirement.

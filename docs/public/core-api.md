@@ -8,20 +8,25 @@
 >
 > **Remediation note (target state):** The architecture-quality remediation (ADR-008)
 > replaces the public `SecretStatus`/`SecretFailureReason` pair with a single closed
-> `SecretError` (Code, Category, IsRetryable, RetryAfter, CorrelationId), removes
-> `TryGetSecretAsync`, and moves `SecretMaterial` toward zeroized byte buffers.
-> Until the remediation lands, the types below describe the current preview.
+> `SecretError` (Code, Category, IsRetryable, RetryAfter, CorrelationId) and
+> moves `SecretMaterial` toward zeroized byte buffers. The status types below
+> still describe the current preview.
 
 `SecretKit.Core` defines common reads, metadata, material ownership and bounded
 outcomes. It uses only the BCL. Authentication, remote coordinates, writes and
 specialized lifecycle operations remain provider-native.
+
+**Breaking preview change:** `TryGetSecretAsync` has been removed from the
+portable reader extensions and the Infisical scope. Use `ReadAsync`, handle
+`Absent` and `Unknown` separately, and dispose the value on success. Use
+`GetSecretAsync` when any failed read should throw.
 
 ## Public type map
 
 | Types | Contract and declaration |
 | --- | --- |
 | `ISecretReader` | Selected-authority asynchronous read; [declaration](../../src/SecretKit.Core/Primitives/ISecretReader.cs) |
-| `ISecretInventory`, `SecretInventory` | Bounded metadata collection; [declarations](../../src/SecretKit.Core/Primitives/ISecretInventory.cs) |
+| `ISecretInventory`, `SecretInventory` | Bounded metadata collection. `ISecretInventory.Authority` identifies the instance to which its inventory scopes must belong; [declarations](../../src/SecretKit.Core/Primitives/ISecretInventory.cs) |
 | `SecretAuthority`, `SecretAddress`, `SecretReference`, `SecretInventoryScope` | Instance authority and provider-owned coordinates; [declarations](../../src/SecretKit.Core/Primitives/SecretReference.cs) |
 | `SecretOutcome<T>`, `SecretStatus` | Success-only value access and failure categories; [declarations](../../src/SecretKit.Core/Outcomes/SecretOutcome.cs) |
 | `SecretFailureReason` | Closed material-free failure detail; [declaration](../../src/SecretKit.Core/Outcomes/SecretFailureReason.cs) |
@@ -123,6 +128,19 @@ still throw; a bounded outcome is not a blanket exception-suppression policy.
 Handle cancellation at your application's lifecycle boundary, not by turning it
 into `Absent`.
 
+## Migration: operation effects and HTTP retry
+
+`SecretOperationSemantics` describes an operation, not a transport policy.
+`MayMutate` (the default enum value) forbids replay; `ReadOnly` does not grant
+permission to retry. Core no longer references `System.Net.Http`.
+
+HTTP hosts using the removed `SecretKitRequestOptions.NonIdempotentKey` should
+upgrade the provider and Hosting packages together. Replace setting that key to
+`true` with `request.Options.Set(SecretKitHttpPipeline.OperationSemanticsKey,
+SecretOperationSemantics.MayMutate)`. The key belongs to `SecretKit.Extensions.Hosting`.
+Read retry remains opt-in: only eligible transient GET/HEAD failures may be
+retried, never a marked mutation or a request whose caller counts each dispatch.
+
 ## Material and read ownership
 
 `SecretRead` owns its `SecretMaterial`; disposing the read disposes that material.
@@ -144,8 +162,12 @@ Copying, revealing or exporting after disposal throws `ObjectDisposedException`.
 Copies already made survive original disposal. Do not treat the outcome as
 disposable: dispose its successful read.
 
-Empty input is valid. `FromText` rejects unpaired UTF-16 surrogates at construction
-without normalizing valid text. Insufficient export capacity leaves the destination unchanged.
+Empty input is valid. Both constructors accept at most **1 MiB (1,048,576 bytes)
+of UTF-8 per owner**. `FromText` checks the encoded byte count, not just the
+character count. Over-limit input throws a sanitized `ArgumentException` before
+the owned buffer is allocated. Providers can enforce smaller limits.
+`FromText` rejects unpaired UTF-16 surrogates without normalizing valid text.
+Insufficient export capacity leaves the destination unchanged.
 Encoding errors contain neither fallback exceptions nor rejected input.
 Exports racing disposal produce a complete copy or `ObjectDisposedException`.
 Byte counts describe payload size, not total process memory or secure erasure.
@@ -153,10 +175,12 @@ Byte counts describe payload size, not total process memory or secure erasure.
 The owned UTF-8 array uses the Pinned Object Heap, so compacting garbage collection
 does not relocate it. `Use` and `UseUtf8` borrow independent snapshots taken under
 the disposal gate and invoke callbacks outside that gate. Snapshots of at most
-256 characters or bytes use stack storage; larger snapshots use pinned arrays.
+256 characters or bytes use stack storage; larger snapshots use ordinary arrays
+that the GC may relocate. A callback may rely on the span's contents during the
+call, not on a stable heap address.
 Both are cleared when the callback returns or throws, without shared array pools.
-Pinning does not erase caller inputs, stack/register copies, TLS buffers, explicit
-exports or process dumps.
+Clearing an SDK buffer cannot erase copies left by relocation, caller inputs,
+stack/register copies, TLS buffers, explicit exports or process dumps.
 
 This standalone Core fragment demonstrates the array-export boundary with
 synthetic, non-secret text:

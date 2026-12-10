@@ -5,6 +5,11 @@ Direct Azure Key Vault secret access for .NET 10. Start with an explicitly selec
 `SecretRead`. Common reader helpers and `SecretMaterial.Use` / `UseUtf8` are available
 through Core. This package does not depend on Infisical or require hosting integration.
 
+Dispose a directly constructed client when its vault/identity lifetime ends.
+Disposal rejects new calls immediately; already-admitted calls retain the
+client's default transport until they finish. Supplied credentials and
+transports are borrowed and are never disposed by this client.
+
 See [current support](../../docs/public/provider-support.md) for current offline
 evidence and the outstanding Azure live/platform gates.
 

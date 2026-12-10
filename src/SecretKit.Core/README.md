@@ -16,10 +16,11 @@ using SecretRead read = await reader.GetSecretAsync(reference, cancellationToken
 int byteCount = read.Material.UseUtf8(static bytes => bytes.Length);
 ```
 
-`TryGetSecretAsync` returns `null` only for `SecretStatus.Absent`; other failed
-outcomes throw `SecretUnavailableException`. Its message uses bounded status and
-failure reason, excluding provider payloads and protected coordinates. Cancellation
-still propagates as cancellation.
+The former `TryGetSecretAsync` helper was removed. Use `ReadAsync` and branch
+explicitly on `Absent` versus `Unknown`; only `Absent` establishes absence.
+For a required read, `GetSecretAsync` throws `SecretUnavailableException` on
+every failed outcome. Its message excludes provider payloads and protected
+coordinates. Caller cancellation still propagates.
 
 For explicit control, call `ReadAsync` and branch with `TryGetValue` or `Match`.
 `GetValueOrThrow` returns the same successful value; none of these helpers copy or

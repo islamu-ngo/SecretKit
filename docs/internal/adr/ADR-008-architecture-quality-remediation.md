@@ -1,6 +1,6 @@
 # ADR-008 — Architecture Quality Remediation
 
-> **Status:** Accepted 2026-12-08 (planning; implementation not started)
+> **Status:** Accepted 2026-12-08; implementation in progress. P1.2 verified offline.
 > **Owner:** SecretKit architecture maintainer
 > **Supersedes:** ADR-007 only in shared-source implementation detail (D1); ADR-007 Azure/NSwag/hosting decisions remain authoritative.
 > **Source plan:** `dev/active/architecture-quality-remediation/plan.md` (local, excluded from commits)
@@ -32,6 +32,26 @@ SecretKit has credible security instincts but accumulated structural duplication
 ## Requirements added
 
 REQ-ABS-1/2, REQ-AUTH-1, REQ-MEM-1, REQ-MUT-1, REQ-CON-1, REQ-API-1, REQ-VER-1, REQ-OBS-1, REQ-TYP-1, REQ-READ-1, REQ-SEC-1..12, REQ-CONV-1, REQ-CLEAN-1.
+
+### REQ-AUTH-1 — Implemented and verified offline (P1.2)
+
+`ISecretInventory` requires an instance authority. Infisical scopes are created
+only by the public connection factory, which owns both capabilities and validates
+coordinates during construction. The old public capability-pair constructor
+was removed rather than retained as an alias.
+
+Scoped inspection returns the selected key outcome and completeness from one
+successful bounded inventory scan (1–10,000 items). A partial hit can succeed;
+omission is `Unknown` even in a complete visible window. Scan failure carries
+neither selection nor completeness. No unrelated entries or material are returned.
+
+Offline verification: 40 architecture tests, 30 provider-contract tests, 1,155
+Infisical unit tests, 29 selected Infisical conformance tests, and 107 release
+admission tests passed. The conformance selection preserved all eight admitted
+scoped inspection cases and the scoped-hidden and target-first controls.
+Both package-only consumers compiled against a fresh serial Release pack, and
+all 11 minimal installed scenarios passed, including scoped inspection in S06.
+This is not live provider qualification.
 
 ## Phases
 

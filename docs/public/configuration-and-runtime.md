@@ -127,8 +127,18 @@ material and preserves the previous generation. Cancelling a queued collection
 does not cancel the one already running; a cancellation before entering collection
 does not create a new attempt record. Give remote reads a caller-controlled
 deadline. Caller cancellation takes precedence over a collection deadline;
-deadline failure is `Unavailable/DeadlineExceeded`. A reader ignoring cancellation
-can delay safe drainage; the timeout does not forcibly terminate it. Unexpected
+deadline failure is `Unavailable/DeadlineExceeded`. Cancellation or deadline
+stops the ordered wait, even if the first reader ignores its token. After
+stopping, the loader allows **one 100 ms cleanup grace** for the whole window,
+using the same `TimeProvider`. Completed deliveries are disposed independently;
+a late success is disposed and a late fault observed, never published.
+
+While any abandoned read is still settling, another refresh on **that loader**
+returns `Unavailable/CollectionLimitExceeded` without starting I/O. Once all
+have settled, the next caller may refresh normally. A reader that never settles
+can therefore exhaust this loader's capacity indefinitely, but cannot multiply
+outstanding reads through repeated refreshes. The loader cannot preempt a reader
+that blocks synchronously before returning its asynchronous operation. Unexpected
 reader cancellation is a sanitized transport failure unless caller/deadline
 cancellation is observable. Loader disposal prevents publication and future acquisition, but does
 not itself cancel reader I/O or dispose supplied readers/transports.

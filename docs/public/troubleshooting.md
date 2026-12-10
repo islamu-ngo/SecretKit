@@ -42,9 +42,10 @@ replay. Provider retry timing is nonnegative and capped at 24 hours.
 Infisical resource 404s use `Unknown` / `NotFoundOrInaccessible`: missing
 resources, concealed resources and missing routes cannot be distinguished by
 that response alone. An omitted key in a locally complete visible inventory is
-also unknown. `TryGetSecretAsync` is removed by the remediation (D2); callers use `ReadAsync`
-and inspect `SecretOutcome<T>` (or `GetSecretAsync`), and optional Configuration
-collection preserves its previous valid generation.
+also unknown. The former `TryGetSecretAsync` helper has been removed. Use
+`ReadAsync` and inspect `SecretOutcome<T>`, or use `GetSecretAsync` for a
+required read. An unknown optional read does not publish absence; Configuration
+preserves its previous valid generation.
 
 Recognized error classes can supply `ValidationFailed`,
 `AuthenticationRejected` or `PermissionDenied`. A valid `CorrelationId` is

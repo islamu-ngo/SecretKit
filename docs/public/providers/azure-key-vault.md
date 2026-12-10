@@ -3,7 +3,7 @@
 > **Audience:** .NET developers and AI coding assistants using `SecretKit.AzureKeyVault`
 > **Status:** Implemented/offline-tested subset; in development, not ready for production
 > **Owner:** SecretKit maintainers
-> **Last verified:** 2026-11-21, source inspection of `AzureKeyVaultClient` and `AzureNativeLifecycle`; Azure live behavior unverified
+> **Evidence:** Common read status mappings tested offline on 2026-12-10; native lifecycle source inspected 2026-11-21. Azure live behavior unverified.
 > **Source anchors:** [client](../../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs), [native lifecycle](../../../src/SecretKit.AzureKeyVault/Lifecycle/AzureNativeLifecycle.cs), [tests](../../../tests/SecretKit.AzureKeyVault.Tests/)
 
 `AzureKeyVaultClient` owns secret **data-plane** reads, writes and lifecycle.
@@ -22,8 +22,11 @@ AzureKeyVaultClient(Uri vaultUri, TokenCredential credential,
     int maximumResponseBytes = 1024 * 1024, TimeSpan? operationTimeout = null)
 ```
 
-The client reuses one official Azure `SecretClient` with the pinned SDK's default
-service version. Continuations must match the initial SDK request's revision.
+Each `AzureKeyVaultClient` reuses separate Azure `SecretClient` instances for reads
+and writes with the pinned SDK's default service version. Writes on that client
+run one at a time; reads, inventory, backup and status checks do not wait for a
+write turn. A host callback holding a write turn must not await another write on
+the same client. Continuations must match the initial SDK request's revision.
 `vaultUri` must be a trusted HTTPS vault origin, default port,
 without user information, path prefix, query or fragment. The runtime adapter
 accepts public, US government and China vault hostname forms; that syntax
@@ -38,6 +41,15 @@ Current deployment posture is JIT/net10.0, with no sovereign, trimming or Native
 AOT qualification implied by hostname acceptance.
 
 The supplied `TokenCredential` and optional transport stay host-owned.
+`AzureKeyVaultClient` now implements `IDisposable`. Reuse it for the intended
+vault/identity lifetime, then dispose it. Without an injected transport each
+client owns one safe HTTP connection pool shared by its two SDK pipelines.
+Disposal is idempotent and closes admission immediately: new operations and
+receipt issuance throw `ObjectDisposedException` before I/O. Already admitted
+operations (including queued writes) may finish normally; their last exit releases
+the owned transport. `Dispose` does not wait, cancel, or change receipt evidence.
+Keep borrowed credentials and transports usable until those operations settle.
+For DI singletons let the service provider dispose the client, not its borrowers.
 SDK retries, logging, content logging and distributed tracing are disabled.
 Challenge-resource verification remains enabled. The host must secure any
 supplied transport and its instrumentation. Response bodies and native mutation
@@ -92,11 +104,40 @@ cancellationToken)` is value-free latest-version metadata inventory.
 accepts 1..1,000 pages and 1..10,000 items. Use caller cancellation for the time
 budget. Collections are not transactional snapshots.
 
+For `ReadAsync`, handle `Absent` and `Unknown` separately. The following
+statuses describe the final response to the selected secret GET:
+
+| HTTP status | Read outcome |
+| --- | --- |
+| 400 | `Invalid` |
+| 401, 403 | `Denied` |
+| 404 | `Absent` only for the authenticated request to the selected vault, name and current or pinned version |
+| 409 | `Conflict` |
+| 429 | `Throttled` |
+| 5xx | `Unavailable` |
+
+A 404 during credential acquisition, on the unauthenticated challenge, or
+reported by a dependency without the matching vault response is `Unknown`.
+Do not treat it, or omission from inventory, as an optional secret being absent.
+The [offline status tests](../../../tests/SecretKit.AzureKeyVault.Tests/StatusMappingTests.cs)
+exercise the SDK with a controlled transport, not a live identity or vault.
+
 `GetSecretVersionAsync` requires an exact version and may return disabled or
 expired material with its validity metadata if Azure permits retrieval. It does
 not bypass server authorization; it deliberately differs from consumption.
 Dispose each successful `SecretRead`. Returned vault/name/version/identifier
 coordinates and continuation origin/path/revision are validated before exposure.
+
+Secret values are text. The adapter does not replace unpaired UTF-16 surrogates
+with substitute characters. An SDK-provided managed string must encode as valid
+UTF-8 within Core's 1 MiB material limit, or the read returns `Invalid` without
+material. An unpaired surrogate escaped in the selected GET response's JSON
+`value` also returns `Invalid`, before the Azure SDK constructs a string. This
+check does not classify an unrelated credential or transport exception as
+malformed secret text.
+The wire response budget is separate, and `SetSecretAsync` retains its tighter
+25 KiB UTF-8 value limit. Converting a returned string to `SecretMaterial`
+does not give SecretKit the ability to erase that SDK string.
 
 ## API owner map
 
@@ -160,7 +201,7 @@ Evidence:
 especially `EmptyTagsAreExplicitlyClearedWithoutWritingMaterial` and
 `EmptyTagClearDenialAndLostResponseCannotReplay`, plus
 `EmptyTagClearCancellationKeepsTheObservedUncertainEffect`. The
-[selected policy](../../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs)
+[selected policy](../../../src/SecretKit.AzureKeyVault/Internal/AzureEmptyTagsPolicy.cs)
 emits the empty object; `SdkOmitsEmptyTagsEvenAfterExplicitClear` characterizes
 the pinned SDK's omission. These are controlled
 observations, not live tag-clearing certification.
@@ -225,7 +266,7 @@ operations are outside this secret data-plane surface. Consult
 | Scope isolation | Caller owns vault/name checks | `SecretAuthority` (`ReferenceEquals`) prevents cross-client reference mix-ups |
 | SDK retries & diagnostics | Enabled by default (retries can duplicate `SetSecret` versions) | `Retry.MaxRetries = 0` and SDK logging/tracing disabled; `MutationReceipt` tracks uncertain dispatches |
 | Consumption validity | Returns expired and `NotBefore`-future secrets unless checked manually | `ReadAsync` rejects disabled, not-yet-valid and expired secrets |
-| Empty tag clearing | Pinned `SecretClient` `4.11.2` omits `{}` for empty tag maps | `EmptyTagsPolicy` emits `"tags": {}` to clear tags |
+| Empty tag clearing | Pinned `SecretClient` `4.11.2` omits `{}` for empty tag maps | `AzureEmptyTagsPolicy` emits `"tags": {}` to clear tags |
 | Generation rotation | `AddAzureKeyVault` uses timer string reloads into `IConfiguration` | Composes with `SecretSnapshotLoader` and `SecretGenerationCoordinator<TClient>` |
 | Keys, certificates, HSM | Supported via sibling `Azure.Security.KeyVault.*` packages | Out of scope (secret values and metadata only) |
 
@@ -236,8 +277,8 @@ in an Azure-only codebase:
 
 - **No zero-string or NativeAOT edge yet:** Because `AzureKeyVaultClient` wraps
   `SecretClient`, reads materialize `KeyVaultSecret.Value` as a `string` before
-  `SecretMaterial.FromText` ([AzureKeyVaultClient.cs](../../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs#L316))
-  and writes call `Reveal()` ([line 215](../../../src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs#L215)).
+  `SecretMaterial.FromText` ([reader](../../../src/SecretKit.AzureKeyVault/Secrets/AzureSecretReader.cs))
+  and writes call `Reveal()` ([writer](../../../src/SecretKit.AzureKeyVault/Secrets/AzureSecretWriter.cs)).
   None of the three Azure packages sets `<IsAotCompatible>true</IsAotCompatible>`.
 - **Hosting health is local:** The optional
   [Azure Hosting adapter](../../../src/SecretKit.Extensions.Hosting.AzureKeyVault/README.md)
