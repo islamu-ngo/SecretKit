@@ -32,9 +32,14 @@ public static class InfisicalDiagnostics
 
     internal static async ValueTask<T> InvokeHostAsync<T>(DiagnosticPublication.Scope? destination, Func<ValueTask<T>> invoke)
     {
-        using var capture = destination is not null ? Publication.Defer(destination) : null;
+        using var capture = CaptureHostCallbacks(destination);
         return await invoke().ConfigureAwait(false);
     }
+
+    // For transport, bound capture to response ingress and custody (including disposal).
+    internal static IDisposable? CaptureHostCallbacks(DiagnosticPublication.Scope? destination) =>
+        destination is not null ? Publication.Defer(destination) : null;
+
     internal static DiagnosticPublication.Scope HoldPublication() => Publication.Hold();
 
     /// <summary>Number of fatal completion-clock or export failures observed by runtime diagnostics.</summary>

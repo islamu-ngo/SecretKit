@@ -370,6 +370,7 @@ public sealed partial class InfisicalRotationClient
     {
         var sent = await SendConstructedAsync(address, request, target, action, receipt, budget).ConfigureAwait(false);
         if (!sent.IsSuccess) return sent.ConvertFailure<T>();
+        using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
         using var response = sent.Value;
         using var custody = new WireMaterialScope(32);
         var context = new RotationWireContext(new JsonSerializerOptions(custody.Context.Options));

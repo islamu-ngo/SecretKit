@@ -47,19 +47,19 @@ public sealed partial class InfisicalInventoryClient : ISecretInventory
         SecretInventoryScope scope, CancellationToken cancellationToken = default)
     {
         _admission.Check(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_timing.Timeout, _timing.Clock, cancellationToken,
-            InfisicalOperation.Inventory, ExecuteAsync, shutdown: _admission.Shutdown).ConfigureAwait(false);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock,
+            InfisicalOperation.Inventory, ExecuteAsync, shutdown: _admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<SecretInventory>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<SecretInventory>> ExecuteAsync(OperationBudget parent)
         {
             ArgumentNullException.ThrowIfNull(scope);
-            operationToken.ThrowIfCancellationRequested();
+            parent.Token.ThrowIfCancellationRequested();
             if (!scope.BelongsTo(Authority) || scope is not InfisicalInventoryScope folder)
             {
                 return SecretOutcome<SecretInventory>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
             }
 
-            using var linked = new InfisicalOperationBudget(_timing.Timeout, _timing.Clock, operationToken, _admission.Shutdown);
+            using var linked = InfisicalOperationBudget.CreateChild(parent, _timing.Timeout, _timing.Clock, _admission.Shutdown);
             var selection = new InfisicalInventorySelection(Authority, folder.ProjectId, folder.Environment,
                 folder.Folder, maximumItems: folder.MaximumItems, maximumResponseBytes: _responseLimit);
             var inventory = new InfisicalInventoryContext(selection, linked);

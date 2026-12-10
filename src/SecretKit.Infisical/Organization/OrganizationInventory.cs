@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Wire;
+using SecretKit.Internal;
 
 using static SecretKit.Infisical.OrganizationProjection;
 
@@ -27,10 +28,10 @@ public sealed partial class InfisicalInventoryClient
         int maximumItems = 1000, CancellationToken cancellationToken = default)
     {
         _admission.Check(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_timing.Timeout, _timing.Clock, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, shutdown: _admission.Shutdown).ConfigureAwait(false);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock,
+            InfisicalOperation.Native, ExecuteAsync, shutdown: _admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalTag>>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalTag>>> ExecuteAsync(OperationBudget budget)
         {
             InfisicalDispatch.ValidateItemLimit(maximumItems);
             if (target.Address is not InfisicalTagAddress { Selector: null } address)
@@ -40,7 +41,7 @@ public sealed partial class InfisicalInventoryClient
             return await ReadOrganizationAsync(_dispatch, target, new(HttpMethod.Get), null, null, null,
                 OrganizationWireContext.Default.ListSecretTagsResult, (value, token) => ProjectOrganizationList(value.Tags,
                     maximumItems, item => ProjectTag(address, item.ProjectId, item.Id, item.Slug, item.Color), token),
-                operationToken).ConfigureAwait(false);
+                budget).ConfigureAwait(false);
         }
     }
 
@@ -51,10 +52,10 @@ public sealed partial class InfisicalInventoryClient
         CancellationToken cancellationToken = default)
     {
         _admission.Check(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_timing.Timeout, _timing.Clock, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, shutdown: _admission.Shutdown).ConfigureAwait(false);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock,
+            InfisicalOperation.Native, ExecuteAsync, shutdown: _admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalFolder>>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalFolder>>> ExecuteAsync(OperationBudget budget)
         {
             InfisicalDispatch.ValidateItemLimit(maximumItems);
             if (target.Address is not InfisicalFolderAddress address)
@@ -65,7 +66,7 @@ public sealed partial class InfisicalInventoryClient
                 Recursive: recursive, LastSecretModified: lastSecretModified);
             return await ReadOrganizationAsync(_dispatch, target, operation, null, null, null,
                 OrganizationWireContext.Default.ListSecretFoldersResult, (value, token) => ProjectOrganizationList(value.Folders,
-                    maximumItems, item => ProjectListedFolder(address, item), token), operationToken).ConfigureAwait(false);
+                    maximumItems, item => ProjectListedFolder(address, item), token), budget).ConfigureAwait(false);
         }
     }
 

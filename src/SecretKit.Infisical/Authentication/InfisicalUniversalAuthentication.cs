@@ -110,7 +110,8 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
                 HttpOperationMetadata.MarkMutation(request);
                 if (!receipt.TryBeginDispatch())
                     return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Invalid);
-                using HttpResponseMessage response = await InfisicalDiagnostics.InvokeHostAsync<HttpResponseMessage>(budget, () => new(_wire.SendAsync(request, operationToken))).ConfigureAwait(false);
+                using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
+                using HttpResponseMessage response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
                     SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);

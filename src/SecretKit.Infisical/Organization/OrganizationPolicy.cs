@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Wire;
+using SecretKit.Internal;
 
 using static SecretKit.Infisical.OrganizationProjection;
 
@@ -180,10 +181,11 @@ public sealed partial class InfisicalPolicyClient
         CancellationToken cancellationToken = default)
     {
         _admission.Check(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_timing.Timeout, _timing.Clock, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _admission.Shutdown).ConfigureAwait(false);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock,
+            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+            shutdown: _admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalFolder>>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalFolder>>> ExecuteAsync(OperationBudget budget)
         {
             ArgumentNullException.ThrowIfNull(updates);
             if (updates.Count is < 1 or > 128 || updates.Any(item => item is null) ||
@@ -226,7 +228,7 @@ public sealed partial class InfisicalPolicyClient
                         return folder;
                     }, token);
                     return new InfisicalNativeList<InfisicalFolder>(folders.Items, folders.Items.Count == owned.Length);
-                }, operationToken).ConfigureAwait(false);
+                }, budget).ConfigureAwait(false);
             if (outcome.IsSuccess && outcome.Value.IsComplete) _receipts.Record(receipt, DispatchEvidence.Applied);
             return outcome;
         }
@@ -239,10 +241,11 @@ public sealed partial class InfisicalPolicyClient
         CancellationToken cancellationToken = default)
     {
         _admission.Check(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_timing.Timeout, _timing.Clock, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _admission.Shutdown).ConfigureAwait(false);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock,
+            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+            shutdown: _admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalFolderMove>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalFolderMove>> ExecuteAsync(OperationBudget budget)
         {
             ArgumentNullException.ThrowIfNull(destination);
             if (target.Address is not InfisicalFolderAddress { Id: not null } address ||
@@ -268,7 +271,7 @@ public sealed partial class InfisicalPolicyClient
                         throw new JsonException();
                     return new InfisicalFolderMove(item.FolderId, item.SourceEnvironment, item.SourcePath,
                         item.DestinationEnvironment, item.DestinationPath);
-                }, operationToken).ConfigureAwait(false);
+                }, budget).ConfigureAwait(false);
             if (outcome.IsSuccess) _receipts.Record(receipt, DispatchEvidence.Applied);
             return outcome;
         }

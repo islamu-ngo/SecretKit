@@ -423,7 +423,8 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
                 _binding.BindRequest(request);
                 linked.Check();
                 receipt.Record(InfisicalRenewalEvidence.PossiblyDispatched);
-                using HttpResponseMessage response = await InfisicalDiagnostics.InvokeHostAsync<HttpResponseMessage>(deferred, () => new(_wire.SendAsync(request, linked.Token))).ConfigureAwait(false);
+                using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(deferred);
+                using HttpResponseMessage response = await _wire.SendAsync(request, linked.Token).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
                     // The response does not prove this mutation is safely repeatable.

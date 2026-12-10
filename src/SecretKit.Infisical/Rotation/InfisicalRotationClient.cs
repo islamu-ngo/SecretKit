@@ -189,6 +189,7 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
         using var ownedRequest = request;
         var cancellationToken = budget.Token;
         HttpResponseMessage? response = null;
+        IDisposable? responseCallbacks = null;
         using var admission = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         bool reserved = false;
         try
@@ -252,7 +253,8 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
                 reserved = true;
             }
             if (action is not null) HttpOperationMetadata.MarkMutation(request);
-            response = await InfisicalDiagnostics.InvokeHostAsync<HttpResponseMessage>(budget, () => new(_transport.SendAsync(request, cancellationToken))).ConfigureAwait(false);
+            responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
+            response = await _transport.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (response.RequestMessage?.RequestUri is { } final && final != request.RequestUri)
             {
                 return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
@@ -297,7 +299,11 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
             return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Unknown, reason: exception is JsonException
                     ? SecretFailureReason.InvalidResponse : SecretFailureReason.TransportFailure);
         }
-        finally { response?.Dispose(); }
+        finally
+        {
+            try { response?.Dispose(); }
+            finally { responseCallbacks?.Dispose(); }
+        }
     }
 
     private static InfisicalRotationProgress Project(IWireRotationMetadata? item, string project,

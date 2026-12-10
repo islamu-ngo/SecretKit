@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Wire;
+using SecretKit.Internal;
 
 using static SecretKit.Infisical.OrganizationProjection;
 
@@ -17,10 +18,11 @@ internal sealed class OrganizationOperations(InfisicalOperationAdmission admissi
         bool restore, bool hardDelete, CancellationToken cancellationToken)
     {
         admission.Check(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(timing.Timeout, timing.Clock, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: admission.Shutdown).ConfigureAwait(false);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(timing.Timeout, timing.Clock,
+            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+            shutdown: admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalEnvironment>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalEnvironment>> ExecuteAsync(OperationBudget budget)
         {
             if (target.Address is not InfisicalEnvironmentAddress address ||
                 (method != HttpMethod.Get && (authority is null || receipt is null)) ||
@@ -60,7 +62,7 @@ internal sealed class OrganizationOperations(InfisicalOperationAdmission admissi
             ConfiguredValueTaskAwaitable<SecretOutcome<InfisicalEnvironment>> Read<T>(
                 JsonTypeInfo<T> metadata, Func<T, InfisicalEnvironment> project)
                 where T : class, IWireResponse => ReadOrganizationAsync(dispatch, target, operation, payload, authority, receipt,
-                    metadata, (value, _) => project(value), operationToken).ConfigureAwait(false);
+                    metadata, (value, _) => project(value), budget).ConfigureAwait(false);
 
             InfisicalEnvironment Project(string project, string id, string name, string slug, double position,
                 DateTimeOffset? softDeletedAt, DateTimeOffset? deleteAfter, string? responseProject = null)
@@ -75,10 +77,11 @@ internal sealed class OrganizationOperations(InfisicalOperationAdmission admissi
         Func<int, SecretOutcome<byte[]>>? payload, InfisicalNativeAuthority? authority, MutationReceipt? receipt, CancellationToken cancellationToken)
     {
         admission.Check(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(timing.Timeout, timing.Clock, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: admission.Shutdown).ConfigureAwait(false);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(timing.Timeout, timing.Clock,
+            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+            shutdown: admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalTag>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalTag>> ExecuteAsync(OperationBudget budget)
         {
             if (target.Address is not InfisicalTagAddress { Selector: not null } address ||
                 ((method == HttpMethod.Patch || method == HttpMethod.Delete) && address.Selection != InfisicalOrganizationSelector.Id))
@@ -105,7 +108,7 @@ internal sealed class OrganizationOperations(InfisicalOperationAdmission admissi
             ConfiguredValueTaskAwaitable<SecretOutcome<InfisicalTag>> Read<T>(
                 JsonTypeInfo<T> metadata, Func<T, InfisicalTag> project)
                 where T : class, IWireResponse => ReadOrganizationAsync(dispatch, target, new(method), payload, authority, receipt,
-                    metadata, (value, _) => project(value), operationToken).ConfigureAwait(false);
+                    metadata, (value, _) => project(value), budget).ConfigureAwait(false);
         }
     }
 
@@ -113,10 +116,11 @@ internal sealed class OrganizationOperations(InfisicalOperationAdmission admissi
         Func<int, SecretOutcome<byte[]>>? payload, InfisicalNativeAuthority? authority, MutationReceipt? receipt, CancellationToken cancellationToken)
     {
         admission.Check(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(timing.Timeout, timing.Clock, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: admission.Shutdown).ConfigureAwait(false);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(timing.Timeout, timing.Clock,
+            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+            shutdown: admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
-        async ValueTask<SecretOutcome<InfisicalFolder>> ExecuteAsync(CancellationToken operationToken)
+        async ValueTask<SecretOutcome<InfisicalFolder>> ExecuteAsync(OperationBudget budget)
         {
             if (target.Address is not InfisicalFolderAddress address ||
                 ((method == HttpMethod.Get || method == HttpMethod.Patch) && address.Id is null) ||
@@ -148,7 +152,7 @@ internal sealed class OrganizationOperations(InfisicalOperationAdmission admissi
             ConfiguredValueTaskAwaitable<SecretOutcome<InfisicalFolder>> Read<T>(
                 JsonTypeInfo<T> metadata, Func<T, InfisicalFolder> project)
                 where T : class, IWireResponse => ReadOrganizationAsync(dispatch, target, new(method), payload, authority, receipt,
-                    metadata, (value, _) => project(value), operationToken).ConfigureAwait(false);
+                    metadata, (value, _) => project(value), budget).ConfigureAwait(false);
 
             InfisicalFolder Project(string environmentId, string id, string name, string? parentId,
                 string? path, string? description) =>

@@ -57,7 +57,8 @@ public sealed partial class InfisicalProofAuthentication
                 budget.Check();
                 HttpOperationMetadata.MarkMutation(request);
                 if (!receipt.TryBeginDispatch()) return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(SecretStatus.Invalid);
-                using var response = await InfisicalDiagnostics.InvokeHostAsync<HttpResponseMessage>(budget, () => new(_wire.SendAsync(request, operationToken))).ConfigureAwait(false);
+                using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
+                using var response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
                     SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);

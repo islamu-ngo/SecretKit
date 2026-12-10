@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Wire;
+using SecretKit.Internal;
 
 namespace SecretKit.Infisical;
 
@@ -36,15 +37,15 @@ internal static class OrganizationProjection
     internal static ValueTask<SecretOutcome<TResult>> ReadOrganizationAsync<TWire, TResult>(InfisicalDispatch dispatch,
         SecretReference target, InfisicalNativeOperation operation, Func<int, SecretOutcome<byte[]>>? payload,
         InfisicalNativeAuthority? authority, MutationReceipt? receipt, JsonTypeInfo<TWire> metadata,
-        Func<TWire, CancellationToken, TResult> project, CancellationToken cancellationToken)
+        Func<TWire, CancellationToken, TResult> project, OperationBudget parent)
         where TWire : class, IWireResponse where TResult : class =>
-        dispatch.NativeResponseAsync(target, operation, payload, authority, receipt,
+        dispatch.NativeChildResponseAsync(target, operation, payload, authority, receipt,
             readResponse: (request, budget) => dispatch.ReadResponseAsync<TResult>(request, budget, async (response, limit, token) =>
             {
                 TWire? value = await WireMaterialScope.ReadAsync(response, limit, metadata, token).ConfigureAwait(false);
                 return value is null ? null : project(value, token);
             }, receipt, target, authority?.Tokens, typedResponse: true),
-            cancellationToken: cancellationToken);
+            parent: parent);
 
     internal static InfisicalEnvironment ProjectEnvironment(InfisicalEnvironmentAddress address, string project,
         string id, string name, string slug, double position, DateTimeOffset? softDeletedAt,

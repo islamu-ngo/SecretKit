@@ -107,7 +107,8 @@ internal sealed class DynamicWire(InfisicalDynamicScope scope, DynamicClientStat
             if (receipt is not null) HttpOperationMetadata.MarkMutation(request);
             if (receipt is not null && !receipt.Begin())
                 return Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
-            using HttpResponseMessage response = await InfisicalDiagnostics.InvokeHostAsync<HttpResponseMessage>(linked, () => new(transport.SendAsync(request, linked.Token))).ConfigureAwait(false);
+            using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(linked.CallbackObservations);
+            using HttpResponseMessage response = await transport.SendAsync(request, linked.Token).ConfigureAwait(false);
             if (response.RequestMessage?.RequestUri is { } returnedUri &&
                 returnedUri != request.RequestUri)
             {

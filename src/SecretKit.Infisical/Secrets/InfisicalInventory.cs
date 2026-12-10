@@ -270,16 +270,16 @@ public sealed partial class InfisicalInventoryClient
         _admission.Check(cancellationToken);
         TimeSpan timeout = selection.Timeout ?? _timing.Timeout;
         if (timeout > _timing.Timeout) throw new ArgumentOutOfRangeException(nameof(selection));
-        return InfisicalOperationBudget.RunAsync(timeout, _timing.Clock, cancellationToken, InfisicalOperation.Inventory,
-            token => InspectInventoryAsync(selection, timeout, token), shutdown: _admission.Shutdown);
+        return InfisicalOperationBudget.RunWithBudgetAsync(timeout, _timing.Clock, InfisicalOperation.Inventory,
+            budget => InspectInventoryAsync(selection, timeout, budget), shutdown: _admission.Shutdown, caller: cancellationToken);
     }
 
     private async ValueTask<SecretOutcome<InfisicalInventory>> InspectInventoryAsync(
-        InfisicalInventorySelection selection, TimeSpan timeout, CancellationToken cancellationToken)
+        InfisicalInventorySelection selection, TimeSpan timeout, OperationBudget parentBudget)
     {
         if (!selection.BelongsTo(Authority))
             return SecretOutcome<InfisicalInventory>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
-        using var budget = new InfisicalOperationBudget(timeout, _timing.Clock, cancellationToken, _admission.Shutdown);
+        using var budget = InfisicalOperationBudget.CreateChild(parentBudget, timeout, _timing.Clock, _admission.Shutdown);
         var context = new InfisicalInventoryContext(selection, budget);
         var pending = new Queue<InventoryFolder>();
         var paths = new HashSet<string>(StringComparer.Ordinal) { selection.Folder };

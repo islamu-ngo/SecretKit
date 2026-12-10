@@ -27,9 +27,11 @@ out of the callback's ambient Activity and emitted span, and restores the
 caller's ambient Activity identity. It does not isolate arbitrary `AsyncLocal`
 values or undo listener side effects on application objects.
 
-Dynamic and rotation owners explicitly hold completed observations until
-their lifecycle or drain permits are released. Lexical buffering remains for
-nested operations reached through application callbacks and for the public
+Operation owners hold completed callback observations until their admission
+leases or lifecycle permits are released. Child request budgets carry the
+same publication owner. For host-controlled HTTP responses, lexical capture
+covers transport dispatch, body reads, and response cleanup. Lexical capture
+also remains for other opaque application callbacks and for the public
 `InfisicalDiagnostics.Defer()` composition contract. Nested observations keep
 their own completed intervals; reentrant observers do not recursively export.
 Measurements remain independent of span sampling. Observers do not replace

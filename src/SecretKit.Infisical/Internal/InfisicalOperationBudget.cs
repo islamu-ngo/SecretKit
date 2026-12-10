@@ -50,13 +50,10 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
         if (value is { } number) writer.WriteNumber(propertyName, number);
     }
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1068", Justification = "Caller cancellation and adapter shutdown are distinct authorities; keeping the required caller token before optional evidence makes their precedence explicit.")]
-    internal static ValueTask<SecretOutcome<T>> RunAsync<T>(TimeSpan timeout, TimeProvider time,
-        CancellationToken caller, InfisicalOperation? operation,
-        Func<CancellationToken, ValueTask<SecretOutcome<T>>> execute,
-        Func<DispatchEvidence>? evidence = null, CancellationToken shutdown = default,
-        OperationObservation? observation = null) where T : notnull =>
-        RunWithBudgetAsync(timeout, time, operation, budget => execute(budget.Token), evidence, observation, shutdown: shutdown, caller: caller);
+    // Keep an inner deadline where required without dropping the outer publication owner.
+    internal static InfisicalOperationBudget CreateChild(OperationBudget parent, TimeSpan timeout, TimeProvider time,
+        CancellationToken shutdown) =>
+        new(timeout, time, parent.Token, shutdown) { CallbackObservations = parent.CallbackObservations };
 
     internal static async ValueTask<SecretOutcome<T>> RunWithBudgetAsync<T>(TimeSpan timeout, TimeProvider time,
         InfisicalOperation? operation, Func<OperationBudget, ValueTask<SecretOutcome<T>>> execute,
