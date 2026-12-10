@@ -1,0 +1,37 @@
+<Project>
+  <!-- Resolve the final configuration/TFM/RID-specific path at execution, not import time. -->
+  <Target Name="_SelectInfisicalWire">
+    <PropertyGroup>
+      <_WireRoot>$(MSBuildThisFileDirectory)</_WireRoot>
+      <_WireRepo>$([System.IO.Path]::GetFullPath('$(_WireRoot)../..'))</_WireRepo>
+      <_WireDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'InfisicalWire'))</_WireDir>
+      <_WireRole>$(InfisicalWireName.ToLowerInvariant())</_WireRole>
+      <_WireOutput>$(_WireDir)$(InfisicalWireName)Wire.g.cs</_WireOutput>
+    </PropertyGroup>
+    <ItemGroup>
+      <_WireConfig Include="$(_WireRoot)nswag.$(_WireRole).json" />
+      <_WireSelection Include="$(_WireRoot)infisical-wire-$(_WireRole).openapi.json" />
+      <_WireTemplate Include="$(_WireRoot)templates/*.liquid" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="GenerateInfisicalWire" DependsOnTargets="_SelectInfisicalWire"
+          Inputs="@(_WireConfig);@(_WireSelection);@(_WireTemplate);$(_WireRoot)InfisicalWire.targets;$(_WireRepo)/.config/dotnet-tools.json;$(_WireRepo)/global.json"
+          Outputs="$(_WireOutput)">
+    <!-- Stage only the reviewed inputs: NSwag resolves paths relative to its document. -->
+    <Copy SourceFiles="@(_WireConfig);@(_WireSelection)" DestinationFolder="$(_WireDir)" />
+    <Copy SourceFiles="@(_WireTemplate)" DestinationFolder="$(_WireDir)templates" />
+    <Exec WorkingDirectory="$(_WireRepo)" Command="dotnet tool restore --tool-manifest &quot;$(_WireRepo)/.config/dotnet-tools.json&quot; --configfile &quot;$(_WireRepo)/NuGet.Config&quot;" />
+    <Exec WorkingDirectory="$(_WireRepo)" Command="dotnet tool run nswag run &quot;$(_WireDir)nswag.$(_WireRole).json&quot;" />
+    <!-- A changed input can produce identical bytes. Acknowledge the successful
+         generation even when NSwag deliberately leaves that file untouched. -->
+    <Touch Files="$(_WireOutput)" />
+  </Target>
+
+  <Target Name="IncludeInfisicalWire" BeforeTargets="CoreCompile" DependsOnTargets="GenerateInfisicalWire">
+    <ItemGroup>
+      <Compile Include="$(_WireOutput)" />
+      <FileWrites Include="$(_WireOutput);$(_WireDir)nswag.$(_WireRole).json;$(_WireDir)infisical-wire-$(_WireRole).openapi.json;@(_WireTemplate->'$(_WireDir)templates/%(Filename)%(Extension)')" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -20,7 +20,8 @@
       "generateDataAnnotations": true,
       "jsonLibrary": "SystemTextJson",
       "templateDirectory": "templates",
-      "output": "../../src/SecretKit.Infisical/Generated/RuntimeWire.g.cs"
+      "newLineBehavior": "LF",
+      "output": "RuntimeWire.g.cs"
     }
   }
 }

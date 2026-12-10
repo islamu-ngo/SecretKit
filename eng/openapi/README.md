@@ -1,14 +1,26 @@
 # Reproducing the Infisical wire selections
 
-Run from the SecretKit root with the repository SDK and NuGet configuration.
-The checked JSON is enough to regenerate the C#; re-derivation requires the
-external, byte-exact release export. Do not put the raw file in the checkout.
+From the SecretKit root on Linux, run the same check as the credential-free
+CI job:
+
+```sh
+bash eng/verify-generated.sh
+```
+
+The check restores the pinned local NSwag tool and regenerates from the
+checked-in selections, configs and templates in a temporary tree. It compares
+two independent intermediate generations of each wire file byte-for-byte, exits nonzero
+on drift, and never rewrites the checkout. Use an LF checkout, as CI does.
+The installed tool or the repository's configured NuGet source must be
+available; the check does not need a raw export or a provider connection.
+
+Only re-derivation of the selections requires the external, byte-exact release
+export. Do not put the raw file in the checkout. The following commands update
+the selections in place; they are not the verification check.
 
 ```sh
 dotnet run --file eng/openapi/DeriveWire.cs -- runtime /outside/raw-openapi.json
-dotnet tool run nswag run eng/openapi/nswag.runtime.json
 dotnet run --file eng/openapi/DeriveWire.cs -- management /outside/raw-openapi.json
-dotnet tool run nswag run eng/openapi/nswag.management.json
 ```
 
 Management selects 224 concrete operations, including the three existing SQL
@@ -19,12 +31,11 @@ Identical nested Management schemas share private CLR declarations only when
 their input/output and material policies agree. This keeps the selection below
 the existing admission size bound without removing schema constraints.
 
-Restore the pinned local tool first if it is not already installed.
+Ordinary builds import `InfisicalWire.targets` in the two producer projects. On a missing or stale output the target restores the pinned local tool and generates under that project’s effective `IntermediateOutputPath` before compilation. Consumers of the installed packages need neither NSwag nor the selections.
 For shared remediation checkouts, run each command with
 `flock -o /tmp/secretkit-pre-release-remediation-build.lock env MSBUILDTERMINALLOGGER=off`.
-Compare the checked JSON and `src/SecretKit.Infisical/Generated/RuntimeWire.g.cs`
-byte-for-byte. Release admission binds the tool manifest, derivation and its
-empty dependency lock, selection, configuration, templates and generated C#.
+Release admission binds the tool manifest, derivation and its
+empty dependency lock, selection, configuration, templates and the generation target. Generated C# is intermediate build output.
 The generated selection is compact JSON so the full contract stays within the
 release tool's existing bounded-input limit; no schema constraints are removed.
 When an authorized migration removes inventoried source or template inputs,
