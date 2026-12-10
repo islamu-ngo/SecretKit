@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.Internal;
+using SecretKit.Telemetry.Internal;
 
 namespace SecretKit.Infisical;
 
@@ -14,13 +15,14 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
 
     internal static readonly SearchValues<char> VisibleAsciiCharacters =
         SearchValues.Create(Enumerable.Range(0x21, 0x7E - 0x21 + 1).Select(static c => (char)c).ToArray());
-    internal static byte[] Serialize(Action<Utf8JsonWriter> write, int maximum) => BoundedJson.Serialize(write, maximum);
+    internal static SecretOutcome<byte[]> Serialize(Action<Utf8JsonWriter> write, int maximum) =>
+        BoundedJson.Serialize(write, maximum);
 
-    internal static byte[]? SerializeAccessToken(SecretMaterial token, int maximum) =>
+    internal static SecretOutcome<byte[]> SerializeAccessToken(SecretMaterial token, int maximum) =>
         token.Use(maximum, static (chars, limit) =>
         {
             if (chars.Length is < 1 or > 16384 || chars.ContainsAny(ControlCharacters))
-                return null;
+                return SecretOutcome<byte[]>.Failure(SecretStatus.Invalid);
             using var buffer = new BoundedRequestBuffer(limit);
             try
             {
@@ -30,9 +32,12 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
                     writer.WriteString("accessToken", chars);
                     writer.WriteEndObject();
                 }
-                return buffer.ToArray();
+                return SecretOutcome<byte[]>.Success(buffer.ToArray());
             }
-            catch (NotSupportedException) { return []; }
+            catch (RequestBodyBudgetExceededException)
+            {
+                return SecretOutcome<byte[]>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
+            }
         });
 
     internal static void WriteStringIfNotNull(Utf8JsonWriter writer, string propertyName, string? value)
@@ -51,39 +56,49 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
         Func<CancellationToken, ValueTask<SecretOutcome<T>>> execute,
         Func<DispatchEvidence>? evidence = null, CancellationToken shutdown = default,
         OperationObservation? observation = null) where T : notnull =>
-        RunWithBudgetAsync(timeout, time, operation, budget => execute(budget.Token), evidence, observation, shutdown, caller);
+        RunWithBudgetAsync(timeout, time, operation, budget => execute(budget.Token), evidence, observation, shutdown: shutdown, caller: caller);
 
     internal static async ValueTask<SecretOutcome<T>> RunWithBudgetAsync<T>(TimeSpan timeout, TimeProvider time,
         InfisicalOperation? operation, Func<OperationBudget, ValueTask<SecretOutcome<T>>> execute,
         Func<DispatchEvidence>? evidence = null, OperationObservation? observation = null,
-        CancellationToken shutdown = default, CancellationToken caller = default) where T : notnull
+        DiagnosticPublication.Scope? publication = null, CancellationToken shutdown = default,
+        CancellationToken caller = default) where T : notnull
     {
         caller.ThrowIfCancellationRequested();
         OperationDiagnosticStart? started = InfisicalDiagnostics.Capture(time);
-        using var deferred = InfisicalDiagnostics.DeferPublication();
+        using var callbacks = InfisicalDiagnostics.HoldPublication();
         observation ??= new();
         SecretOutcome<T>? result = null;
         try
         {
-            result = await OperationBudget.RunAsync(timeout, time, execute, observation, evidence, shutdown, caller)
+            result = await OperationBudget.RunAsync(timeout, time, ExecuteAsync, observation, evidence, shutdown, caller)
                 .ConfigureAwait(false);
         }
         finally
         {
             OperationDiagnosticInterval? interval = InfisicalDiagnostics.Complete(started, time, out var timingFailure);
+            Exception? exportFailure = null;
+            Exception? callbackFailure;
             if (operation is { } selected && observation.Completion is { } completion)
             {
                 // Leave a synchronous shutdown notification before listeners can join disposal.
                 await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-                InfisicalDiagnostics.Emit(selected, completion, interval);
+                callbackFailure = callbacks.Finish(publication);
+                exportFailure = InfisicalDiagnostics.Emit(selected, completion, interval, publication);
             }
-            var exportFailure = deferred.Finish();
-            if ((timingFailure ?? exportFailure) is { } fatal && result is not null)
+            else callbackFailure = callbacks.Finish(publication);
+            if ((timingFailure ?? callbackFailure ?? exportFailure) is { } fatal && result is not null)
             {
                 if (result.IsSuccess && result.Value is IDisposable owned) owned.Dispose();
                 ExceptionDispatchInfo.Throw(fatal);
             }
         }
         return result;
+
+        ValueTask<SecretOutcome<T>> ExecuteAsync(OperationBudget budget)
+        {
+            budget.CallbackObservations = callbacks;
+            return execute(budget);
+        }
     }
 }

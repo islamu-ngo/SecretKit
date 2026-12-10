@@ -9,7 +9,7 @@ public sealed class SnapshotMetadataTests
     [Test]
     public async Task ExpiryInspectionDoesNotAllocateAnotherMaterialPayload()
     {
-        using var seed = SecretMaterial.FromText(new string('s', 2 * 1024 * 1024));
+        using var seed = SecretMaterial.FromText(new string('s', 1024 * 1024));
         var reader = new Reader(seed);
         var reference = new SecretReference(reader.Authority, new Address());
         await using var coordinator = new SecretGenerationCoordinator<Client>(reader,
@@ -25,7 +25,7 @@ public sealed class SnapshotMetadataTests
         await Assert.That(observation.Active).IsTrue();
         // The reader and loader each own one payload copy. Metadata inspection
         // must not allocate a third. The fixed allowance covers framework and
-        // observation objects, independently of the two-megabyte payload.
+        // observation objects and is smaller than one additional payload copy.
         await Assert.That(allocated).IsLessThan(2L * seed.GetUtf8ByteCount() + 256 * 1024);
     }
 

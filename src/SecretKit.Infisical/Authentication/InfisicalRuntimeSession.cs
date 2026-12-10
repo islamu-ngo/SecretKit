@@ -95,17 +95,17 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
 
     private async Task AuthenticateAsync(TaskCompletionSource<SecretOutcome<InfisicalRuntimeSession>> completion)
     {
+        using var diagnostics = InfisicalDiagnostics.HoldPublication();
         try
         {
-            using var diagnostics = InfisicalDiagnostics.Defer();
-            completion.TrySetResult(await AuthenticateCoreAsync().ConfigureAwait(false));
+            completion.TrySetResult(await AuthenticateCoreAsync(diagnostics).ConfigureAwait(false));
         }
         catch (OperationCanceledException) { completion.TrySetCanceled(_openingCancellation.Token); }
         catch (Exception error) when (SessionRetirement.Fatal(error) is { } fatal) { completion.TrySetException(fatal); }
         catch (Exception) { completion.TrySetResult(SecretOutcome<InfisicalRuntimeSession>.Failure(SecretStatus.Unavailable)); }
     }
 
-    private async Task<SecretOutcome<InfisicalRuntimeSession>> AuthenticateCoreAsync()
+    private async Task<SecretOutcome<InfisicalRuntimeSession>> AuthenticateCoreAsync(DiagnosticPublication.Scope diagnostics)
     {
         InfisicalPeriodicTokenSession? candidate = null;
         try
@@ -128,10 +128,10 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
                         bootstrap = _bootstrap!;
                         _bootstrap = null;
                     }
-                    using SecretMaterial secret = await bootstrap(budget.Token).ConfigureAwait(false);
+                    using SecretMaterial secret = await InfisicalDiagnostics.InvokeHostAsync(diagnostics, () => bootstrap(budget.Token)).ConfigureAwait(false);
                     budget.Check();
                     if (!OpeningAttempt.TryBegin()) throw new InvalidOperationException();
-                    var result = await LoginOnceAsync(_options, secret, OpeningAttempt, budget.Token)
+                    var result = await LoginOnceAsync(_options, secret, OpeningAttempt, diagnostics, budget.Token)
                         .ConfigureAwait(false);
                     if (!result.IsSuccess)
                     {
@@ -213,14 +213,14 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
             return SecretOutcome<InfisicalRuntimeSession>.Failure(SecretStatus.Invalid);
         cancellationToken.ThrowIfCancellationRequested();
         options.ValidateForBootstrap();
-        using var diagnostics = InfisicalDiagnostics.Defer();
+        using var diagnostics = InfisicalDiagnostics.HoldPublication();
         InfisicalUniversalLogin? login = null;
         InfisicalRuntimeSession? candidate = null;
         try
         {
             if (!AdmitsOpeningPolicy(options))
                 return SecretOutcome<InfisicalRuntimeSession>.Failure(SecretStatus.RecoveryRequired);
-            var authenticated = await LoginOnceAsync(options, clientSecret, attempt, cancellationToken)
+            var authenticated = await LoginOnceAsync(options, clientSecret, attempt, diagnostics, cancellationToken)
                 .ConfigureAwait(false);
             if (!authenticated.IsSuccess)
                 return authenticated.ConvertFailure<InfisicalRuntimeSession>();
@@ -309,7 +309,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2219", Justification = "Cleanup failure must dispose the unpublished login and prevent its return with a bounded diagnostic, including when login already failed.")]
     private static async ValueTask<SecretOutcome<InfisicalUniversalLogin>> LoginOnceAsync(
         InfisicalRuntimeOptions options, SecretMaterial bootstrap, InfisicalRuntimeOpenAttempt attempt,
-        CancellationToken cancellationToken)
+        DiagnosticPublication.Scope diagnostics, CancellationToken cancellationToken)
     {
         var authentication = new InfisicalUniversalAuthentication(
             options.Origin, options.Network, options.TimeProvider);
@@ -318,8 +318,8 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         {
             var receipt = authentication.CreateReceipt();
             attempt.Record(receipt);
-            var outcome = await authentication.LoginAsync(
-                options.ClientId, bootstrap, receipt, options.OrganizationSlug, cancellationToken)
+            var outcome = await authentication.LoginObservedAsync(
+                options.ClientId, bootstrap, receipt, options.OrganizationSlug, diagnostics, cancellationToken)
                 .ConfigureAwait(false);
             if (outcome.IsSuccess) unpublished = outcome.Value;
             return outcome;

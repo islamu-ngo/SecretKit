@@ -57,19 +57,16 @@ public sealed partial class InfisicalImportClient
         SecretReference target, InfisicalSecretClient intendedReader, SecretReference intendedSecret,
         CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(intendedReader);
         ArgumentNullException.ThrowIfNull(intendedSecret);
-        Uri observationOrigin = Connection.Origin;
-        Uri deliveryOrigin = intendedReader.Connection.Origin;
         // Origins are already validated. DnsSafeHost retains IPv6 scope IDs.
-        if (!Connection.Dispatch.NativeTargetValid(target, null) || target.Address is not InfisicalImportAddress { ImportId: not null } address ||
+        if (!_dispatch.NativeTargetValid(target, null) || target.Address is not InfisicalImportAddress { ImportId: not null } address ||
             !intendedSecret.BelongsTo(intendedReader.Authority) || intendedSecret.Address is not InfisicalSecretAddress secret ||
             secret.ProjectId != address.ProjectId || secret.Environment != address.Environment ||
             secret.Folder != address.Folder || secret.Version is not null ||
-            observationOrigin.Scheme != deliveryOrigin.Scheme || observationOrigin.Port != deliveryOrigin.Port ||
-            observationOrigin.DnsSafeHost != deliveryOrigin.DnsSafeHost)
+            !intendedReader.HasSameOrigin(_origin))
         {
             return SecretOutcome<InfisicalImportEffectObservation>.Failure(SecretStatus.Invalid);
         }

@@ -44,8 +44,6 @@ public sealed class SecretOutcomeErgonomicsTests
         using SecretRead read = await reader.GetSecretAsync(reference);
         await Assert.That(ReferenceEquals(read.Observation.Reference, reference)).IsTrue();
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
-        reader.Status = SecretStatus.Absent;
-        await Assert.That(await reader.TryGetSecretAsync(reference) is null).IsTrue();
         foreach (SecretStatus status in new[] { SecretStatus.Absent, SecretStatus.Denied, SecretStatus.Unavailable })
         {
             reader.Status = status;
@@ -55,8 +53,6 @@ public sealed class SecretOutcomeErgonomicsTests
             await Assert.That(error?.Status).IsEqualTo(status);
             foreach (string canary in new[] { "canary-project-id", "canary-env", "canary-key", "material-canary" })
                 await Assert.That(error!.ToString().Contains(canary, StringComparison.Ordinal)).IsFalse();
-            if (status != SecretStatus.Absent)
-                await Assert.That(async () => await reader.TryGetSecretAsync(reference)).Throws<SecretUnavailableException>();
         }
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();

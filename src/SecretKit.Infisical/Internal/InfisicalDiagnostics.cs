@@ -14,6 +14,7 @@ public static class InfisicalDiagnostics
 {
     private static readonly SecretKitTelemetry Telemetry = new("SecretKit.Infisical",
         "infisical.operation", "infisical.operations", "infisical.duration");
+    private static readonly DiagnosticPublication Publication = new(Telemetry);
 
     internal static OperationDiagnosticStart? Capture(TimeProvider time) => OperationTiming.Capture(time);
     internal static OperationDiagnosticInterval? Complete(OperationDiagnosticStart? start, TimeProvider time,
@@ -23,25 +24,34 @@ public static class InfisicalDiagnostics
     /// <remarks>Use a lexical scope while composing runtime calls into a larger operation.
     /// Disposal exports only material-free completed metadata and never changes operation results.
     /// It grants no provider authority and starts no work.</remarks>
-    public static IDisposable Defer() => Telemetry.Defer();
+    public static IDisposable Defer() => Publication.Defer();
 
-    internal static SecretKitTelemetry.Scope DeferPublication() => Telemetry.Defer();
+    // Only opaque host callbacks may inherit a lexical capture; it hands off to the operation owner.
+    internal static async ValueTask<T> InvokeHostAsync<T>(OperationBudget budget, Func<ValueTask<T>> invoke)
+        => await InvokeHostAsync(budget.CallbackObservations, invoke).ConfigureAwait(false);
+
+    internal static async ValueTask<T> InvokeHostAsync<T>(DiagnosticPublication.Scope? destination, Func<ValueTask<T>> invoke)
+    {
+        using var capture = destination is not null ? Publication.Defer(destination) : null;
+        return await invoke().ConfigureAwait(false);
+    }
+    internal static DiagnosticPublication.Scope HoldPublication() => Publication.Hold();
 
     /// <summary>Number of fatal completion-clock or export failures observed by runtime diagnostics.</summary>
     /// <remarks>Includes failures during cancellation, deferred export and after shared settlement,
     /// when diagnostics cannot replace the established result. No exception or request data is retained.</remarks>
     public static long FatalDiagnosticFailures => FatalException.DiagnosticFailures;
 
-    internal static void Emit(InfisicalOperation operation, OperationCompletion completion,
-        OperationDiagnosticInterval? interval)
+    internal static Exception? Emit(InfisicalOperation operation, OperationCompletion completion,
+        OperationDiagnosticInterval? interval, DiagnosticPublication.Scope? destination = null)
     {
-        if (interval is not { } measured) return;
+        if (interval is not { } measured) return null;
         TagList tags = new()
         {
             { "operation", operation.ToString() }, { "outcome", completion.Status.ToString() },
             { "reason", completion.Reason.ToString() }, { "dispatch", completion.Dispatch.ToString() },
             { "termination", completion.Termination.ToString() }
         };
-        Telemetry.Emit(tags, measured.StartUtc, measured.Duration, measured.Parent);
+        return Publication.Emit(tags, measured.StartUtc, measured.Duration, measured.Parent, destination);
     }
 }

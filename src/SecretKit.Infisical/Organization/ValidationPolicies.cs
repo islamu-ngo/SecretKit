@@ -274,13 +274,13 @@ public sealed partial class InfisicalPolicyClient
         InfisicalValidationInput input, InfisicalNativeAuthority authority, MutationReceipt receipt, bool update,
         CancellationToken cancellationToken)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         ArgumentNullException.ThrowIfNull(input);
         if (target.Address is not InfisicalValidationAddress address ||
             (update ? address.RuleId is null : address.RuleId is not null) ||
             (!update && (input.Name is null || address.Folder is null || input.ClearEnvironment ||
                 input.ClearKeyConstraints || input.ClearValueConstraints)) ||
-            !Connection.Dispatch.NativeTargetValid(target, authority, receipt) ||
+            !_dispatch.NativeTargetValid(target, authority, receipt) ||
             (input.Environment is not null && !authority.Matches(Authority,
                 new InfisicalValidationAddress(address.ProjectId, address.Kind, environment: input.Environment,
                     secretPath: input.SecretPath ?? address.Folder))) ||
@@ -358,10 +358,10 @@ public sealed partial class InfisicalPolicyClient
     public ValueTask<SecretOutcome<InfisicalNativeList<InfisicalValidationRule>>> ListValidationRulesAsync(
         SecretReference target, int maximumItems = 1000, bool allKinds = false, CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
-        return InfisicalOperationBudget.RunWithBudgetAsync(Connection.OperationTimeout, Connection.Time, InfisicalOperation.Native,
+        _admission.Check(cancellationToken);
+        return InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock, InfisicalOperation.Native,
             budget => ReadValidationListAsync(target, maximumItems, allKinds, budget),
-            shutdown: Connection.Shutdown, caller: cancellationToken);
+            shutdown: _admission.Shutdown, caller: cancellationToken);
     }
 
     private static string ValidationProviderWire(InfisicalValidationProvider provider) => provider switch

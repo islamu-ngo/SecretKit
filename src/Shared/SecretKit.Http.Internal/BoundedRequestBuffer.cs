@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 
 namespace SecretKit.Internal;
 
+internal sealed class RequestBodyBudgetExceededException() : Exception("Request body exceeds its byte budget.");
+
 // Pooled, bounded request writer. Utf8JsonWriter may write reserved bytes past the
 // committed count, so every rented array is zeroed in full before it is returned.
 internal sealed class BoundedRequestBuffer(int maximum, ArrayPool<byte>? pool = null) : IBufferWriter<byte>, IDisposable
@@ -17,7 +19,7 @@ internal sealed class BoundedRequestBuffer(int maximum, ArrayPool<byte>? pool = 
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         if (count > maximum - _written)
-            throw new NotSupportedException("Request body exceeds its byte budget.");
+            throw new RequestBodyBudgetExceededException();
         _written += count;
     }
 
@@ -41,7 +43,7 @@ internal sealed class BoundedRequestBuffer(int maximum, ArrayPool<byte>? pool = 
         // Permit that bounded reservation, but enforce actual bytes in Advance.
         int reservationLimit = checked((maximum - _written) * 6 + 4096);
         if (required > reservationLimit)
-            throw new NotSupportedException("Request token exceeds its byte budget.");
+            throw new RequestBodyBudgetExceededException();
         int needed = checked(_written + required);
         if (needed <= _buffer.Length) return;
         int capacity = Math.Min(checked(maximum * 6 + 4096),

@@ -108,7 +108,7 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
     /// <summary>Stops new acquisition and retires the current client after existing pins are released.</summary>
     public async ValueTask<SecretGenerationObservation> DisableAsync()
     {
-        using var diagnostics = ConfigurationDiagnostics.Defer();
+        using var diagnostics = ConfigurationDiagnostics.Hold();
         SecretClientGeneration<TClient>? retired;
         SecretGenerationObservation observation;
         lock (_gate)
@@ -121,7 +121,7 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
         }
         // Reserve the state before yielding; replica callers may hold their revision gate.
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-        if (retired is not null) await retired.ReleaseAsync().ConfigureAwait(false);
+        if (retired is not null) await retired.ReleaseAsync(diagnostics).ConfigureAwait(false);
         return observation;
     }
 
@@ -149,7 +149,7 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
 
     private async ValueTask<SecretGenerationObservation> CollectAsync(bool enable, CancellationToken cancellationToken)
     {
-        using var diagnostics = ConfigurationDiagnostics.Defer();
+        using var diagnostics = ConfigurationDiagnostics.Hold();
         var started = ConfigurationDiagnostics.Capture(_time);
         long revision;
         long observedRevision;
@@ -178,7 +178,7 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
             lock (_gate)
                 if (_disposed || !IsCurrent()) return ObserveLocked();
             using var loader = new SecretSnapshotLoader(_selections, _time, _collectionOptions);
-            SecretOutcome<long> collection = await loader.RefreshObservedAsync(collectionObservation, cancellationToken).ConfigureAwait(false);
+            SecretOutcome<long> collection = await loader.RefreshObservedAsync(collectionObservation, cancellationToken, diagnostics).ConfigureAwait(false);
             status = collection.Status;
             reason = collection.Reason;
             if (collection.IsSuccess)
@@ -192,7 +192,7 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
                         metadata.ExpiresAt is { } expiry && expiry < deadline) deadline = expiry;
                 }
                 SecretOutcome<TClient> validation =
-                    await _validate(candidate, cancellationToken).ConfigureAwait(false);
+                    await ConfigurationDiagnostics.InvokeHostAsync(diagnostics, () => _validate(candidate, cancellationToken)).ConfigureAwait(false);
                 status = validation.Status;
                 reason = validation.Reason;
                 if (validation.IsSuccess) client = validation.Value;
@@ -257,7 +257,7 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
                 // activation failure handler or detach the published client.
                 if (retired is not null)
                 {
-                    try { await retired.ReleaseAsync().ConfigureAwait(false); }
+                    try { await retired.ReleaseAsync(diagnostics).ConfigureAwait(false); }
                     catch (InvalidOperationException) { }
                 }
                 if (client is not null)
@@ -267,7 +267,7 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
                     var termination = ConfigurationTermination.Faulted;
                     try
                     {
-                        await client.DisposeAsync().ConfigureAwait(false);
+                        await ConfigurationDiagnostics.DisposeHostAsync(diagnostics, client).ConfigureAwait(false);
                         failed = false;
                         termination = ConfigurationTermination.Completed;
                     }
@@ -290,7 +290,7 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
                         ConfigurationDiagnostics.Emit(ConfigurationOperation.Retirement,
                             failed ? SecretStatus.Unknown : SecretStatus.Success, SecretFailureReason.None, termination,
                             failed ? ConfigurationState.RetirementFailed : ConfigurationState.Retired,
-                            ConfigurationDiagnostics.Complete(retirement, _time));
+                            ConfigurationDiagnostics.Complete(retirement, _time), diagnostics);
                     }
                 }
             }
@@ -309,7 +309,7 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
                             _ => status == SecretStatus.Success ? ConfigurationState.Validated : ConfigurationState.Rejected
                         };
                 ConfigurationDiagnostics.Emit(ConfigurationOperation.Publication, status, reason, collectionObservation.Termination,
-                    state, ConfigurationDiagnostics.Complete(started, _time));
+                    state, ConfigurationDiagnostics.Complete(started, _time), diagnostics);
             }
         }
         // Rejected-candidate cleanup can change health; do not return a pre-cleanup snapshot.
@@ -356,7 +356,7 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
     /// <exception cref="InvalidOperationException">A client could not be retired; details are suppressed.</exception>
     public async ValueTask DisposeAsync()
     {
-        using var diagnostics = ConfigurationDiagnostics.Defer();
+        using var diagnostics = ConfigurationDiagnostics.Hold();
         TaskCompletionSource completion;
         Task[] pending;
         SecretClientGeneration<TClient>? retired = null;
@@ -380,7 +380,7 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
             await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             try
             {
-                Task release = retired?.ReleaseAsync().AsTask() ?? Task.CompletedTask;
+                Task release = retired?.ReleaseAsync(diagnostics).AsTask() ?? Task.CompletedTask;
                 await Task.WhenAll(pending.Append(release)).ConfigureAwait(false);
                 lock (_gate)
                 {

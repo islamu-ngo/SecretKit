@@ -97,8 +97,7 @@ internal sealed class SecretSnapshotGeneration
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, SecretRead?> _entries;
-    // One initial reference belongs to the current-publication pointer.
-    private int _references = 1;
+    private readonly GenerationPins _pins = new();
 
     internal SecretSnapshotGeneration(long generation, Dictionary<string, SecretRead?> entries,
         DateTimeOffset startedAt, DateTimeOffset completedAt)
@@ -120,7 +119,7 @@ internal sealed class SecretSnapshotGeneration
     {
         lock (_gate)
         {
-            _references++;
+            _pins.Retain();
             return new SecretSnapshotHandle(this);
         }
     }
@@ -156,7 +155,7 @@ internal sealed class SecretSnapshotGeneration
     {
         lock (_gate)
         {
-            if (--_references != 0) return;
+            if (!_pins.ReleaseLast()) return;
             foreach (SecretRead? read in _entries.Values) read?.Dispose();
             _entries.Clear();
         }

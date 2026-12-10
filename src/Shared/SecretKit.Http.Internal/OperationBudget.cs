@@ -1,4 +1,5 @@
 using SecretKit.Core;
+using SecretKit.Telemetry.Internal;
 
 namespace SecretKit.Internal;
 
@@ -49,6 +50,8 @@ internal class OperationBudget : IDisposable
         _caller.IsCancellationRequested ? OperationTermination.CallerCanceled :
         _shutdown.IsCancellationRequested ? OperationTermination.ShutdownCanceled :
         Expired ? OperationTermination.DeadlineExceeded : OperationTermination.DependencyCanceled;
+
+    internal DiagnosticPublication.Scope? CallbackObservations { get; set; }
 
     public void Dispose()
     {

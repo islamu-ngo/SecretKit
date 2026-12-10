@@ -16,6 +16,7 @@ public sealed class HostingRegistrationTests
     {
         using var wire = new RegistrationWire();
         await using InfisicalRuntimeSession runtime = Runtime(wire);
+        var session = runtime.TokenSession;
         var services = new ServiceCollection();
         services.AddInfisicalRuntime(runtime);
         int count = services.Count;
@@ -32,15 +33,16 @@ public sealed class HostingRegistrationTests
         await Assert.That(provider.GetRequiredService<InfisicalPolicyClient>().Connection).IsSameReferenceAs(runtime.Connection);
         await Assert.That(provider.GetRequiredService<ISecretReader>()).IsSameReferenceAs(secrets);
         await Assert.That(provider.GetRequiredService<ISecretInventory>()).IsSameReferenceAs(inventory);
-        await Assert.That(provider.GetRequiredService<InfisicalPeriodicTokenSession>()).IsSameReferenceAs(runtime.TokenSession);
-        await Assert.That(provider.GetRequiredService<IInfisicalTokenSource>()).IsSameReferenceAs(runtime.TokenSession);
+        await Assert.That(provider.GetService<InfisicalPeriodicTokenSession>()).IsNull();
+        await Assert.That(provider.GetService<IInfisicalTokenSource>()).IsNull();
         await Assert.That(provider.GetServices<IHostedService>().Any()).IsFalse();
         await Assert.That(wire.Requests).IsEqualTo(0);
         if (asynchronous)
             await provider.DisposeAsync();
         else
             provider.Dispose();
-        var token = await runtime.TokenSession.GetTokenAsync(CancellationToken.None);
+        await Assert.That(runtime.TokenSession).IsSameReferenceAs(session);
+        var token = await session.GetTokenAsync(CancellationToken.None);
         await Assert.That(token.IsSuccess).IsTrue();
         using var owned = token.Value;
         await Assert.That(owned.Material.Reveal()).IsEqualTo("registration-token");
@@ -51,6 +53,44 @@ public sealed class HostingRegistrationTests
         using SecretRead independent = read.Value;
         await Assert.That(independent.Material.Reveal()).IsEqualTo("registered-value");
         await Assert.That(wire.Disposed).IsFalse();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task DeferredBorrowedRuntimeRegistersWithoutTokenAliasesOrAcquisition(bool maintenance)
+    {
+        using var wire = new HostingOptionsTests.Wire(System.Net.HttpStatusCode.OK);
+        var options = new InfisicalHostingOptions();
+        HostingOptionsTests.Configure(options, wire);
+        int acquisitions = 0;
+        await using var runtime = InfisicalRuntimeSession.CreateDeferred(options.Runtime!, cancellationToken =>
+        {
+            acquisitions++;
+            return options.ClientSecret!(cancellationToken);
+        });
+        var services = new ServiceCollection();
+        if (maintenance) services.AddInfisicalAuthenticationMaintenance(runtime, TimeSpan.FromSeconds(5));
+        else services.AddInfisicalRuntime(runtime);
+
+        await using var provider = services.BuildServiceProvider();
+        await Assert.That(provider.GetRequiredService<InfisicalRuntimeSession>()).IsSameReferenceAs(runtime);
+        await Assert.That(provider.GetRequiredService<InfisicalConnection>()).IsSameReferenceAs(runtime.Connection);
+        await Assert.That(provider.GetRequiredService<InfisicalSecretClient>().Connection).IsSameReferenceAs(runtime.Connection);
+        await Assert.That(provider.GetService<InfisicalPeriodicTokenSession>()).IsNull();
+        await Assert.That(provider.GetService<IInfisicalTokenSource>()).IsNull();
+        await Assert.That(runtime.IsAuthenticated).IsFalse();
+        await Assert.That(acquisitions).IsEqualTo(0);
+        await Assert.That(wire.Requests).IsEqualTo(0);
+
+        if (maintenance)
+        {
+            await Assert.That((await runtime.EnsureAuthenticatedAsync()).IsSuccess).IsTrue();
+            var helper = provider.GetRequiredService<InfisicalAuthenticationMaintenance>();
+            await Assert.That(helper.State).IsEqualTo(AuthenticationMaintenanceState.NotStarted);
+            await Assert.That(acquisitions).IsEqualTo(1);
+            await Assert.That(wire.Requests).IsEqualTo(1);
+        }
     }
 
     [Test]
@@ -67,8 +107,62 @@ public sealed class HostingRegistrationTests
         int count = services.Count;
         services.AddInfisicalAuthenticationMaintenance(first, TimeSpan.FromSeconds(5));
         await Assert.That(services.Count).IsEqualTo(count);
+        await Assert.That(() => services.AddInfisicalAuthenticationMaintenance(first, TimeSpan.FromSeconds(6)))
+            .Throws<InvalidOperationException>();
+        await Assert.That(services.Count).IsEqualTo(count);
         await Assert.That(() => services.AddInfisicalAuthenticationMaintenance(second, TimeSpan.FromSeconds(5)))
             .Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ExternalKeyedContractRejectsRegistrationBeforeConfiguration(bool inventory)
+    {
+        const string protectedOption = "protected-option-canary";
+        var key = new ProtectedKey();
+        var services = new ServiceCollection();
+        var foreign = new ForeignProvider();
+        int factoryCalls = 0;
+        ForeignProvider Resolve(IServiceProvider _, object? __)
+        {
+            factoryCalls++;
+            return foreign;
+        }
+        if (inventory) services.AddKeyedSingleton<ISecretInventory>(key, Resolve);
+        else services.AddKeyedSingleton<ISecretReader>(key, Resolve);
+        var original = services.Single();
+        bool configured = false;
+
+        InvalidOperationException? conflict = null;
+        try
+        {
+            services.AddKeyedSecretKitInfisical(key, options =>
+            {
+                configured = true;
+                options.ClientSecret = _ => ValueTask.FromResult(SecretMaterial.FromText(protectedOption));
+            });
+        }
+        catch (InvalidOperationException failure) { conflict = failure; }
+
+        await Assert.That(conflict).IsNotNull();
+        await Assert.That(conflict!.ToString().Contains(protectedOption, StringComparison.Ordinal)).IsFalse();
+        await Assert.That(conflict.ToString().Contains(ProtectedKey.Marker, StringComparison.Ordinal)).IsFalse();
+        await Assert.That(key.FormatCalls).IsEqualTo(0);
+        await Assert.That(configured).IsFalse();
+        await Assert.That(factoryCalls).IsEqualTo(0);
+        await Assert.That(services.Single()).IsSameReferenceAs(original);
+    }
+
+    private sealed class ProtectedKey
+    {
+        internal const string Marker = "protected-key-canary";
+        internal int FormatCalls { get; private set; }
+        public override string ToString()
+        {
+            FormatCalls++;
+            return Marker;
+        }
     }
 
     [Test]

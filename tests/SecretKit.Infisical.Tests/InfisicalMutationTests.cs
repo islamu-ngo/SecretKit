@@ -392,7 +392,8 @@ public sealed class InfisicalMutationTests
                 });
             }
 
-            await Assert.That(request.Options.TryGetValue(SecretKitRequestOptions.NonIdempotentKey, out bool effect) && effect).IsTrue();
+            await Assert.That(request.Options.TryGetValue(SecretKit.Internal.HttpOperationMetadata.Key, out var semantics) &&
+                semantics == SecretOperationSemantics.MayMutate).IsTrue();
             using JsonDocument body = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(token));
             if (body.RootElement.GetProperty("projectId").GetString() != "project" ||
                 body.RootElement.GetProperty("environment").GetString() != "env" ||

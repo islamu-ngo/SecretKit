@@ -1,5 +1,6 @@
 using System.Net;
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 
 namespace SecretKit.Infisical.Tests;
 
@@ -288,13 +289,15 @@ public sealed class NativeRequestIntentTests
         using var wire = new ObservedWire();
         await using var dynamicConnection = new InfisicalConnection(Origin, tokens, new() { Transport = InfisicalTransportOptions.HostControlled(wire) });
         await using var client = new InfisicalDynamicClient(dynamicConnection, new("selected", "prod", "/", Guid.NewGuid()));
+        await using var state = dynamicConnection.CreateDynamicState(client, maximumItems: 128);
+        var sender = dynamicConnection.CreateDynamicWire(client.Scope, state);
         var receipt = new InfisicalDynamicMutationReceipt(client.Definition("selected"),
             InfisicalDynamicOperation.CreateDefinition);
         HttpContent? ownedContent = null;
 
         using var budget = new SecretKit.Internal.OperationBudget(
             TimeSpan.FromSeconds(30), TimeProvider.System, CancellationToken.None);
-        var result = await client.SendCoreAsync<SecretKit.Infisical.Wire.CreateDynamicSecretResult>(
+        var result = await sender.SendCoreAsync<SecretKit.Infisical.Wire.CreateDynamicSecretResult>(
             new(HttpMethod.Post, Path),
             content =>
             {
@@ -302,7 +305,7 @@ public sealed class NativeRequestIntentTests
                 return new HttpRequestMessage(fault == "method" ? HttpMethod.Get : HttpMethod.Post,
                     destination)
                 { Content = content };
-            }, _ => [123, 125], receipt, budget,
+            }, _ => SecretOutcome<byte[]>.Success([123, 125]), receipt, budget,
             static (_, _) => throw new InvalidOperationException("A malformed request cannot reach response parsing."));
 
         await Assert.That(tokens.Acquired).IsFalse();

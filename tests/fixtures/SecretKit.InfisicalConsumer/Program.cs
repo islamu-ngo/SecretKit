@@ -131,6 +131,13 @@ internal static class InstalledWorkflow
         Require(optional.Status == SecretStatus.Unknown &&
             optional.Reason == SecretFailureReason.NotFoundOrInaccessible &&
             constructed == 1 && complete.First == Value);
+        var readScope = client.CreateScope(Project, "test");
+        SecretOutcome<SecretRead> scopedOptional = await wire.Exchange(
+            () => readScope.ReadAsync(Key, deadline.Token).AsTask(),
+            "GET", "/api/v4/secrets/" + Key, 404, "{}", Token);
+        Require(scopedOptional.Status == SecretStatus.Unknown &&
+            scopedOptional.Reason == SecretFailureReason.NotFoundOrInaccessible &&
+            !scopedOptional.TryGetValue(out _));
         scenarios.Add(new { id = "S09", subset = "two-required-denied-or-unestablished-no-construction", status = "passed" });
         scenarios.Add(new { id = "S10", subset = "separate-optional-ambiguity-preserves-required-consumer", status = "passed" });
 
@@ -172,6 +179,21 @@ internal static class InstalledWorkflow
             inventory.Items[0].Validity == SecretValidity.Unknown &&
             inventory.Items[0].Reference.BelongsTo(client.Authority));
         Require(!JsonSerializer.Serialize(inventory).Contains("inventory-material", StringComparison.Ordinal));
+        async Task<SecretOutcome<InfisicalScopedInspection>> InspectKey(string key, int limit, int status = 200) =>
+            await wire.Exchange(() => readScope.InspectAsync(key, limit, deadline.Token).AsTask(),
+                "GET", "/api/v4/secrets", status, status == 200 ? inventoryBody : "{}", Token);
+        var partialHit = (await InspectKey(Key, 1)).Value;
+        var partialMiss = (await InspectKey("second", 1)).Value;
+        var completeMiss = (await InspectKey("missing", 2)).Value;
+        var deniedInspection = await InspectKey(Key, 1, 403);
+        Require(!partialHit.IsComplete && partialHit.MaximumItems == 1 &&
+            partialHit.Selection.Value.Version == "1" &&
+            partialHit.Selection.Value.Reference.BelongsTo(client.Authority));
+        Require(!partialMiss.IsComplete && partialMiss.Selection.Status == SecretStatus.Unknown &&
+            completeMiss.IsComplete && completeMiss.MaximumItems == 2 &&
+            completeMiss.Selection.Status == SecretStatus.Unknown &&
+            deniedInspection.Status == SecretStatus.Denied && !deniedInspection.TryGetValue(out _));
+        Require(!JsonSerializer.Serialize(partialHit).Contains("inventory-material", StringComparison.Ordinal));
         string foreignInventory = inventoryBody.Replace(Project, "foreign-canary", StringComparison.Ordinal);
         Require((await wire.Exchange(() => clientInventory.InspectAsync(scope, deadline.Token).AsTask(),
             "GET", "/api/v4/secrets", 200, foreignInventory, Token)).Status == SecretStatus.Invalid);

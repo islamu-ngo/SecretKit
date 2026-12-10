@@ -10,15 +10,15 @@ using static SecretKit.Infisical.OrganizationProjection;
 
 namespace SecretKit.Infisical;
 
-internal static class OrganizationOperations
+internal sealed class OrganizationOperations(InfisicalOperationAdmission admission, InfisicalOperationTiming timing, InfisicalDispatch dispatch)
 {
-    internal static async ValueTask<SecretOutcome<InfisicalEnvironment>> EnvironmentOperationAsync(InfisicalConnection _connection, SecretReference target,
-        HttpMethod method, Func<int, byte[]>? payload, InfisicalNativeAuthority? authority, MutationReceipt? receipt,
+    internal async ValueTask<SecretOutcome<InfisicalEnvironment>> EnvironmentOperationAsync(SecretReference target,
+        HttpMethod method, Func<int, SecretOutcome<byte[]>>? payload, InfisicalNativeAuthority? authority, MutationReceipt? receipt,
         bool restore, bool hardDelete, CancellationToken cancellationToken)
     {
-        _connection.ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_connection.OperationTimeout, _connection.Time, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _connection.Shutdown).ConfigureAwait(false);
+        admission.Check(cancellationToken);
+        return await InfisicalOperationBudget.RunAsync(timing.Timeout, timing.Clock, cancellationToken,
+            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: admission.Shutdown).ConfigureAwait(false);
 
         async ValueTask<SecretOutcome<InfisicalEnvironment>> ExecuteAsync(CancellationToken operationToken)
         {
@@ -54,12 +54,12 @@ internal static class OrganizationOperations
                         value.Environment.Slug, value.Environment.Position, value.Environment.SoftDeletedAt, value.Environment.DeleteAfter, value.ProjectId)),
                 _ => throw new InvalidOperationException("Invalid environment operation.")
             });
-            if (outcome.IsSuccess && receipt is not null) _connection.Receipts.Record(receipt, DispatchEvidence.Applied);
+            if (outcome.IsSuccess && receipt is not null) dispatch.RecordApplied(receipt);
             return outcome;
 
             ConfiguredValueTaskAwaitable<SecretOutcome<InfisicalEnvironment>> Read<T>(
                 JsonTypeInfo<T> metadata, Func<T, InfisicalEnvironment> project)
-                where T : class, IWireResponse => ReadOrganizationAsync(_connection, target, operation, payload, authority, receipt,
+                where T : class, IWireResponse => ReadOrganizationAsync(dispatch, target, operation, payload, authority, receipt,
                     metadata, (value, _) => project(value), operationToken).ConfigureAwait(false);
 
             InfisicalEnvironment Project(string project, string id, string name, string slug, double position,
@@ -71,12 +71,12 @@ internal static class OrganizationOperations
         }
     }
 
-    internal static async ValueTask<SecretOutcome<InfisicalTag>> TagOperationAsync(InfisicalConnection _connection, SecretReference target, HttpMethod method,
-        Func<int, byte[]>? payload, InfisicalNativeAuthority? authority, MutationReceipt? receipt, CancellationToken cancellationToken)
+    internal async ValueTask<SecretOutcome<InfisicalTag>> TagOperationAsync(SecretReference target, HttpMethod method,
+        Func<int, SecretOutcome<byte[]>>? payload, InfisicalNativeAuthority? authority, MutationReceipt? receipt, CancellationToken cancellationToken)
     {
-        _connection.ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_connection.OperationTimeout, _connection.Time, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _connection.Shutdown).ConfigureAwait(false);
+        admission.Check(cancellationToken);
+        return await InfisicalOperationBudget.RunAsync(timing.Timeout, timing.Clock, cancellationToken,
+            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: admission.Shutdown).ConfigureAwait(false);
 
         async ValueTask<SecretOutcome<InfisicalTag>> ExecuteAsync(CancellationToken operationToken)
         {
@@ -99,22 +99,22 @@ internal static class OrganizationOperations
                     ProjectTag(address, value.Tag.ProjectId, value.Tag.Id, value.Tag.Slug, value.Tag.Color)),
                 _ => throw new InvalidOperationException("Invalid tag operation.")
             });
-            if (outcome.IsSuccess && receipt is not null) _connection.Receipts.Record(receipt, DispatchEvidence.Applied);
+            if (outcome.IsSuccess && receipt is not null) dispatch.RecordApplied(receipt);
             return outcome;
 
             ConfiguredValueTaskAwaitable<SecretOutcome<InfisicalTag>> Read<T>(
                 JsonTypeInfo<T> metadata, Func<T, InfisicalTag> project)
-                where T : class, IWireResponse => ReadOrganizationAsync(_connection, target, new(method), payload, authority, receipt,
+                where T : class, IWireResponse => ReadOrganizationAsync(dispatch, target, new(method), payload, authority, receipt,
                     metadata, (value, _) => project(value), operationToken).ConfigureAwait(false);
         }
     }
 
-    internal static async ValueTask<SecretOutcome<InfisicalFolder>> FolderOperationAsync(InfisicalConnection _connection, SecretReference target, HttpMethod method,
-        Func<int, byte[]>? payload, InfisicalNativeAuthority? authority, MutationReceipt? receipt, CancellationToken cancellationToken)
+    internal async ValueTask<SecretOutcome<InfisicalFolder>> FolderOperationAsync(SecretReference target, HttpMethod method,
+        Func<int, SecretOutcome<byte[]>>? payload, InfisicalNativeAuthority? authority, MutationReceipt? receipt, CancellationToken cancellationToken)
     {
-        _connection.ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(_connection.OperationTimeout, _connection.Time, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _connection.Shutdown).ConfigureAwait(false);
+        admission.Check(cancellationToken);
+        return await InfisicalOperationBudget.RunAsync(timing.Timeout, timing.Clock, cancellationToken,
+            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: admission.Shutdown).ConfigureAwait(false);
 
         async ValueTask<SecretOutcome<InfisicalFolder>> ExecuteAsync(CancellationToken operationToken)
         {
@@ -142,12 +142,12 @@ internal static class OrganizationOperations
                     value.Folder.Id, value.Folder.Name, value.Folder.ParentId, null, value.Folder.Description)),
                 _ => throw new InvalidOperationException("Invalid folder operation.")
             });
-            if (outcome.IsSuccess && receipt is not null) _connection.Receipts.Record(receipt, DispatchEvidence.Applied);
+            if (outcome.IsSuccess && receipt is not null) dispatch.RecordApplied(receipt);
             return outcome;
 
             ConfiguredValueTaskAwaitable<SecretOutcome<InfisicalFolder>> Read<T>(
                 JsonTypeInfo<T> metadata, Func<T, InfisicalFolder> project)
-                where T : class, IWireResponse => ReadOrganizationAsync(_connection, target, new(method), payload, authority, receipt,
+                where T : class, IWireResponse => ReadOrganizationAsync(dispatch, target, new(method), payload, authority, receipt,
                     metadata, (value, _) => project(value), operationToken).ConfigureAwait(false);
 
             InfisicalFolder Project(string environmentId, string id, string name, string? parentId,

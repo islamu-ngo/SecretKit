@@ -346,9 +346,11 @@ public sealed class InfisicalReadTests
     }
 
     [Test]
+    [Arguments(400, SecretStatus.Invalid)]
     [Arguments(401, SecretStatus.Denied)]
     [Arguments(403, SecretStatus.Denied)]
     [Arguments(404, SecretStatus.Unknown)]
+    [Arguments(409, SecretStatus.Conflict)]
     [Arguments(429, SecretStatus.Throttled)]
     [Arguments(503, SecretStatus.Unavailable)]
     [Arguments(302, SecretStatus.Invalid)]
@@ -361,6 +363,8 @@ public sealed class InfisicalReadTests
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
         await Assert.That(outcome.Status).IsEqualTo(status);
+        if (code == 404)
+            await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
         await Assert.That(JsonSerializer.Serialize(outcome).Contains(canary, StringComparison.Ordinal)).IsFalse();
         await Assert.That(outcome.RetryAfter).IsNull();
     }
@@ -375,8 +379,10 @@ public sealed class InfisicalReadTests
             })));
         var scope = client.CreateScope("project", "test");
 
-        await Assert.That(async () => await scope.TryGetSecretAsync("test-key"))
-            .Throws<SecretUnavailableException>();
+        SecretOutcome<SecretRead> scopedRead = await scope.ReadAsync("test-key");
+        await Assert.That(scopedRead.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(scopedRead.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+        await Assert.That(() => scopedRead.Value).Throws<InvalidOperationException>();
         await Assert.That((await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client))).Status).IsEqualTo(SecretStatus.Unknown);
         await Assert.That((await scope.InspectAsync("test-key")).Status).IsEqualTo(SecretStatus.Unknown);
     }
@@ -389,7 +395,26 @@ public sealed class InfisicalReadTests
 
         var result = await client.CreateScope("project", "test").InspectAsync("test-key");
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.IsSuccess).IsTrue();
+        await Assert.That(result.Value.IsComplete).IsTrue();
+        await Assert.That(result.Value.Selection.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Value.Selection.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+    }
+
+    [Test]
+    [Arguments("", "test", "/")]
+    [Arguments("project", "", "/")]
+    [Arguments("project", "test", "/../foreign")]
+    public async Task ScopeFactoryRejectsInvalidCoordinatesBeforeTransport(string project, string environment, string folder)
+    {
+        int calls = 0;
+        await using InfisicalConnection client = Client(new WireHandler((_, _) =>
+        {
+            calls++;
+            throw new InvalidOperationException("Scope construction must not use transport.");
+        }));
+        await Assert.That(() => client.CreateScope(project, environment, folder)).Throws<ArgumentException>();
+        await Assert.That(calls).IsEqualTo(0);
     }
 
     [Test]

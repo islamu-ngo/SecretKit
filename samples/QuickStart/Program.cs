@@ -2,13 +2,13 @@ using SecretKit.Core;
 using SecretKit.Infisical;
 using SecretKit.Testing.Infisical;
 
-// Offline fixture: replace this reader with an explicitly authenticated runtime client.
+// Offline fixture using the portable reader; a real connection can create an Infisical scope.
 using var reader = new InMemoryInfisicalSecretReader();
 using var input = SecretMaterial.FromText("offline-demo-value");
-reader.Set(new InfisicalSecretAddress("demo-project", "development", "/", "DemoKey"), input);
+var address = new InfisicalSecretAddress("demo-project", "development", "/", "DemoKey");
+reader.Set(address, input);
 
-var scope = new InfisicalSecretScope(reader, reader, "demo-project", "development");
-using SecretRead secret = await scope.GetSecretAsync("DemoKey");
+using SecretRead secret = await reader.GetSecretAsync(new SecretReference(reader.Authority, address));
 bool accepted = secret.Material.Use(static value => value.SequenceEqual("offline-demo-value"));
 if (!accepted) throw new InvalidOperationException("Offline demonstration failed.");
 Console.WriteLine("Secret consumed without exporting or printing its value.");

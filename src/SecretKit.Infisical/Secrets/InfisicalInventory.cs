@@ -267,11 +267,11 @@ public sealed partial class InfisicalInventoryClient
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(selection);
-        Connection.ThrowIfDisposed(cancellationToken);
-        TimeSpan timeout = selection.Timeout ?? Connection.OperationTimeout;
-        if (timeout > Connection.OperationTimeout) throw new ArgumentOutOfRangeException(nameof(selection));
-        return InfisicalOperationBudget.RunAsync(timeout, Connection.Time, cancellationToken, InfisicalOperation.Inventory,
-            token => InspectInventoryAsync(selection, timeout, token), shutdown: Connection.Shutdown);
+        _admission.Check(cancellationToken);
+        TimeSpan timeout = selection.Timeout ?? _timing.Timeout;
+        if (timeout > _timing.Timeout) throw new ArgumentOutOfRangeException(nameof(selection));
+        return InfisicalOperationBudget.RunAsync(timeout, _timing.Clock, cancellationToken, InfisicalOperation.Inventory,
+            token => InspectInventoryAsync(selection, timeout, token), shutdown: _admission.Shutdown);
     }
 
     private async ValueTask<SecretOutcome<InfisicalInventory>> InspectInventoryAsync(
@@ -279,14 +279,14 @@ public sealed partial class InfisicalInventoryClient
     {
         if (!selection.BelongsTo(Authority))
             return SecretOutcome<InfisicalInventory>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
-        using var budget = new InfisicalOperationBudget(timeout, Connection.Time, cancellationToken, Connection.Shutdown);
+        using var budget = new InfisicalOperationBudget(timeout, _timing.Clock, cancellationToken, _admission.Shutdown);
         var context = new InfisicalInventoryContext(selection, budget);
         var pending = new Queue<InventoryFolder>();
         var paths = new HashSet<string>(StringComparer.Ordinal) { selection.Folder };
         var ids = new HashSet<Guid>();
         pending.Enqueue(new(selection.Folder, null, 0));
-        DateTimeOffset startedAt = Connection.Time.GetUtcNow();
-        IDisposable operationLease = Connection.Drain.Enter();
+        DateTimeOffset startedAt = _timing.Clock.GetUtcNow();
+        IDisposable operationLease = _admission.Enter();
         try
         {
             while (pending.TryDequeue(out InventoryFolder? folder))
@@ -355,7 +355,7 @@ public sealed partial class InfisicalInventoryClient
             }
             budget.Check();
             return SecretOutcome<InfisicalInventory>.Success(new(selection, context.Entries, context.Groups,
-                startedAt, Connection.Time.GetUtcNow(), context.Reasons));
+                startedAt, _timing.Clock.GetUtcNow(), context.Reasons));
         }
         finally { operationLease.Dispose(); }
     }
@@ -369,7 +369,7 @@ public sealed partial class InfisicalInventoryClient
         using HttpRequestMessage request = RuntimeWire.ListSecretsV4(null, selection.ProjectId,
             selection.Environment, folder, "false", "false", "false", "false",
             NativeWireBindings.Boolean(selection.IncludeImports), null);
-        return await Connection.Dispatch.ReadResponseAsync(request, context.Budget,
+        return await _dispatch.ReadResponseAsync(request, context.Budget,
             (response, limit, token) => limit == 0
                 ? ReadExhaustedInventoryPageAsync(response, context, token)
                 : WireMaterialScope.ReadAsync(response, limit, InventoryWireContext.Metadata.ListSecretsV4Result,
@@ -493,7 +493,7 @@ public sealed partial class InfisicalInventoryClient
         if (!imported && scope == SecretStatus.Success &&
             id is { Length: > 0 and <= 1024 } && !string.IsNullOrWhiteSpace(id) && !id.Any(char.IsControl) &&
             version is not null)
-            revision = new(Connection.Origin, selection.ProjectId, selection.Environment, folder, id, version.Value);
+            revision = new(_origin, selection.ProjectId, selection.Environment, folder, id, version.Value);
         IReadOnlyList<string>? tagIds = null;
         if (row.Tags.Value is { } tags)
         {
@@ -513,7 +513,7 @@ public sealed partial class InfisicalInventoryClient
         entry = new(key, folder, imported ? InfisicalInventoryOrigin.Imported : InfisicalInventoryOrigin.Direct,
             imported ? null : new SecretReference(Authority, new InfisicalSecretAddress(selection.ProjectId,
                 selection.Environment, folder, key)), revision, version?.ToString(CultureInfo.InvariantCulture),
-            Connection.Time.GetUtcNow(), updatedAt,
+            _timing.Clock.GetUtcNow(), updatedAt,
             tagIds, rotated, sourceEnvironment, sourcePath);
         return SecretStatus.Success;
     }

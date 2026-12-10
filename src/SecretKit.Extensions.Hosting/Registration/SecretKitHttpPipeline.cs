@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
+using SecretKit.Core;
+using SecretKit.Internal;
 
 namespace SecretKit.Extensions.Hosting;
 
@@ -12,6 +14,9 @@ public sealed class SecretKitHttpPipeline : IDisposable
     private readonly HttpMessageHandler _primary;
     private readonly string _name;
     private int _disposed;
+
+    /// <summary>Request-local operation semantics for host HTTP producers and handlers. MayMutate forbids replay even for GET or HEAD.</summary>
+    public static HttpRequestOptionsKey<SecretOperationSemantics> OperationSemanticsKey => HttpOperationMetadata.Key;
 
     /// <summary>Selects a diagnostic label, a newly owned primary and optional read retry.</summary>
     public SecretKitHttpPipeline(string name, Func<HttpMessageHandler> createPrimary, bool retryReads = false)

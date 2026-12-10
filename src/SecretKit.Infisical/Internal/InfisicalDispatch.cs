@@ -10,7 +10,8 @@ using SecretKit.Internal;
 
 namespace SecretKit.Infisical;
 
-internal sealed class InfisicalDispatch(InfisicalConnection connection)
+internal sealed class InfisicalDispatch(InfisicalRequestChannel transport, IInfisicalTokenSource runtimeTokens,
+    MutationReceiptIssuer receipts, SecretAuthority ownerAuthority, InfisicalOperationAdmission admission, InfisicalOperationTiming timing)
 {
     internal async ValueTask<SecretOutcome<T>> ReadResponseAsync<T>(HttpRequestMessage request,
         OperationBudget budget, Func<HttpResponseMessage, int, CancellationToken, ValueTask<T?>> readBody,
@@ -21,17 +22,17 @@ internal sealed class InfisicalDispatch(InfisicalConnection connection)
         CancellationToken cancellationToken = budget.Token;
         try
         {
-            connection.Binding.BindRequest(request);
+            transport.Bind(request);
             budget.Check();
-            SecretOutcome<InfisicalAccessToken> token = await (nativeTokens ?? connection.Tokens)
-                .GetTokenAsync(cancellationToken).ConfigureAwait(false);
+            SecretOutcome<InfisicalAccessToken> token = await InfisicalDiagnostics.InvokeHostAsync(budget,
+                () => (nativeTokens ?? runtimeTokens).GetTokenAsync(cancellationToken)).ConfigureAwait(false);
             using InfisicalAccessToken? access = token.IsSuccess ? token.Value : null;
             budget.Check();
             if (!token.IsSuccess)
                 return SecretOutcome<T>.Failure(token.Status, token.RetryAfter,
                     token.Reason == SecretFailureReason.None ? SecretFailureReason.CredentialUnavailable : token.Reason,
                     token.CorrelationId);
-            if (access!.ExpiresAt <= connection.Time.GetUtcNow())
+            if (access!.ExpiresAt <= timing.Clock.GetUtcNow())
                 return SecretOutcome<T>.Failure(SecretStatus.Expired, reason: SecretFailureReason.CredentialUnavailable);
             if (InfisicalBearer.CreateHeader(access.Material) is not { } authorization)
                 return SecretOutcome<T>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.CredentialUnavailable);
@@ -40,38 +41,38 @@ internal sealed class InfisicalDispatch(InfisicalConnection connection)
             if (inventory is not null && !inventory.TryBeginRequest())
                 return SecretOutcome<T>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.CollectionLimitExceeded);
             if (inventory is not null) request.Options.Set(HttpAttemptLimit.CountedByCaller, true);
-            if (receipt is not null || bulkReceipt is not null) request.Options.Set(SecretKitRequestOptions.NonIdempotentKey, true);
-            if (bulkReceipt is not null) bulkReceipt.BeginDispatch(connection.Receipts);
-            else if (receipt is not null) connection.Receipts.BeginDispatch(receipt, target!);
-            using HttpResponseMessage response = await (typedResponse ? connection.Wire.SendAsync(request, cancellationToken) :
-                connection.Binding.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)).ConfigureAwait(false);
+            if (receipt is not null || bulkReceipt is not null) HttpOperationMetadata.MarkMutation(request);
+            if (bulkReceipt is not null) bulkReceipt.BeginDispatch(receipts);
+            else if (receipt is not null) receipts.BeginDispatch(receipt, target!);
+            using HttpResponseMessage response = await InfisicalDiagnostics.InvokeHostAsync<HttpResponseMessage>(budget, () => new(typedResponse
+                ? transport.SendTypedAsync(request, cancellationToken) : transport.SendAsync(request, cancellationToken))).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                SecretStatus status = Status(response.StatusCode);
+                SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalResource);
                 if (receipt is not null)
                 {
                     if ((int)response.StatusCode is >= 400 and < 500)
-                        connection.Receipts.Record(receipt, status == SecretStatus.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected);
+                        receipts.Record(receipt, status == SecretStatus.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected);
                     else status = SecretStatus.Unknown;
                 }
                 budget.Check();
-                int maximumBytes = Math.Min(connection.ResponseLimit, inventory?.RemainingBytes ?? connection.ResponseLimit);
+                int maximumBytes = Math.Min(transport.ResponseLimit, inventory?.RemainingBytes ?? transport.ResponseLimit);
                 if (inventory is not null && response.Content.Headers.ContentLength > maximumBytes)
                 {
                     inventory.Reasons.Add(InfisicalInventoryIncompleteReason.ByteLimit);
                     return ResponseFailure<T>(status, SecretFailureReason.ResponseTooLarge, receipt);
                 }
                 SecretOutcome<T> failure = await InfisicalFailureResponse.ReadAsync<T>(response, maximumBytes,
-                    connection.Time, status, consumeBytes: inventory is null ? null : count => { inventory.ConsumeBytes(count); },
+                    timing.Clock, status, consumeBytes: inventory is null ? null : count => { inventory.ConsumeBytes(count); },
                     cancellationToken: cancellationToken).ConfigureAwait(false);
                 return inventory?.ByteLimitExceeded == true
                     ? ResponseFailure<T>(status, SecretFailureReason.ResponseTooLarge, receipt) : failure;
             }
-            if (response.Content.Headers.ContentLength > connection.ResponseLimit)
+            if (response.Content.Headers.ContentLength > transport.ResponseLimit)
                 return ResponseFailure<T>(SecretStatus.Invalid, SecretFailureReason.ResponseTooLarge, receipt);
             int effectiveLimit = inventory is null
-                ? connection.ResponseLimit
-                : Math.Max(0, Math.Min(connection.ResponseLimit, inventory.RemainingBytes));
+                ? transport.ResponseLimit
+                : Math.Max(0, Math.Min(transport.ResponseLimit, inventory.RemainingBytes));
 
             // Parse a late acknowledgement to retain any actual effect. The
             // operation owner checks the budget again before publication.
@@ -101,38 +102,28 @@ internal sealed class InfisicalDispatch(InfisicalConnection connection)
         MutationReceipt? receipt) where T : notnull => SecretOutcome<T>.Failure(
             receipt?.Evidence == DispatchEvidence.PossiblyDispatched ? SecretStatus.Unknown : status, reason: reason);
 
-    private static SecretStatus Status(HttpStatusCode status) => (int)status switch
-    {
-        400 or 422 => SecretStatus.Invalid,
-        401 or 403 => SecretStatus.Denied,
-        404 => SecretStatus.Unknown,
-        409 => SecretStatus.Conflict,
-        429 => SecretStatus.Throttled,
-        >= 500 => SecretStatus.Unavailable,
-        >= 300 and < 400 => SecretStatus.Invalid,
-        _ => SecretStatus.Unknown
-    };
+    internal void RecordApplied(MutationReceipt receipt) => receipts.Record(receipt, DispatchEvidence.Applied);
 
     internal bool NativeTargetValid(SecretReference target, InfisicalNativeAuthority? authority,
         MutationReceipt? receipt = null) =>
-        target.BelongsTo(connection.Authority) && target.Address is InfisicalNativeAddress address &&
-        (authority is null || authority.Matches(connection.Authority, address)) &&
-        (receipt is null || (authority is not null && connection.Receipts.Owns(receipt) && receipt.IsFor(target) &&
+        target.BelongsTo(ownerAuthority) && target.Address is InfisicalNativeAddress address &&
+        (authority is null || authority.Matches(ownerAuthority, address)) &&
+        (receipt is null || (authority is not null && receipts.Owns(receipt) && receipt.IsFor(target) &&
             receipt.Evidence == DispatchEvidence.NotDispatched));
 
     internal async ValueTask<SecretOutcome<T>> NativeResponseAsync<T>(SecretReference target,
-        InfisicalNativeOperation operation, Func<int, byte[]>? serialize, InfisicalNativeAuthority? authority,
+        InfisicalNativeOperation operation, Func<int, SecretOutcome<byte[]>>? serialize, InfisicalNativeAuthority? authority,
         MutationReceipt? receipt,
         Func<HttpRequestMessage, OperationBudget, ValueTask<SecretOutcome<T>>> readResponse,
         CancellationToken cancellationToken) where T : class
     {
-        using var budget = new InfisicalOperationBudget(connection.OperationTimeout, connection.Time, cancellationToken, connection.Shutdown);
+        using var budget = new InfisicalOperationBudget(timing.Timeout, timing.Clock, cancellationToken, admission.Shutdown);
         return await NativeResponseAsync(target, operation, serialize, authority, receipt, readResponse, budget)
             .ConfigureAwait(false);
     }
 
     internal async ValueTask<SecretOutcome<T>> NativeResponseAsync<T>(SecretReference target,
-        InfisicalNativeOperation operation, Func<int, byte[]>? serialize, InfisicalNativeAuthority? authority,
+        InfisicalNativeOperation operation, Func<int, SecretOutcome<byte[]>>? serialize, InfisicalNativeAuthority? authority,
         MutationReceipt? receipt,
         Func<HttpRequestMessage, OperationBudget, ValueTask<SecretOutcome<T>>> readResponse,
         OperationBudget budget) where T : class
@@ -145,14 +136,14 @@ internal sealed class InfisicalDispatch(InfisicalConnection connection)
             if (!NativeTargetValid(target, authority, receipt) ||
                 (operation.Method != HttpMethod.Get && (authority is null || receipt is null)))
                 return SecretOutcome<T>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
-            payload = serialize?.Invoke(connection.RequestLimit);
+            var serialized = serialize?.Invoke(transport.RequestLimit);
+            if (serialized is { IsSuccess: true }) payload = serialized.Value;
             budget.Check();
-            if (payload is { Length: 0 })
-                return SecretOutcome<T>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
-            IDisposable operationLease = connection.Drain.Enter();
+            if (serialized is { IsSuccess: false }) return serialized.ConvertFailure<T>();
+            IDisposable operationLease = admission.Enter();
             try
             {
-                using HttpRequestMessage request = NativeWireBindings.BuildNativeRequest(connection.Origin, (InfisicalNativeAddress)target.Address,
+                using HttpRequestMessage request = NativeWireBindings.BuildNativeRequest(transport.Origin, (InfisicalNativeAddress)target.Address,
                     operation, payload, budget.Token);
                 return await readResponse(request, budget).ConfigureAwait(false);
             }

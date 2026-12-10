@@ -200,7 +200,7 @@ public sealed partial class InfisicalImportClient
     public ValueTask<SecretOutcome<InfisicalImport>> GetImportAsync(SecretReference target,
         CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         if (target.Address is not InfisicalImportAddress { ImportId: not null } address)
             return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(SecretStatus.Invalid));
         return ReadImportAsync(target, new(HttpMethod.Get), null, null, null,
@@ -215,13 +215,13 @@ public sealed partial class InfisicalImportClient
         InfisicalImportSource source, bool replication, InfisicalNativeAuthority authority, MutationReceipt receipt,
         CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         ArgumentNullException.ThrowIfNull(source);
         if (target.Address is not InfisicalImportAddress { ImportId: null } address)
         {
             return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(SecretStatus.Invalid));
         }
-        Func<int, byte[]> payload = maximum => InfisicalOperationBudget.Serialize(writer =>
+        Func<int, SecretOutcome<byte[]>> payload = maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
             InfisicalOperationBudget.WriteStringIfNotNull(writer, "projectId", address.ProjectId);
@@ -251,7 +251,7 @@ public sealed partial class InfisicalImportClient
         InfisicalNativeAuthority authority, MutationReceipt receipt, string? sourceEnvironment = null,
         string? sourcePath = null, double? position = null, CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         if (sourceEnvironment is not null) { InfisicalNativeAddress.NativeText(sourceEnvironment); }
         if (sourcePath is not null) { InfisicalNativeAddress.NativeFolder(sourcePath); }
         if (position is { } number && !double.IsFinite(number)) { throw new ArgumentException("Invalid import position."); }
@@ -259,7 +259,7 @@ public sealed partial class InfisicalImportClient
         {
             return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(SecretStatus.Invalid));
         }
-        Func<int, byte[]> payload = maximum => InfisicalOperationBudget.Serialize(writer =>
+        Func<int, SecretOutcome<byte[]>> payload = maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
             InfisicalOperationBudget.WriteStringIfNotNull(writer, "projectId", address.ProjectId);
@@ -286,7 +286,7 @@ public sealed partial class InfisicalImportClient
     public ValueTask<SecretOutcome<InfisicalImport>> DeleteImportAsync(SecretReference target,
         InfisicalNativeAuthority authority, MutationReceipt receipt, CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         if (target.Address is not InfisicalImportAddress { ImportId: not null } address)
         {
             return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(SecretStatus.Invalid));
@@ -310,7 +310,7 @@ public sealed partial class InfisicalImportClient
     public ValueTask<SecretOutcome<InfisicalNativeList<InfisicalImport>>> ListImportsAsync(SecretReference target,
         int maximumItems = 1000, CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         InfisicalDispatch.ValidateItemLimit(maximumItems);
         if (target.Address is not InfisicalImportAddress { ImportId: null } address)
             return ValueTask.FromResult(SecretOutcome<InfisicalNativeList<InfisicalImport>>.Failure(SecretStatus.Invalid));
@@ -326,13 +326,13 @@ public sealed partial class InfisicalImportClient
     public ValueTask<SecretOutcome<InfisicalImportedSecrets>> ReadImportedSecretsAsync(SecretReference target,
         int maximumItems = 1000, CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         InfisicalDispatch.ValidateItemLimit(maximumItems);
         if (target.Address is not InfisicalImportAddress { ImportId: null })
             return ValueTask.FromResult(SecretOutcome<InfisicalImportedSecrets>.Failure(SecretStatus.Invalid));
-        return InfisicalOperationBudget.RunWithBudgetAsync(Connection.OperationTimeout, Connection.Time, InfisicalOperation.Native,
-            operationBudget => Connection.Dispatch.NativeResponseAsync(target, new(HttpMethod.Get, InfisicalNativeOperationKind.ReadImportedSecrets),
-            null, null, null, (request, budget) => Connection.Dispatch.ReadResponseAsync<InfisicalImportedSecrets>(request, budget,
+        return InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock, InfisicalOperation.Native,
+            operationBudget => _dispatch.NativeResponseAsync(target, new(HttpMethod.Get, InfisicalNativeOperationKind.ReadImportedSecrets),
+            null, null, null, (request, budget) => _dispatch.ReadResponseAsync<InfisicalImportedSecrets>(request, budget,
             async (response, limit, token) =>
             {
                 using var scope = new WireMaterialScope(32);
@@ -348,6 +348,6 @@ public sealed partial class InfisicalImportClient
                     scope.Transfer(item.Material);
                 return result;
             }, typedResponse: true), operationBudget),
-            shutdown: Connection.Shutdown, caller: cancellationToken);
+            shutdown: _admission.Shutdown, caller: cancellationToken);
     }
 }

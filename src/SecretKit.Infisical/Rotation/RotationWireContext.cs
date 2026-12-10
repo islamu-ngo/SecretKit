@@ -375,7 +375,7 @@ public sealed partial class InfisicalRotationClient
         var context = new RotationWireContext(new JsonSerializerOptions(custody.Context.Options));
         try
         {
-            var wire = await WireMaterialScope.ReadAsync(response, _connection.ResponseLimit, metadata(context), budget.Token)
+            var wire = await WireMaterialScope.ReadAsync(response, _transport.ResponseLimit, metadata(context), budget.Token)
                 .ConfigureAwait(false);
             budget.Check();
             return wire is null

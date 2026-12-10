@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Http.Resilience;
 using Polly;
-using SecretKit.Core;
 using SecretKit.Internal;
 using SecretKit.Telemetry.Internal;
 
@@ -23,7 +22,7 @@ public static class SecretKitHttpClientExtensions
                 var request = args.Context.GetRequestMessage();
                 bool eligible = !args.Context.CancellationToken.IsCancellationRequested && request is not null &&
                     (request.Method == HttpMethod.Get || request.Method == HttpMethod.Head) &&
-                    !(request.Options.TryGetValue(SecretKitRequestOptions.NonIdempotentKey, out bool effect) && effect) &&
+                    HttpOperationMetadata.AllowsReadRetry(request.Options) &&
                     !(request.Options.TryGetValue(HttpAttemptLimit.CountedByCaller, out bool counted) && counted);
                 return ValueTask.FromResult(eligible && (args.Outcome.Exception switch
                 {

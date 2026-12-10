@@ -56,16 +56,21 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
     /// <summary>Exchanges explicit borrowed bootstrap material once and returns a caller-owned login on success.</summary>
     /// <remarks>Retain the receipt after cancellation or Unknown; the bootstrap may have been consumed.
     /// Reported TTL is not original issuance proof. No retry, principal fallback or automatic worker is started.</remarks>
-    public async ValueTask<SecretOutcome<InfisicalUniversalLogin>> LoginAsync(string clientId,
+    public ValueTask<SecretOutcome<InfisicalUniversalLogin>> LoginAsync(string clientId,
         SecretMaterial clientSecret, InfisicalUniversalLoginReceipt receipt,
-        string? organizationSlug = null, CancellationToken cancellationToken = default)
+        string? organizationSlug = null, CancellationToken cancellationToken = default) =>
+        LoginObservedAsync(clientId, clientSecret, receipt, organizationSlug, null, cancellationToken);
+
+    internal async ValueTask<SecretOutcome<InfisicalUniversalLogin>> LoginObservedAsync(string clientId,
+        SecretMaterial clientSecret, InfisicalUniversalLoginReceipt receipt, string? organizationSlug,
+        SecretKit.Telemetry.Internal.DiagnosticPublication.Scope? publication, CancellationToken cancellationToken)
     {
         _lease.BeginOperation(this, cancellationToken);
         try
         {
             return await InfisicalOperationBudget.RunWithBudgetAsync(_operationTimeout, _time,
                 InfisicalOperation.UniversalLogin, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
-                caller: cancellationToken).ConfigureAwait(false);
+                publication: publication, caller: cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -90,11 +95,11 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
             using var custody = new WireMaterialScope(8, credentialWrites: true);
             var input = new LoginWithUniversalAuthInput { ClientId = clientId, ClientSecret = clientSecret };
             if (organizationSlug is not null) input.OrganizationSlug = organizationSlug;
-            byte[] payload = BoundedJson.Serialize(writer => JsonSerializer.Serialize(writer, input, custody.Context.LoginWithUniversalAuthInput), _requestLimit);
+            var serialized = BoundedJson.Serialize(writer => JsonSerializer.Serialize(writer, input, custody.Context.LoginWithUniversalAuthInput), _requestLimit);
+            if (!serialized.IsSuccess) return serialized.ConvertFailure<InfisicalUniversalLogin>();
+            byte[] payload = serialized.Value;
             try
             {
-                if (payload.Length == 0)
-                    return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
                 using var content = new ByteArrayContent(payload);
                 content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                 using HttpRequestMessage request = RuntimeWire.LoginWithUniversalAuth(content);
@@ -102,20 +107,13 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
                 operationToken.ThrowIfCancellationRequested();
                 DateTimeOffset sentAt = _time.GetUtcNow();
                 budget.Check();
-                request.Options.Set(SecretKitRequestOptions.NonIdempotentKey, true);
+                HttpOperationMetadata.MarkMutation(request);
                 if (!receipt.TryBeginDispatch())
                     return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Invalid);
-                using HttpResponseMessage response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
+                using HttpResponseMessage response = await InfisicalDiagnostics.InvokeHostAsync<HttpResponseMessage>(budget, () => new(_wire.SendAsync(request, operationToken))).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
-                    SecretStatus status = response.StatusCode switch
-                    {
-                        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => SecretStatus.Denied,
-                        HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity => SecretStatus.Invalid,
-                        HttpStatusCode.TooManyRequests => SecretStatus.Throttled,
-                        HttpStatusCode.ServiceUnavailable => SecretStatus.Unavailable,
-                        _ => SecretStatus.Unknown
-                    };
+                    SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
                     if ((int)response.StatusCode is >= 400 and < 500 && status != SecretStatus.Unknown)
                         receipt.Record(DispatchEvidence.Rejected);
                     return await InfisicalFailureResponse.ReadAsync<InfisicalUniversalLogin>(response,
@@ -148,14 +146,10 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
                 throw new OperationCanceledException("Universal login canceled.", operationToken);
             }
             catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
-                InvalidOperationException or ArgumentOutOfRangeException)
+                InvalidOperationException or ArgumentOutOfRangeException or NotSupportedException)
             {
                 return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Unknown, reason: error is HttpRequestException or IOException
                     ? SecretFailureReason.TransportFailure : SecretFailureReason.InvalidResponse);
-            }
-            catch (NotSupportedException)
-            {
-                return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
             }
             finally
             {

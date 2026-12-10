@@ -528,6 +528,121 @@ public sealed class DiagnosticTimingTests
     }
 
     [Test]
+    [Arguments("portable")]
+    [Arguments("native")]
+    [Arguments("organization")]
+    public async Task InventoryDefersNestedLoginUntilAdmissionIsReleased(string path)
+    {
+        var clock = new Clock();
+        using var wire = new HeldWire { LoginImmediately = true, Clock = clock,
+            Body = path == "organization" ? """{"tags":[]}""" : """{"secrets":[]}""" };
+        await using var runtime = InfisicalRuntimeSession.CreateDeferred(Options(wire, clock),
+            _ => ValueTask.FromResult(SecretMaterial.FromText("bootstrap-canary")));
+        var connection = runtime.Connection;
+        using var capture = new Capture(ActivitySamplingResult.AllData);
+        var client = new InfisicalInventoryClient(connection);
+
+        Task<SecretStatus> pending = InspectAsync();
+        await wire.Entered.Task.WaitAsync(Bound);
+        bool publishedBeforeRelease = !capture.Spans.IsEmpty || !capture.Durations.IsEmpty;
+        wire.Release.TrySetResult();
+        SecretStatus status = await pending.WaitAsync(Bound);
+
+        await Assert.That(publishedBeforeRelease).IsFalse();
+        await Assert.That(status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(capture.Spans.Count(span => Equals(span.Tags["operation"], "UniversalLogin"))).IsEqualTo(1);
+        await Assert.That(capture.Durations.Count).IsEqualTo(2);
+
+        async Task<SecretStatus> InspectAsync() => path switch
+        {
+            "portable" => (await client.InspectAsync(new InfisicalInventoryScope(connection.Authority, "project-canary", "test", "/"))).Status,
+            "native" => (await client.InspectNativeAsync(new(connection.Authority, "project-canary", "test", "/"))).Status,
+            _ => (await client.ListTagsAsync(new(connection.Authority, new InfisicalTagAddress("project-canary")))).Status
+        };
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ResponseReadAndCleanupDeferNestedLoginUntilConnectionCanDrain(bool success)
+    {
+        var clock = new Clock();
+        using var authWire = new FailureEvidenceTests.Wire(_ => new(HttpStatusCode.OK) { Content = new StringContent(LoginBody) });
+        using var auth = new InfisicalUniversalAuthentication(new("https://auth.test"), authWire);
+        using var bootstrap = SecretMaterial.FromText("bootstrap-canary");
+        var duringBody = new List<int>();
+        Exception? drainFailure = null;
+        bool cleanupCompleted = false;
+        bool drained = false;
+        InfisicalConnection? client = null;
+        using var capture = new Capture(ActivitySamplingResult.AllData, (phase, activity) =>
+        {
+            if (phase != "stop" || !Equals(activity?.GetTagItem("operation"), "UniversalLogin") ||
+                !cleanupCompleted || drained) return;
+            try
+            {
+                client!.DisposeAsync().AsTask().WaitAsync(Bound).GetAwaiter().GetResult();
+                drained = true;
+            }
+            catch (Exception error) { drainFailure = error; }
+        });
+        using var wire = new FailureEvidenceTests.Wire(_ => new(success ? HttpStatusCode.OK : HttpStatusCode.Forbidden)
+        {
+            Content = new CallbackContent(success ? ReadBody : """{"statusCode":403,"error":"PermissionDenied"}""",
+                ObserveLogin, () =>
+                {
+                    ObserveLogin().AsTask().GetAwaiter().GetResult();
+                    cleanupCompleted = true;
+                })
+        });
+        await using var connection = Client(wire, clock);
+        client = connection;
+        var outcome = await new InfisicalSecretClient(connection).ReadAsync(Reference(connection)).AsTask().WaitAsync(Bound);
+        using var owned = outcome.IsSuccess ? outcome.Value : null;
+
+        await Assert.That(duringBody.ToArray()).IsEquivalentTo([0, 0]);
+        await Assert.That(cleanupCompleted).IsTrue();
+        await Assert.That(drainFailure).IsNull();
+        await Assert.That(drained).IsTrue();
+        await Assert.That(outcome.Status).IsEqualTo(success ? SecretStatus.Success : SecretStatus.Denied);
+        await Assert.That(capture.Spans.Count(span => Equals(span.Tags["operation"], "UniversalLogin"))).IsEqualTo(2);
+
+        async ValueTask ObserveLogin()
+        {
+            using var login = (await auth.LoginAsync("client-canary", bootstrap, auth.CreateReceipt()).ConfigureAwait(false)).Value;
+            duringBody.Add(capture.Spans.Count);
+        }
+    }
+
+    private sealed class CallbackContent(string body, Func<ValueTask> read, Action cleanup) : HttpContent
+    {
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            throw new InvalidOperationException("The response must remain streaming.");
+        protected override Task<Stream> CreateContentReadStreamAsync() =>
+            Task.FromResult<Stream>(new CallbackStream(System.Text.Encoding.UTF8.GetBytes(body), read));
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) cleanup();
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class CallbackStream(byte[] body, Func<ValueTask> read) : MemoryStream(body, writable: false)
+    {
+        private bool _entered;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!_entered)
+            {
+                _entered = true;
+                await read().ConfigureAwait(false);
+            }
+            return await base.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    [Test]
     [Arguments("success", "Completed")]
     [Arguments("deadline", "DeadlineExceeded")]
     [Arguments("dependency", "DependencyCanceled")]

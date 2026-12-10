@@ -1,3 +1,4 @@
+using SecretKit.Telemetry.Internal;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
@@ -333,7 +334,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         InfisicalTokenRenewal receipt, SecretMaterial ownedToken, DateTimeOffset expiresAt,
         OperationDiagnosticStart? started)
     {
-        using var deferred = InfisicalDiagnostics.Defer();
+        using var deferred = InfisicalDiagnostics.HoldPublication();
         var observation = new OperationObservation();
         SecretOutcome<InfisicalTokenRenewal> result = SecretOutcome<InfisicalTokenRenewal>.Failure(SecretStatus.Unknown);
         CancellationToken canceled = default;
@@ -341,7 +342,7 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         Exception? fault = null;
         using (ownedToken)
         {
-            try { result = await RenewCoreAsync(receipt, ownedToken, expiresAt, observation).ConfigureAwait(false); }
+            try { result = await RenewCoreAsync(receipt, ownedToken, expiresAt, observation, deferred).ConfigureAwait(false); }
             catch (OperationCanceledException exception) { canceled = exception.CancellationToken; wasCanceled = true; }
             catch (Exception error)
             {
@@ -381,11 +382,11 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
         if (wasCanceled) completion.TrySetCanceled(canceled);
         else if (fault is not null) completion.TrySetException(fault);
         else completion.TrySetResult(result);
-        InfisicalDiagnostics.Emit(InfisicalOperation.Renewal, diagnostic, interval);
+        InfisicalDiagnostics.Emit(InfisicalOperation.Renewal, diagnostic, interval, deferred);
     }
 
     private async Task<SecretOutcome<InfisicalTokenRenewal>> RenewCoreAsync(InfisicalTokenRenewal receipt,
-        SecretMaterial ownedToken, DateTimeOffset expiresAt, OperationObservation observation)
+        SecretMaterial ownedToken, DateTimeOffset expiresAt, OperationObservation observation, DiagnosticPublication.Scope deferred)
     {
         DateTimeOffset sentAt = _time.GetUtcNow();
         TimeSpan remaining = expiresAt - sentAt;
@@ -402,7 +403,12 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
             var input = new RenewIdentityAccessTokenInput { AccessToken = ownedToken };
             try
             {
-                payloadBytes = BoundedJson.Serialize(writer => JsonSerializer.Serialize(writer, input, custody.Context.RenewIdentityAccessTokenInput), _requestLimit);
+                var serialized = BoundedJson.Serialize(writer => JsonSerializer.Serialize(writer, input, custody.Context.RenewIdentityAccessTokenInput), _requestLimit);
+                if (!serialized.IsSuccess)
+                    return serialized.Reason == SecretFailureReason.RequestTooLarge
+                        ? FailRecovery(SecretStatus.Unknown, SecretFailureReason.InvalidResponse)
+                        : FailRecovery(SecretStatus.Invalid);
+                payloadBytes = serialized.Value;
             }
             catch (ArgumentException)
             {
@@ -410,30 +416,21 @@ public sealed class InfisicalPeriodicTokenSession : IInfisicalTokenSource, IAsyn
             }
             try
             {
-                if (payloadBytes.Length == 0)
-                    return FailRecovery(SecretStatus.Unknown, SecretFailureReason.InvalidResponse);
                 using var content = new ByteArrayContent(payloadBytes);
                 content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                 using HttpRequestMessage request = RuntimeWire.RenewIdentityAccessToken(content);
-                request.Options.Set(SecretKitRequestOptions.NonIdempotentKey, true);
+                HttpOperationMetadata.MarkMutation(request);
                 _binding.BindRequest(request);
                 linked.Check();
                 receipt.Record(InfisicalRenewalEvidence.PossiblyDispatched);
-                using HttpResponseMessage response = await _wire.SendAsync(request, linked.Token).ConfigureAwait(false);
+                using HttpResponseMessage response = await InfisicalDiagnostics.InvokeHostAsync<HttpResponseMessage>(deferred, () => new(_wire.SendAsync(request, linked.Token))).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
                     // The response does not prove this mutation is safely repeatable.
                     if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or
                         HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
                         receipt.Record(InfisicalRenewalEvidence.Rejected);
-                    SecretStatus status = response.StatusCode switch
-                    {
-                        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => SecretStatus.Denied,
-                        HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity => SecretStatus.Invalid,
-                        HttpStatusCode.TooManyRequests => SecretStatus.Throttled,
-                        HttpStatusCode.ServiceUnavailable => SecretStatus.Unavailable,
-                        _ => SecretStatus.Unknown
-                    };
+                    SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
                     FailRecovery();
                     var failure = await InfisicalFailureResponse.ReadAsync<InfisicalTokenRenewal>(response,
                         _responseLimit, _time, status, resource: false, cancellationToken: linked.Token).ConfigureAwait(false);

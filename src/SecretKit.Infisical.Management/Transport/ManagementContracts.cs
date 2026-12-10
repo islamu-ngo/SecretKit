@@ -179,9 +179,13 @@ internal static class ManagementJson
             using var writer = new Utf8JsonWriter(buffer);
             write(writer);
         }
-        catch (NotSupportedException)
+        catch (RequestBodyBudgetExceededException)
         {
             throw new ArgumentException($"The {subject} input exceeds its byte budget.");
+        }
+        catch (Exception error) when (error is NotSupportedException or JsonException)
+        {
+            throw new ArgumentException("Invalid protected management input.");
         }
     }
 

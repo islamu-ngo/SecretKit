@@ -46,7 +46,7 @@ public sealed class ResiliencePolicyTests
         using var pipeline = new SecretKitHttpPipeline("selected", () => wire, retryReads: true);
         using var client = pipeline.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), "https://selected.invalid/");
-        if (marked) request.Options.Set(SecretKitRequestOptions.NonIdempotentKey, true);
+        if (marked) SecretKit.Internal.HttpOperationMetadata.MarkMutation(request); // Infisical's compiled transport marker.
         if (initial <= 0 && !retry)
             await Assert.That(async () => await client.SendAsync(request)).Throws<HttpRequestException>();
         else
@@ -56,6 +56,24 @@ public sealed class ResiliencePolicyTests
         }
         await Assert.That(wire.Sends).IsEqualTo(retry ? 2 : 1);
         if (retry && initial > 0) await Assert.That(wire.Discarded).IsTrue();
+    }
+
+    [Test]
+    [Arguments(SecretOperationSemantics.MayMutate, "GET", 503)]
+    [Arguments((SecretOperationSemantics)77, "GET", 503)]
+    [Arguments(SecretOperationSemantics.ReadOnly, "POST", 503)]
+    [Arguments(SecretOperationSemantics.ReadOnly, "GET", 200)]
+    public async Task HostEffectDeclarationDoesNotOverrideVerbOrGrantRetriesForUnknownValues(
+        SecretOperationSemantics semantics, string method, int expected)
+    {
+        var wire = new TransientWire(503);
+        using var pipeline = new SecretKitHttpPipeline("selected", () => wire, retryReads: true);
+        using var client = pipeline.CreateClient();
+        using var request = new HttpRequestMessage(new HttpMethod(method), "https://selected.invalid/");
+        request.Options.Set(SecretKitHttpPipeline.OperationSemanticsKey, semantics);
+        using var response = await client.SendAsync(request);
+        await Assert.That((int)response.StatusCode).IsEqualTo(expected);
+        await Assert.That(wire.Sends).IsEqualTo(expected == 503 ? 1 : 2);
     }
 
     [Test]

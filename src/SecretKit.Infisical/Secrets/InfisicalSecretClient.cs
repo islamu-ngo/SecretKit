@@ -13,16 +13,36 @@ namespace SecretKit.Infisical;
 /// <summary>Reads and changes static secrets through the selected connection.</summary>
 public sealed partial class InfisicalSecretClient : ISecretReader
 {
+    private readonly InfisicalOperationTiming _timing;
+    private readonly InfisicalOperationAdmission _admission;
+    private readonly Uri _origin;
+
+    internal bool HasSameOrigin(Uri origin) => origin.Scheme == _origin.Scheme &&
+        origin.Port == _origin.Port && origin.DnsSafeHost == _origin.DnsSafeHost;
+    private readonly InfisicalDispatch _dispatch;
+    private readonly MutationReceiptIssuer _receipts;
+    private readonly int _requestLimit;
+
     /// <summary>The borrowed connection responsible for transport and shutdown.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public InfisicalConnection Connection { get; }
 
     /// <summary>Borrows a connection without acquiring credentials or starting work.</summary>
-    public InfisicalSecretClient(InfisicalConnection connection) =>
-        Connection = connection ?? throw new ArgumentNullException(nameof(connection));
+    public InfisicalSecretClient(InfisicalConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        Connection = connection;
+        Authority = connection.Authority;
+        _timing = connection.Timing;
+        _admission = connection.Admission;
+        _origin = connection.Transport.Origin;
+        _dispatch = connection.Dispatch;
+        _receipts = connection.Receipts;
+        _requestLimit = connection.Transport.RequestLimit;
+    }
 
     /// <summary>The connection's local authority for references; it grants no permissions.</summary>
-    public SecretAuthority Authority => Connection.Authority;
+    public SecretAuthority Authority { get; }
 
     /// <summary>Reads caller-owned material using this client's selected identity; dispose a successful read.</summary>
     /// <remarks>Missing required evidence yields Unknown; contradictory coordinates yield Invalid.
@@ -30,9 +50,9 @@ public sealed partial class InfisicalSecretClient : ISecretReader
     public async ValueTask<SecretOutcome<SecretRead>> ReadAsync(
         SecretReference reference, CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunWithBudgetAsync(Connection.OperationTimeout, Connection.Time,
-            InfisicalOperation.Read, ExecuteAsync, shutdown: Connection.Shutdown, caller: cancellationToken).ConfigureAwait(false);
+        _admission.Check(cancellationToken);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock,
+            InfisicalOperation.Read, ExecuteAsync, shutdown: _admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
         async ValueTask<SecretOutcome<SecretRead>> ExecuteAsync(OperationBudget budget)
         {
@@ -50,9 +70,9 @@ public sealed partial class InfisicalSecretClient : ISecretReader
     public async ValueTask<SecretOutcome<InfisicalSecretRead>> ReadNativeAsync(
         SecretReference reference, CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunWithBudgetAsync(Connection.OperationTimeout, Connection.Time,
-            InfisicalOperation.Read, ExecuteAsync, shutdown: Connection.Shutdown, caller: cancellationToken).ConfigureAwait(false);
+        _admission.Check(cancellationToken);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock,
+            InfisicalOperation.Read, ExecuteAsync, shutdown: _admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
         async ValueTask<SecretOutcome<InfisicalSecretRead>> ExecuteAsync(OperationBudget budget)
         {
@@ -79,7 +99,7 @@ public sealed partial class InfisicalSecretClient : ISecretReader
             return SecretOutcome<AcquiredRead>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
         }
 
-        IDisposable operationLease = Connection.Drain.Enter();
+        IDisposable operationLease = _admission.Enter();
         try
         {
             using HttpRequestMessage request = RuntimeWire.GetSecretByNameV4(address.Key, address.ProjectId,
@@ -87,7 +107,7 @@ public sealed partial class InfisicalSecretClient : ISecretReader
                 NativeWireBindings.Boolean(address.Resolution == InfisicalResolution.ExpandedReferences),
                 NativeWireBindings.Boolean(address.IncludeImports));
             using var custody = new WireMaterialScope(32);
-            SecretOutcome<GetSecretByNameV4Result> outcome = await Connection.Dispatch.ReadResponseAsync(request, budget,
+            SecretOutcome<GetSecretByNameV4Result> outcome = await _dispatch.ReadResponseAsync(request, budget,
                 (response, limit, token) => WireMaterialScope.ReadAsync(response, limit,
                     custody.Context.GetSecretByNameV4Result, token), typedResponse: true).ConfigureAwait(false);
             if (!outcome.IsSuccess)
@@ -128,10 +148,10 @@ public sealed partial class InfisicalSecretClient : ISecretReader
                     resource.AsSpan().ContainsAny(InfisicalOperationBudget.ControlCharacters) ||
                     secret.Version.PositiveInt32 is not { } version)
                     return SecretOutcome<AcquiredRead>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                revision = new(Connection.Origin, address.ProjectId, address.Environment, address.Folder, resource, version);
+                revision = new(_origin, address.ProjectId, address.Environment, address.Folder, resource, version);
             }
 
-            var observation = new SecretObservation(reference, observedVersion, Connection.Time.GetUtcNow(), SecretValidity.Valid);
+            var observation = new SecretObservation(reference, observedVersion, _timing.Clock.GetUtcNow(), SecretValidity.Valid);
             budget.Check();
             var result = SecretOutcome<AcquiredRead>.Success(new(secret.SecretValue, observation, revision));
             custody.Transfer();

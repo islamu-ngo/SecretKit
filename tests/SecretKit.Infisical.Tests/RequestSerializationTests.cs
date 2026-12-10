@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using SecretKit.Core;
 using SecretKit.Infisical;
 using SecretKit.Internal;
 
@@ -12,7 +13,7 @@ public sealed class RequestSerializationTests
     public async Task OversizedSingleTokenReservationIsRejectedBeforeAllocation()
     {
         using var buffer = new BoundedRequestBuffer(1024);
-        await Assert.That(() => buffer.GetMemory(100_000)).Throws<NotSupportedException>();
+        await Assert.That(() => buffer.GetMemory(100_000)).Throws<RequestBodyBudgetExceededException>();
     }
 
     [Test]
@@ -20,7 +21,7 @@ public sealed class RequestSerializationTests
     {
         using var buffer = new BoundedRequestBuffer(1024);
         buffer.GetMemory(4096).Span[..1025].Fill(17);
-        await Assert.That(() => buffer.Advance(1025)).Throws<NotSupportedException>();
+        await Assert.That(() => buffer.Advance(1025)).Throws<RequestBodyBudgetExceededException>();
         await Assert.That(buffer.ToArray().Length).IsEqualTo(0);
     }
 
@@ -28,11 +29,12 @@ public sealed class RequestSerializationTests
     public async Task WriterWorstCaseReservationDoesNotRejectFittingAscii()
     {
         string value = new('x', 800);
-        byte[] encoded = InfisicalOperationBudget.Serialize(writer => writer.WriteStringValue(value), 1024);
+        byte[] encoded = InfisicalOperationBudget.Serialize(writer => writer.WriteStringValue(value), 1024).Value;
         await Assert.That(encoded.SequenceEqual(Encoding.UTF8.GetBytes("\"" + value + "\""))).IsTrue();
-        byte[] rejected = InfisicalOperationBudget.Serialize(
+        var rejected = InfisicalOperationBudget.Serialize(
             writer => writer.WriteStringValue(new string('\u00e9', 600)), 1024);
-        await Assert.That(rejected.Length).IsEqualTo(0);
+        await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(rejected.Reason).IsEqualTo(SecretFailureReason.RequestTooLarge);
     }
 
     [Test]

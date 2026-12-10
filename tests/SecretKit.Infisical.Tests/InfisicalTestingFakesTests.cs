@@ -52,7 +52,8 @@ public sealed class InfisicalTestingFakesTests
         await Assert.That(inventory.Items.Count).IsEqualTo(1);
         await Assert.That(inventory.IsComplete).IsFalse();
         await Assert.That(inventory.Items[0].Reference.BelongsTo(reader.Authority)).IsTrue();
-        await Assert.That((await new InfisicalSecretScope(reader, reader, "other-project", "test-env").InspectAsync("first")).Status)
+        await Assert.That((await new InfisicalSecretScope(reader.Authority, reader, reader, "other-project", "test-env")
+            .InspectAsync("first")).Value.Selection.Status)
             .IsEqualTo(SecretStatus.Unknown);
         reader.Dispose();
         await Assert.That(async () => await reader.ReadAsync(inventory.Items[0].Reference))

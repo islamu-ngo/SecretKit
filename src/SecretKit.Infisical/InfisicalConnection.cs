@@ -5,7 +5,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
-using SecretKit.Infisical.Wire;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.Internal;
 
 namespace SecretKit.Infisical;
@@ -13,19 +13,16 @@ namespace SecretKit.Infisical;
 /// <summary>Owns one local authority, transport and operation lifetime. The selected token source remains host-owned.</summary>
 public sealed class InfisicalConnection : IAsyncDisposable
 {
-    internal Uri Origin { get; }
-    internal IInfisicalTokenSource Tokens { get; }
+    private readonly IInfisicalTokenSource _tokens;
+    private readonly InfisicalTransportBinding _binding;
     internal MutationReceiptIssuer Receipts { get; } = new();
-    internal RuntimeWire Wire { get; }
-    internal InfisicalTransportBinding Binding { get; }
-    internal TimeProvider Time { get; }
-    internal int ResponseLimit { get; }
-    internal int RequestLimit { get; }
-    internal TimeSpan OperationTimeout { get; }
+    internal InfisicalRequestChannel Transport { get; }
+    internal InfisicalOperationTiming Timing { get; }
+    internal InfisicalOperationAdmission Admission { get; }
     internal TimeSpan ShutdownTimeout { get; }
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Lock _gate = new();
-    internal AsyncOperationDrain Drain { get; } = new();
+    private readonly AsyncOperationDrain _drain = new();
     private bool _disposed;
     private Task? _disposeTask;
     private readonly TaskCompletionSource<Exception?> _retired = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -60,17 +57,13 @@ public sealed class InfisicalConnection : IAsyncDisposable
             throw new ArgumentException("Invalid response or shutdown budget.", nameof(network));
         }
 
-        Origin = origin;
-        Tokens = tokens;
-        ResponseLimit = network.MaximumResponseBytes;
-        RequestLimit = network.MaximumRequestBytes;
-        OperationTimeout = network.OperationTimeout;
+        _tokens = tokens;
+        Timing = new(network.OperationTimeout, timeProvider ?? TimeProvider.System);
         ShutdownTimeout = network.ShutdownTimeout;
-        Time = timeProvider ?? TimeProvider.System;
-        Binding = new(origin, network, testHandler, ownsHandler);
-        Wire = new(Binding.Client);
-        Shutdown = _shutdown.Token;
-        Dispatch = new(this);
+        _binding = new(origin, network, testHandler, ownsHandler);
+        Transport = new(origin, _binding, network.MaximumRequestBytes, network.MaximumResponseBytes);
+        Admission = new(_drain, () => IsClosed, _shutdown.Token);
+        Dispatch = new(Transport, tokens, Receipts, Authority, Admission, Timing);
     }
 
     /// <summary>Exact local authority used to bind references; it grants no provider permissions.</summary>
@@ -92,17 +85,16 @@ public sealed class InfisicalConnection : IAsyncDisposable
 
     /// <summary>Binds read and inventory access to reusable coordinates without performing I/O.</summary>
     public InfisicalSecretScope CreateScope(string projectId, string environment, string folder = "/") =>
-        new(new InfisicalSecretClient(this), new InfisicalInventoryClient(this), projectId, environment, folder);
+        new(Authority, new InfisicalSecretClient(this), new InfisicalInventoryClient(this), projectId, environment, folder);
 
     internal InfisicalDispatch Dispatch { get; }
-    internal CancellationToken Shutdown { get; }
-    internal bool IsClosed { get { lock (_gate) return _disposed; } }
+    private bool IsClosed { get { lock (_gate) return _disposed; } }
 
-    internal void ThrowIfDisposed(CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        lock (_gate) ObjectDisposedException.ThrowIf(_disposed, this);
-    }
+    internal DynamicClientState CreateDynamicState(InfisicalDynamicClient facade, int maximumItems) =>
+        new(facade, Admission.CreateScope(), Timing.Clock, ShutdownTimeout, maximumItems, Admission.Shutdown);
+
+    internal DynamicWire CreateDynamicWire(InfisicalDynamicScope scope, DynamicClientState state) =>
+        new(scope, state, Transport, _tokens, Timing.Clock);
 
     /// <summary>Stops admission and shares one bounded shutdown result across callers.</summary>
     /// <remarks>Timeout may leave retained cleanup pending until callbacks and active operations finish.
@@ -123,11 +115,11 @@ public sealed class InfisicalConnection : IAsyncDisposable
             }
 
             _disposed = true;
-            drained = Drain.Close();
+            drained = _drain.Close();
             completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
             _disposeTask = completion.Task;
         }
-        InfisicalShutdown.Start(completion, drained, _shutdown, ShutdownTimeout, Time, Binding.Dispose, _retired);
+        InfisicalShutdown.Start(completion, drained, _shutdown, ShutdownTimeout, Timing.Clock, _binding.Dispose, _retired);
         return new ValueTask(completion.Task);
     }
 

@@ -17,7 +17,7 @@ public sealed partial class InfisicalPolicyClient
         string name, InfisicalNativeAuthority authority, MutationReceipt receipt, double? position = null,
         CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         InfisicalNativeAddress.NativeText(name, 255);
         if (position is { } number && (!double.IsFinite(number) || number < 1))
         {
@@ -27,7 +27,7 @@ public sealed partial class InfisicalPolicyClient
         {
             return ValueTask.FromResult(SecretOutcome<InfisicalEnvironment>.Failure(SecretStatus.Invalid));
         }
-        return OrganizationOperations.EnvironmentOperationAsync(Connection, target, HttpMethod.Post,
+        return _organization.EnvironmentOperationAsync(target, HttpMethod.Post,
             maximum => InfisicalOperationBudget.Serialize(writer =>
             {
                 writer.WriteStartObject();
@@ -44,14 +44,14 @@ public sealed partial class InfisicalPolicyClient
         InfisicalNativeAuthority authority, MutationReceipt receipt, string? name = null, string? slug = null,
         double? position = null, CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         if (name is not null) { InfisicalNativeAddress.NativeText(name, 255); }
         if (slug is not null) { InfisicalNativeAddress.NativeText(slug, 64); }
         if (position is { } number && !double.IsFinite(number))
         {
             throw new ArgumentException("Invalid environment position.");
         }
-        return OrganizationOperations.EnvironmentOperationAsync(Connection, target, HttpMethod.Patch,
+        return _organization.EnvironmentOperationAsync(target, HttpMethod.Patch,
             maximum => InfisicalOperationBudget.Serialize(writer =>
             {
                 writer.WriteStartObject();
@@ -67,24 +67,24 @@ public sealed partial class InfisicalPolicyClient
     public ValueTask<SecretOutcome<InfisicalEnvironment>> DeleteEnvironmentAsync(SecretReference target,
         InfisicalNativeAuthority authority, MutationReceipt receipt, bool hardDelete = false,
         CancellationToken cancellationToken = default) =>
-        OrganizationOperations.EnvironmentOperationAsync(Connection, target, HttpMethod.Delete, null, authority, receipt, false, hardDelete, cancellationToken);
+        _organization.EnvironmentOperationAsync(target, HttpMethod.Delete, null, authority, receipt, false, hardDelete, cancellationToken);
 
     /// <summary>Explicitly restores a selected native environment; no automatic recovery or mutation replay occurs.</summary>
     public ValueTask<SecretOutcome<InfisicalEnvironment>> RestoreEnvironmentAsync(SecretReference target,
         InfisicalNativeAuthority authority, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
-        OrganizationOperations.EnvironmentOperationAsync(Connection, target, HttpMethod.Post, null, authority, receipt, true, false, cancellationToken);
+        _organization.EnvironmentOperationAsync(target, HttpMethod.Post, null, authority, receipt, true, false, cancellationToken);
 
     /// <summary>Creates a slug-selected tag using explicit native authority and a caller-held mutation receipt.</summary>
     public ValueTask<SecretOutcome<InfisicalTag>> CreateTagAsync(SecretReference target, string color,
         InfisicalNativeAuthority authority, MutationReceipt receipt, CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         InfisicalNativeAddress.NativeText(color);
         if (target.Address is not InfisicalTagAddress { Selection: InfisicalOrganizationSelector.Slug, Selector: not null } address)
         {
             return ValueTask.FromResult(SecretOutcome<InfisicalTag>.Failure(SecretStatus.Invalid));
         }
-        return OrganizationOperations.TagOperationAsync(Connection, target, HttpMethod.Post, maximum => InfisicalOperationBudget.Serialize(writer =>
+        return _organization.TagOperationAsync(target, HttpMethod.Post, maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
             writer.WriteString("slug", address.Selector);
@@ -97,10 +97,10 @@ public sealed partial class InfisicalPolicyClient
     public ValueTask<SecretOutcome<InfisicalTag>> UpdateTagAsync(SecretReference target, string slug, string color,
         InfisicalNativeAuthority authority, MutationReceipt receipt, CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         InfisicalNativeAddress.NativeText(slug, 64);
         InfisicalNativeAddress.NativeText(color);
-        return OrganizationOperations.TagOperationAsync(Connection, target, HttpMethod.Patch, maximum => InfisicalOperationBudget.Serialize(writer =>
+        return _organization.TagOperationAsync(target, HttpMethod.Patch, maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
             writer.WriteString("slug", slug);
@@ -112,7 +112,7 @@ public sealed partial class InfisicalPolicyClient
     /// <summary>Deletes an ID-selected tag; retain the receipt across cancellation and uncertain responses.</summary>
     public ValueTask<SecretOutcome<InfisicalTag>> DeleteTagAsync(SecretReference target,
         InfisicalNativeAuthority authority, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
-        OrganizationOperations.TagOperationAsync(Connection, target, HttpMethod.Delete, null, authority, receipt, cancellationToken);
+        _organization.TagOperationAsync(target, HttpMethod.Delete, null, authority, receipt, cancellationToken);
 
     /// <summary>Creates a named child under explicit scope and native authority; receipt evidence is retained on failure.</summary>
     public ValueTask<SecretOutcome<InfisicalFolder>> CreateFolderAsync(SecretReference target,
@@ -130,7 +130,7 @@ public sealed partial class InfisicalPolicyClient
         InfisicalNativeAuthority authority, MutationReceipt receipt, HttpMethod method, string? description,
         bool clearDescription, CancellationToken cancellationToken)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         if (description?.Length > 4096 || (description is not null && clearDescription))
         {
             throw new ArgumentException("Invalid folder description.");
@@ -139,7 +139,7 @@ public sealed partial class InfisicalPolicyClient
         {
             return ValueTask.FromResult(SecretOutcome<InfisicalFolder>.Failure(SecretStatus.Invalid));
         }
-        return OrganizationOperations.FolderOperationAsync(Connection, target, method, maximum => InfisicalOperationBudget.Serialize(writer =>
+        return _organization.FolderOperationAsync(target, method, maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
             writer.WriteString("projectId", address.ProjectId);
@@ -156,12 +156,12 @@ public sealed partial class InfisicalPolicyClient
         InfisicalNativeAuthority authority, MutationReceipt receipt, bool forceDelete = false,
         CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
+        _admission.Check(cancellationToken);
         if (target.Address is not InfisicalFolderAddress address)
         {
             return ValueTask.FromResult(SecretOutcome<InfisicalFolder>.Failure(SecretStatus.Invalid));
         }
-        return OrganizationOperations.FolderOperationAsync(Connection, target, HttpMethod.Delete, maximum => InfisicalOperationBudget.Serialize(writer =>
+        return _organization.FolderOperationAsync(target, HttpMethod.Delete, maximum => InfisicalOperationBudget.Serialize(writer =>
         {
             writer.WriteStartObject();
             writer.WriteString("projectId", address.ProjectId);
@@ -179,9 +179,9 @@ public sealed partial class InfisicalPolicyClient
         IReadOnlyList<InfisicalFolderUpdate> updates, InfisicalNativeAuthority authority, MutationReceipt receipt,
         CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(Connection.OperationTimeout, Connection.Time, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: Connection.Shutdown).ConfigureAwait(false);
+        _admission.Check(cancellationToken);
+        return await InfisicalOperationBudget.RunAsync(_timing.Timeout, _timing.Clock, cancellationToken,
+            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _admission.Shutdown).ConfigureAwait(false);
 
         async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalFolder>>> ExecuteAsync(CancellationToken operationToken)
         {
@@ -193,7 +193,7 @@ public sealed partial class InfisicalPolicyClient
                 return SecretOutcome<InfisicalNativeList<InfisicalFolder>>.Failure(SecretStatus.Invalid);
             }
             InfisicalFolderUpdate[] owned = updates.ToArray();
-            var outcome = await ReadOrganizationAsync(Connection, target,
+            var outcome = await ReadOrganizationAsync(_dispatch, target,
                 new(HttpMethod.Patch, InfisicalNativeOperationKind.UpdateFolders),
                 maximum => InfisicalOperationBudget.Serialize(writer =>
                 {
@@ -227,7 +227,7 @@ public sealed partial class InfisicalPolicyClient
                     }, token);
                     return new InfisicalNativeList<InfisicalFolder>(folders.Items, folders.Items.Count == owned.Length);
                 }, operationToken).ConfigureAwait(false);
-            if (outcome.IsSuccess && outcome.Value.IsComplete) Connection.Receipts.Record(receipt, DispatchEvidence.Applied);
+            if (outcome.IsSuccess && outcome.Value.IsComplete) _receipts.Record(receipt, DispatchEvidence.Applied);
             return outcome;
         }
     }
@@ -238,9 +238,9 @@ public sealed partial class InfisicalPolicyClient
         InfisicalFolderAddress destination, InfisicalNativeAuthority authority, MutationReceipt receipt,
         CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(Connection.OperationTimeout, Connection.Time, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: Connection.Shutdown).ConfigureAwait(false);
+        _admission.Check(cancellationToken);
+        return await InfisicalOperationBudget.RunAsync(_timing.Timeout, _timing.Clock, cancellationToken,
+            InfisicalOperation.Native, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _admission.Shutdown).ConfigureAwait(false);
 
         async ValueTask<SecretOutcome<InfisicalFolderMove>> ExecuteAsync(CancellationToken operationToken)
         {
@@ -250,7 +250,7 @@ public sealed partial class InfisicalPolicyClient
             {
                 return SecretOutcome<InfisicalFolderMove>.Failure(SecretStatus.Invalid);
             }
-            var outcome = await ReadOrganizationAsync(Connection, target,
+            var outcome = await ReadOrganizationAsync(_dispatch, target,
                 new(HttpMethod.Post, InfisicalNativeOperationKind.MoveFolder),
                 maximum => InfisicalOperationBudget.Serialize(writer =>
                 {
@@ -269,7 +269,7 @@ public sealed partial class InfisicalPolicyClient
                     return new InfisicalFolderMove(item.FolderId, item.SourceEnvironment, item.SourcePath,
                         item.DestinationEnvironment, item.DestinationPath);
                 }, operationToken).ConfigureAwait(false);
-            if (outcome.IsSuccess) Connection.Receipts.Record(receipt, DispatchEvidence.Applied);
+            if (outcome.IsSuccess) _receipts.Record(receipt, DispatchEvidence.Applied);
             return outcome;
         }
     }

@@ -15,20 +15,20 @@ public sealed partial class InfisicalInventoryClient
     /// <summary>Inspects an environment using this client's selected identity; unvalidated correspondence yields Unknown.</summary>
     public ValueTask<SecretOutcome<InfisicalEnvironment>> GetEnvironmentAsync(SecretReference target,
         CancellationToken cancellationToken = default) =>
-        OrganizationOperations.EnvironmentOperationAsync(Connection, target, HttpMethod.Get, null, null, null, false, false, cancellationToken);
+        _organization.EnvironmentOperationAsync(target, HttpMethod.Get, null, null, null, false, false, cancellationToken);
 
     /// <summary>Inspects the selected native tag without acquiring secret material.</summary>
     public ValueTask<SecretOutcome<InfisicalTag>> GetTagAsync(SecretReference target,
         CancellationToken cancellationToken = default) =>
-        OrganizationOperations.TagOperationAsync(Connection, target, HttpMethod.Get, null, null, null, cancellationToken);
+        _organization.TagOperationAsync(target, HttpMethod.Get, null, null, null, cancellationToken);
 
     /// <summary>Lists bounded project tag metadata using an address without an individual selector.</summary>
     public async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalTag>>> ListTagsAsync(SecretReference target,
         int maximumItems = 1000, CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(Connection.OperationTimeout, Connection.Time, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, shutdown: Connection.Shutdown).ConfigureAwait(false);
+        _admission.Check(cancellationToken);
+        return await InfisicalOperationBudget.RunAsync(_timing.Timeout, _timing.Clock, cancellationToken,
+            InfisicalOperation.Native, ExecuteAsync, shutdown: _admission.Shutdown).ConfigureAwait(false);
 
         async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalTag>>> ExecuteAsync(CancellationToken operationToken)
         {
@@ -37,7 +37,7 @@ public sealed partial class InfisicalInventoryClient
             {
                 return SecretOutcome<InfisicalNativeList<InfisicalTag>>.Failure(SecretStatus.Invalid);
             }
-            return await ReadOrganizationAsync(Connection, target, new(HttpMethod.Get), null, null, null,
+            return await ReadOrganizationAsync(_dispatch, target, new(HttpMethod.Get), null, null, null,
                 OrganizationWireContext.Default.ListSecretTagsResult, (value, token) => ProjectOrganizationList(value.Tags,
                     maximumItems, item => ProjectTag(address, item.ProjectId, item.Id, item.Slug, item.Color), token),
                 operationToken).ConfigureAwait(false);
@@ -50,9 +50,9 @@ public sealed partial class InfisicalInventoryClient
         int maximumItems = 1000, bool recursive = false, DateTimeOffset? lastSecretModified = null,
         CancellationToken cancellationToken = default)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunAsync(Connection.OperationTimeout, Connection.Time, cancellationToken,
-            InfisicalOperation.Native, ExecuteAsync, shutdown: Connection.Shutdown).ConfigureAwait(false);
+        _admission.Check(cancellationToken);
+        return await InfisicalOperationBudget.RunAsync(_timing.Timeout, _timing.Clock, cancellationToken,
+            InfisicalOperation.Native, ExecuteAsync, shutdown: _admission.Shutdown).ConfigureAwait(false);
 
         async ValueTask<SecretOutcome<InfisicalNativeList<InfisicalFolder>>> ExecuteAsync(CancellationToken operationToken)
         {
@@ -63,7 +63,7 @@ public sealed partial class InfisicalInventoryClient
             }
             var operation = new InfisicalNativeOperation(HttpMethod.Get, InfisicalNativeOperationKind.ListFolders,
                 Recursive: recursive, LastSecretModified: lastSecretModified);
-            return await ReadOrganizationAsync(Connection, target, operation, null, null, null,
+            return await ReadOrganizationAsync(_dispatch, target, operation, null, null, null,
                 OrganizationWireContext.Default.ListSecretFoldersResult, (value, token) => ProjectOrganizationList(value.Folders,
                     maximumItems, item => ProjectListedFolder(address, item), token), operationToken).ConfigureAwait(false);
         }
@@ -77,8 +77,8 @@ public sealed partial class InfisicalInventoryClient
             selection.EnvironmentId!, path);
         var operation = new InfisicalNativeOperation(HttpMethod.Get, InfisicalNativeOperationKind.ListFolders,
             Recursive: false);
-        using HttpRequestMessage request = NativeWireBindings.BuildNativeRequest(Connection.Origin, address, operation, null, context.Budget.Token);
-        var outcome = await Connection.Dispatch.ReadResponseAsync(request, context.Budget,
+        using HttpRequestMessage request = NativeWireBindings.BuildNativeRequest(_origin, address, operation, null, context.Budget.Token);
+        var outcome = await _dispatch.ReadResponseAsync(request, context.Budget,
             (response, limit, token) => limit == 0
                 ? ValueTask.FromResult<ListSecretFoldersResult?>(null)
                 : WireMaterialScope.ReadAsync(response, limit, OrganizationWireContext.Default.ListSecretFoldersResult,
@@ -116,5 +116,5 @@ public sealed partial class InfisicalInventoryClient
     /// <summary>Inspects an ID-selected folder and validates its native environment correspondence.</summary>
     public ValueTask<SecretOutcome<InfisicalFolder>> GetFolderAsync(SecretReference target,
         CancellationToken cancellationToken = default) =>
-        OrganizationOperations.FolderOperationAsync(Connection, target, HttpMethod.Get, null, null, null, cancellationToken);
+        _organization.FolderOperationAsync(target, HttpMethod.Get, null, null, null, cancellationToken);
 }

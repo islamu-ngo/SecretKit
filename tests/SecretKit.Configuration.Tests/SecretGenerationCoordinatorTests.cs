@@ -75,6 +75,30 @@ public sealed class SecretGenerationCoordinatorTests
     }
 
     [Test]
+    public async Task RepeatedFinalLeaseDisposalJoinsTheSameClientRetirement()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new Client { OnDispose = () => { entered.SetResult(); return new(release.Task); } };
+        await using var coordinator = Create((_, _) => ValueTask.FromResult(SecretOutcome<Client>.Success(client)));
+        await coordinator.EnableAsync();
+        var lease = coordinator.Acquire()!;
+        await coordinator.DisableAsync();
+        Task first = lease.DisposeAsync().AsTask();
+        Task second;
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            second = lease.DisposeAsync().AsTask();
+            await Assert.That(second.IsCompleted).IsFalse();
+            await Assert.That(coordinator.Acquire()).IsNull();
+        }
+        finally { release.TrySetResult(); }
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(client.Disposals).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task CallbackFailureReleasesOperationPinAndCancellationDoesNotRunCallback()
     {
         var client = new Client();
@@ -214,11 +238,12 @@ public sealed class SecretGenerationCoordinatorTests
     {
         public int Disposals { get; private set; }
         public bool FailDisposal { get; init; }
+        public Func<ValueTask>? OnDispose { get; init; }
         public ValueTask DisposeAsync()
         {
             Disposals++;
             if (FailDisposal) throw new InvalidOperationException("canary-disposal-detail");
-            return ValueTask.CompletedTask;
+            return OnDispose?.Invoke() ?? ValueTask.CompletedTask;
         }
     }
 

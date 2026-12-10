@@ -9,22 +9,20 @@ internal static class InfisicalClientEffects
     private const string Read = "i.runtime.InfisicalClient.ReadAsync";
     private const string ScopedRead = "i.runtime.InfisicalSecretScope.ReadAsync";
     private const string ScopedGet = "i.runtime.InfisicalSecretScope.GetSecretAsync";
-    private const string ScopedTryGet = "i.runtime.InfisicalSecretScope.TryGetSecretAsync";
     private const string Inspect = "i.runtime.InfisicalClient.InspectAsync";
     private const string ScopedInspect = "i.runtime.InfisicalSecretScope.InspectAsync";
     private const string ReadMember = "SecretKit.Infisical.InfisicalSecretClient.ReadAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)";
     private const string ScopedReadMember = "SecretKit.Infisical.InfisicalSecretScope.ReadAsync(System.String,System.Threading.CancellationToken)";
     private const string ScopedGetMember = "SecretKit.Infisical.InfisicalSecretScope.GetSecretAsync(System.String,System.Threading.CancellationToken)";
-    private const string ScopedTryGetMember = "SecretKit.Infisical.InfisicalSecretScope.TryGetSecretAsync(System.String,System.Threading.CancellationToken)";
     private const string InspectMember = "SecretKit.Infisical.InfisicalInventoryClient.InspectAsync(SecretKit.Core.SecretInventoryScope,System.Threading.CancellationToken)";
-    private const string ScopedInspectMember = "SecretKit.Infisical.InfisicalSecretScope.InspectAsync(System.String,System.Threading.CancellationToken)";
+    private const string ScopedInspectMember = "SecretKit.Infisical.InfisicalSecretScope.InspectAsync(System.String,System.Int32,System.Threading.CancellationToken)";
 
     internal static void Register(NativeCaseRegistry registry, NativeEnvironment env,
         IReadOnlyList<NativeCaseDefinition> expected)
     {
         foreach (NativeCaseDefinition definition in expected.Where(d =>
             d.Key.Provider == "Infisical" &&
-            d.Key.Operation is Read or ScopedRead or ScopedGet or ScopedTryGet or Inspect or ScopedInspect))
+            d.Key.Operation is Read or ScopedRead or ScopedGet or Inspect or ScopedInspect))
             registry.Add(new(definition, (probe, token) => InfisicalStaticFamilies.BoundedAsync(probe, token,
                 bounded => ExecuteAsync(env, definition, probe, bounded))));
     }
@@ -36,7 +34,6 @@ internal static class InfisicalClientEffects
         {
             ScopedRead => ScopedReadMember,
             ScopedGet => ScopedGetMember,
-            ScopedTryGet => ScopedTryGetMember,
             Inspect => InspectMember,
             ScopedInspect => ScopedInspectMember,
             _ => ReadMember
@@ -52,11 +49,11 @@ internal static class InfisicalClientEffects
         NativeCaseProbe probe, CancellationToken token)
     {
         string operation = definition.Key.Operation;
-        bool absent = (operation, definition.Key.Variant) == (ScopedTryGet, "latest.Raw.direct.absent");
+        bool absent = (operation, definition.Key.Variant) == (ScopedRead, "latest.Raw.direct.absent");
         (bool pinned, InfisicalResolution resolution, bool imports) = (operation, definition.Key.Variant) switch
         {
-            (ScopedRead, "latest.Raw.direct.scoped-key") or (ScopedGet, "latest.Raw.direct.required-secret") or
-            (ScopedTryGet, "latest.Raw.direct.optional-secret" or "latest.Raw.direct.absent") or
+            (ScopedRead, "latest.Raw.direct.scoped-key" or "latest.Raw.direct.optional-secret" or "latest.Raw.direct.absent") or
+            (ScopedGet, "latest.Raw.direct.required-secret") or
             (Read, "latest.Raw.direct") => (false, InfisicalResolution.Raw, false),
             (Read, "latest.Raw.imports") => (false, InfisicalResolution.Raw, true),
             (Read, "latest.ExpandedReferences.direct") => (false, InfisicalResolution.ExpandedReferences, false),
@@ -155,15 +152,12 @@ internal static class InfisicalClientEffects
             if (operation == Read)
                 return await reader.ReadAsync(fixture.Secret(client, input.Key, version: input.Version,
                     resolution: resolution, imports: imports), ct);
-            var scope = new InfisicalSecretScope(reader, new InfisicalInventoryClient(client),
+            var scope = client.CreateScope(
                 input.Fixture.ProjectId, input.Fixture.Environment, fixture.Folder);
             if (operation == ScopedRead) return await scope.ReadAsync(input.Key, ct);
             try
             {
-                SecretRead? result = operation == ScopedGet ? await scope.GetSecretAsync(input.Key, ct) :
-                    await scope.TryGetSecretAsync(input.Key, ct);
-                return result is null ? SecretOutcome<SecretRead>.Failure(SecretStatus.Absent) :
-                    SecretOutcome<SecretRead>.Success(result);
+                return SecretOutcome<SecretRead>.Success(await scope.GetSecretAsync(input.Key, ct));
             }
             catch (SecretUnavailableException error)
             {
@@ -188,27 +182,31 @@ internal static class InfisicalClientEffects
         await fixture.InitializeAsync(token);
         bool denied = definition.Key.Case == "denied-authority";
         var client = denied ? fixture.Denied : fixture.Runtime;
-        var inventory = new ScopedInventoryWitness(new InfisicalInventoryClient(client), incomplete);
-        var scope = new InfisicalSecretScope(new InfisicalSecretClient(client), inventory,
-            input.Fixture.ProjectId, input.Fixture.Environment, fixture.Folder);
+        var scope = client.CreateScope(input.Fixture.ProjectId, input.Fixture.Environment, fixture.Folder);
+        int maximumItems = incomplete ? 1 : 1000;
         var dispatch = await InfisicalStaticFamilies.DispatchAsync(env, definition, probe,
-            ct => scope.InspectAsync(input.Key, ct), token);
+            ct => scope.InspectAsync(input.Key, maximumItems, ct), token);
         if (!dispatch.Cancelled)
         {
-            var selected = dispatch.Outcome!;
-            if (!denied && incomplete && inventory.Observed is { IsComplete: false } partial &&
-                partial.Items.Any(item => Matches(item, client, fixture, input.Key)))
+            var scan = dispatch.Outcome!;
+            if (denied)
             {
-                probe.Contract(selected.IsSuccess && Matches(selected.Value, client, fixture, input.Key),
-                    NativeFailure.ContractMismatch);
-                probe.Contract(false, NativeFailure.MissingPrerequisite);
+                probe.Contract(scan.Status == SecretStatus.Denied && !scan.TryGetValue(out _), NativeFailure.ContractMismatch);
             }
-            probe.Contract(denied
-                ? selected.Status == SecretStatus.Denied
-                : incomplete
-                    ? AbsenceWitness.Concealed(selected) && inventory.Observed is { IsComplete: false }
-                    : selected.IsSuccess && inventory.Observed is { IsComplete: true } &&
-                        Matches(selected.Value, client, fixture, input.Key), NativeFailure.ContractMismatch);
+            else
+            {
+                probe.Contract(scan.IsSuccess && scan.Value.MaximumItems == maximumItems &&
+                    scan.Value.IsComplete == !incomplete, NativeFailure.ContractMismatch);
+                var selected = scan.Value.Selection;
+                if (incomplete && selected.IsSuccess)
+                {
+                    probe.Contract(Matches(selected.Value, client, fixture, input.Key), NativeFailure.ContractMismatch);
+                    probe.Contract(false, NativeFailure.MissingPrerequisite);
+                }
+                probe.Contract(incomplete
+                    ? AbsenceWitness.Concealed(selected)
+                    : selected.IsSuccess && Matches(selected.Value, client, fixture, input.Key), NativeFailure.ContractMismatch);
+            }
         }
 
         var observer = fixture.Observer;
@@ -224,23 +222,6 @@ internal static class InfisicalClientEffects
             item.Reference.BelongsTo(owner.Authority) && item.Reference.Address is InfisicalSecretAddress address &&
             address.ProjectId == fixture.Input.ProjectId && address.Environment == fixture.Input.Environment &&
             address.Folder == fixture.Folder && address.Key == key && item.Version == "1";
-    }
-
-    private sealed class ScopedInventoryWitness(InfisicalInventoryClient inventory, bool incomplete) : ISecretInventory
-    {
-        internal SecretInventory? Observed { get; private set; }
-
-        public async ValueTask<SecretOutcome<SecretInventory>> InspectAsync(
-            SecretInventoryScope scope, CancellationToken cancellationToken = default)
-        {
-            if (scope is not InfisicalInventoryScope selection || !selection.BelongsTo(inventory.Authority))
-                return SecretOutcome<SecretInventory>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
-            var result = await inventory.InspectAsync(incomplete
-                ? new InfisicalInventoryScope(inventory.Authority, selection.ProjectId, selection.Environment, selection.Folder, 1)
-                : selection, cancellationToken);
-            if (result.IsSuccess) Observed = result.Value;
-            return result;
-        }
     }
 
     private sealed record ScopedInspectionInput(StaticFixtureInput Fixture, string Key)

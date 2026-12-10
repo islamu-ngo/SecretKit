@@ -18,8 +18,8 @@ internal readonly record struct ConfigurationDiagnosticInterval(DateTime Utc, Ti
 
 internal static class ConfigurationDiagnostics
 {
-    private static readonly SecretKitTelemetry Telemetry = new("SecretKit.Extensions.Configuration",
-        "configuration.operation", "configuration.operations", "configuration.duration");
+    private static readonly DiagnosticPublication Publication = new(new("SecretKit.Extensions.Configuration",
+        "configuration.operation", "configuration.operations", "configuration.duration"));
 
     internal static ConfigurationDiagnosticStart? Capture(TimeProvider time)
     {
@@ -43,10 +43,22 @@ internal static class ConfigurationDiagnostics
         catch (Exception) { return null; }
     }
 
-    internal static IDisposable Defer() => Telemetry.Defer();
+    internal static DiagnosticPublication.Scope Hold() => Publication.Hold();
+
+    internal static async ValueTask<T> InvokeHostAsync<T>(DiagnosticPublication.Scope destination, Func<ValueTask<T>> invoke)
+    {
+        using var capture = Publication.Defer(destination);
+        return await invoke().ConfigureAwait(false);
+    }
+
+    internal static async ValueTask DisposeHostAsync(DiagnosticPublication.Scope destination, IAsyncDisposable client)
+    {
+        using var capture = Publication.Defer(destination);
+        await client.DisposeAsync().ConfigureAwait(false);
+    }
 
     internal static void Emit(ConfigurationOperation operation, SecretStatus status, SecretFailureReason reason,
-        ConfigurationTermination termination, ConfigurationState state, ConfigurationDiagnosticInterval? interval)
+        ConfigurationTermination termination, ConfigurationState state, ConfigurationDiagnosticInterval? interval, DiagnosticPublication.Scope? destination = null)
     {
         if (interval is not { } measured) return;
         TagList tags = new()
@@ -55,6 +67,6 @@ internal static class ConfigurationDiagnostics
             { "reason", reason.ToString() }, { "termination", termination.ToString() },
             { "state", state.ToString() }
         };
-        Telemetry.Emit(tags, measured.Utc, measured.Duration, measured.Parent);
+        Publication.Emit(tags, measured.Utc, measured.Duration, measured.Parent, destination);
     }
 }

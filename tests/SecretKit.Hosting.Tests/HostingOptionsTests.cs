@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SecretKit.Core;
+using SecretKit.Extensions.Hosting;
 using SecretKit.Extensions.Hosting.Infisical;
 using SecretKit.Infisical;
 
@@ -443,7 +444,8 @@ public sealed class HostingOptionsTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             Requests++;
-            await Assert.That(request.Options.TryGetValue(SecretKitRequestOptions.NonIdempotentKey, out bool effect) && effect).IsTrue();
+            await Assert.That(request.Options.TryGetValue(SecretKitHttpPipeline.OperationSemanticsKey, out var semantics) &&
+                semantics == SecretOperationSemantics.MayMutate).IsTrue();
             if (BeforeResponse is not null) await BeforeResponse(cancellationToken);
             return new HttpResponseMessage(status)
             {

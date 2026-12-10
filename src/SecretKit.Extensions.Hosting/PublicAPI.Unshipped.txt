@@ -6,3 +6,4 @@ SecretKit.Extensions.Hosting.SecretKitHttpPipeline.CreateClient() -> System.Net.
 SecretKit.Extensions.Hosting.SecretKitHttpPipeline.Dispose() -> void
 SecretKit.Extensions.Hosting.SecretKitHttpPipeline.SecretKitHttpPipeline(string! name, System.Func<System.Net.Http.HttpMessageHandler!>! createPrimary, bool retryReads = false) -> void
 static Microsoft.Extensions.DependencyInjection.SecretKitHttpClientExtensions.AddSecretKitReadRetry(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! client) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
+static SecretKit.Extensions.Hosting.SecretKitHttpPipeline.OperationSemanticsKey.get -> System.Net.Http.HttpRequestOptionsKey<SecretKit.Core.SecretOperationSemantics>

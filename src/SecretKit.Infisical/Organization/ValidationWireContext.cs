@@ -35,12 +35,12 @@ internal sealed partial class ValidationWireContext : JsonSerializerContext;
 public sealed partial class InfisicalPolicyClient
 {
     private ValueTask<SecretOutcome<InfisicalValidationRule>> ValidationOperationAsync(SecretReference target,
-        HttpMethod method, Func<int, byte[]>? payload, InfisicalNativeAuthority? authority, MutationReceipt? receipt,
+        HttpMethod method, Func<int, SecretOutcome<byte[]>>? payload, InfisicalNativeAuthority? authority, MutationReceipt? receipt,
         CancellationToken cancellationToken)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
-        return InfisicalOperationBudget.RunWithBudgetAsync(Connection.OperationTimeout, Connection.Time, InfisicalOperation.Native, ExecuteAsync,
-            () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: Connection.Shutdown, caller: cancellationToken);
+        _admission.Check(cancellationToken);
+        return InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock, InfisicalOperation.Native, ExecuteAsync,
+            () => receipt?.Evidence ?? DispatchEvidence.NotDispatched, shutdown: _admission.Shutdown, caller: cancellationToken);
 
         ValueTask<SecretOutcome<InfisicalValidationRule>> ExecuteAsync(OperationBudget budget)
         {
@@ -129,11 +129,11 @@ public sealed partial class InfisicalPolicyClient
     }
 
     private ValueTask<SecretOutcome<TResult>> ReadValidationAsync<TWire, TResult>(SecretReference target,
-        InfisicalNativeOperation operation, Func<int, byte[]>? payload, InfisicalNativeAuthority? authority,
+        InfisicalNativeOperation operation, Func<int, SecretOutcome<byte[]>>? payload, InfisicalNativeAuthority? authority,
         MutationReceipt? receipt, OperationBudget budget, JsonTypeInfo<TWire> metadata,
         Func<TWire, CancellationToken, TResult> project) where TWire : class, IWireResponse where TResult : class =>
-        Connection.Dispatch.NativeResponseAsync(target, operation, payload, authority, receipt,
-            (request, dispatchBudget) => Connection.Dispatch.ReadResponseAsync<TResult>(request, dispatchBudget, async (response, limit, token) =>
+        _dispatch.NativeResponseAsync(target, operation, payload, authority, receipt,
+            (request, dispatchBudget) => _dispatch.ReadResponseAsync<TResult>(request, dispatchBudget, async (response, limit, token) =>
             {
                 TWire? wire = await WireMaterialScope.ReadAsync(response, limit, metadata, token).ConfigureAwait(false);
                 if (wire is null) return null;
@@ -142,7 +142,7 @@ public sealed partial class InfisicalPolicyClient
                 catch (ArgumentException) { throw new JsonException(); }
 
                 // Only a validated mutation acknowledgement is Applied; this is not enforcement evidence.
-                if (receipt is not null) Connection.Receipts.Record(receipt, DispatchEvidence.Applied);
+                if (receipt is not null) _receipts.Record(receipt, DispatchEvidence.Applied);
                 dispatchBudget.Check();
                 return result;
             }, receipt, target, authority?.Tokens, typedResponse: true), budget);

@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
+using SecretKit.Core;
 
 namespace SecretKit.Internal;
 
@@ -72,16 +73,23 @@ internal static class BoundedJson
         }
     }
 
-    // Fixed-capacity output bounds the encoded body while writing. Empty is the
-    // internal overflow marker: every admitted native body is a JSON object.
-    internal static byte[] Serialize(Action<Utf8JsonWriter> write, int maximum)
+    internal static SecretOutcome<byte[]> Serialize(Action<Utf8JsonWriter> write, int maximum)
     {
         using var buffer = new BoundedRequestBuffer(maximum);
         try
         {
             using (var writer = new Utf8JsonWriter(buffer)) write(writer);
-            return buffer.ToArray();
+            return buffer.WrittenSpan.IsEmpty
+                ? SecretOutcome<byte[]>.Failure(SecretStatus.Invalid)
+                : SecretOutcome<byte[]>.Success(buffer.ToArray());
         }
-        catch (NotSupportedException) { return []; }
+        catch (RequestBodyBudgetExceededException)
+        {
+            return SecretOutcome<byte[]>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
+        }
+        catch (Exception error) when (error is NotSupportedException or JsonException)
+        {
+            return SecretOutcome<byte[]>.Failure(SecretStatus.Invalid);
+        }
     }
 }

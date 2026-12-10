@@ -58,6 +58,7 @@ public sealed class ConfigurationTests
         using var loader = CreateLoader(reader);
         await loader.RefreshAsync();
         using var old = loader.Acquire();
+        using var sibling = loader.Acquire();
         using SecretRead first = old.Read("first");
         using SecretRead second = old.Read("first");
         string original = first.Material.Reveal();
@@ -76,6 +77,8 @@ public sealed class ConfigurationTests
         old.Dispose();
         old.Dispose();
         await Assert.That(() => old.Read("first")).Throws<ObjectDisposedException>();
+        using SecretRead fromSibling = sibling.Read("first");
+        await Assert.That(fromSibling.Material.Reveal()).IsEqualTo(original);
         await Assert.That(second.Material.Reveal()).IsEqualTo(original);
         await Assert.That(() => loader.Acquire()).Throws<ObjectDisposedException>();
     }

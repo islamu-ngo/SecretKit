@@ -309,10 +309,10 @@ public sealed partial class InfisicalSecretClient
         IReadOnlyList<InfisicalBulkSecret> inputs, InfisicalNativeAuthority authority, InfisicalBulkReceipt receipt,
         HttpMethod method, InfisicalBulkUpdateMode mode, CancellationToken cancellationToken)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunWithBudgetAsync(Connection.OperationTimeout, Connection.Time,
+        _admission.Check(cancellationToken);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock,
             InfisicalOperation.Native, ExecuteAsync, () => receipt?.Envelope.Evidence ?? DispatchEvidence.NotDispatched,
-            shutdown: Connection.Shutdown, caller: cancellationToken).ConfigureAwait(false);
+            shutdown: _admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
         async ValueTask<SecretOutcome<InfisicalBulkObservation>> ExecuteAsync(OperationBudget budget)
         {
@@ -320,7 +320,7 @@ public sealed partial class InfisicalSecretClient
             budget.Check();
             if (!Enum.IsDefined(mode) || inputs.Count is < 1 or > 128 || inputs.Any(input => input is null) ||
                 receipt is null || target.Address is not InfisicalBulkAddress address ||
-                !Connection.Dispatch.NativeTargetValid(target, authority, receipt.Envelope))
+                !_dispatch.NativeTargetValid(target, authority, receipt.Envelope))
             {
                 return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Invalid);
             }
@@ -344,7 +344,7 @@ public sealed partial class InfisicalSecretClient
                         (input.Metadata?.Sum(item => (long)item.Key.Length + (item.Value?.Length ?? 0)) ?? 0) +
                         (input.TagIds?.Sum(id => (long)id.Length) ?? 0) +
                         (input.CreationMetadata?.Sum(pair => (long)pair.Key.Length + pair.Value.Length) ?? 0);
-                    if (inputCharacters > Connection.RequestLimit)
+                    if (inputCharacters > _requestLimit)
                     {
                         return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
                     }
@@ -368,7 +368,7 @@ public sealed partial class InfisicalSecretClient
                     if (input.Material is not null)
                     {
                         int materialBytes = input.Material.GetUtf8ByteCount();
-                        if (materialBytes > Connection.RequestLimit - inputCharacters)
+                        if (materialBytes > _requestLimit - inputCharacters)
                         {
                             return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
                         }
@@ -399,7 +399,7 @@ public sealed partial class InfisicalSecretClient
                 {
                     return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
                 }
-                Connection.Receipts.Record(receipt.Envelope, DispatchEvidence.Pending);
+                _receipts.Record(receipt.Envelope, DispatchEvidence.Pending);
                 for (int index = 0; index < owned.Length; index++)
                     receipt.RecordItem(index, DispatchEvidence.Pending, null);
                 return SecretOutcome<InfisicalBulkObservation>.Success(new(receipt.Items, approval.Id));
@@ -430,7 +430,7 @@ public sealed partial class InfisicalSecretClient
                     version.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
             var result = new InfisicalBulkObservation(receipt.Items, null);
-            if (result.AllApplied) { Connection.Receipts.Record(receipt.Envelope, DispatchEvidence.Applied); }
+            if (result.AllApplied) { _receipts.Record(receipt.Envelope, DispatchEvidence.Applied); }
             return SecretOutcome<InfisicalBulkObservation>.Success(result);
         }
     }
@@ -438,10 +438,10 @@ public sealed partial class InfisicalSecretClient
     private sealed record BulkRead(BulkAcknowledgement Acknowledgement, int? FirstDuplicateRow);
 
     private ValueTask<SecretOutcome<BulkRead>> ReadBulkAcknowledgementAsync(SecretReference target,
-        HttpMethod method, Func<int, byte[]> serialize, InfisicalNativeAuthority authority,
+        HttpMethod method, Func<int, SecretOutcome<byte[]>> serialize, InfisicalNativeAuthority authority,
         InfisicalBulkReceipt receipt, OperationBudget budget) =>
-        Connection.Dispatch.NativeResponseAsync(target, new(method), serialize, authority, receipt.Envelope,
-            (request, dispatchBudget) => Connection.Dispatch.ReadResponseAsync<BulkRead>(request, dispatchBudget,
+        _dispatch.NativeResponseAsync(target, new(method), serialize, authority, receipt.Envelope,
+            (request, dispatchBudget) => _dispatch.ReadResponseAsync<BulkRead>(request, dispatchBudget,
                 async (response, limit, token) =>
                 {
                     var rows = new JsonRowEvidence("secrets");
@@ -458,7 +458,7 @@ public sealed partial class InfisicalSecretClient
                     return acknowledgement is null ? null : new(acknowledgement, rows.FirstDuplicateRow);
                 }, receipt.Envelope, target, authority.Tokens, receipt, typedResponse: true), budget);
 
-    private static Func<int, byte[]> SerializeBulkPayload(InfisicalBulkAddress address, InfisicalBulkSecret[] owned,
+    private static Func<int, SecretOutcome<byte[]>> SerializeBulkPayload(InfisicalBulkAddress address, InfisicalBulkSecret[] owned,
         SecretMaterial?[] copiedMaterials, HttpMethod method, InfisicalBulkUpdateMode mode) =>
         maximum =>
         {

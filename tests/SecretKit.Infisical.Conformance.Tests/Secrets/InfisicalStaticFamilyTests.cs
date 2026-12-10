@@ -198,10 +198,10 @@ public sealed class InfisicalStaticFamilyTests
     [Arguments("GetSecretAsync", "denied-authority")]
     [Arguments("GetSecretAsync", "cancellation-boundary")]
     [Arguments("GetSecretAsync", "independent-effect")]
-    [Arguments("TryGetSecretAsync", "selected-contract")]
-    [Arguments("TryGetSecretAsync", "denied-authority")]
-    [Arguments("TryGetSecretAsync", "cancellation-boundary")]
-    [Arguments("TryGetSecretAsync", "independent-effect")]
+    [Arguments("optional", "selected-contract")]
+    [Arguments("optional", "denied-authority")]
+    [Arguments("optional", "cancellation-boundary")]
+    [Arguments("optional", "independent-effect")]
     [Arguments("absent", "selected-contract")]
     [Arguments("absent", "denied-authority")]
     [Arguments("absent", "cancellation-boundary")]
@@ -211,13 +211,13 @@ public sealed class InfisicalStaticFamilyTests
         await using var backend = new OfflineBackend("good");
         bool absent = route == "absent";
         bool denied = caseName == "denied-authority";
-        string method = absent ? "TryGetSecretAsync" : route;
+        string method = route is "optional" or "absent" ? "ReadAsync" : route;
         string variant = route switch
         {
             "direct" => "latest.Raw.direct",
             "ReadAsync" => "latest.Raw.direct.scoped-key",
             "GetSecretAsync" => "latest.Raw.direct.required-secret",
-            "TryGetSecretAsync" => "latest.Raw.direct.optional-secret",
+            "optional" => "latest.Raw.direct.optional-secret",
             "absent" => "latest.Raw.direct.absent",
             _ => throw new ArgumentOutOfRangeException(nameof(route))
         };
@@ -254,7 +254,7 @@ public sealed class InfisicalStaticFamilyTests
         var definition = new NativeCaseDefinition(new("Infisical", "i.runtime.InfisicalSecretScope.InspectAsync",
             incomplete ? "direct-folder.metadata.incomplete-missing-unknown" : "direct-folder.metadata.selected-key",
             "local", caseName),
-            "SecretKit.Infisical.InfisicalSecretScope.InspectAsync(System.String,System.Threading.CancellationToken)");
+            "SecretKit.Infisical.InfisicalSecretScope.InspectAsync(System.String,System.Int32,System.Threading.CancellationToken)");
         var fixture = !incomplete ? Fixture(new StaticSeed("TARGET", "seed")) :
             mode == "target-first" ? Fixture(new("TARGET", "seed"), new("FIRST", "unselected")) :
             Fixture(new("FIRST", "unselected"), new("TARGET", "seed"));

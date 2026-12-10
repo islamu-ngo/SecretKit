@@ -25,6 +25,7 @@ SecretKit.Core.DispatchEvidence.Pending = 3 -> SecretKit.Core.DispatchEvidence
 SecretKit.Core.DispatchEvidence.PossiblyDispatched = 1 -> SecretKit.Core.DispatchEvidence
 SecretKit.Core.DispatchEvidence.Rejected = 4 -> SecretKit.Core.DispatchEvidence
 SecretKit.Core.ISecretInventory
+SecretKit.Core.ISecretInventory.Authority.get -> SecretKit.Core.SecretAuthority!
 SecretKit.Core.ISecretInventory.InspectAsync(SecretKit.Core.SecretInventoryScope! scope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Core.SecretInventory!>!>
 SecretKit.Core.ISecretReader
 SecretKit.Core.ISecretReader.Authority.get -> SecretKit.Core.SecretAuthority!
@@ -95,7 +96,9 @@ SecretKit.Core.SecretInventory.StartedAt.get -> System.DateTimeOffset
 SecretKit.Core.SecretInventoryScope
 SecretKit.Core.SecretInventoryScope.BelongsTo(SecretKit.Core.SecretAuthority! authority) -> bool
 SecretKit.Core.SecretInventoryScope.SecretInventoryScope(SecretKit.Core.SecretAuthority! authority) -> void
-SecretKit.Core.SecretKitRequestOptions
+SecretKit.Core.SecretOperationSemantics
+SecretKit.Core.SecretOperationSemantics.MayMutate = 0 -> SecretKit.Core.SecretOperationSemantics
+SecretKit.Core.SecretOperationSemantics.ReadOnly = 1 -> SecretKit.Core.SecretOperationSemantics
 SecretKit.Core.SecretMaterial
 SecretKit.Core.SecretMaterial.Copy() -> SecretKit.Core.SecretMaterial!
 SecretKit.Core.SecretMaterial.Dispose() -> void
@@ -177,13 +180,11 @@ SecretKit.Core.SecretValidity.Valid = 0 -> SecretKit.Core.SecretValidity
 static SecretKit.Core.SecretCapabilityEvidence.operator !=(SecretKit.Core.SecretCapabilityEvidence? left, SecretKit.Core.SecretCapabilityEvidence? right) -> bool
 static SecretKit.Core.SecretCapabilityEvidence.operator ==(SecretKit.Core.SecretCapabilityEvidence? left, SecretKit.Core.SecretCapabilityEvidence? right) -> bool
 static SecretKit.Core.SecretCorrelationId.TryCreate(string? value, out SecretKit.Core.SecretCorrelationId? correlation) -> bool
-static SecretKit.Core.SecretKitRequestOptions.NonIdempotentKey.get -> System.Net.Http.HttpRequestOptionsKey<bool>
 static SecretKit.Core.SecretMaterial.FromText(System.ReadOnlySpan<char> text) -> SecretKit.Core.SecretMaterial!
 static SecretKit.Core.SecretMaterial.FromUtf8(System.ReadOnlySpan<byte> utf8) -> SecretKit.Core.SecretMaterial!
 static SecretKit.Core.SecretOutcome<T>.Failure(SecretKit.Core.SecretStatus status, System.TimeSpan? retryAfter = null, SecretKit.Core.SecretFailureReason reason = SecretKit.Core.SecretFailureReason.None, SecretKit.Core.SecretCorrelationId? correlationId = null) -> SecretKit.Core.SecretOutcome<T>!
 static SecretKit.Core.SecretOutcome<T>.Success(T value) -> SecretKit.Core.SecretOutcome<T>!
 static SecretKit.Core.SecretReaderExtensions.GetSecretAsync(this SecretKit.Core.ISecretReader! reader, SecretKit.Core.SecretReference! reference, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretRead!>
-static SecretKit.Core.SecretReaderExtensions.TryGetSecretAsync(this SecretKit.Core.ISecretReader! reader, SecretKit.Core.SecretReference! reference, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretRead?>
 static SecretKit.Core.SecretStatusExtensions.IsSuccess(this SecretKit.Core.SecretStatus status) -> bool
 static SecretKit.Core.SecretStatusExtensions.IsTransientFailure(this SecretKit.Core.SecretStatus status) -> bool
 static SecretKit.Core.SecretStatusExtensions.RequiresReauthentication(this SecretKit.Core.SecretStatus status) -> bool

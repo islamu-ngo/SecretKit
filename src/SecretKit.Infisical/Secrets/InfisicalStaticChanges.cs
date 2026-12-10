@@ -59,10 +59,10 @@ public sealed partial class InfisicalSecretClient
     private async ValueTask<SecretOutcome<InfisicalStaticChange>> ChangeValueAsync(SecretReference target,
         SecretMaterial material, MutationReceipt receipt, HttpMethod method, CancellationToken cancellationToken)
     {
-        Connection.ThrowIfDisposed(cancellationToken);
-        return await InfisicalOperationBudget.RunWithBudgetAsync(Connection.OperationTimeout, Connection.Time,
+        _admission.Check(cancellationToken);
+        return await InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock,
             InfisicalOperation.StaticMutation, ExecuteAsync, () => receipt?.Evidence ?? DispatchEvidence.NotDispatched,
-            shutdown: Connection.Shutdown, caller: cancellationToken).ConfigureAwait(false);
+            shutdown: _admission.Shutdown, caller: cancellationToken).ConfigureAwait(false);
 
         async ValueTask<SecretOutcome<InfisicalStaticChange>> ExecuteAsync(OperationBudget budget)
         {
@@ -71,7 +71,7 @@ public sealed partial class InfisicalSecretClient
             ArgumentNullException.ThrowIfNull(receipt);
             budget.Check();
             if (!target.BelongsTo(Authority) || target.Address is not InfisicalSecretAddress address ||
-                !Connection.Receipts.Owns(receipt) || !receipt.IsFor(target) || receipt.Evidence != DispatchEvidence.NotDispatched)
+                !_receipts.Owns(receipt) || !receipt.IsFor(target) || receipt.Evidence != DispatchEvidence.NotDispatched)
             {
                 return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Invalid);
             }
@@ -83,13 +83,13 @@ public sealed partial class InfisicalSecretClient
             }
 
             // Copy before awaiting token/network work; the caller continues owning its original.
-            if (material.GetUtf8ByteCount() > Connection.RequestLimit)
+            if (material.GetUtf8ByteCount() > _requestLimit)
                 return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Invalid,
                     reason: SecretFailureReason.RequestTooLarge);
-            byte[] payload;
+            SecretOutcome<byte[]> serialized;
             using (SecretMaterial owned = material.Copy())
             {
-                payload = InfisicalOperationBudget.Serialize(writer =>
+                serialized = InfisicalOperationBudget.Serialize(writer =>
                 {
                     writer.WriteStartObject();
                     writer.WriteString("projectId", address.ProjectId);
@@ -99,18 +99,15 @@ public sealed partial class InfisicalSecretClient
                     writer.WriteString("type", "shared");
                     writer.WriteBoolean("skipMultilineEncoding", true);
                     writer.WriteEndObject();
-                }, Connection.RequestLimit);
+                }, _requestLimit);
             }
-            if (payload.Length == 0)
-            {
-                CryptographicOperations.ZeroMemory(payload);
-                return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
-            }
+            if (!serialized.IsSuccess) return serialized.ConvertFailure<InfisicalStaticChange>();
+            byte[] payload = serialized.Value;
 
             IDisposable operationLease;
             try
             {
-                operationLease = Connection.Drain.Enter();
+                operationLease = _admission.Enter();
             }
             catch
             {
@@ -133,7 +130,7 @@ public sealed partial class InfisicalSecretClient
                 async ValueTask<SecretOutcome<InfisicalStaticChange>> ReadChangeAsync<T>(JsonTypeInfo<T> metadata)
                     where T : StaticMutationAcknowledgement, IWireResponse
                 {
-                    var result = await Connection.Dispatch.ReadResponseAsync(request, budget,
+                    var result = await _dispatch.ReadResponseAsync(request, budget,
                         (response, limit, token) => WireMaterialScope.ReadAcknowledgementAsync(response, limit, metadata, token),
                         receipt, target, typedResponse: true).ConfigureAwait(false);
                     return result.IsSuccess
@@ -156,7 +153,7 @@ public sealed partial class InfisicalSecretClient
         {
             if (!acknowledgement.HasSecret && approval.IsUnmerged && Guid.TryParse(approval.Id, out _))
             {
-                Connection.Receipts.Record(receipt, DispatchEvidence.Pending);
+                _receipts.Record(receipt, DispatchEvidence.Pending);
                 return SecretOutcome<InfisicalStaticChange>.Success(new(
                     InfisicalChangeDisposition.SubmittedForApproval, null, approval.Id));
             }
@@ -168,7 +165,7 @@ public sealed partial class InfisicalSecretClient
             (!secret.HasType || secret.Type == "shared") &&
             secret.Version.PositiveInt32 is { } version)
         {
-            Connection.Receipts.Record(receipt, DispatchEvidence.Applied);
+            _receipts.Record(receipt, DispatchEvidence.Applied);
             return SecretOutcome<InfisicalStaticChange>.Success(new(
                 InfisicalChangeDisposition.Applied, version.ToString(CultureInfo.InvariantCulture), null));
         }

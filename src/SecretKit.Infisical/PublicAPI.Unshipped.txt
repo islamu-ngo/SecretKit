@@ -801,10 +801,12 @@ SecretKit.Infisical.InfisicalSecretRevision.Equals(SecretKit.Infisical.Infisical
 SecretKit.Infisical.InfisicalSecretRevision.Version.get -> int
 SecretKit.Infisical.InfisicalSecretScope
 SecretKit.Infisical.InfisicalSecretScope.GetSecretAsync(string! key, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretRead!>
-SecretKit.Infisical.InfisicalSecretScope.InfisicalSecretScope(SecretKit.Core.ISecretReader! reader, SecretKit.Core.ISecretInventory! inventory, string! projectId, string! environment, string! folder = "/") -> void
-SecretKit.Infisical.InfisicalSecretScope.InspectAsync(string! key, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Core.SecretObservation!>!>
+SecretKit.Infisical.InfisicalSecretScope.InspectAsync(string! key, int maximumItems = 1000, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Infisical.InfisicalScopedInspection!>!>
 SecretKit.Infisical.InfisicalSecretScope.ReadAsync(string! key, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.Core.SecretRead!>!>
-SecretKit.Infisical.InfisicalSecretScope.TryGetSecretAsync(string! key, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretRead?>
+SecretKit.Infisical.InfisicalScopedInspection
+SecretKit.Infisical.InfisicalScopedInspection.IsComplete.get -> bool
+SecretKit.Infisical.InfisicalScopedInspection.MaximumItems.get -> int
+SecretKit.Infisical.InfisicalScopedInspection.Selection.get -> SecretKit.Core.SecretOutcome<SecretKit.Core.SecretObservation!>!
 SecretKit.Infisical.InfisicalSecretType
 SecretKit.Infisical.InfisicalSecretType.Personal = 1 -> SecretKit.Infisical.InfisicalSecretType
 SecretKit.Infisical.InfisicalSecretType.Shared = 0 -> SecretKit.Infisical.InfisicalSecretType

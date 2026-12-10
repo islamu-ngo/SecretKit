@@ -5,6 +5,9 @@ namespace SecretKit.Core;
 /// <summary>Enumerates metadata, not secret material or delivery permission.</summary>
 public interface ISecretInventory
 {
+    /// <summary>Gets the instance authority to which this inventory is bound.</summary>
+    SecretAuthority Authority { get; }
+
     /// <summary>Collects value-free observations within the selected authority and scope.</summary>
     /// <param name="scope">Provider-owned selection bound to the inventory adapter's authority.</param>
     /// <param name="cancellationToken">Cancels collection; cancellation propagates rather than becoming an absence.</param>

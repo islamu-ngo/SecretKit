@@ -270,19 +270,12 @@ public sealed partial class InfisicalProofAuthentication : IDisposable
                 _binding.BindRequest(request);
                 DateTimeOffset sentAt = _time.GetUtcNow();
                 budget.Check();
-                request.Options.Set(SecretKitRequestOptions.NonIdempotentKey, true);
+                HttpOperationMetadata.MarkMutation(request);
                 if (!receipt.TryBeginDispatch()) return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Invalid);
-                using HttpResponseMessage response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
+                using HttpResponseMessage response = await InfisicalDiagnostics.InvokeHostAsync<HttpResponseMessage>(budget, () => new(_wire.SendAsync(request, operationToken))).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
-                    SecretStatus status = response.StatusCode switch
-                    {
-                        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => SecretStatus.Denied,
-                        HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity => SecretStatus.Invalid,
-                        HttpStatusCode.TooManyRequests => SecretStatus.Throttled,
-                        HttpStatusCode.ServiceUnavailable => SecretStatus.Unavailable,
-                        _ => SecretStatus.Unknown
-                    };
+                    SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
                     if ((int)response.StatusCode is >= 400 and < 500 && status != SecretStatus.Unknown)
                         receipt.Record(DispatchEvidence.Rejected);
                     return await InfisicalFailureResponse.ReadAsync<InfisicalProofLogin>(response,

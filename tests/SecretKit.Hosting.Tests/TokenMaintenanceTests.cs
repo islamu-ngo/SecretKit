@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Extensions.Hosting;
 using SecretKit.Extensions.Hosting.Infisical;
 using SecretKit.Infisical;
 
@@ -248,7 +249,8 @@ public sealed class TokenMaintenanceTests
         {
             await Assert.That(request.Method).IsEqualTo(HttpMethod.Post);
             await Assert.That(request.RequestUri!.AbsolutePath).IsEqualTo("/api/v1/auth/token/renew");
-            await Assert.That(request.Options.TryGetValue(SecretKitRequestOptions.NonIdempotentKey, out bool effect) && effect).IsTrue();
+            await Assert.That(request.Options.TryGetValue(SecretKitHttpPipeline.OperationSemanticsKey, out var semantics) &&
+                semantics == SecretOperationSemantics.MayMutate).IsTrue();
             await Assert.That(request.Headers.Authorization).IsNull();
             using var body = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(token));
             supplied = body.RootElement.GetProperty("accessToken").GetString();

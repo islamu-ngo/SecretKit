@@ -245,16 +245,7 @@ public sealed class ManagementClient
             }
             if ((int)response.StatusCode != request.SuccessStatus)
             {
-                SecretStatus status = response.StatusCode switch
-                {
-                    HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity => SecretStatus.Invalid,
-                    HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => SecretStatus.Denied,
-                    HttpStatusCode.NotFound => SecretStatus.Unknown,
-                    HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed => SecretStatus.Conflict,
-                    HttpStatusCode.TooManyRequests => SecretStatus.Throttled,
-                    HttpStatusCode.ServiceUnavailable => SecretStatus.Unavailable,
-                    _ => SecretStatus.Unknown
-                };
+                SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalManagement);
                 if (status == SecretStatus.Conflict)
                 {
                     receipt?.Record(DispatchEvidence.Conflict);

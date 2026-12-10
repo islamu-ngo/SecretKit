@@ -1,0 +1,24 @@
+<Project>
+  <!-- Imported by sibling src projects only. Keep the original relative Compile
+       identities and Internal/ links; no shared code becomes an assembly reference. -->
+  <PropertyGroup>
+    <_SharedHttp>../Shared/SecretKit.Http.Internal</_SharedHttp>
+  </PropertyGroup>
+  <ItemGroup>
+    <_HttpLimits Include="$(_SharedHttp)/TransferLimits.cs" />
+    <_OriginPolicy Include="$(_SharedHttp)/OriginPolicy.cs" />
+    <_HttpStatus Include="$(_SharedHttp)/HttpStatusClassifier.cs" />
+    <_HttpOrigin Include="@(_HttpLimits);@(_OriginPolicy);@(_HttpStatus)" />
+    <_HttpCore Include="@(_HttpLimits);@(_HttpStatus);$(_SharedHttp)/BoundedResponseStream.cs;$(_SharedHttp)/SecretKitSocketsHandlerFactory.cs;$(_SharedHttp)/OperationBudget.cs;$(_SharedHttp)/OperationTiming.cs" />
+    <_HttpManagement Include="@(_HttpCore);@(_OriginPolicy);$(_SharedHttp)/HttpTransportBinding.cs;$(_SharedHttp)/BoundedJson.cs;$(_SharedHttp)/BoundedRequestBuffer.cs;$(_SharedHttp)/StreamingJson.cs;$(_SharedHttp)/StreamingJsonValidator.cs;$(_SharedHttp)/BearerHeader.cs;$(_SharedHttp)/HttpFailureResponse.cs" />
+    <_HttpRetry Include="$(_SharedHttp)/HttpAttemptLimit.cs;$(_SharedHttp)/HttpOperationMetadata.cs" />
+    <_HttpRuntime Include="@(_HttpManagement);@(_HttpRetry);$(_SharedHttp)/AsyncOperationDrain.cs" />
+    <_InfisicalWire Include="../Shared/SecretKit.Infisical.Internal/WireJson.cs;../Shared/SecretKit.Infisical.Internal/WireUuidConverters.cs" />
+
+    <!-- Telemetry is common to all seven importers. Each selects at most one
+         dependency-closed HTTP profile; only Infisical selects its wire helpers. -->
+    <Compile Include="../Shared/SecretKit.Telemetry.Internal/SecretKitTelemetry.cs" Link="Internal/SecretKitTelemetry.cs" />
+    <Compile Condition="'$(SecretKitSharedHttp)' != ''" Include="@(_Http$(SecretKitSharedHttp))" Link="Internal/%(Filename)%(Extension)" />
+    <Compile Condition="'$(SecretKitSharedInfisicalWire)' == 'true'" Include="@(_InfisicalWire)" Link="Internal/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

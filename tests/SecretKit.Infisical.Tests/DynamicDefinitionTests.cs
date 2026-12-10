@@ -7,6 +7,37 @@ namespace SecretKit.Infisical.Tests;
 public sealed class DynamicDefinitionTests
 {
     [Test]
+    public async Task SharedConnectionAndEqualNamesDoNotAuthorizeAnotherFacadeOrTarget()
+    {
+        using var wire = new DynamicWireFixture();
+        await using var connection = wire.Connection();
+        var scope = wire.Scope;
+        await using var owner = new InfisicalDynamicClient(connection, scope);
+        await using var sibling = new InfisicalDynamicClient(connection, scope);
+        var target = owner.Definition("selected");
+        var sameName = owner.Definition(target.Name);
+        var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
+        using var profile = new NativeSqlDefinitionProfile(NativeSqlEngine.Postgres, "db.test", 5432,
+            DynamicWireFixture.Material(), DynamicWireFixture.Material(), "db", "create", "revoke");
+        var ttl = new InfisicalLeaseDuration(TimeSpan.FromMinutes(1));
+
+        var foreign = await sibling.CreateDefinitionAsync(target, profile, ttl, null, receipt);
+        var differentTarget = await owner.CreateDefinitionAsync(sameName, profile, ttl, null, receipt);
+
+        await Assert.That(foreign.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(foreign.Reason).IsEqualTo(SecretFailureReason.AuthorityMismatch);
+        await Assert.That(differentTarget.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(differentTarget.Reason).IsEqualTo(SecretFailureReason.None);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
+        await Assert.That(wire.TokenCalls).IsEqualTo(0);
+        await Assert.That(wire.SendCount).IsEqualTo(0);
+
+        var accepted = await owner.CreateDefinitionAsync(target, profile, ttl, null, receipt);
+        await Assert.That(accepted.Value.Target).IsSameReferenceAs(target);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
+    }
+
+    [Test]
     public async Task SingleItemBudgetAdmitsNestedDefinitionThroughReadMutationAndAcquisition()
     {
         using var wire = new DynamicWireFixture();
@@ -363,6 +394,30 @@ public sealed class DynamicDefinitionTests
         await Assert.That(JsonSerializer.Serialize(patch).Contains(material, StringComparison.Ordinal)).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(wire.LeaseCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task UnsupportedRequestSerializationIsInvalidWithoutClaimingSizeOrDispatch()
+    {
+        using var wire = new DynamicWireFixture();
+        await using var connection = wire.Connection();
+        await using var client = new InfisicalDynamicClient(connection, wire.Scope);
+        await using var state = connection.CreateDynamicState(client, maximumItems: 128);
+        var sender = connection.CreateDynamicWire(wire.Scope, state);
+        var target = client.Definition("serialization");
+        var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
+        using var budget = new InfisicalOperationBudget(TimeSpan.FromMinutes(1), TimeProvider.System, default);
+        var intent = new InfisicalNativeRequestIntent(HttpMethod.Post, "/api/v1/dynamic-secrets");
+
+        var result = await sender.SendCoreAsync<string>(intent,
+            _ => throw new InvalidOperationException("Request must not be constructed."),
+            maximum => InfisicalOperationBudget.Serialize(
+                _ => throw new NotSupportedException("Opaque serializer detail."), maximum),
+            receipt, budget, (_, _) => throw new InvalidOperationException("Response must not be read."));
+
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.None);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
 
     [Test]

@@ -61,6 +61,27 @@ public sealed class AuthenticationEnvelopeTests
     }
 
     [Test]
+    public async Task ValidCredentialExceedingRequestBytesIsTooLargeWithoutDispatch()
+    {
+        using var material = SecretMaterial.FromText(new string('a', 2048));
+        using var wire = new FailureEvidenceTests.Wire(_ => throw new InvalidOperationException("Unexpected dispatch."));
+        using var client = new InfisicalUniversalAuthentication(new("https://auth.test"),
+            new InfisicalNetworkOptions
+            {
+                MaximumRequestBytes = 1024,
+                Transport = InfisicalTransportOptions.HostControlled(wire)
+            });
+        var receipt = client.CreateReceipt();
+
+        var result = await client.LoginAsync("client", material, receipt);
+
+        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.RequestTooLarge);
+        await Assert.That(wire.Requests).IsEqualTo(0);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
+    }
+
+    [Test]
     [Arguments("read")]
     [Arguments("login")]
     [Arguments("renew")]

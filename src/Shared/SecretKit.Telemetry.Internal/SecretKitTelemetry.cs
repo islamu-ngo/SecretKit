@@ -28,65 +28,14 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
     private Instruments? _instruments;
     private sealed record Instruments(Meter Meter, Counter<long> Operations, Histogram<double> Duration);
     private readonly AsyncLocal<bool> _emitting = new();
-    private readonly AsyncLocal<Scope?> _deferred = new();
-    internal readonly record struct Record(TagList Tags, DateTime StartUtc, TimeSpan Duration, ActivityContext Parent);
+    internal readonly record struct Observation(TagList Tags, DateTime StartUtc, TimeSpan Duration, ActivityContext Parent);
 
-    internal Scope Defer()
-    {
-        var scope = new Scope(this, _deferred.Value);
-        _deferred.Value = scope;
-        return scope;
-    }
+    internal bool IsObserving => _emitting.Value;
 
-    // Detach before invoking observers. Children carrying a closed lexical
-    // scope forward to its parent, including when that parent has also closed.
-    internal sealed class Scope(SecretKitTelemetry owner, Scope? parent) : IDisposable
-    {
-        private readonly Lock _gate = new();
-        private List<Record>? _records = [];
+    internal Exception? Emit(TagList tags, DateTime startUtc, TimeSpan duration, ActivityContext parent) =>
+        Emit(new Observation(tags, startUtc, duration, parent));
 
-        internal Exception? Submit(Record record)
-        {
-            lock (_gate)
-            {
-                if (_records is not null)
-                {
-                    _records.Add(record);
-                    return null;
-                }
-            }
-            return parent is not null ? parent.Submit(record) : owner.Export(record);
-        }
-
-        // A lexical Dispose has no custody of the result or exception in flight.
-        // Only an owner still holding its unpublished result may propagate this fault.
-        public void Dispose() => Finish();
-
-        internal Exception? Finish()
-        {
-            List<Record>? records;
-            lock (_gate) { records = _records; _records = null; }
-            if (records is null) return null;
-            owner._deferred.Value = parent;
-            Exception? first = null;
-            foreach (Record record in records)
-            {
-                var failure = parent is not null ? parent.Submit(record) : owner.Export(record);
-                first ??= failure;
-            }
-            return first;
-        }
-    }
-
-    internal void Emit(TagList tags, DateTime startUtc, TimeSpan duration, ActivityContext parent)
-    {
-        if (_emitting.Value) return;
-        var record = new Record(tags, startUtc, duration, parent);
-        if (_deferred.Value is { } scope) scope.Submit(record);
-        else Export(record);
-    }
-
-    private Exception? Export(Record record)
+    internal Exception? Emit(Observation record)
     {
         if (_emitting.Value) return null;
         try { RunExport(record); }
@@ -98,7 +47,7 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
         return null;
     }
 
-    private void RunExport(Record record)
+    private void RunExport(Observation record)
     {
         // Restoring Activity.Current via its setter cannot restore a parent
         // stopped by host code. Run callbacks in a copied ExecutionContext so
@@ -119,7 +68,7 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
         }, null);
     }
 
-    private void ExportIsolated(Record record)
+    private void ExportIsolated(Observation record)
     {
         _emitting.Value = true;
         try
@@ -212,4 +161,85 @@ internal sealed class SecretKitTelemetry(string sourceName, string activityName,
             if (FatalException.Find(secondary) is not null) FatalException.RecordDiagnosticFailure();
         }
     }
+}
+
+// Lexical compatibility for domains that can call other operations through host callbacks.
+// This collects only completed metadata. The synchronous observer boundary owns no queue.
+internal sealed class DiagnosticPublication(SecretKitTelemetry telemetry)
+{
+    private readonly AsyncLocal<Scope?> _lexical = new();
+
+    internal Scope Defer(Scope? handoff = null) => new(this, _lexical.Value, lexical: true, handoff);
+
+    // Explicit owner handoff: the owner chooses when to publish, without installing an ambient scope.
+    internal Scope Hold() => new(this, _lexical.Value, lexical: false);
+
+    internal Exception? Emit(TagList tags, DateTime startUtc, TimeSpan duration, ActivityContext parent, Scope? destination = null)
+    {
+        if (telemetry.IsObserving) return null;
+        var observation = new SecretKitTelemetry.Observation(tags, startUtc, duration, parent);
+        return (destination ?? _lexical.Value) is { } scope ? scope.Submit(observation) : telemetry.Emit(observation);
+    }
+
+    internal sealed class Scope : IDisposable
+    {
+        private readonly DiagnosticPublication _owner;
+        private readonly Scope? _parent;
+        private readonly bool _lexical;
+        private readonly Lock _gate = new();
+        private List<SecretKitTelemetry.Observation>? _observations = [];
+        private Scope? _handoff;
+
+        internal Scope(DiagnosticPublication owner, Scope? parent, bool lexical, Scope? handoff = null)
+        {
+            _owner = owner;
+            _parent = parent;
+            _lexical = lexical;
+            _handoff = handoff;
+            if (lexical) owner._lexical.Value = this;
+        }
+
+        internal Exception? Submit(SecretKitTelemetry.Observation observation)
+        {
+            Scope? destination;
+            lock (_gate)
+            {
+                if (_observations is not null)
+                {
+                    _observations.Add(observation);
+                    return null;
+                }
+                destination = _handoff ?? _parent;
+            }
+            return Publish(observation, destination);
+        }
+
+        // The disposal boundary has no custody of the result or exception in flight.
+        public void Dispose() => Finish();
+
+        internal Exception? Finish(Scope? handoff = null)
+        {
+            List<SecretKitTelemetry.Observation>? observations;
+            lock (_gate)
+            {
+                observations = _observations;
+                if (observations is null) return null;
+                _handoff = handoff ?? _handoff;
+                _observations = null;
+            }
+            if (_lexical) _owner._lexical.Value = _parent;
+            Exception? first = null;
+            foreach (var observation in observations)
+            {
+                var failure = Publish(observation, _handoff ?? _parent);
+                first ??= failure;
+            }
+            return first;
+        }
+
+        private Exception? Publish(SecretKitTelemetry.Observation observation, Scope? destination) =>
+            destination is not null ? destination.Submit(observation) : _owner.Publish(observation);
+    }
+
+    private Exception? Publish(SecretKitTelemetry.Observation observation) => telemetry.Emit(observation);
 }

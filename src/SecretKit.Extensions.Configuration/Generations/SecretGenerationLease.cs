@@ -1,3 +1,4 @@
+using SecretKit.Telemetry.Internal;
 using SecretKit.Core;
 
 namespace SecretKit.Extensions.Configuration;
@@ -30,7 +31,7 @@ public sealed class SecretGenerationLease<TClient> : IAsyncDisposable where TCli
         Func<TClient, CancellationToken, ValueTask<TResult>> action, CancellationToken cancellationToken = default)
     {
         // No use event: only defer retirement triggered by the operation pin.
-        using var diagnostics = ConfigurationDiagnostics.Defer();
+        using var diagnostics = ConfigurationDiagnostics.Hold();
         ArgumentNullException.ThrowIfNull(action);
         SecretClientGeneration<TClient> generation;
         lock (_gate)
@@ -44,15 +45,15 @@ public sealed class SecretGenerationLease<TClient> : IAsyncDisposable where TCli
             cancellationToken.ThrowIfCancellationRequested();
             if (generation.Time.GetUtcNow() >= generation.Deadline)
                 throw new InvalidOperationException("The consumer generation deadline has elapsed.");
-            return await action(generation.Client, cancellationToken).ConfigureAwait(false);
+            return await ConfigurationDiagnostics.InvokeHostAsync(diagnostics, () => action(generation.Client, cancellationToken)).ConfigureAwait(false);
         }
-        finally { await generation.ReleaseAsync().ConfigureAwait(false); }
+        finally { await generation.ReleaseAsync(diagnostics).ConfigureAwait(false); }
     }
 
     /// <summary>Releases this lease once; already running operations retain their own client pins.</summary>
     public async ValueTask DisposeAsync()
     {
-        using var diagnostics = ConfigurationDiagnostics.Defer();
+        using var diagnostics = ConfigurationDiagnostics.Hold();
         SecretClientGeneration<TClient>? generation;
         TaskCompletionSource completion;
         bool ownsRelease;
@@ -67,7 +68,7 @@ public sealed class SecretGenerationLease<TClient> : IAsyncDisposable where TCli
         {
             try
             {
-                if (generation is not null) await generation.ReleaseAsync().ConfigureAwait(false);
+                if (generation is not null) await generation.ReleaseAsync(diagnostics).ConfigureAwait(false);
                 completion.TrySetResult();
             }
             catch (Exception)
@@ -84,7 +85,7 @@ internal sealed class SecretClientGeneration<TClient>(
     DateTimeOffset deadline, TimeProvider time, Action<SecretClientGeneration<TClient>, bool> retired)
     where TClient : class, IAsyncDisposable
 {
-    private int _references = 1;
+    private readonly GenerationPins _pins = new();
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task Completion => _completion.Task;
     internal TClient Client { get; } = client;
@@ -92,19 +93,19 @@ internal sealed class SecretClientGeneration<TClient>(
     internal DateTimeOffset CollectedAt { get; } = collectedAt;
     internal DateTimeOffset Deadline { get; } = deadline;
     internal TimeProvider Time { get; } = time;
-    internal void AddReference() => Interlocked.Increment(ref _references);
-    internal ValueTask ReleaseAsync()
+    internal void AddReference() => _pins.Retain();
+    internal ValueTask ReleaseAsync(DiagnosticPublication.Scope destination)
     {
-        return Interlocked.Decrement(ref _references) == 0 ? CompleteAsync() : ValueTask.CompletedTask;
+        return _pins.ReleaseLast() ? CompleteAsync(destination) : ValueTask.CompletedTask;
     }
 
-    private async ValueTask CompleteAsync()
+    private async ValueTask CompleteAsync(DiagnosticPublication.Scope destination)
     {
-        using var diagnostics = ConfigurationDiagnostics.Defer();
+        using var diagnostics = ConfigurationDiagnostics.Hold();
         var started = ConfigurationDiagnostics.Capture(Time);
         bool failed = false;
         var termination = ConfigurationTermination.Completed;
-        try { await Client.DisposeAsync().ConfigureAwait(false); }
+        try { await ConfigurationDiagnostics.DisposeHostAsync(diagnostics, Client).ConfigureAwait(false); }
         catch (Exception error)
         {
             failed = true;
@@ -122,7 +123,8 @@ internal sealed class SecretClientGeneration<TClient>(
         {
             ConfigurationDiagnostics.Emit(ConfigurationOperation.Retirement,
                 failed ? SecretStatus.Unknown : SecretStatus.Success, SecretFailureReason.None, termination,
-                failed ? ConfigurationState.RetirementFailed : ConfigurationState.Retired, interval);
+                failed ? ConfigurationState.RetirementFailed : ConfigurationState.Retired, interval, diagnostics);
+            diagnostics.Finish(destination);
         }
     }
 }
