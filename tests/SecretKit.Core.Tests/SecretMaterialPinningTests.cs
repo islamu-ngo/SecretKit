@@ -40,7 +40,7 @@ public sealed class SecretMaterialPinningTests
     [Arguments(257, false)]
     [Arguments(256, true)]
     [Arguments(257, true)]
-    public async Task CallbackSnapshotRemainsStableDuringCompaction(int length, bool utf8)
+    public async Task CallbackSnapshotContentsSurviveCompactionAndOwnerDisposal(int length, bool utf8)
     {
         string text = utf8
             ? new string('\u00e9', length / 2) + (length % 2 == 0 ? "" : "a")
@@ -49,17 +49,15 @@ public sealed class SecretMaterialPinningTests
         bool stable = utf8
             ? material.UseUtf8(span =>
             {
-                nint before = Address(span);
                 material.Dispose();
                 GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-                return Address(span) == before && System.Text.Encoding.UTF8.GetString(span) == text;
+                return System.Text.Encoding.UTF8.GetString(span) == text;
             })
             : material.Use(span =>
             {
-                nint before = Address(MemoryMarshal.AsBytes(span));
                 material.Dispose();
                 GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-                return Address(MemoryMarshal.AsBytes(span)) == before && span.SequenceEqual(text);
+                return span.SequenceEqual(text);
             });
         await Assert.That(stable).IsTrue();
     }

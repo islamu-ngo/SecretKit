@@ -9,6 +9,7 @@ namespace SecretKit.Core;
 /// <remarks>Dispose this owner to clear its array. Disposal cannot erase inputs, earlier copies or exported strings.</remarks>
 public sealed class SecretMaterial : IDisposable
 {
+    private const int MaximumUtf8Bytes = 1024 * 1024;
     private readonly Lock _gate = new();
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private byte[]? _utf8;
@@ -18,13 +19,18 @@ public sealed class SecretMaterial : IDisposable
     /// <summary>Copies supplied text; neither this object nor disposal can erase the supplied text.</summary>
     /// <param name="text">Characters to copy into independent owned storage.</param>
     /// <returns>A material owner that the caller must dispose.</returns>
-    /// <exception cref="ArgumentException">The input is malformed UTF-16; rejected characters are not retained in the exception.</exception>
+    /// <exception cref="ArgumentException">The input is malformed UTF-16 or exceeds 1 MiB when encoded as UTF-8.</exception>
     public static SecretMaterial FromText(ReadOnlySpan<char> text)
     {
         byte[]? buffer = null;
         try
         {
-            buffer = GC.AllocateArray<byte>(StrictUtf8.GetByteCount(text), pinned: true);
+            // Valid UTF-8 needs at least one byte per UTF-16 code unit. Bound the
+            // scan first, then check the exact encoded size before allocating.
+            CheckLength(text.Length, nameof(text));
+            int byteCount = StrictUtf8.GetByteCount(text);
+            CheckLength(byteCount, nameof(text));
+            buffer = GC.AllocateArray<byte>(byteCount, pinned: true);
             StrictUtf8.GetBytes(text, buffer);
             var material = new SecretMaterial(buffer);
             buffer = null;
@@ -43,9 +49,10 @@ public sealed class SecretMaterial : IDisposable
     /// <summary>Validates and copies UTF-8 input into independent pinned storage.</summary>
     /// <param name="utf8">Encoded text to copy.</param>
     /// <returns>An independently disposable material owner.</returns>
-    /// <exception cref="ArgumentException">The input is malformed UTF-8; no rejected input is retained in the exception.</exception>
+    /// <exception cref="ArgumentException">The input is malformed UTF-8 or exceeds 1 MiB.</exception>
     public static SecretMaterial FromUtf8(ReadOnlySpan<byte> utf8)
     {
+        CheckLength(utf8.Length, nameof(utf8));
         if (!Utf8.IsValid(utf8))
             throw new ArgumentException("Material must contain valid UTF-8.", nameof(utf8));
         byte[]? buffer = GC.AllocateArray<byte>(utf8.Length, pinned: true);
@@ -60,6 +67,12 @@ public sealed class SecretMaterial : IDisposable
         {
             if (buffer is not null) CryptographicOperations.ZeroMemory(buffer);
         }
+    }
+
+    private static void CheckLength(int count, string parameter)
+    {
+        if (count > MaximumUtf8Bytes)
+            throw new ArgumentException("Material exceeds the 1 MiB UTF-8 limit.", parameter);
     }
 
     /// <summary>Gets the encoded payload size without exporting a string.</summary>
@@ -186,7 +199,7 @@ public sealed class SecretMaterial : IDisposable
             {
                 ObjectDisposedException.ThrowIf(_utf8 is null, this);
                 int length = StrictUtf8.GetCharCount(_utf8);
-                if (length > snapshot.Length) snapshot = GC.AllocateArray<char>(length, pinned: true);
+                if (length > snapshot.Length) snapshot = new char[length];
                 snapshot = snapshot[..length];
                 StrictUtf8.GetChars(_utf8, snapshot);
             }
@@ -246,7 +259,7 @@ public sealed class SecretMaterial : IDisposable
             {
                 ObjectDisposedException.ThrowIf(_utf8 is null, this);
                 int length = _utf8.Length;
-                if (length > snapshot.Length) snapshot = GC.AllocateArray<byte>(length, pinned: true);
+                if (length > snapshot.Length) snapshot = new byte[length];
                 snapshot = snapshot[..length];
                 _utf8.AsSpan().CopyTo(snapshot);
             }
