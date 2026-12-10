@@ -313,6 +313,8 @@ SecretKit is part of the [ISLAMU][islamu-org-link] open-source ecosystem, alongs
 - [ISLAMU Configurator][configurator-repo-link]: Universal, Offline-first Software Configuration Assistant.
 - [I-VSD][ivsd-repo-link]: Islamic Value Sensitive Design: A Framework for Provider-Mediated Software Solutions
 - [SecretKit][secretkit-repo-link]: Unified secret management SDK for .NET
+- [ISLAMU Control Plane][control-plane-repo-link]: Open-source operator platform and fleet orchestrator for the ISLAMU self-hosted software family (in development).
+- [ISLAMU PaaSKit][paaskit-repo-link]: PaaS adapter library for ISLAMU Control Plane (in development).
 
 ## License and Provenance
 
@@ -359,5 +361,8 @@ Current implemented boundary and unresolved verification: [current preview](docs
 [configurator-repo-link]: https://github.com/islamu-ngo/Configurator
 [ivsd-repo-link]: https://github.com/islamu-ngo/Islamic-Value-Sensitive-Design
 [secretkit-repo-link]: https://github.com/islamu-ngo/SecretKit
+[control-plane-repo-link]: https://github.com/islamu-ngo/Event-Control-Plane
+[paaskit-repo-link]: https://github.com/islamu-ngo/PaaSKit
+
 [stripe-monthly-link]: https://donate.stripe.com/bJeeVeesc9kIdpCbMPaR201
 [stripe-oneoff-link]: https://donate.stripe.com/14A6oIesc0Oc2KYg35aR200
