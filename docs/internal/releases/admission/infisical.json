@@ -13,6 +13,10 @@
       "sha256": "d610b41a88acb891354bcf0ed3e9440a23c78dee08acd6adc6a8137a4e605cdb"
     },
     {
+      "file": "eng/openapi/InfisicalWire.targets",
+      "sha256": "6fe2b7755822e745635c80517737d2d01f9d1d42a093c9561a2294bf9a468fa9"
+    },
+    {
       "file": "eng/openapi/infisical-wire-management.openapi.json",
       "sha256": "9308fc62e7dee9ff48ba07b8e4bc6644373fa3688dad6c89fa7d4b5b5472c474"
     },
@@ -22,11 +26,11 @@
     },
     {
       "file": "eng/openapi/nswag.management.json",
-      "sha256": "bd9115d630cc814b4a750e5efc398f74143826b69f12e1b2c5f00ad808ff2a00"
+      "sha256": "0026c8c7f9fef6d76f4147dbc1856d7358336460558098dcc8d1a64f9394f630"
     },
     {
       "file": "eng/openapi/nswag.runtime.json",
-      "sha256": "22ef2e9755bbb4cc89b487833e132643a2b0b3336cd136c160810b6e533e44c1"
+      "sha256": "d8d00dfc9abc3067ad0f30d1dd3eed7a9c378a5a8e9b88996eb36079f689810b"
     },
     {
       "file": "eng/openapi/packages.lock.json",
@@ -207,10 +211,6 @@
     {
       "file": "src/SecretKit.Infisical.Management/Gateways/ProxiedServiceAdministrationTypes.cs",
       "sha256": "345d5c7a91427c6ad05ac64fb2978c57c20245bdd475b125487f9012df46ff92"
-    },
-    {
-      "file": "src/SecretKit.Infisical.Management/Generated/ManagementWire.g.cs",
-      "sha256": "2ed8826f3ad1308a49722a5c82c1016ed18bb1202bfda013821ea12f9f15120c"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/CloudIdentityAuthentication.cs",
@@ -446,11 +446,11 @@
     },
     {
       "file": "src/SecretKit.Infisical.Management/Transport/ManagementClient.cs",
-      "sha256": "a97e9bbe7314f8f672123c1d937d0056759783645ffe83a3647001696e2aa04e"
+      "sha256": "8b995489d6c3116b37c0c5856fb60516ab4ce94981f1f819a3c6b04d62068f41"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Transport/ManagementContracts.cs",
-      "sha256": "a10a12f3b5684353b338ca0c14b9ee8288849fa90c6a7a162fa9c572ce025f14"
+      "sha256": "8c1b999b0c4e5ae5350c09ab1b3018bb4ce98a5ae5de7650fd4ce642c9cb5239"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Transport/ManagementDiagnostics.cs",
@@ -470,11 +470,11 @@
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalPeriodicTokenSession.cs",
-      "sha256": "32c625b799f43f9a0df50cb2781761149aac9f47449eaeb6223a41c0e16cab0d"
+      "sha256": "a0c8d6f14ba894f0f30f0d850e78040c79be29f8e78542b6f006e6daecc0e7bc"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalProofAuthentication.cs",
-      "sha256": "9e5dfb8c70245530491018ffe56b3d05242fcc916b864e538aa74ac1ecb1f325"
+      "sha256": "b7c732633dd1d3e06337b3df0f56ecefdb41afa5e6703494c389f9a06d21f8fb"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalRuntimeOpenAttempt.cs",
@@ -486,7 +486,7 @@
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalRuntimeSession.cs",
-      "sha256": "0b34936cf9b1e82059ff802cd095148a887ba55ab9f03619ddce34909c098c47"
+      "sha256": "35e00dbc043a341a3a41c651f776d647cc8346c30b802fb3c7e8b4ce6514be90"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalSuppliedTokenSource.cs",
@@ -494,19 +494,43 @@
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalTokenRevocation.cs",
-      "sha256": "2e55aa94f3e6a5d7089d6b18b6cf855dff4f28f0a5c8097e583bfadfa2553dca"
+      "sha256": "f1f78ee165889898b21ce048ba44cba029e7b94cd585de7e0c5d0705c42609d0"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalUniversalAuthentication.cs",
-      "sha256": "7799d89982cae2e634e3b3bcab65b8d68766fa1f3f55569db3da7edb5cd6b470"
+      "sha256": "9116f571a3ff1a2767fafd503f093798e6dc691e7122f754eb7ff4c4af45e831"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/NativeAuthority.cs",
       "sha256": "33d871bee2db893679080f9d99d2fab0f4fe9e16483171f49ab2a45f85cf7842"
     },
     {
+      "file": "src/SecretKit.Infisical/Dynamic/DynamicClientState.cs",
+      "sha256": "71eca73578e37871d4641c4bd4e790522a574685463eb37be04a676922073392"
+    },
+    {
       "file": "src/SecretKit.Infisical/Dynamic/DynamicDefinitionWireContext.cs",
       "sha256": "1668bca9eb0ad13b71c5790ae109de2b6662a01b4a9f3e1c9877750b467aebd3"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Dynamic/DynamicDefinitions.cs",
+      "sha256": "50d8f94f8e3e3e08a3817aa92d2935c5b65e6bcf14ad02c28e171329ad01df9a"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Dynamic/DynamicLeases.cs",
+      "sha256": "376f84211fac9e662ede9c3330f4514064c67e966905b0da8d2e0f44df24a915"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Dynamic/DynamicProjection.cs",
+      "sha256": "bc851bf94f549170601e1694e5f2d41d0e5508dc0224a7a53b34b6319a98e27e"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Dynamic/DynamicSqlIssuance.cs",
+      "sha256": "5f6fddadb533cbc60bbd1151b58d289bf31ed11a22a3b32502c473801ce9d637"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Dynamic/DynamicWire.cs",
+      "sha256": "8dc1d1883fd2c818080f776e3353d793e1ddc910a8cfcfa99bbe4f05e74fa748"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/InfisicalDefinitionLifecycle.cs",
@@ -514,7 +538,7 @@
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/InfisicalDynamicClient.cs",
-      "sha256": "3e1704a4a5229eaac0982d697048823c2b21e3033ca587d5c7416df80a17f8c4"
+      "sha256": "98e1ecc13d0820ad0f65ade5b969ca9a69b173a58b1b57c2b13dbb1e61d982e7"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/InfisicalDynamicTypes.cs",
@@ -637,28 +661,24 @@
       "sha256": "ecd20e10027ee23d5ff012136998a394c0741d9f8b8ac982af994421b054a839"
     },
     {
-      "file": "src/SecretKit.Infisical/Generated/RuntimeWire.g.cs",
-      "sha256": "63ccda5a5c48df79749997e6ac58fcfdace879826153467b2c70c5ff2fc320ae"
-    },
-    {
       "file": "src/SecretKit.Infisical/Imports/ImportEffectObservation.cs",
-      "sha256": "167ea66afb9961bdd1a0f5a7e7f7f3a45ca093558d3308170436f03864425b77"
+      "sha256": "562cf6c1b6a8c7ffdc10e726ebc720bf2c2bb3782944db41a02fc074559473c3"
     },
     {
       "file": "src/SecretKit.Infisical/Imports/ImportWireContext.cs",
-      "sha256": "0d0eee72cd73eb6cead9424eca3f1ac9e9c2de120cddd37335bc0fd09ec736d1"
+      "sha256": "c05b281fc45c0f878797fb57329aec6fcaa2756bfed2e00829aae9639cc4e4f7"
     },
     {
       "file": "src/SecretKit.Infisical/Imports/Imports.cs",
-      "sha256": "f7d8692a8d36fa77fa66808a580bba29adfda049cdc9babd10d1908525557f31"
+      "sha256": "2d86d7e0db752fe2cba2533ab29d53b00675970b91d6b3ebb76d697881f201ca"
     },
     {
       "file": "src/SecretKit.Infisical/Imports/InfisicalImportClient.cs",
-      "sha256": "19363b455fbaaaea986495d108789f081ae186938a32e1a5c4a2a42c01cd12e2"
+      "sha256": "4f94b750cc3959b9ea6372bf4983027035caf0b64bf87186e048722332f4cc96"
     },
     {
       "file": "src/SecretKit.Infisical/InfisicalConnection.cs",
-      "sha256": "581ed405f9b4a20e6b079404b66864965b7a2902888e97381bd4283b0bf90ba8"
+      "sha256": "9e1ac3e3808c782f0596b7e2a193a115469419015d668c4e905534a44051f5ee"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalBearer.cs",
@@ -670,11 +690,11 @@
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalDiagnostics.cs",
-      "sha256": "bf136d263780749da2e92954d12404e13b573699bc20bf506782be90936802e5"
+      "sha256": "96b932be8b2b1642817160a0bdc0d3b442689eca95e355848539dacee5d5e425"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalDispatch.cs",
-      "sha256": "8aefd2fd1ec4b61a7c05704bcf369b2170451e30ae97347cd868f3c2f6caf816"
+      "sha256": "8dc41fd4df911be217e37b371dcad9f66969dab585203d8509f9a8a14509fa64"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalFailureResponse.cs",
@@ -685,8 +705,12 @@
       "sha256": "016f78850319946b73988289d96c73df4aa1c87be6b861e0e5b2839a6220d8a6"
     },
     {
+      "file": "src/SecretKit.Infisical/Internal/InfisicalOperationAdmission.cs",
+      "sha256": "ea52a799da101c63bb9e13e1e7cfe6dea536b387c0e665a705c707e3a0604c8c"
+    },
+    {
       "file": "src/SecretKit.Infisical/Internal/InfisicalOperationBudget.cs",
-      "sha256": "66002e72c1bcdd34460607838e56f686037b5cd6924d55df7c8994caf286e2df"
+      "sha256": "c916d3298b3ea70474bcc91ca2028ccf4f3a9fee56153fc1c69428f345a19323"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalShutdown.cs",
@@ -702,7 +726,7 @@
     },
     {
       "file": "src/SecretKit.Infisical/Organization/InfisicalPolicyClient.cs",
-      "sha256": "11bcfa0edb4b573e8402222cfd7f94b2b93e157862c2de9a93c7e9e5b4ce2a09"
+      "sha256": "ab184fab7075a40f452153f22b0f51c87b15d3fe821bd3607c1cabe3d47016fa"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/Organization.cs",
@@ -710,31 +734,31 @@
     },
     {
       "file": "src/SecretKit.Infisical/Organization/OrganizationInventory.cs",
-      "sha256": "3640a3230e343dbc1ec5c64d20753954e5be469ba44d0a175fa46dbcbbe50b15"
+      "sha256": "6cf9f4bddfe1b1dce013eba40327e8c96f451cf505db54d4103a2b26b27caab1"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/OrganizationOperations.cs",
-      "sha256": "5708d7a91296396cd782727312cf50656f0d658ae4378e49994160c2bb26e9b6"
+      "sha256": "b7abdb5bbf46215e493f47e2a83f910cdb26e37282fadac820a191484ec3b57a"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/OrganizationPolicy.cs",
-      "sha256": "df95c5db89fefc88fa5cf9a10a459abf24b77a07a70accd30f00db4604c8b6e1"
+      "sha256": "072316720137e87982185da480167df45228d6b7b30128e7f8313b88e21a5994"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/OrganizationWireContext.cs",
-      "sha256": "22f107ab35fead72500a5d9d5804e6e927d35fe5b462dcc7db5039decc95eb57"
+      "sha256": "a04b9646a7ee7098297172278fb9165831d3b5e3e0cc773d8528e82505230905"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/ValidationPolicies.cs",
-      "sha256": "2bec318d4d463345fb0418200acb937a244e0c35754701c57e793d7c4b7a857d"
+      "sha256": "ed704ce3cd5935ee9aeab04c37f9b63db86a1bb1b6bb4cd10065cc35711d71b3"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/ValidationWireContext.cs",
-      "sha256": "7e46a0813873e3226da83b4f1284ac72c058ca431523c724485d34181be1f34a"
+      "sha256": "8d8b2df52bcae3a60fb99840a5d6e83f0e033dd4fb43ab89e4d49311f703653e"
     },
     {
       "file": "src/SecretKit.Infisical/Rotation/InfisicalRotationClient.cs",
-      "sha256": "75488d83803c132b97a4de3e0381335b651c3f8797377ba8f5e919a177d67b8d"
+      "sha256": "d20f7a439c8c8deeaa3a9cd5acdf178311978d2a730e66aa3ea282c537262f56"
     },
     {
       "file": "src/SecretKit.Infisical/Rotation/InfisicalRotationModels.cs",
@@ -742,7 +766,7 @@
     },
     {
       "file": "src/SecretKit.Infisical/Rotation/RotationWireContext.cs",
-      "sha256": "10cada8c191cc9361f53eec0f897c7382292ddec7c5209fee5828dcba0cb21e9"
+      "sha256": "d6738ad2d0483b48d35f1bce42fdf533173abeb413bcffffcf1084604a10e6f5"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/BulkWireContext.cs",
@@ -750,11 +774,11 @@
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalInventory.cs",
-      "sha256": "303d006c5995817e740bad6da1717d77addb348d5a1d84cdf8a2e4debc60041b"
+      "sha256": "59c18d13dde3bd3de20496270c881da922a7417ce8f482b999c747bb230c82c4"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalInventoryClient.cs",
-      "sha256": "990fe8980670634e79eee0a15dfb80f673287c870ee2e7d45b4aa6ddc5a3bba5"
+      "sha256": "bbb856824acceb5b3b8b45130b60c92ac4ca4cabdc7ddbf5333a25a3175a6506"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalMutationOperation.cs",
@@ -766,7 +790,7 @@
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalSecretClient.cs",
-      "sha256": "09aa8b408a5ae0e22179ad751f7de5766d728b855b8b87b28875ed9f66e4d94f"
+      "sha256": "f9aee6746070219a145643c4a8512bb4ce156106422d351fd3a91d226ec5636c"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalSecretRead.cs",
@@ -778,11 +802,11 @@
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalSecretScope.cs",
-      "sha256": "a2d132751ca0d779ec8513e598f5f9d40c2b358924ebfabe98a736d2e9124600"
+      "sha256": "ca008d81c00a46a0c75d9700fa346421923aca8ca4de9bda2a95400ddebf3a71"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalStaticChanges.cs",
-      "sha256": "5b88c43f107925564c7d294a46414c3fca60b20701ac2f97a1d61cc23b22a6c8"
+      "sha256": "fe537419cfb6772776d4effd660841050e9c4b716ccb6bc084c061d90975f410"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InventoryWireContext.cs",
@@ -790,7 +814,7 @@
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/NativeBulk.cs",
-      "sha256": "bb0d57af7e4b70a810d7f1571cae71a0bb16acbae09dab0c7a83da09c06d447f"
+      "sha256": "f3783ec4ed7c4cc1b65f04772c650e19ea91c937375d68dffc6fcfaaa2ec9d70"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/StaticMutationWireContext.cs",
@@ -803,6 +827,10 @@
     {
       "file": "src/SecretKit.Infisical/Transport/InfisicalNetworkOptions.cs",
       "sha256": "233a019d1839f0cd5a407fdf6683ab4c0bd3574ff29744dae628a59d89419a3b"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Transport/InfisicalRequestChannel.cs",
+      "sha256": "5a98c2c10111c576a5307791fcabb6a8bde73ead43f89dea2bb61b7ed8518230"
     },
     {
       "file": "src/SecretKit.Infisical/Transport/InfisicalTransportBinding.cs",
@@ -822,11 +850,11 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/BoundedJson.cs",
-      "sha256": "6b690d11e942acbe10ad6ab55376c0934fc33539c41a4a59de9816a72651bdfc"
+      "sha256": "5094df70b29c8d6453e6b99e0f782237efc332adfd53089c9cc68a2cdbbf1604"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/BoundedRequestBuffer.cs",
-      "sha256": "df575530bc3037d0d41fd663549fa82ba41746e1381b8c9979d089d1852da0a7"
+      "sha256": "261a41e7ab8b5656dd53b803a0fd59feb4db3e3a1fb768efd3dceb6b5fb946f2"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/BoundedResponseStream.cs",
@@ -841,12 +869,20 @@
       "sha256": "6e90a3b559774f559565898103a0b97f639bdb0d6f0fad61e3ff1018c4292d9e"
     },
     {
+      "file": "src/Shared/SecretKit.Http.Internal/HttpOperationMetadata.cs",
+      "sha256": "b23a6b675485abae3ec624111d94e926454f6fc7d47f6e28334dea623b61fb0a"
+    },
+    {
+      "file": "src/Shared/SecretKit.Http.Internal/HttpStatusClassifier.cs",
+      "sha256": "8c3f049a8353696cabda5d935ba6a76079d7256a3789209585c4dd89f89778c1"
+    },
+    {
       "file": "src/Shared/SecretKit.Http.Internal/HttpTransportBinding.cs",
       "sha256": "22216306d44f680843b7a0a187864dc32034f799a21d01ea6046ad1ecf35a042"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/OperationBudget.cs",
-      "sha256": "c5f2c9c59ea03352d68d3fa38769eda568ac9898740b4ed2ba7d4c9ea28f3c25"
+      "sha256": "9da524983ba3ff4a6bdab1bcc1cfabdaeb38f134477d9fd6b525bbffc9608634"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/OperationTiming.cs",
@@ -882,7 +918,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Telemetry.Internal/SecretKitTelemetry.cs",
-      "sha256": "7b37f423bfd95c9105901f989daac7d4afb058f5a19ea123bd008b53cf494178"
+      "sha256": "a70e1acef5397a611a6e94d65b5b0706356112d82981745a6216aecddd8def1e"
     }
   ],
   "operations": [
@@ -890,10 +926,12 @@
       "id": "i.runtime.InfisicalSecretScope.ReadAsync",
       "member": "SecretKit.Infisical.InfisicalSecretScope.ReadAsync(System.String,System.Threading.CancellationToken)",
       "variants": [
-        "latest.Raw.direct.scoped-key"
+        "latest.Raw.direct.scoped-key",
+        "latest.Raw.direct.optional-secret",
+        "latest.Raw.direct.absent"
       ],
       "contract": "implemented-subset",
-      "effect": "Read owned material under the scope\u0027s explicitly selected authority and native coordinates; verify independent state and disposal. No cached material or fallback identity is introduced.",
+      "effect": "Read owned material under the scope\u0027s selected authority and native coordinates. An independently confirmed missing key still returns Unknown to the caller; verify observer state separately. No cached material or fallback identity is introduced.",
       "requiredCases": [
         "selected-contract",
         "denied-authority",
@@ -929,36 +967,14 @@
       ]
     },
     {
-      "id": "i.runtime.InfisicalSecretScope.TryGetSecretAsync",
-      "member": "SecretKit.Infisical.InfisicalSecretScope.TryGetSecretAsync(System.String,System.Threading.CancellationToken)",
-      "variants": [
-        "latest.Raw.direct.optional-secret",
-        "latest.Raw.direct.absent"
-      ],
-      "contract": "implemented-subset",
-      "effect": "Return null only for provider-established absence; denied, unavailable and uncertain reads remain classified failures, without revealing coordinates. Returned material remains caller-owned.",
-      "requiredCases": [
-        "selected-contract",
-        "denied-authority",
-        "cancellation-boundary",
-        "independent-effect"
-      ],
-      "prerequisites": [
-        "owned-origin-api-revision",
-        "selected-runtime-identity",
-        "separate-observer-identity",
-        "approved-sandbox-cleanup"
-      ]
-    },
-    {
       "id": "i.runtime.InfisicalSecretScope.InspectAsync",
-      "member": "SecretKit.Infisical.InfisicalSecretScope.InspectAsync(System.String,System.Threading.CancellationToken)",
+      "member": "SecretKit.Infisical.InfisicalSecretScope.InspectAsync(System.String,System.Int32,System.Threading.CancellationToken)",
       "variants": [
         "direct-folder.metadata.selected-key",
         "direct-folder.metadata.incomplete-missing-unknown"
       ],
       "contract": "implemented-subset",
-      "effect": "Select value-free metadata from bounded folder inventory under the exact authority. Missing metadata in incomplete inventory remains Unknown; visibility never establishes permission to read material.",
+      "effect": "Select value-free metadata and report completeness from the same bounded folder scan under the owning authority. Omission remains Unknown; a failed scan exposes no completeness, and visibility never establishes permission to read material.",
       "requiredCases": [
         "selected-contract",
         "denied-authority",

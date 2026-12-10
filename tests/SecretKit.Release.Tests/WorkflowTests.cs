@@ -96,6 +96,34 @@ public sealed class WorkflowTests
     }
 
     [Test]
+    [Arguments("missing", "workflow-step-order")]
+    [Arguments("after-build", "workflow-step-order")]
+    [Arguments("wrong-command", "workflow-executable-contract")]
+    [Arguments("skip", "workflow-step-condition")]
+    public async Task RoutineWorkflowRequiresThePinnedGeneratorCheckBeforeBuild(string fault, string reason)
+    {
+        JsonObject root = ReadWorkflow(await File.ReadAllBytesAsync(
+            Path.Combine(RepositoryRoot(), ".github", "workflows", "verify.yml")));
+        JsonArray steps = root["jobs"]!["offline"]!["steps"]!.AsArray();
+        JsonNode Step(string id) => steps.Single(step => step?["id"]?.GetValue<string>() == id)!;
+        JsonNode generator = Step("verify_generated");
+        switch (fault)
+        {
+            case "missing": steps.Remove(generator); break;
+            case "after-build":
+                steps.Remove(generator);
+                steps.Insert(steps.IndexOf(Step("build")) + 1, generator);
+                break;
+            case "wrong-command": generator["run"] = "bash eng/verify-generated.sh || exit 0"; break;
+            case "skip": generator["if"] = "${{ false }}"; break;
+            default: throw new ArgumentOutOfRangeException(nameof(fault));
+        }
+
+        await Assert.That(() => WorkflowPolicy.ValidateRoutine(JsonSerializer.SerializeToUtf8Bytes(root), OfflineHosts()))
+            .Throws<ReleaseException>().WithMessage(reason);
+    }
+
+    [Test]
     [Arguments("indentation")]
     [Arguments("continuation")]
     [Arguments("comment")]
@@ -181,7 +209,7 @@ public sealed class WorkflowTests
     }
 
     [Test]
-    [Arguments("omitted-host")]
+    [Arguments("omitted-architecture-host")]
     [Arguments("zero-discovery")]
     [Arguments("unsafe-authority")]
     [Arguments("tag-push")]
@@ -200,7 +228,10 @@ public sealed class WorkflowTests
         JsonNode Step(string id) => steps.Single(s => s?["id"]?.GetValue<string>() == id)!;
         switch (fault)
         {
-            case "omitted-host": offline["env"]!["SECRETKIT_TEST_HOSTS"] = "SecretKit.Core.Tests"; break;
+            case "omitted-architecture-host":
+                offline["env"]!["SECRETKIT_TEST_HOSTS"] = offline["env"]!["SECRETKIT_TEST_HOSTS"]!.GetValue<string>()
+                    .Replace(" SecretKit.Architecture.Tests", "", StringComparison.Ordinal);
+                break;
             case "zero-discovery":
                 Step("tests")["run"] = Step("tests")["run"]!.GetValue<string>()
                     .Replace("verification ordinary", "verification", StringComparison.Ordinal);

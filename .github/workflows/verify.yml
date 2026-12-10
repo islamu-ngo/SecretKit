@@ -91,7 +91,7 @@ jobs:
     env:
       SECRETKIT_CANDIDATE_VERSION: '0.1.0-preview.1'
       SECRETKIT_CANDIDATE_DIRECTORY: '${{ github.workspace }}/artifacts/packages'
-      SECRETKIT_TEST_HOSTS: SecretKit.Core.Tests SecretKit.Infisical.Tests SecretKit.AzureKeyVault.Tests SecretKit.Consumer.Tests SecretKit.Assessment.Tests SecretKit.Configuration.Tests SecretKit.Hosting.Tests SecretKit.Infisical.Management.Tests SecretKit.AzureKeyVault.Management.Tests SecretKit.Release.Tests SecretKit.ProviderContract.Tests
+      SECRETKIT_TEST_HOSTS: SecretKit.Core.Tests SecretKit.Infisical.Tests SecretKit.AzureKeyVault.Tests SecretKit.Consumer.Tests SecretKit.Assessment.Tests SecretKit.Configuration.Tests SecretKit.Hosting.Tests SecretKit.Infisical.Management.Tests SecretKit.AzureKeyVault.Management.Tests SecretKit.Release.Tests SecretKit.ProviderContract.Tests SecretKit.Architecture.Tests
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         env:
@@ -121,6 +121,10 @@ jobs:
       - id: restore
         run: |-
           dotnet restore SecretKit.slnx --locked-mode
+
+      - id: verify_generated
+        run: |-
+          bash eng/verify-generated.sh
 
       - id: build
         run: |-

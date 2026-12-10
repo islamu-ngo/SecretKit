@@ -185,7 +185,10 @@ public sealed class ArchitectureBoundaryTests
         await Assert.That(dependencies.Where(name => name.StartsWith("SecretKit.", StringComparison.Ordinal))
             .All(name => allowed.Contains(name, StringComparer.Ordinal))).IsTrue();
         if (package == "SecretKit.Core")
+        {
             await Assert.That(dependencies.All(name => name.StartsWith("System.", StringComparison.Ordinal))).IsTrue();
+            await Assert.That(dependencies.Contains("System.Net.Http", StringComparer.OrdinalIgnoreCase)).IsFalse();
+        }
 
         string[] friends = metadata.GetAssemblyDefinition().GetCustomAttributes()
             .Select(handle => metadata.GetCustomAttribute(handle))

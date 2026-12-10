@@ -19,6 +19,7 @@ public static class Admission
     internal static IReadOnlyList<string> InfisicalContractInputs { get; } = Array.AsReadOnly<string>(
         [".config/dotnet-tools.json",
          "eng/openapi/DeriveWire.cs",
+         "eng/openapi/InfisicalWire.targets",
          "eng/openapi/packages.lock.json",
          "eng/openapi/infisical-wire-runtime.openapi.json",
          "eng/openapi/nswag.runtime.json",

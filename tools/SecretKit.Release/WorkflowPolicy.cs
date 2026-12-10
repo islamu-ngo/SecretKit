@@ -588,6 +588,7 @@ public static class WorkflowPolicy
         ["offline/restore"] = """
             dotnet restore SecretKit.slnx --locked-mode
             """,
+        ["offline/verify_generated"] = "bash eng/verify-generated.sh",
         ["offline/build"] = """
             dotnet build SecretKit.slnx --configuration Release --no-restore -p:Version="$SECRETKIT_CANDIDATE_VERSION"
             """,
@@ -743,7 +744,7 @@ public static class WorkflowPolicy
     {
         ["operator"] = ["checkout", "sdk", "run/platform", "run/restore", "run/build", "run/tests", "run/sample"],
         ["format"] = ["checkout", "sdk", "run/format"],
-        ["offline"] = ["checkout", "sdk", "run/proposal", "run/restore", "run/build", "run/offline_conformance_guards", "run/dependency_audit", "run/pack", "upload/offline-originals-${{ github.run_id }}-${{ github.run_attempt }}", "run/tests", "run/candidate_inputs", "upload/candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}", "run/local_directory", "run/local_install", "run/demo_inputs", "upload/local-cohort-${{ github.run_id }}-${{ github.run_attempt }}", "run/demo_tests", "run/dependency_audit_installed", "run/metadata", "upload/offline-verification-${{ github.run_id }}-${{ github.run_attempt }}"],
+        ["offline"] = ["checkout", "sdk", "run/proposal", "run/restore", "run/verify_generated", "run/build", "run/offline_conformance_guards", "run/dependency_audit", "run/pack", "upload/offline-originals-${{ github.run_id }}-${{ github.run_attempt }}", "run/tests", "run/candidate_inputs", "upload/candidate-inputs-${{ github.run_id }}-${{ github.run_attempt }}", "run/local_directory", "run/local_install", "run/demo_inputs", "upload/local-cohort-${{ github.run_id }}-${{ github.run_attempt }}", "run/demo_tests", "run/dependency_audit_installed", "run/metadata", "upload/offline-verification-${{ github.run_id }}-${{ github.run_attempt }}"],
         ["install"] = ["checkout", "sdk", "download/artifacts/local-cohort", "run/restore", "run/build", "run/test", "run/dependency_audit_installed", "upload/offline-install-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}"],
         ["demos"] = ["checkout", "sdk", "download/artifacts/local-cohort", "run/build", "run/check", "run/test", "run/dependency_audit_installed", "upload/demo-observations-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}"],
         ["prerequisites"] = ["checkout", "sdk", "download/inputs", "run/bootstrap", "run/preparation", "upload/candidate-preparation-${{ github.run_id }}-${{ github.run_attempt }}"],
@@ -764,7 +765,7 @@ public static class WorkflowPolicy
             {
                 ["SECRETKIT_CANDIDATE_VERSION"] = "0.1.0-preview.1",
                 ["SECRETKIT_CANDIDATE_DIRECTORY"] = "${{ github.workspace }}/artifacts/packages",
-                ["SECRETKIT_TEST_HOSTS"] = "SecretKit.Core.Tests SecretKit.Infisical.Tests SecretKit.AzureKeyVault.Tests SecretKit.Consumer.Tests SecretKit.Assessment.Tests SecretKit.Configuration.Tests SecretKit.Hosting.Tests SecretKit.Infisical.Management.Tests SecretKit.AzureKeyVault.Management.Tests SecretKit.Release.Tests SecretKit.ProviderContract.Tests",
+                ["SECRETKIT_TEST_HOSTS"] = "SecretKit.Core.Tests SecretKit.Infisical.Tests SecretKit.AzureKeyVault.Tests SecretKit.Consumer.Tests SecretKit.Assessment.Tests SecretKit.Configuration.Tests SecretKit.Hosting.Tests SecretKit.Infisical.Management.Tests SecretKit.AzureKeyVault.Management.Tests SecretKit.Release.Tests SecretKit.ProviderContract.Tests SecretKit.Architecture.Tests",
             },
             ["offline/checkout"] = new Dictionary<string, string>(StringComparer.Ordinal)
             {

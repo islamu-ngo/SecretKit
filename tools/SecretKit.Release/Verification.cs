@@ -26,6 +26,7 @@ public static class Verification
         new("SecretKit.AzureKeyVault.Management.Tests", "ordinary"),
         new("SecretKit.Release.Tests", "ordinary"),
         new("SecretKit.ProviderContract.Tests", "ordinary"),
+        new("SecretKit.Architecture.Tests", "ordinary", Minimum: 26),
         new("SecretKit.Package.Tests", "post-pack", Minimum: 127),
         new("SecretKit.Demo.Tests", "post-pack", Minimum: 67),
         new("SecretKit.Release.Tests", "post-pack"),
