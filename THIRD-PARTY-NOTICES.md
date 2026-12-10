@@ -205,6 +205,28 @@ redistributing these components. This admits the test/fixture dependency under
 its own terms, not vendor implementation source, native sender enrollment,
 signature verification of the package archive, or publication authority.
 
+Reviewed on 2026-12-10: for
+[GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg),
+the nonpackable Azure conformance host directly selects the patched standalone
+Microsoft.Bcl.Cryptography **10.0.16** via a private project-local CPM override.
+The [next IdentityModel release, 8.25.0](https://www.nuget.org/packages/Microsoft.IdentityModel.Tokens/8.25.0),
+still requests 10.0.2; changing the IdentityModel family would not resolve the
+advisory. The conformance lock changes only the Cryptography entry; its
+`net10.0` package group adds no dependencies. The installed consumer fixture,
+shipped package graphs, and shared runtime are unchanged.
+
+The [nuget.org archive](https://www.nuget.org/packages/Microsoft.Bcl.Cryptography/10.0.16)
+declares MIT, Microsoft Corporation copyright, and `dotnet/dotnet` revision
+`70751fcf866e05a69b085a8d9e233b5da81aef80`. Native NuGet verification passed
+for both Microsoft author and nuget.org repository signatures; its verified
+content hash matches the restored metadata and conformance lock.
+Archive SHA-256: `9402875f0eb9fb8c4a314b33f69e4046dd471fb163a6869a5948e5f9ac11d97b`.
+Preserve the Microsoft attribution and MIT terms below and the bundled
+`THIRD-PARTY-NOTICES.TXT` (SHA-256
+`30223b42688d7bd349b4dcf0008ee14b4f2364a6a7fc504ee2e4276f873c7e20`)
+if redistributing the archive. This selection neither services the installed
+shared runtime nor qualifies any self-contained deployment.
+
 ## Historical four-package local runtime closure
 
 This section records October–November 2026 observations, not the current
