@@ -130,6 +130,7 @@ internal static class AuditDiagnosticsEffects
         LeaseFacts? known = null;
         using var eventCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         Task<Measurement>? witness = null;
+        AzureKeyVaultClient? runtime = null;
         try
         {
             Lease lease = await service.PostAsync<Prepare, Lease>("audit/prepare",
@@ -167,7 +168,7 @@ internal static class AuditDiagnosticsEffects
             {
                 ManagementAdmission.Require(!string.IsNullOrEmpty(input.TriggerSecretValue));
                 Window window = lease.Windows[0];
-                var runtime = new AzureKeyVaultClient(new("https://" + window.VaultName + ".vault.azure.net"),
+                runtime = new AzureKeyVaultClient(new("https://" + window.VaultName + ".vault.azure.net"),
                     env.Credential(NativeIdentityRole.Runtime), runtimeTransport);
                 var reference = new SecretReference(runtime.Authority, new AzureSecretAddress(window.RuntimeSecretName));
                 using var material = SecretMaterial.FromText(input.TriggerSecretValue);
@@ -259,7 +260,8 @@ internal static class AuditDiagnosticsEffects
                 try { await witness.ConfigureAwait(false); }
                 catch (Exception) { }
             }
-            await AuditFixtureRelease.ReleaseAsync(service, selection, known, probe, env, definition).ConfigureAwait(false);
+            try { await AuditFixtureRelease.ReleaseAsync(service, selection, known, probe, env, definition).ConfigureAwait(false); }
+            finally { runtime?.Dispose(); }
         }
     }
 

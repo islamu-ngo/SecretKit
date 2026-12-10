@@ -504,7 +504,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             Native.BodyResume.TrySetResult();
             Seam.Resume.TrySetResult();
             try { await Source.DisposeAsync(); }
-            finally { http.Dispose(); Fixture.Dispose(); }
+            finally { Client.Dispose(); http.Dispose(); Fixture.Dispose(); }
         }
     }
 

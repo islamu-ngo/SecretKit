@@ -275,9 +275,9 @@ internal static class RoleAdministrationEffects
             ValidateReads(observed, expectedRead, lease.RuntimeSecretSha256);
             // These are independent data-plane SDK reads, not ARM metadata permission claims.
             var uri = new Uri("https://" + lease.VaultName + ".vault.azure.net");
-            var runtime = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Runtime), runtimeTransport);
-            var deniedRuntime = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Denied), runtimeTransport);
-            var separateReader = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Observer), runtimeTransport);
+            using var runtime = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Runtime), runtimeTransport);
+            using var deniedRuntime = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Denied), runtimeTransport);
+            using var separateReader = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Observer), runtimeTransport);
             await CheckReadAsync(runtime, lease.RuntimeSecretName, lease.RuntimeSecretSha256, expectedRead, token,
                 lease.RuntimeSecretVersion).ConfigureAwait(false);
             await CheckReadAsync(deniedRuntime, lease.RuntimeSecretName, lease.RuntimeSecretSha256, SecretStatus.Denied, token,

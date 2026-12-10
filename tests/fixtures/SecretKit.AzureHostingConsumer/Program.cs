@@ -24,6 +24,14 @@ services.AddSecretKitAzureKeyVault(options =>
 Require(!transport.Contacted && !credential.Acquired);
 
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+AzureKeyVaultClient retired;
+services.AddKeyedSecretKitAzureKeyVault("isolated", options =>
+{
+    options.VaultUri = vault;
+    options.Credential = credential;
+    options.Transport = transport;
+});
+AzureKeyVaultClient keyed;
 await using (ServiceProvider provider = services.BuildServiceProvider())
 {
     HealthReport health = await provider.GetRequiredService<HealthCheckService>().CheckHealthAsync(timeout.Token);
@@ -32,6 +40,9 @@ await using (ServiceProvider provider = services.BuildServiceProvider())
     Require(!transport.Contacted && !credential.Acquired);
 
     var client = provider.GetRequiredService<AzureKeyVaultClient>();
+    retired = client;
+    keyed = provider.GetRequiredKeyedService<AzureKeyVaultClient>("isolated");
+    Require(!ReferenceEquals(keyed, retired) && ReferenceEquals(keyed, provider.GetRequiredKeyedService<ISecretReader>("isolated")));
     var reader = provider.GetRequiredService<ISecretReader>();
     Require(ReferenceEquals(client, reader));
     Require(ReferenceEquals(client, provider.GetRequiredService<ISecretInventory>()));
@@ -42,6 +53,12 @@ await using (ServiceProvider provider = services.BuildServiceProvider())
 }
 
 Require(!credential.Disposed && !transport.Disposed);
+foreach (var closed in new[] { retired, keyed })
+{
+    try { closed.CreateReceipt(new(closed.Authority, new AzureSecretAddress("fixture"))); }
+    catch (ObjectDisposedException) { continue; }
+    throw new InvalidOperationException("DI did not retire the client.");
+}
 Console.WriteLine("AZURE_HOSTING_CONSUMER_OK");
 
 static void Require(bool condition)

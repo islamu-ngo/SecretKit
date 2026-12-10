@@ -151,6 +151,7 @@ internal static class NotificationAdministrationEffects
         using var service = createObserver(input.Observer);
         FixtureSelector selector = FixtureSelector.For(definition);
         Result? result = null;
+        AzureKeyVaultClient? runtime = null;
         LeaseFacts? known = null;
         try
         {
@@ -213,7 +214,7 @@ internal static class NotificationAdministrationEffects
             {
                 ManagementAdmission.Require(!string.IsNullOrEmpty(input.TriggerSecretValue));
                 var uri = new Uri("https://" + lease.VaultName + ".vault.azure.net");
-                var runtime = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Runtime), runtimeTransport);
+                runtime = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Runtime), runtimeTransport);
                 var reference = new SecretReference(runtime.Authority, new AzureSecretAddress(lease.RuntimeSecretName));
                 using var material = SecretMaterial.FromText(input.TriggerSecretValue);
                 var triggerReceipt = runtime.CreateReceipt(reference);
@@ -228,9 +229,11 @@ internal static class NotificationAdministrationEffects
                 string digest;
                 try { digest = Convert.ToHexString(SHA256.HashData(bytes)); }
                 finally { CryptographicOperations.ZeroMemory(bytes); }
-                await RoleAdministrationEffects.CheckReadAsync(new(uri, env.Credential(NativeIdentityRole.Observer), runtimeTransport),
+                using var observer = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Observer), runtimeTransport);
+                using var deniedReader = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Denied), runtimeTransport);
+                await RoleAdministrationEffects.CheckReadAsync(observer,
                     lease.RuntimeSecretName, digest, SecretStatus.Success, token, selectedVersion).ConfigureAwait(false);
-                await RoleAdministrationEffects.CheckReadAsync(new(uri, env.Credential(NativeIdentityRole.Denied), runtimeTransport),
+                await RoleAdministrationEffects.CheckReadAsync(deniedReader,
                     lease.RuntimeSecretName, digest, SecretStatus.Denied, token, selectedVersion).ConfigureAwait(false);
             }
             TriggerReceipt triggered = await service.PostAsync<Trigger, TriggerReceipt>("notification/trigger",
@@ -309,7 +312,8 @@ internal static class NotificationAdministrationEffects
             result?.Operation?.Dispose();
             result?.FullUrl?.Dispose();
             if (result?.Attributes is { } attributes) foreach (var attribute in attributes.Items) attribute.Dispose();
-            await NotificationFixtureRelease.ReleaseAsync(service, selector, known, probe, env, definition).ConfigureAwait(false);
+            try { await NotificationFixtureRelease.ReleaseAsync(service, selector, known, probe, env, definition).ConfigureAwait(false); }
+            finally { runtime?.Dispose(); }
         }
     }
 

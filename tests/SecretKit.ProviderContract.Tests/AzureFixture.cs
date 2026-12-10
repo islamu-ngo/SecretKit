@@ -48,6 +48,7 @@ internal sealed class AzureFixture : IProviderFixture
 
     public ValueTask DisposeAsync()
     {
+        _client.Dispose();
         // These resources belong to this fixture, not to the Azure adapter.
         _transport.Dispose();
         _http.Dispose();

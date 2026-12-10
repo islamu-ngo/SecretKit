@@ -83,6 +83,7 @@ public sealed class NativeLifecycleTests
     public async Task ExactMetadataUpdateDoesNotWriteMaterialOrAnotherVersion()
     {
         var backend = new NativeBackend();
+        backend.Tags.Add("obsolete-canary", "prior-canary");
         var client = backend.Client();
         var target = Target(client, Version);
         var tags = new Dictionary<string, string> { ["tag-canary"] = "value-canary" };
@@ -95,6 +96,9 @@ public sealed class NativeLifecycleTests
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(backend.Material).IsEqualTo("material-canary");
         await Assert.That(backend.Updates).IsEqualTo(1);
+        await Assert.That(backend.Mutations).IsEqualTo(1);
+        await Assert.That(backend.Wire.Requests.Last().GetLeftPart(UriPartial.Path)).IsEqualTo($"{backend.Vault}secrets/name-canary/{Version}");
+        await Assert.That(backend.Tags.Single()).IsEqualTo(KeyValuePair.Create("tag-canary", "value-canary"));
         using var body = JsonDocument.Parse(backend.LastBody!);
         await Assert.That(body.RootElement.TryGetProperty("value", out _)).IsFalse();
         await Assert.That(body.RootElement.GetProperty("tags").GetProperty("tag-canary").GetString()).IsEqualTo("value-canary");
@@ -468,14 +472,18 @@ public sealed class NativeLifecycleTests
     public async Task UpdateOmissionAndExplicitEmptyTagsPreserveNativePatch()
     {
         var backend = new NativeBackend();
+        backend.Tags.Add("existing-canary", "prior-canary");
         var client = backend.Client();
         var target = Target(client, Version);
-        await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(target, enabled: false),
+        var omitted = await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(target, enabled: false),
             client.CreateReceipt(target));
+        await Assert.That(omitted.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(backend.Tags.Single()).IsEqualTo(KeyValuePair.Create("existing-canary", "prior-canary"));
         using (var body = JsonDocument.Parse(backend.LastBody!))
         {
             await Assert.That(body.RootElement.TryGetProperty("tags", out _)).IsFalse();
             await Assert.That(body.RootElement.TryGetProperty("contentType", out _)).IsFalse();
+            await Assert.That(body.RootElement.TryGetProperty("value", out _)).IsFalse();
         }
         var receipt = client.CreateReceipt(target);
         var cleared = await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(target,
@@ -484,7 +492,11 @@ public sealed class NativeLifecycleTests
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         using var clearedBody = JsonDocument.Parse(backend.LastBody!);
         await Assert.That(clearedBody.RootElement.GetProperty("tags").EnumerateObject().Count()).IsEqualTo(0);
+        await Assert.That(backend.Tags.Count).IsEqualTo(0);
         await Assert.That(backend.Updates).IsEqualTo(2);
+        await Assert.That(backend.Mutations).IsEqualTo(2);
+        await Assert.That(backend.Wire.Requests.All(uri =>
+            uri.GetLeftPart(UriPartial.Path) == $"{backend.Vault}secrets/name-canary/{Version}")).IsTrue();
     }
 
     [Test]

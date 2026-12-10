@@ -302,7 +302,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         var binding = new AuditNativeTriggerCapture.Binding(fixture.Selector, lease.Facts.LeaseId,
             vault, TriggerKind.Get, RoleFixtureProvisioner.Canary, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "2025-07-01");
         var window = capture.Arm(binding);
-        var client = new AzureKeyVaultClient(new("https://" + vault.VaultName + ".vault.azure.net"),
+        using var client = new AzureKeyVaultClient(new("https://" + vault.VaultName + ".vault.azure.net"),
             fixture.Credentials[0], capture.CreateTransport(window, fixture.Selector));
         var reference = new SecretReference(client.Authority,
             new AzureSecretAddress(RoleFixtureProvisioner.Canary, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
@@ -613,7 +613,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         }
         internal async Task Set(AuditDiagnosticsEffects.Lease lease)
         {
-            var client = new AzureKeyVaultClient(new("https://" + lease.Windows[0].VaultName + ".vault.azure.net"),
+            using var client = new AzureKeyVaultClient(new("https://" + lease.Windows[0].VaultName + ".vault.azure.net"),
                 Credentials[0], Service.RuntimeTransport);
             var reference = new SecretReference(client.Authority, new AzureSecretAddress(lease.Windows[0].RuntimeSecretName));
             using var material = SecretMaterial.FromText("selected-audit-value");

@@ -20,8 +20,8 @@ using var azureHttp = new HttpClient(new AzureFixtureHandler(fixture));
 using var transport = new HttpClientTransport(azureHttp);
 var credential = new GeneratedCredential();
 var setup = Stopwatch.StartNew();
-var azure = new AzureKeyVaultClient(Fixture.Vault, credential, transport);
-var azureAdmin = new AzureKeyVaultClient(Fixture.Vault, credential, transport);
+using var azure = new AzureKeyVaultClient(Fixture.Vault, credential, transport);
+using var azureAdmin = new AzureKeyVaultClient(Fixture.Vault, credential, transport);
 var azurePath = new KitPath("secretkit-azure", azure, azureAdmin,
     key => new SecretReference(azure.Authority, new AzureSecretAddress(key)),
     new AzureInventoryScope(azureAdmin.Authority, maximumPages: 1, maximumItems: 2));

@@ -19,7 +19,7 @@ public sealed class AzureRuntimeFamilyTests
     public async Task TagClearWitnessRequiresAnObservedBaselineAndPreservesUnselectedTags(string scenario, bool expected)
     {
         using OwnedAzureEnvironment environment = EnvironmentWith("{}", trustedOrigin: true);
-        AzureKeyVaultClient client = environment.CreateClient(NativeIdentityRole.Runtime);
+        using AzureKeyVaultClient client = environment.CreateClient(NativeIdentityRole.Runtime);
         const string version = "11111111111111111111111111111111";
         var target = new SecretReference(client.Authority, new AzureSecretAddress("owned-name", version));
         var before = new SecretProperties(new Uri("https://owned.vault.azure.net/secrets/owned-name/" + version));
@@ -120,7 +120,7 @@ public sealed class AzureRuntimeFamilyTests
     public async Task MetadataPatchRetainsExactSelectorAndSelectedFields(string variant)
     {
         using OwnedAzureEnvironment environment = EnvironmentWith("{}", trustedOrigin: true);
-        AzureKeyVaultClient client = environment.CreateClient(NativeIdentityRole.Runtime);
+        using AzureKeyVaultClient client = environment.CreateClient(NativeIdentityRole.Runtime);
         var target = new SecretReference(client.Authority,
             new AzureSecretAddress("owned-name", "11111111111111111111111111111111"));
         DateTimeOffset now = DateTimeOffset.FromUnixTimeSeconds(2000000000);

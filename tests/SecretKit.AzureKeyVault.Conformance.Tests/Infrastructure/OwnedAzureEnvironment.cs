@@ -59,6 +59,7 @@ internal sealed class OwnedAzureEnvironment : IDisposable
             ? input : throw new NativeCaseFailureException("missing-input");
 
     public TokenCredential Credential(NativeIdentityRole role) => credentials[(int)role];
+    // The scenario owns the returned facade; the selected credential and injected transport remain borrowed.
     public AzureKeyVaultClient CreateClient(NativeIdentityRole role, HttpPipelineTransport? transport = null) =>
         new(VaultUri, Credential(role), transport);
     public AzureKeyVaultClient CreateRuntimeClient(HttpPipelineTransport? transport = null) =>

@@ -69,7 +69,7 @@ public sealed class AzureAuditNativeTriggerCaptureTests
     {
         using var fixture = new Fixture(TriggerKind.Set);
         fixture.Backend.Succeed = true;
-        var runtime = new AzureKeyVaultClient(fixture.Origin, fixture.Credential, fixture.Transport);
+        using var runtime = new AzureKeyVaultClient(fixture.Origin, fixture.Credential, fixture.Transport);
         var reference = new SecretReference(runtime.Authority, new AzureSecretAddress("selected-secret"));
         using var material = SecretMaterial.FromText(Material);
         var receipt = runtime.CreateReceipt(reference);
@@ -162,7 +162,7 @@ public sealed class AzureAuditNativeTriggerCaptureTests
         fixture.Backend.LoseResponse = true;
         if (original)
         {
-            var runtime = new AzureKeyVaultClient(fixture.Origin, fixture.Credential, fixture.Transport);
+            using var runtime = new AzureKeyVaultClient(fixture.Origin, fixture.Credential, fixture.Transport);
             var target = new SecretReference(runtime.Authority, new AzureSecretAddress("selected-secret"));
             using var material = SecretMaterial.FromText(Material);
             var receipt = runtime.CreateReceipt(target);

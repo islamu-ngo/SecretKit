@@ -14,6 +14,7 @@ SecretKit.AzureKeyVault.AzureInventoryScope.AzureInventoryScope(SecretKit.Core.S
 SecretKit.AzureKeyVault.AzureInventoryScope.MaximumItems.get -> int
 SecretKit.AzureKeyVault.AzureInventoryScope.MaximumPages.get -> int
 SecretKit.AzureKeyVault.AzureKeyVaultClient
+SecretKit.AzureKeyVault.AzureKeyVaultClient.Dispose() -> void
 SecretKit.AzureKeyVault.AzureKeyVaultClient.Authority.get -> SecretKit.Core.SecretAuthority!
 SecretKit.AzureKeyVault.AzureKeyVaultClient.AzureKeyVaultClient(System.Uri! vaultUri, Azure.Core.TokenCredential! credential, Azure.Core.Pipeline.HttpPipelineTransport? transport = null, System.TimeProvider? timeProvider = null, int maximumResponseBytes = 1048576, System.TimeSpan? operationTimeout = null) -> void
 SecretKit.AzureKeyVault.AzureKeyVaultClient.BackupSecretAsync(SecretKit.Core.SecretReference! target, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.AzureSecretBackup!>!>

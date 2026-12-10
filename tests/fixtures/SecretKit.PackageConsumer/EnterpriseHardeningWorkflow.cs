@@ -86,7 +86,7 @@ internal static class EnterpriseHardeningWorkflow
             using var azureWire = new Wire();
             using var http = new HttpClient(azureWire);
             using var azureTransport = new HttpClientTransport(http);
-            var azure = new AzureKeyVaultClient(new("https://fixture.vault.azure.net"),
+            using var azure = new AzureKeyVaultClient(new("https://fixture.vault.azure.net"),
                 new FixtureCredential(), azureTransport);
             var reference = new SecretReference(azure.Authority, new AzureSecretAddress("fixture"));
             azureWire.Body = """

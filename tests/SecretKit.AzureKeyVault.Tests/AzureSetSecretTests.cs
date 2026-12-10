@@ -189,8 +189,11 @@ public sealed class AzureSetSecretTests
         await Assert.That(() => client.CreateReceipt(foreign)).Throws<ArgumentException>();
         var foreignOutcome = await client.SetSecretAsync(new AzureSetSecretRequest(foreign, material),
             new MutationReceiptIssuer().Create(foreign));
-        var wrongReceipt = await client.SetSecretAsync(new AzureSetSecretRequest(target, material),
-            client.CreateReceipt(Target(client)));
+        var receipt = client.CreateReceipt(target);
+        // Same coordinates and authority, but not the exact reference bound to the receipt.
+        var wrongReceipt = await client.SetSecretAsync(new AzureSetSecretRequest(Target(client), material), receipt);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
+        await Assert.That(backend.Versions.Count).IsEqualTo(0);
         using var oversized = SecretMaterial.FromText(new string('x', 25 * 1024 + 1));
         var tooLarge = await client.SetSecretAsync(new AzureSetSecretRequest(target, oversized),
             client.CreateReceipt(target));
@@ -199,18 +202,51 @@ public sealed class AzureSetSecretTests
         var tooManyBytes = await client.SetSecretAsync(new AzureSetSecretRequest(target, multibyte),
             client.CreateReceipt(target));
         await Assert.That(() => SecretMaterial.FromText("canary\ud800")).Throws<ArgumentException>();
-        using var disposed = material.Copy();
-        disposed.Dispose();
-        var unavailableMaterial = await client.SetSecretAsync(new AzureSetSecretRequest(target, disposed),
-            client.CreateReceipt(target));
-
-        foreach (var outcome in new[] { foreignOutcome, wrongReceipt, tooLarge, tooManyBytes, unavailableMaterial })
+        foreach (var outcome in new[] { foreignOutcome, wrongReceipt, tooLarge, tooManyBytes })
         {
             await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
             await Assert.That(JsonSerializer.Serialize(outcome).Contains("canary")).IsFalse();
         }
 
         await Assert.That(backend.Wire.Requests.Count).IsEqualTo(0);
+
+        var accepted = await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt);
+        await Assert.That(accepted.IsSuccess).IsTrue();
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
+        await Assert.That(backend.Versions.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task MaterialDisposedBeforeWriteIsInvalidWithoutDispatch()
+    {
+        var backend = new VersionBackend("disposed-write");
+        var credential = new TestCredential();
+        var client = new AzureKeyVaultClient(backend.Vault, credential, backend.Wire);
+        var target = Target(client);
+        var receipt = client.CreateReceipt(target);
+        using var material = SecretMaterial.FromText("material-canary");
+        material.Dispose();
+        using var caller = new Activity("disposed-input").SetIdFormat(ActivityIdFormat.W3C).Start();
+        var spans = new ConcurrentBag<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "SecretKit.AzureKeyVault",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = span => { if (span.ParentSpanId == caller.SpanId) spans.Add(span); }
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        var outcome = await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt);
+
+        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.TryGetValue(out _)).IsFalse();
+        await Assert.That(JsonSerializer.Serialize(outcome).Contains("canary")).IsFalse();
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
+        await Assert.That(credential.Scopes.Count).IsEqualTo(0);
+        await Assert.That(backend.Wire.Requests.Count).IsEqualTo(0);
+        await Assert.That(backend.Versions.Count).IsEqualTo(0);
+        await Assert.That(spans.Single().TagObjects.Select(p => $"{p.Key}={p.Value}").ToArray()).IsEquivalentTo(
+            new[] { "operation=SetSecret", "outcome=Invalid", "reason=None", "dispatch=NotDispatched", "termination=Completed" });
     }
 
     [Test]

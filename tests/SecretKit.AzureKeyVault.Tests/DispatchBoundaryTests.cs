@@ -253,7 +253,7 @@ public sealed class DispatchBoundaryTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task TwoColdWritesNeverShareDispatchOrCancellation(bool cancelSecond)
+    public async Task TwoClientsColdWritesNeverShareDispatchOrCancellation(bool cancelSecond)
     {
         var vault = Vault();
         var firstProbe = Gate();
@@ -277,15 +277,16 @@ public sealed class DispatchBoundaryTests
             return WireTransport.Json(200, JsonSerializer.Serialize(new { id = $"{vault}secrets/{name}/{new string('b', 32)}" }));
         });
         var client = new AzureKeyVaultClient(vault, new TestCredential(), wire);
+        var sibling = new AzureKeyVaultClient(vault, new TestCredential(), wire);
         var one = new SecretReference(client.Authority, new AzureSecretAddress("one"));
-        var two = new SecretReference(client.Authority, new AzureSecretAddress("two"));
+        var two = new SecretReference(sibling.Authority, new AzureSecretAddress("two"));
         using var first = SecretMaterial.FromText("first");
         using var second = SecretMaterial.FromText("second");
         var a = client.CreateReceipt(one);
-        var b = client.CreateReceipt(two);
+        var b = sibling.CreateReceipt(two);
         var writeA = client.SetSecretAsync(new(one, first), a).AsTask();
         await firstProbe.Task.WaitAsync(Guard);
-        var writeB = client.SetSecretAsync(new(two, second), b, cancellation.Token).AsTask();
+        var writeB = sibling.SetSecretAsync(new(two, second), b, cancellation.Token).AsTask();
         try
         {
             await secondProbe.Task.WaitAsync(Guard);
@@ -300,5 +301,74 @@ public sealed class DispatchBoundaryTests
         await Assert.That((await writeA.WaitAsync(Guard)).Status).IsEqualTo(SecretStatus.Success);
         await Assert.That((a.Evidence, b.Evidence)).IsEqualTo((DispatchEvidence.Applied, cancelSecond ? DispatchEvidence.NotDispatched : DispatchEvidence.Rejected));
         await Assert.That(committed.ToArray()).IsEquivalentTo(new[] { KeyValuePair.Create("one", "first") });
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task NativeWriteWaitsForRuntimeWriteWhileObservationsProceed(bool cancelQueued)
+    {
+        var vault = Vault();
+        var entered = Gate();
+        var release = Gate();
+        int purges = 0;
+        var bundle = JsonSerializer.Serialize(new
+        {
+            id = $"{vault}secrets/one/{new string('b', 32)}", value = "synthetic",
+            attributes = new { enabled = true }, recoveryId = $"{vault}deletedsecrets/one",
+            deletedDate = 1_999_999_990, scheduledPurgeDate = 2_001_000_000
+        });
+        var wire = new WireTransport(async (request, token) =>
+        {
+            if (request.Headers.Authorization is null) return WireTransport.Challenge();
+            if (request.Method == HttpMethod.Put)
+            {
+                entered.SetResult();
+                await release.Task.WaitAsync(token);
+            }
+            if (request.RequestUri!.AbsolutePath == "/deletedsecrets/one")
+            {
+                Interlocked.Increment(ref purges);
+                return WireTransport.Json(204, "");
+            }
+            if (request.RequestUri.AbsolutePath.EndsWith("/backup", StringComparison.Ordinal))
+                return WireTransport.Json(200, """{"value":"AQID"}""");
+            if (request.RequestUri.AbsolutePath.TrimEnd('/') == "/deletedsecrets")
+                return WireTransport.Json(200, """{"value":[]}""");
+            return WireTransport.Json(200, bundle);
+        });
+        var client = new AzureKeyVaultClient(vault, new TestCredential(), wire);
+        var target = new SecretReference(client.Authority, new AzureSecretAddress("one"));
+        var startReceipt = client.CreateReceipt(target);
+        var started = (await client.StartDeleteSecretAsync(target, startReceipt)).Value;
+        var active = client.CreateReceipt(target);
+        var queued = client.CreateReceipt(target);
+        using var material = SecretMaterial.FromText("first");
+        using var stop = new CancellationTokenSource();
+        var first = client.SetSecretAsync(new(target, material), active).AsTask();
+        await entered.Task.WaitAsync(Guard);
+        var second = client.PurgeDeletedSecretAsync(target, queued, stop.Token).AsTask();
+        try
+        {
+            using var read = (await client.ReadAsync(target).AsTask().WaitAsync(Guard)).Value;
+            using var backup = (await client.BackupSecretAsync(target).AsTask().WaitAsync(Guard)).Value;
+            var status = (await client.CheckLifecycleStatusAsync(started.Operation).AsTask().WaitAsync(Guard)).Value;
+            await Assert.That(read.Material.Reveal()).IsEqualTo("synthetic");
+            await Assert.That(status.State).IsEqualTo(AzureLifecycleState.Pending);
+            await Assert.That(startReceipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
+            await Assert.That((active.Evidence, queued.Evidence, purges)).IsEqualTo(
+                (DispatchEvidence.PossiblyDispatched, DispatchEvidence.NotDispatched, 0));
+            if (cancelQueued)
+            {
+                stop.Cancel();
+                await Assert.That(async () => await second.WaitAsync(Guard)).Throws<OperationCanceledException>();
+            }
+        }
+        finally { release.TrySetResult(); }
+        await Assert.That((await first.WaitAsync(Guard)).Status).IsEqualTo(SecretStatus.Success);
+        if (!cancelQueued) await Assert.That((await second.WaitAsync(Guard)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await client.PurgeDeletedSecretAsync(target, queued)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((active.Evidence, queued.Evidence, purges)).IsEqualTo((DispatchEvidence.Applied,
+            cancelQueued ? DispatchEvidence.NotDispatched : DispatchEvidence.Applied, cancelQueued ? 0 : 1));
     }
 }

@@ -89,7 +89,7 @@ internal static class AzureNativeLifecycleEffects
             var boundary = new AzureKeyVaultClientEffects.ResponseBoundary(wire, name,
                 delete ? "/deletedsecrets/" + name : "/secrets/" + name);
             bool denied = definition.Key.Case == "denied-authority";
-            AzureKeyVaultClient client = environment.CreateClient(denied ?
+            using AzureKeyVaultClient client = environment.CreateClient(denied ?
                 NativeIdentityRole.Denied : NativeIdentityRole.Runtime, boundary);
             var target = new SecretReference(client.Authority, new AzureSecretAddress(name));
             var receipt = client.CreateReceipt(target);
@@ -263,7 +263,7 @@ internal static class AzureNativeLifecycleEffects
                 Hold = definition.Key.Case == "cancellation-boundary",
                 Lose = definition.Key.Case == "lost-response-no-replay"
             };
-            AzureKeyVaultClient client = (restore ? destination : environment).CreateClient(denied ?
+            using AzureKeyVaultClient client = (restore ? destination : environment).CreateClient(denied ?
                 NativeIdentityRole.Denied : NativeIdentityRole.Runtime, boundary);
             var target = new SecretReference(client.Authority, new AzureSecretAddress(name));
             var receipt = client.CreateReceipt(target);
@@ -297,7 +297,7 @@ internal static class AzureNativeLifecycleEffects
                 }
                 if (!restore && acquired is not null)
                 {
-                    AzureKeyVaultClient restoreClient = destination.CreateClient(NativeIdentityRole.Setup, wire);
+                    using AzureKeyVaultClient restoreClient = destination.CreateClient(NativeIdentityRole.Setup, wire);
                     var restoreTarget = new SecretReference(restoreClient.Authority, new AzureSecretAddress(name));
                     destinationReceipt = restoreClient.CreateReceipt(restoreTarget);
                     var restored = await restoreClient.RestoreSecretBackupAsync(
@@ -466,7 +466,7 @@ internal static class AzureNativeLifecycleEffects
                 Hold = definition.Key.Case == "cancellation-boundary",
                 Lose = definition.Key.Case == "lost-response-no-replay"
             };
-            AzureKeyVaultClient client = environment.CreateClient(denied ?
+            using AzureKeyVaultClient client = environment.CreateClient(denied ?
                 NativeIdentityRole.Denied : NativeIdentityRole.Runtime, boundary);
             var target = new SecretReference(client.Authority, new AzureSecretAddress(name));
             var receipt = client.CreateReceipt(target);
@@ -596,7 +596,7 @@ internal static class AzureNativeLifecycleEffects
             var boundary = new AzureKeyVaultClientEffects.ResponseBoundary(wire, selected,
                 inventory ? "/deletedsecrets" : "/deletedsecrets/" + selected)
             { Hold = definition.Key.Case == "cancellation-boundary" };
-            AzureKeyVaultClient client = environment.CreateClient(definition.Key.Case == "denied-authority"
+            using AzureKeyVaultClient client = environment.CreateClient(definition.Key.Case == "denied-authority"
                 ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime, boundary);
             Task operation = Invoke();
             if (boundary.Hold)
@@ -734,7 +734,7 @@ internal static class AzureNativeLifecycleEffects
         string material = Guid.NewGuid().ToString("N");
         DateTimeOffset now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         // Validate the selected variant before acquiring provider authority.
-        AzureKeyVaultClient validationClient = environment.CreateClient(NativeIdentityRole.Runtime);
+        using AzureKeyVaultClient validationClient = environment.CreateClient(NativeIdentityRole.Runtime);
         var validationTarget = new SecretReference(validationClient.Authority,
             new AzureSecretAddress(name, "11111111111111111111111111111111"));
         string latestMaterial = Guid.NewGuid().ToString("N");
@@ -777,7 +777,7 @@ internal static class AzureNativeLifecycleEffects
                 Hold = definition.Key.Case == "cancellation-boundary",
                 Lose = definition.Key.Case == "lost-response-no-replay"
             };
-            AzureKeyVaultClient client = environment.CreateClient(definition.Key.Case == "denied-authority"
+            using AzureKeyVaultClient client = environment.CreateClient(definition.Key.Case == "denied-authority"
                 ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime, boundary);
             var target = new SecretReference(client.Authority, new AzureSecretAddress(name, first.Version));
             AzureUpdatePropertiesRequest request = Patch(target, definition.Key.Variant, now);
@@ -969,7 +969,7 @@ internal static class AzureNativeLifecycleEffects
             {
                 Hold = definition.Key.Case == "cancellation-boundary"
             };
-            AzureKeyVaultClient client = environment.CreateClient(definition.Key.Case == "denied-authority"
+            using AzureKeyVaultClient client = environment.CreateClient(definition.Key.Case == "denied-authority"
                 ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime, boundary);
             var target = new SecretReference(client.Authority, new AzureSecretAddress(name,
                 exact ? seeded[0].Version : null));

@@ -504,6 +504,7 @@ public sealed class ReviewedChangeTests
             await _accept.WaitAsync(Deadline);
             await Task.WhenAll(_requests).WaitAsync(Deadline);
             _listener.Close();
+            Azure.Dispose();
             _azureHttp.Dispose();
             _shutdown.Dispose();
         }

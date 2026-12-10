@@ -118,7 +118,7 @@ internal static class AzureKeyVaultClientEffects
 
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             var boundary = new ResponseBoundary(wire, name);
-            AzureKeyVaultClient client = environment.CreateClient(definition.Key.Case == "denied-authority"
+            using AzureKeyVaultClient client = environment.CreateClient(definition.Key.Case == "denied-authority"
                 ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime, boundary);
             var target = new SecretReference(client.Authority, new AzureSecretAddress(name,
                 definition.Key.Variant == "version.exact" ? firstVersion : null));

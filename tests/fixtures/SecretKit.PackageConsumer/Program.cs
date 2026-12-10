@@ -52,7 +52,7 @@ using (SecretMaterial copy = source.Copy())
 
 string version = "0123456789abcdef0123456789abcdef";
 using var transport = new HttpClientTransport(new HttpClient(new AzureWire(value, version)));
-var azure = new AzureKeyVaultClient(new Uri("https://fixture.vault.azure.net"), new FixtureCredential(), transport);
+using var azure = new AzureKeyVaultClient(new Uri("https://fixture.vault.azure.net"), new FixtureCredential(), transport);
 SecretOutcome<SecretRead> azureOutcome = await azure.ReadAsync(new SecretReference(azure.Authority,
     new AzureSecretAddress("fixture", version)));
 using (SecretRead read = azureOutcome.Value)
@@ -140,7 +140,7 @@ using (BootstrapCandidate prepared = bootstrap.Value)
     Require(prepared.ExportOver(new Dictionary<string, string> { ["consumer:required"] = "local-default" })
         ["consumer:required"] == value);
 }
-var administrative = new AzureKeyVaultClient(new Uri("https://fixture.vault.azure.net"),
+using var administrative = new AzureKeyVaultClient(new Uri("https://fixture.vault.azure.net"),
     new FixtureCredential(), transport);
 var assessment = new AssessmentScenario(administrative, azure);
 AssessmentReport assessed = await assessment.CheckAsync(new AzureInventoryScope(administrative.Authority),

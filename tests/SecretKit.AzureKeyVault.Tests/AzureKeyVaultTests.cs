@@ -79,12 +79,14 @@ public sealed class AzureKeyVaultTests
     [Arguments(409, SecretStatus.Conflict)]
     public async Task ProviderFailuresAreBoundedAndNeverRetried(int status, SecretStatus expected)
     {
-        var wire = new WireTransport((_, _) => Task.FromResult(WireTransport.Json(status,
-            """{"error":{"code":"payload-canary","message":"material-canary name-canary"}}""")));
-        var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire);
+        var wire = new WireTransport((request, _) => Task.FromResult(request.Headers.Authorization is null
+            ? WireTransport.Challenge()
+            : WireTransport.Json(status,
+                """{"error":{"code":"payload-canary","message":"material-canary name-canary"}}""")));
+        var client = new AzureKeyVaultClient(new Uri($"https://status-{status}.vault.azure.net"), new TestCredential(), wire);
         var outcome = await client.ReadAsync(Reference(client));
         await Assert.That(outcome.Status).IsEqualTo(expected);
-        await Assert.That(wire.Requests.Count).IsEqualTo(1);
+        await Assert.That(wire.Authorized.SequenceEqual([false, true])).IsTrue();
         await Assert.That(JsonSerializer.Serialize(outcome).Contains("canary")).IsFalse();
         await Assert.That(outcome.ToString().Contains("canary")).IsFalse();
     }

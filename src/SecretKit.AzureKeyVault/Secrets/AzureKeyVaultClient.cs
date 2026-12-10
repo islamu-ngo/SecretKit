@@ -1,8 +1,3 @@
-using System.Buffers;
-using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
-using System.Text.Json;
-using Azure;
 using Azure.Core;
 using Azure.Core.Pipeline;
 using Azure.Security.KeyVault.Secrets;
@@ -15,25 +10,16 @@ namespace SecretKit.AzureKeyVault;
 /// Selected Key Vault reads and native writes. Credentials and injected transports stay host-owned.
 /// Azure diagnostics and automatic retries are disabled; host instrumentation is independent.
 /// </summary>
-public sealed partial class AzureKeyVaultClient : ISecretReader, ISecretInventory
+public sealed class AzureKeyVaultClient : ISecretReader, ISecretInventory, IDisposable
 {
-    // Local pre-reveal material limit and explicit origin admission, not service discovery.
-    private const int MaximumSecretValueBytes = 25 * 1024;
-    private static readonly string[] VaultHostSuffixes = [".vault.azure.net", ".vault.usgovcloudapi.net", ".vault.azure.cn"];
-    // Matches the Infisical safe transport: no redirects, cookies or trace-header propagation,
-    // and bounded connection lifetime so DNS changes are observed by the shared pool.
-    private static readonly HttpPipelineTransport DefaultTransport =
-        new HttpClientTransport(new HttpClient(SecretKitSocketsHandlerFactory.Create()));
-    private readonly SecretClient _client;
-    private readonly OriginTransport _originTransport;
-    private readonly TimeProvider _time;
-    private readonly Uri _vault;
-    private readonly AsyncLocal<MutationContext?> _pendingMutation = new();
-    private readonly TimeSpan? _operationTimeout;
-    private readonly int _maximumResponseBytes;
+    private readonly AzureClientLifetime _lifetime;
+    private readonly AzureClientOperations _operations;
+    private readonly AzureSecretReader _reader;
+    private readonly AzureSecretWriter _writer;
+    private readonly AzureSecretInventory _inventory;
+    private readonly AzureNativeLifecycle _native;
+    private readonly AzureBackupOperations _backup;
     private readonly MutationReceiptIssuer _receipts = new();
-    private static readonly ConditionalWeakTable<MutationReceipt, SecretReference> UsedReceipts = new();
-    private static readonly Lock UsedReceiptsGate = new();
 
     /// <summary>
     /// Accepts HTTPS vault origins in public, US government, or China Azure clouds.
@@ -62,138 +48,33 @@ public sealed partial class AzureKeyVaultClient : ISecretReader, ISecretInventor
         if (!vaultUri.IsAbsoluteUri || vaultUri.Scheme != Uri.UriSchemeHttps ||
             !vaultUri.IsDefaultPort || vaultUri.UserInfo.Length != 0 ||
             vaultUri.AbsolutePath != "/" || vaultUri.Query.Length != 0 || vaultUri.Fragment.Length != 0 ||
-            !IsTrustedVault(vaultUri.Host))
+            !AzureOriginTransport.IsTrustedVault(vaultUri.Host))
         {
             throw new ArgumentException("A trusted HTTPS vault origin is required.", nameof(vaultUri));
         }
 
-        _vault = vaultUri;
-        _time = timeProvider ?? TimeProvider.System;
         if (operationTimeout is { } timeout && !TransferLimits.IsValidTimeout(timeout))
             throw new ArgumentOutOfRangeException(nameof(operationTimeout));
-        _operationTimeout = operationTimeout;
-        _maximumResponseBytes = maximumResponseBytes;
-        _originTransport = new OriginTransport(_vault, transport ?? DefaultTransport, maximumResponseBytes, _receipts);
-        var options = new SecretClientOptions
-        {
-            DisableChallengeResourceVerification = false,
-            Transport = _originTransport
-        };
-        options.Diagnostics.IsLoggingEnabled = false;
-        options.Diagnostics.IsLoggingContentEnabled = false;
-        options.Diagnostics.IsDistributedTracingEnabled = false;
-        options.Retry.MaxRetries = 0;
-        options.AddPolicy(new CaptureContextPolicy(_pendingMutation), HttpPipelinePosition.PerCall);
-        options.AddPolicy(new EmptyTagsPolicy(maximumResponseBytes), HttpPipelinePosition.PerCall);
-        _client = new SecretClient(_vault, credential, options);
-    }
 
-    private sealed class MutationContext(MutationReceipt receipt, SecretReference target, string path, RequestMethod method, bool clearTags) : IDisposable
-    {
-        internal MutationReceipt Receipt { get; } = receipt;
-        internal SecretReference Target { get; } = target;
-        internal string Path { get; } = path;
-        internal RequestMethod Method { get; } = method;
-        internal bool ClearTags { get; } = clearTags;
-        internal int? DefinitiveStatus { get; set; }
-        internal byte[]? PatchBuffer { get; set; }
-
-        public void Dispose()
-        {
-            if (PatchBuffer is not { } buffer) return;
-            PatchBuffer = null;
-            CryptographicOperations.ZeroMemory(buffer);
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
-    }
-
-    private async Task<T> SendMutationAsync<T>(MutationContext context, Func<Task<T>> send)
-    {
-        using (context)
-        {
-            if (_pendingMutation.Value is not null) throw new InvalidOperationException("Nested mutation capture.");
-            _pendingMutation.Value = context;
-            try { return await send().ConfigureAwait(false); }
-            finally { _pendingMutation.Value = null; }
-        }
-    }
-
-    private static MutationContext? Context(HttpMessage message) =>
-        message.TryGetProperty(typeof(MutationContext), out var value) ? (MutationContext?)value : null;
-
-    private sealed class CaptureContextPolicy(AsyncLocal<MutationContext?> pending) : HttpPipelineSynchronousPolicy
-    {
-        public override void OnSendingRequest(HttpMessage message)
-        {
-            if (pending.Value is not { } context) return;
-            pending.Value = null;
-            message.SetProperty(typeof(MutationContext), context);
-        }
-    }
-
-    // Preserve the SDK's exact patch bytes. Insert one field only on explicit clear and
-    // keep the buffer owned by this invocation through both challenge and authenticated send.
-    private sealed class EmptyTagsPolicy(int maximum) : HttpPipelineSynchronousPolicy
-    {
-        public override void OnSendingRequest(HttpMessage message)
-        {
-            if (Context(message) is not { ClearTags: true } context) return;
-            var content = message.Request.Content;
-            if (content is null || !content.TryComputeLength(out long size) || size < 2 || size > maximum)
-                throw new ResponseBudgetExceededException();
-            var buffer = ArrayPool<byte>.Shared.Rent((int)size + 10);
-            context.PatchBuffer = buffer;
-            using var source = new MemoryStream(buffer, 0, (int)size, true, false);
-            content.WriteTo(source, message.CancellationToken);
-            if (source.Position != size) throw new ResponseBudgetExceededException();
-            var reader = new Utf8JsonReader(buffer.AsSpan(0, (int)size));
-            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject || !reader.Read())
-                throw new JsonException();
-            bool empty = reader.TokenType == JsonTokenType.EndObject;
-            int insert = (int)reader.TokenStartIndex;
-            ReadOnlySpan<byte> field = empty ? "\"tags\":{}"u8 : "\"tags\":{},"u8;
-            int length = (int)size + field.Length;
-            if (length > maximum) throw new ResponseBudgetExceededException();
-            buffer.AsSpan(insert, (int)size - insert).CopyTo(buffer.AsSpan(insert + field.Length));
-            field.CopyTo(buffer.AsSpan(insert));
-            message.Request.Content = RequestContent.Create(buffer.AsMemory(0, length));
-            content.Dispose();
-        }
-    }
-
-    private sealed class AzureBudget(TimeSpan timeout, TimeProvider time, CancellationToken caller) : OperationBudget(timeout, time, caller)
-    {
-        // A deadline racing publication must not leak an independently owned read or backup.
-        internal void CheckPublication<T>(SecretOutcome<T> result) where T : notnull
-        {
-            if (!result.IsSuccess) return;
-            try { Check(); }
-            catch { (result.Value as IDisposable)?.Dispose(); throw; }
-        }
-    }
-
-    private async ValueTask<SecretOutcome<T>> RunAsync<T>(AzureDiagnosticOperation operation,
-        Func<CancellationToken, ValueTask<SecretOutcome<T>>> execute, MutationReceipt? receipt, CancellationToken caller) where T : notnull
-    {
-        using var observation = new AzureDiagnostics.Observation(operation, _time, caller, receipt);
-        using var budget = _operationTimeout is { } timeout ? new AzureBudget(timeout, _time, caller) : null;
+        var time = timeProvider ?? TimeProvider.System;
+        var coordinates = new AzureSecretCoordinates(vaultUri, Authority);
+        _lifetime = AzureOriginTransport.Select(transport, out var selected);
         try
         {
-            var result = await execute(budget?.Token ?? caller).ConfigureAwait(false);
-            budget?.CheckPublication(result);
-            return observation.Record(result);
+            var origin = new AzureOriginTransport(vaultUri, selected, maximumResponseBytes, _receipts);
+            var reads = new AzureReadBindingPolicy();
+            var options = origin.Options();
+            options.AddPolicy(reads, HttpPipelinePosition.PerCall);
+            var sdk = new SecretClient(vaultUri, credential, options);
+            var writes = new AzureMutationCoordinator(vaultUri, credential, origin.Options(), _receipts, maximumResponseBytes, coordinates);
+            _operations = new(_lifetime, time, operationTimeout);
+            _reader = new(sdk, reads, coordinates, time);
+            _writer = new(writes, _receipts, coordinates);
+            _inventory = new(sdk, origin, coordinates, time);
+            _native = new(sdk, writes, _inventory, coordinates);
+            _backup = new(sdk, writes, coordinates, maximumResponseBytes);
         }
-        catch (OperationCanceledException) when (!caller.IsCancellationRequested && budget?.Expired == true)
-        {
-            observation.Cancel(deadline: true);
-            return observation.Record(SecretOutcome<T>.Failure(receipt?.Evidence == DispatchEvidence.PossiblyDispatched
-                ? SecretStatus.Unknown : SecretStatus.Unavailable, reason: SecretFailureReason.DeadlineExceeded));
-        }
-        catch (OperationCanceledException)
-        {
-            observation.Cancel();
-            throw new OperationCanceledException(caller);
-        }
+        catch { _lifetime.Dispose(); throw; }
     }
 
     /// <summary>Gets this client's local reference-binding authority; it grants no remote permissions.</summary>
@@ -206,6 +87,7 @@ public sealed partial class AzureKeyVaultClient : ISecretReader, ISecretInventor
     /// <exception cref="ArgumentException">The reference does not belong to this client or is not an Azure secret.</exception>
     public MutationReceipt CreateReceipt(SecretReference target)
     {
+        using var admission = _lifetime.Enter();
         ArgumentNullException.ThrowIfNull(target);
         if (!target.BelongsTo(Authority) || target.Address is not AzureSecretAddress)
             throw new ArgumentException("The reference is outside this client's authority.", nameof(target));
@@ -223,99 +105,10 @@ public sealed partial class AzureKeyVaultClient : ISecretReader, ISecretInventor
     /// <returns>The validated created version, or a bounded failure; a lost response retains uncertainty in the receipt.</returns>
     /// <exception cref="ArgumentNullException">The request or receipt is null.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was observed; inspect the retained receipt before recovery.</exception>
-    public async ValueTask<SecretOutcome<AzureSetSecretResult>> SetSecretAsync(
-        AzureSetSecretRequest request, MutationReceipt receipt, CancellationToken cancellationToken = default)
-    {
-        return await RunAsync(AzureDiagnosticOperation.SetSecret, token => SetSecretAsyncCore(request, receipt, token),
-            receipt, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async ValueTask<SecretOutcome<AzureSetSecretResult>> SetSecretAsyncCore(
-        AzureSetSecretRequest request, MutationReceipt receipt, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(receipt);
-        if (!request.Target.BelongsTo(Authority) ||
-            request.Target.Address is not AzureSecretAddress address || !_receipts.Owns(receipt) || !receipt.IsFor(request.Target) ||
-            receipt.Evidence != DispatchEvidence.NotDispatched)
-        {
-            return SecretOutcome<AzureSetSecretResult>.Failure(SecretStatus.Invalid);
-        }
-
-        lock (UsedReceiptsGate)
-        {
-            if (UsedReceipts.TryGetValue(receipt, out _))
-            {
-                return SecretOutcome<AzureSetSecretResult>.Failure(SecretStatus.Invalid);
-            }
-
-            UsedReceipts.Add(receipt, request.Target);
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!Enum.IsDefined(request.Precondition))
-        {
-            return SecretOutcome<AzureSetSecretResult>.Failure(SecretStatus.Invalid);
-        }
-
-        if (address.Version is not null || request.Precondition != AzureSetSecretPrecondition.None)
-        {
-            return SecretOutcome<AzureSetSecretResult>.Failure(SecretStatus.Unsupported);
-        }
-
-        MutationContext? context = null;
-        try
-        {
-            // Budget and UTF-16 validity are checked on owned material; rejected values are never revealed.
-            if (!WithinValueBudget(request.Material))
-            {
-                return SecretOutcome<AzureSetSecretResult>.Failure(SecretStatus.Invalid);
-            }
-
-            string value = request.Material.Reveal();
-
-            context = new(receipt, request.Target, $"/secrets/{address.Name}", RequestMethod.Put, false);
-            var response = await SendMutationAsync(context,
-                () => _client.SetSecretAsync(address.Name, value, cancellationToken)).ConfigureAwait(false);
-            SecretProperties properties = response.Value.Properties;
-            if (properties.Id is null || !SameOrigin(_vault, properties.Id) ||
-                !string.Equals(properties.Name, address.Name, StringComparison.OrdinalIgnoreCase) ||
-                properties.Version is not { Length: 32 } version || !version.All(char.IsAsciiHexDigit) ||
-                properties.Id.AbsolutePath != $"/secrets/{properties.Name}/{version}" ||
-                properties.Id.Query.Length != 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                return SecretOutcome<AzureSetSecretResult>.Failure(SecretStatus.Unknown);
-            }
-
-            var result = new AzureSetSecretResult(
-                new SecretReference(Authority, new AzureSecretAddress(properties.Name, version)));
-            _receipts.Record(receipt, DispatchEvidence.Applied);
-            cancellationToken.ThrowIfCancellationRequested();
-            return SecretOutcome<AzureSetSecretResult>.Success(result);
-        }
-        catch (OperationCanceledException)
-        {
-            throw new OperationCanceledException(cancellationToken);
-        }
-        catch (Exception exception)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return SecretOutcome<AzureSetSecretResult>.Failure(MutationFailure(receipt, context, exception));
-        }
-    }
-
-    private static bool WithinValueBudget(SecretMaterial material)
-    {
-        try
-        {
-            return material.GetUtf8ByteCount() <= MaximumSecretValueBytes;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-    }
+    public ValueTask<SecretOutcome<AzureSetSecretResult>> SetSecretAsync(
+        AzureSetSecretRequest request, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.SetSecret, token => _writer.SetSecretAsync(request, receipt, token),
+            receipt, cancellationToken);
 
     /// <summary>Reads independently owned material only when the returned secret is currently valid for consumption.</summary>
     /// <param name="reference">This client's current or exact-version secret reference.</param>
@@ -323,58 +116,10 @@ public sealed partial class AzureKeyVaultClient : ISecretReader, ISecretInventor
     /// <returns>A read the caller must dispose, or a bounded scope, validity or provider failure.</returns>
     /// <exception cref="ArgumentNullException">The reference is null.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was observed.</exception>
-    public async ValueTask<SecretOutcome<SecretRead>> ReadAsync(
-        SecretReference reference, CancellationToken cancellationToken = default)
-    {
-        return await RunAsync(AzureDiagnosticOperation.Read, token => ReadAsyncCore(reference, token),
-            null, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async ValueTask<SecretOutcome<SecretRead>> ReadAsyncCore(
-        SecretReference reference, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(reference);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!reference.BelongsTo(Authority) || reference.Address is not AzureSecretAddress address)
-        {
-            return SecretOutcome<SecretRead>.Failure(SecretStatus.Invalid);
-        }
-
-        try
-        {
-            var response = await _client.GetSecretAsync(address.Name, address.Version, cancellationToken)
-                .ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            SecretProperties properties = response.Value.Properties;
-            ValidateProperties(properties, address, true);
-
-            if (response.Value.Value is null)
-            {
-                return SecretOutcome<SecretRead>.Failure(SecretStatus.Unknown);
-            }
-
-            var observedAt = _time.GetUtcNow();
-            var validity = Validity(response.Value.Properties, observedAt);
-            if (validity != SecretValidity.Valid)
-            {
-                return SecretOutcome<SecretRead>.Failure(validity == SecretValidity.Expired
-                    ? SecretStatus.Expired : SecretStatus.Invalid);
-            }
-
-            var observation = Observe(response.Value.Properties, observedAt, reference);
-            return SecretOutcome<SecretRead>.Success(
-                new SecretRead(SecretMaterial.FromText(response.Value.Value), observation));
-        }
-        catch (OperationCanceledException)
-        {
-            throw new OperationCanceledException(cancellationToken);
-        }
-        catch (Exception exception)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return SecretOutcome<SecretRead>.Failure(Status(exception));
-        }
-    }
+    public ValueTask<SecretOutcome<SecretRead>> ReadAsync(
+        SecretReference reference, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.Read, token => _reader.ReadAsync(reference, token),
+            null, cancellationToken);
 
     /// <summary>Collects bounded current-version metadata without reading values or proving permission to use them.</summary>
     /// <param name="scope">An Azure inventory scope bound to this client's authority.</param>
@@ -382,219 +127,145 @@ public sealed partial class AzureKeyVaultClient : ISecretReader, ISecretInventor
     /// <returns>Observations over a collection window, with explicit completeness, or a bounded failure.</returns>
     /// <exception cref="ArgumentNullException">The scope is null.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was observed.</exception>
-    public async ValueTask<SecretOutcome<SecretInventory>> InspectAsync(
-        SecretInventoryScope scope, CancellationToken cancellationToken = default)
-    {
-        return await RunAsync(AzureDiagnosticOperation.Inventory, token => InspectAsyncCore(scope, token),
-            null, cancellationToken).ConfigureAwait(false);
-    }
+    public ValueTask<SecretOutcome<SecretInventory>> InspectAsync(
+        SecretInventoryScope scope, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.Inventory, token => _inventory.InspectAsync(scope, token),
+            null, cancellationToken);
 
-    private async ValueTask<SecretOutcome<SecretInventory>> InspectAsyncCore(
-        SecretInventoryScope scope, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(scope);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!scope.BelongsTo(Authority) || scope is not AzureInventoryScope limits)
-        {
-            return SecretOutcome<SecretInventory>.Failure(SecretStatus.Invalid);
-        }
+    /// <summary>
+    /// Retrieves an exact native version including disabled/expired metadata, unlike consumption ReadAsync.
+    /// The service can still deny value access. Returned material is independently owned.
+    /// </summary>
+    /// <param name="target">This client's exact-version reference; an unversioned reference is unsupported.</param>
+    /// <param name="cancellationToken">Cancels acquisition and propagates cancellation.</param>
+    /// <returns>A caller-disposable read with native validity metadata, or a bounded failure.</returns>
+    /// <exception cref="ArgumentNullException">The target is null.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was observed.</exception>
+    public ValueTask<SecretOutcome<SecretRead>> GetSecretVersionAsync(
+        SecretReference target, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.NativeRead, token => _reader.GetSecretVersionAsync(target, token),
+            null, cancellationToken);
 
-        var startedAt = _time.GetUtcNow();
-        var items = new List<SecretObservation>();
-        var pages = 0;
-        var complete = false;
-        try
-        {
-            await foreach (var page in _client.GetPropertiesOfSecretsAsync(cancellationToken)
-                .AsPages(pageSizeHint: Math.Min(25, limits.MaximumItems)).ConfigureAwait(false))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                pages++;
-                var remaining = limits.MaximumItems - items.Count;
-                foreach (var properties in page.Values)
-                {
-                    ValidateProperties(properties, null, false);
+    /// <summary>Collects bounded version metadata for one name without acquiring values or creating a remote snapshot.</summary>
+    /// <param name="target">This client's unversioned secret reference.</param>
+    /// <param name="scope">Page/item bounds under this client's authority.</param>
+    /// <param name="cancellationToken">Cancels enumeration and propagates cancellation.</param>
+    /// <returns>Native metadata with explicit completeness, or a bounded failure.</returns>
+    /// <exception cref="ArgumentNullException">The target or scope is null.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was observed.</exception>
+    public ValueTask<SecretOutcome<AzureNativeInventory>> GetSecretVersionsAsync(
+        SecretReference target, AzureInventoryScope scope, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.NativeInventory, token => _inventory.GetSecretVersionsAsync(target, scope, token),
+            null, cancellationToken);
 
-                    if (items.Count < limits.MaximumItems)
-                        items.Add(Observe(properties, _time.GetUtcNow()));
-                }
+    /// <summary>Updates exact-version attributes without changing the value; null fields are omitted and empty tags clear tags.</summary>
+    /// <param name="request">The bounded exact-version patch; conditional writes are unsupported.</param>
+    /// <param name="receipt">Unused evidence issued by this client for the exact patch target.</param>
+    /// <param name="cancellationToken">Cancels locally; dispatch uncertainty remains in the receipt.</param>
+    /// <returns>Validated resulting metadata, or a bounded failure without mutation replay.</returns>
+    /// <exception cref="ArgumentNullException">The request or receipt is null.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was observed; the attempt may already be consumed.</exception>
+    public ValueTask<SecretOutcome<AzureSecretMetadata>> UpdatePropertiesAsync(
+        AzureUpdatePropertiesRequest request, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.NativeMutation, token => _writer.UpdatePropertiesAsync(request, receipt, token),
+            receipt, cancellationToken);
 
-                if (page.ContinuationToken is { } continuation &&
-                    (!Uri.TryCreate(continuation, UriKind.Absolute, out var next) ||
-                    !SameOrigin(_vault, next) || next.AbsolutePath.TrimEnd('/') != "/secrets" ||
-                    !_originTransport.MatchesInitialRevision(next)))
-                {
-                    return SecretOutcome<SecretInventory>.Failure(SecretStatus.Invalid);
-                }
-                complete = page.ContinuationToken is null && page.Values.Count <= remaining;
-                if (page.ContinuationToken is null || pages == limits.MaximumPages ||
-                    items.Count == limits.MaximumItems)
-                {
-                    break;
-                }
-            }
+    /// <summary>Observes native soft-deleted metadata without recovering the secret.</summary>
+    /// <param name="target">This client's unversioned reference to the deleted name.</param>
+    /// <param name="cancellationToken">Cancels acquisition and propagates cancellation.</param>
+    /// <returns>Validated deleted metadata, or a bounded failure.</returns>
+    /// <exception cref="ArgumentNullException">The target is null.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was observed.</exception>
+    public ValueTask<SecretOutcome<AzureSecretMetadata>> GetDeletedSecretAsync(
+        SecretReference target, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.NativeRead, token => _native.GetDeletedSecretAsync(target, token),
+            null, cancellationToken);
 
-            return SecretOutcome<SecretInventory>.Success(new SecretInventory(
-                items, startedAt, _time.GetUtcNow(), complete));
-        }
-        catch (OperationCanceledException)
-        {
-            throw new OperationCanceledException(cancellationToken);
-        }
-        catch (Exception exception)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return SecretOutcome<SecretInventory>.Failure(Status(exception));
-        }
-    }
+    /// <summary>Collects bounded soft-deleted metadata without secret values or a remote snapshot.</summary>
+    /// <param name="scope">Page/item bounds under this client's authority.</param>
+    /// <param name="cancellationToken">Cancels enumeration and propagates cancellation.</param>
+    /// <returns>Deleted-secret observations with explicit completeness, or a bounded failure.</returns>
+    /// <exception cref="ArgumentNullException">The scope is null.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was observed.</exception>
+    public ValueTask<SecretOutcome<AzureNativeInventory>> GetDeletedSecretsAsync(
+        AzureInventoryScope scope, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.NativeInventory, token => _inventory.GetDeletedSecretsAsync(scope, token),
+            null, cancellationToken);
 
-    private SecretObservation Observe(SecretProperties properties, DateTimeOffset observedAt,
-        SecretReference? requestedReference = null) =>
-        new(requestedReference ?? new SecretReference(Authority, new AzureSecretAddress(properties.Name, properties.Version)),
-            properties.Version, observedAt, Validity(properties, observedAt), properties.ExpiresOn);
+    /// <summary>Starts all-version deletion. Success contains Pending evidence, without a status request.</summary>
+    /// <param name="target">This client's unversioned secret reference.</param>
+    /// <param name="receipt">Unused client-issued evidence for this exact target; one attempt consumes it.</param>
+    /// <param name="cancellationToken">Cancels locally without undoing a dispatched deletion.</param>
+    /// <returns>An acknowledged start with a local status selector, or a bounded failure.</returns>
+    /// <exception cref="ArgumentNullException">The target or receipt is null.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was observed; inspect retained evidence.</exception>
+    public ValueTask<SecretOutcome<AzureLifecycleResult>> StartDeleteSecretAsync(
+        SecretReference target, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.NativeMutation, token => _native.StartDeleteSecretAsync(target, receipt, token),
+            receipt, cancellationToken);
 
-    private static SecretValidity Validity(SecretProperties properties, DateTimeOffset now) =>
-        properties.Enabled == false ? SecretValidity.Disabled :
-        properties.NotBefore > now ? SecretValidity.NotYetValid :
-        properties.ExpiresOn <= now ? SecretValidity.Expired :
-        properties.Enabled is null ? SecretValidity.Unknown : SecretValidity.Valid;
+    /// <summary>Starts native recovery. No automatic wait, background worker or recovery replay.</summary>
+    /// <param name="target">This client's unversioned reference to the deleted name.</param>
+    /// <param name="receipt">Unused client-issued evidence for this exact target; one attempt consumes it.</param>
+    /// <param name="cancellationToken">Cancels locally without undoing a dispatched recovery.</param>
+    /// <returns>An acknowledged pending start, or a bounded failure.</returns>
+    /// <exception cref="ArgumentNullException">The target or receipt is null.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was observed; inspect retained evidence.</exception>
+    public ValueTask<SecretOutcome<AzureLifecycleResult>> StartRecoverDeletedSecretAsync(
+        SecretReference target, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.NativeMutation, token => _native.StartRecoverDeletedSecretAsync(target, receipt, token),
+            receipt, cancellationToken);
 
-    private static bool IsTrustedVault(string host) =>
-        VaultHostSuffixes
-            .Any(suffix => host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) &&
-                host[..^suffix.Length].Length is >= 3 and <= 24 &&
-                host[..^suffix.Length].All(c => char.IsAsciiLetterOrDigit(c) || c == '-'));
+    /// <summary>
+    /// One explicit native availability observation following an acknowledged start.
+    /// A matching object is observed Applied, not proof that no concurrent actor changed it.
+    /// The start receipt remains its original Pending evidence.
+    /// </summary>
+    /// <param name="operation">The local selector returned by this client's acknowledged lifecycle start.</param>
+    /// <param name="cancellationToken">Cancels this explicit observation.</param>
+    /// <returns>Applied when the expected object is observed, Pending on absence, or a bounded failure.</returns>
+    /// <exception cref="ArgumentNullException">The operation is null.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was observed.</exception>
+    public ValueTask<SecretOutcome<AzureLifecycleResult>> CheckLifecycleStatusAsync(
+        AzureLifecycleOperation operation, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.LifecycleCheck, token => _native.CheckLifecycleStatusAsync(operation, token),
+            null, cancellationToken);
 
-    private static bool SameOrigin(Uri vault, Uri request) =>
-        request.Scheme == vault.Scheme && request.Host == vault.Host && request.Port == vault.Port &&
-        request.UserInfo.Length == 0 && request.Fragment.Length == 0;
+    /// <summary>Requests permanent removal of a deleted secret without retrying; provider retention protections remain authoritative.</summary>
+    /// <param name="target">This client's unversioned deleted-secret reference.</param>
+    /// <param name="receipt">Unused client-issued evidence for this exact target.</param>
+    /// <param name="cancellationToken">Cancels locally without establishing that purge did not occur.</param>
+    /// <returns>The native acknowledgement, not proof of immediate global disappearance, or a bounded failure.</returns>
+    /// <exception cref="ArgumentNullException">The target or receipt is null.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was observed; inspect retained evidence.</exception>
+    public ValueTask<SecretOutcome<AzurePurgeResult>> PurgeDeletedSecretAsync(
+        SecretReference target, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.NativeMutation, token => _native.PurgeDeletedSecretAsync(target, receipt, token),
+            receipt, cancellationToken);
 
-    private static string? RequestRevision(Uri request)
-    {
-        if (request.Query.Length == 0) return null;
-        string? revision = null;
-        foreach (string parameter in request.Query[1..].Split('&'))
-        {
-            int separator = parameter.IndexOf('=');
-            string key = separator < 0 ? parameter : parameter[..separator];
-            if (!Uri.UnescapeDataString(key).Equals("api-version", StringComparison.OrdinalIgnoreCase)) continue;
-            if (revision is not null || separator < 0 || separator == parameter.Length - 1) return null;
-            revision = parameter[(separator + 1)..];
-        }
-        return revision;
-    }
+    /// <summary>Acquires an independently owned opaque all-version artifact; no mutation receipt is needed.</summary>
+    /// <param name="target">This client's unversioned secret reference.</param>
+    /// <param name="cancellationToken">Cancels acquisition; unpublished owned bytes are cleared.</param>
+    /// <returns>A backup the caller must dispose, or a bounded failure. Azure controls restore eligibility.</returns>
+    /// <exception cref="ArgumentNullException">The target is null.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was observed.</exception>
+    public ValueTask<SecretOutcome<AzureSecretBackup>> BackupSecretAsync(
+        SecretReference target, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.Backup, token => _backup.BackupSecretAsync(target, token),
+            null, cancellationToken);
 
-    private static SecretStatus Status(Exception exception) => exception switch
-    {
-        ResponseBudgetExceededException or NativeCoordinateException => SecretStatus.Invalid,
-        RequestFailedException { InnerException: ResponseBudgetExceededException or NativeCoordinateException } => SecretStatus.Invalid,
-        ArgumentException => SecretStatus.Invalid,
-        _ => AzureFailureClassification.Status(exception)
-    };
+    /// <summary>Restores an opaque all-version artifact into this vault without rename, conditional write or replay.</summary>
+    /// <param name="request">The expected unversioned target and borrowed backup, retained by the caller through execution.</param>
+    /// <param name="receipt">Unused client-issued evidence for this exact expected target.</param>
+    /// <param name="cancellationToken">Cancels locally without undoing an applied restore.</param>
+    /// <returns>Validated restored metadata, or a bounded failure; an uncertain response does not authorize another restore.</returns>
+    /// <exception cref="ArgumentNullException">The request or receipt is null.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was observed; inspect retained evidence.</exception>
+    public ValueTask<SecretOutcome<AzureSecretMetadata>> RestoreSecretBackupAsync(
+        AzureRestoreSecretRequest request, MutationReceipt receipt, CancellationToken cancellationToken = default) =>
+        _operations.RunAsync(AzureDiagnosticOperation.NativeMutation, token => _backup.RestoreSecretBackupAsync(request, receipt, token),
+            receipt, cancellationToken);
 
-    private static SecretStatus MutationFailure(MutationReceipt receipt, MutationContext? context, Exception exception) =>
-        receipt.Evidence == DispatchEvidence.PossiblyDispatched ? SecretStatus.Unknown :
-        context?.DefinitiveStatus is { } observed ? AzureFailureClassification.Status(observed) :
-        exception is ObjectDisposedException ? SecretStatus.Invalid : Status(exception);
-
-    private sealed class OriginTransport(Uri vault, HttpPipelineTransport inner, int maximumResponseBytes,
-        MutationReceiptIssuer issuer) : HttpPipelineTransport
-    {
-        // One immutable SDK options instance selects one wire revision. No public entry point
-        // accepts a starting continuation; every next link must match before MoveNext sends it.
-        private string? _initialRevision;
-
-        internal bool MatchesInitialRevision(Uri next) => Volatile.Read(ref _initialRevision) is { } initial &&
-            string.Equals(RequestRevision(next), initial, StringComparison.Ordinal);
-
-        public override Request CreateRequest() => inner.CreateRequest();
-
-        public override void Process(HttpMessage message)
-        {
-            Check(message);
-            message.BufferResponse = false;
-            BeginMutation(message);
-            inner.Process(message);
-            ObserveRejection(message);
-            BoundResponse(message);
-        }
-
-        public override async ValueTask ProcessAsync(HttpMessage message)
-        {
-            Check(message);
-            message.BufferResponse = false;
-            BeginMutation(message);
-            await inner.ProcessAsync(message).ConfigureAwait(false);
-            ObserveRejection(message);
-            BoundResponse(message);
-        }
-
-        private void BoundResponse(HttpMessage message)
-        {
-            if (message.Response.Headers.TryGetValue("Content-Length", out string? length) &&
-                long.TryParse(length, System.Globalization.NumberStyles.None,
-                    System.Globalization.CultureInfo.InvariantCulture, out long bytes) && bytes > maximumResponseBytes)
-            {
-                message.Response.Dispose();
-                throw new ResponseBudgetExceededException();
-            }
-
-            if (message.Response.ContentStream is { } stream)
-            {
-                message.Response.ContentStream = new BoundedResponseStream(stream, maximumResponseBytes);
-            }
-        }
-
-        private void Check(HttpMessage message)
-        {
-            if (!SameOrigin(vault, message.Request.Uri.ToUri()))
-            {
-                throw new InvalidOperationException("Untrusted request origin.");
-            }
-
-            var context = Context(message);
-            Uri uri = message.Request.Uri.ToUri();
-            string revision = RequestRevision(uri) ?? throw new NativeCoordinateException();
-            string? initial = Interlocked.CompareExchange(ref _initialRevision, revision, null);
-            if (initial is not null && !string.Equals(initial, revision, StringComparison.Ordinal))
-                throw new NativeCoordinateException();
-            if (context is null)
-            {
-                // Backup is a read expressed as a POST. No other unbound write may pass.
-                if (message.Request.Method != RequestMethod.Get &&
-                    !(message.Request.Method == RequestMethod.Post && uri.AbsolutePath.TrimEnd('/').Split('/') is ["", "secrets", { Length: > 0 }, "backup"]))
-                    throw new InvalidOperationException("Missing mutation binding.");
-            }
-            else if (uri.AbsolutePath.TrimEnd('/') != context.Path || message.Request.Method != context.Method)
-                throw new InvalidOperationException("Unexpected mutation request.");
-        }
-
-        private void BeginMutation(HttpMessage message)
-        {
-            message.CancellationToken.ThrowIfCancellationRequested();
-            if (Context(message) is not { } context) return;
-            if (context.Receipt.Evidence != DispatchEvidence.NotDispatched)
-                throw new InvalidOperationException("Mutation replay is not permitted.");
-            if (message.Request.Content is { } content &&
-                (!content.TryComputeLength(out long bytes) || bytes < 0 || bytes > maximumResponseBytes))
-                throw new ResponseBudgetExceededException();
-            bool authorized = message.Request.Headers.Contains("Authorization");
-            if (!authorized && message.Request.Content is not null)
-                throw new InvalidOperationException("Unauthenticated mutation content.");
-            if (authorized) issuer.BeginDispatch(context.Receipt, context.Target);
-        }
-
-        private void ObserveRejection(HttpMessage message)
-        {
-            int status = message.Response.Status;
-            if (Context(message) is { } context && context.Receipt.Evidence == DispatchEvidence.PossiblyDispatched &&
-                AzureFailureClassification.IsDefinitiveMutationRejection(status))
-            {
-                context.DefinitiveStatus = status;
-                issuer.Record(context.Receipt, status == (int)System.Net.HttpStatusCode.Conflict ?
-                    DispatchEvidence.Conflict : DispatchEvidence.Rejected);
-            }
-        }
-    }
-
+    /// <summary>Closes this client to new calls. Admitted operations retain the owned transport until they settle.</summary>
+    public void Dispose() => _lifetime.Dispose();
 }
