@@ -28,7 +28,7 @@ public sealed class TransportPolicyTests
         string canary = "bootstrap-" + Guid.NewGuid().ToString("N");
         using var secret = SecretMaterial.FromText(canary);
         using var deadline = new CancellationTokenSource(Watchdog);
-        SecretStatus status = SecretStatus.Invalid;
+        SecretErrorCategory? status = SecretErrorCategory.Invalid;
 
         // The former supplied-safe seam leaked this canary in the RED run.
         // SafeDefault no longer admits an externally controlled handler.
@@ -37,7 +37,7 @@ public sealed class TransportPolicyTests
             using var authentication = new InfisicalUniversalAuthentication(backend.Origin);
             var result = await authentication.LoginAsync("loopback-client", secret,
                 authentication.CreateReceipt(), cancellationToken: deadline.Token);
-            status = result.Status;
+            status = result.Error?.Category;
             if (result.IsSuccess) result.Value.Dispose();
         }
         catch (ArgumentException)
@@ -50,7 +50,7 @@ public sealed class TransportPolicyTests
         // change can conceal a credential-bearing exchange.
         await Assert.That(backend.Requests.Any(request => request.Body.Contains(canary, StringComparison.Ordinal)))
             .IsFalse();
-        await Assert.That(status == SecretStatus.Success).IsFalse();
+        await Assert.That(status == null).IsFalse();
     }
 
     [Test]

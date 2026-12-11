@@ -103,10 +103,10 @@ public sealed class LeaseAliasLifecycleTests
         var revoke = new InfisicalDynamicMutationReceipt(lease.Reference, InfisicalDynamicOperation.Revoke);
         try
         {
-            await Assert.That((await client.RevokeAsync(lease, revoke)).Status).IsEqualTo(SecretStatus.Conflict);
+            await Assert.That((await client.RevokeAsync(lease, revoke)).Error?.Category).IsEqualTo(SecretErrorCategory.Conflict);
             await Assert.That(revoke.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
             await Assert.That(wire.TokenCalls).IsEqualTo(tokens);
-            await Assert.That(lease.CopyCredentials().Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(lease.CopyCredentials().Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             await Assert.That(() => copy.RevealPassword()).Throws<InvalidOperationException>();
         }
         finally { wire.ReleaseCommit(); await pending; }
@@ -133,7 +133,7 @@ public sealed class LeaseAliasLifecycleTests
         if (revoked)
             await Assert.That((await client.RevokeLeaseAsync(alias.Reference, receipt)).IsSuccess).IsTrue();
         else
-            await Assert.That((await client.RenewLeaseAsync(alias, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That((await client.RenewLeaseAsync(alias, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         wire.RawNextResponse = oldRead;
         await Assert.That((await client.InspectLeaseAsync(alias.Reference)).IsSuccess).IsTrue();
 
@@ -141,9 +141,9 @@ public sealed class LeaseAliasLifecycleTests
         await Assert.That(() => copy.RevealPassword()).Throws<InvalidOperationException>();
         int tokens = wire.TokenCalls;
         if (revoked)
-            await Assert.That((await client.RevokeLeaseAsync(alias.Reference, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That((await client.RevokeLeaseAsync(alias.Reference, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         else
-            await Assert.That((await client.RenewLeaseAsync(alias, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That((await client.RenewLeaseAsync(alias, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.TokenCalls).IsEqualTo(tokens);
     }
 
@@ -173,7 +173,7 @@ public sealed class LeaseAliasLifecycleTests
         wire.RawNextResponse = versionTwo;
         var receipt = new InfisicalDynamicMutationReceipt(stale.Reference, InfisicalDynamicOperation.Renew);
 
-        await Assert.That((await client.RenewLeaseAsync(stale, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.RenewLeaseAsync(stale, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
 
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(lease.State).IsEqualTo(InfisicalLeaseLocalState.EffectUnknown);
@@ -215,8 +215,8 @@ public sealed class LeaseAliasLifecycleTests
         wire.Time.Advance(TimeSpan.FromSeconds(61));
         int tokens = wire.TokenCalls;
 
-        await Assert.That((await client.RenewLeaseAsync(later, new(later.Reference, InfisicalDynamicOperation.Renew))).Status)
-            .IsEqualTo(SecretStatus.Expired);
+        await Assert.That((await client.RenewLeaseAsync(later, new(later.Reference, InfisicalDynamicOperation.Renew))).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Expired);
 
         await Assert.That(wire.TokenCalls).IsEqualTo(tokens);
         await Assert.That(lease.State).IsEqualTo(InfisicalLeaseLocalState.Expired);
@@ -234,7 +234,7 @@ public sealed class LeaseAliasLifecycleTests
         var wrong = new InfisicalDynamicMutationReceipt(lease.Reference, InfisicalDynamicOperation.Revoke);
         int tokens = wire.TokenCalls;
 
-        await Assert.That((await client.RevokeLeaseAsync(alias.Reference, wrong)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.RevokeLeaseAsync(alias.Reference, wrong)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
 
         await Assert.That(wrong.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(wire.TokenCalls).IsEqualTo(tokens);
@@ -257,7 +257,7 @@ public sealed class LeaseAliasLifecycleTests
         lease.Dispose();
         var disposedReceipt = new InfisicalDynamicMutationReceipt(lease.Reference, InfisicalDynamicOperation.Renew);
         int tokens = wire.TokenCalls;
-        await Assert.That((await client.RenewAsync(lease, disposedReceipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.RenewAsync(lease, disposedReceipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.TokenCalls).IsEqualTo(tokens);
 
         await Assert.That((await client.RenewLeaseAsync(metadata,

@@ -1,4 +1,4 @@
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal;
 
 internal enum InfisicalNativeOperationKind
 {

@@ -6,22 +6,22 @@ namespace SecretKit.Infisical.Tests;
 public sealed class HttpStatusClassifierTests
 {
     [Test]
-    [Arguments(302, SecretStatus.Unknown, SecretStatus.Invalid, SecretStatus.Invalid, SecretStatus.Unknown, SecretStatus.Unknown, SecretStatus.Unknown)]
-    [Arguments(404, SecretStatus.Absent, SecretStatus.Unknown, SecretStatus.Unknown, SecretStatus.Unknown, SecretStatus.Unknown, SecretStatus.Unknown)]
-    [Arguments(409, SecretStatus.Conflict, SecretStatus.Conflict, SecretStatus.Conflict, SecretStatus.Conflict, SecretStatus.Unknown, SecretStatus.Conflict)]
-    [Arguments(412, SecretStatus.Unknown, SecretStatus.Unknown, SecretStatus.Invalid, SecretStatus.Unknown, SecretStatus.Unknown, SecretStatus.Conflict)]
-    [Arguments(422, SecretStatus.Unknown, SecretStatus.Invalid, SecretStatus.Invalid, SecretStatus.Invalid, SecretStatus.Invalid, SecretStatus.Invalid)]
-    [Arguments(502, SecretStatus.Unavailable, SecretStatus.Unavailable, SecretStatus.Unavailable, SecretStatus.Unavailable, SecretStatus.Unknown, SecretStatus.Unknown)]
-    [Arguments(503, SecretStatus.Unavailable, SecretStatus.Unavailable, SecretStatus.Unavailable, SecretStatus.Unavailable, SecretStatus.Unavailable, SecretStatus.Unavailable)]
+    [Arguments(302, SecretErrorCode.Unknown, SecretErrorCode.Invalid, SecretErrorCode.Invalid, SecretErrorCode.Unknown, SecretErrorCode.Unknown, SecretErrorCode.Unknown)]
+    [Arguments(404, SecretErrorCode.Absent, SecretErrorCode.NotFoundOrInaccessible, SecretErrorCode.NotFoundOrInaccessible, SecretErrorCode.NotFoundOrInaccessible, SecretErrorCode.Unknown, SecretErrorCode.NotFoundOrInaccessible)]
+    [Arguments(409, SecretErrorCode.Conflict, SecretErrorCode.Conflict, SecretErrorCode.Conflict, SecretErrorCode.Conflict, SecretErrorCode.Unknown, SecretErrorCode.Conflict)]
+    [Arguments(412, SecretErrorCode.Unknown, SecretErrorCode.Unknown, SecretErrorCode.Invalid, SecretErrorCode.Unknown, SecretErrorCode.Unknown, SecretErrorCode.Conflict)]
+    [Arguments(422, SecretErrorCode.Unknown, SecretErrorCode.Invalid, SecretErrorCode.Invalid, SecretErrorCode.Invalid, SecretErrorCode.Invalid, SecretErrorCode.Invalid)]
+    [Arguments(502, SecretErrorCode.Unavailable, SecretErrorCode.Unavailable, SecretErrorCode.Unavailable, SecretErrorCode.Unavailable, SecretErrorCode.Unknown, SecretErrorCode.Unknown)]
+    [Arguments(503, SecretErrorCode.Unavailable, SecretErrorCode.Unavailable, SecretErrorCode.Unavailable, SecretErrorCode.Unavailable, SecretErrorCode.Unavailable, SecretErrorCode.Unavailable)]
     public async Task ClassificationKeepsTheProviderAndOperationDistinctions(int code,
-        SecretStatus azure, SecretStatus resource, SecretStatus dynamic, SecretStatus rotation,
-        SecretStatus authentication, SecretStatus management)
+        SecretErrorCode azure, SecretErrorCode resource, SecretErrorCode dynamic, SecretErrorCode rotation,
+        SecretErrorCode authentication, SecretErrorCode management)
     {
-        await Assert.That(HttpStatusClassifier.Classify(code, HttpFailureProfile.Azure)).IsEqualTo(azure);
-        await Assert.That(HttpStatusClassifier.Classify(code, HttpFailureProfile.InfisicalResource)).IsEqualTo(resource);
-        await Assert.That(HttpStatusClassifier.Classify(code, HttpFailureProfile.InfisicalDynamic)).IsEqualTo(dynamic);
-        await Assert.That(HttpStatusClassifier.Classify(code, HttpFailureProfile.InfisicalRotation)).IsEqualTo(rotation);
-        await Assert.That(HttpStatusClassifier.Classify(code, HttpFailureProfile.InfisicalAuthentication)).IsEqualTo(authentication);
-        await Assert.That(HttpStatusClassifier.Classify(code, HttpFailureProfile.InfisicalManagement)).IsEqualTo(management);
+        await Assert.That(HttpStatusClassifier.ClassifyCode(code, HttpFailureProfile.Azure)).IsEqualTo(azure);
+        await Assert.That(HttpStatusClassifier.ClassifyCode(code, HttpFailureProfile.InfisicalResource)).IsEqualTo(resource);
+        await Assert.That(HttpStatusClassifier.ClassifyCode(code, HttpFailureProfile.InfisicalDynamic)).IsEqualTo(dynamic);
+        await Assert.That(HttpStatusClassifier.ClassifyCode(code, HttpFailureProfile.InfisicalRotation)).IsEqualTo(rotation);
+        await Assert.That(HttpStatusClassifier.ClassifyCode(code, HttpFailureProfile.InfisicalAuthentication)).IsEqualTo(authentication);
+        await Assert.That(HttpStatusClassifier.ClassifyCode(code, HttpFailureProfile.InfisicalManagement)).IsEqualTo(management);
     }
 }

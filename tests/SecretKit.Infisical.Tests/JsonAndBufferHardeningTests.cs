@@ -137,7 +137,7 @@ public sealed class JsonAndBufferHardeningTests
             for (int i = 0; i < 16; i++)
             {
                 var outcome = await new InfisicalSecretClient(client).ReadAsync(target);
-                await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Denied);
+                await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             }
             return GC.GetTotalAllocatedBytes(precise: true) - before;
         });
@@ -152,8 +152,8 @@ public sealed class JsonAndBufferHardeningTests
                 """{"secret":{"_id":"resource","secretComment":"","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","id":"11111111-1111-4111-8111-111111111111","workspace":"project","environment":"test","secretPath":"/","type":"shared","secretKey":"key","secretValue":"v","secretValue":"evil","secretValueHidden":false,"version":1}}""");
             await using var client = new InfisicalConnection(new("https://api.test"), tokens, Options(wire));
             var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key")));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.InvalidResponse);
         }
 
         {
@@ -162,8 +162,8 @@ public sealed class JsonAndBufferHardeningTests
             using var auth = new InfisicalUniversalAuthentication(new("https://auth.test"), wire, Options(wire));
             using var secret = SecretMaterial.FromText("client-secret");
             var result = await auth.LoginAsync("client-id", secret, auth.CreateReceipt());
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
         }
 
         {
@@ -173,8 +173,8 @@ public sealed class JsonAndBufferHardeningTests
             using var jwt = SecretMaterial.FromText("jwt-canary");
             using var proof = InfisicalLoginProof.Jwt("identity", jwt);
             var result = await auth.LoginAsync(proof, auth.CreateReceipt());
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
         }
 
         {
@@ -184,8 +184,8 @@ public sealed class JsonAndBufferHardeningTests
             using var initialToken = SecretMaterial.FromText("token-initial");
             await using var session = NewPeriodicSession(wire, initialToken, clock);
             var result = await session.RenewAsync();
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
         }
 
         {
@@ -195,8 +195,8 @@ public sealed class JsonAndBufferHardeningTests
             await using var dynamicConnection = new InfisicalConnection(new("https://api.test"), tokens, Options(wire));
             await using var client = new InfisicalDynamicClient(dynamicConnection, new("project", "test", "/", Guid.NewGuid()));
             var result = await client.ListDefinitionsAsync();
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.InvalidResponse);
         }
 
         {
@@ -204,9 +204,9 @@ public sealed class JsonAndBufferHardeningTests
                 """{"reqId":"req-1","statusCode":403,"error":"PermissionDenied","details":{"k":1,"k":2}}""");
             await using var client = new InfisicalConnection(new("https://api.test"), tokens, Options(wire));
             var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority, new InfisicalSecretAddress("project", "test", "/", "key")));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.None);
-            await Assert.That(result.CorrelationId).IsNull();
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.Denied);
+            await Assert.That(result.Error?.CorrelationId).IsNull();
         }
     }
 
@@ -229,8 +229,8 @@ public sealed class JsonAndBufferHardeningTests
             new InfisicalNetworkOptions { MaximumResponseBytes = 16 * 1024 });
         using var secret = SecretMaterial.FromText("client-secret");
         var hugeResult = await auth.LoginAsync("client-id", secret, auth.CreateReceipt());
-        await Assert.That(hugeResult.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(hugeResult.Reason).IsEqualTo(SecretFailureReason.ResponseTooLarge);
+        await Assert.That(hugeResult.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(hugeResult.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponseTooLarge);
     }
 
     private static async Task MeasureAsync(string name, Func<Task<long>> probe)

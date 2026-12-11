@@ -1,5 +1,7 @@
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Transport;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
@@ -78,7 +80,7 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
             if (maximumItems is < 1 or > 4096 || scope.Address is not InfisicalRotationScope address ||
                 !scope.BelongsTo(Authority) || !_administration.Matches(Authority, address))
             {
-                return SecretOutcome<InfisicalNativeList<InfisicalRotationProgress>>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalNativeList<InfisicalRotationProgress>>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             return await ReadWireAsync(address, RuntimeWire.ListSecretRotations(address.ProjectId), scope,
                 null, null, budget, static c => c.ListSecretRotationsResult, wire =>
@@ -135,15 +137,15 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
                 !_administration.Matches(Authority, address) ||
                 (action is { } selected && (receipt is null || !receipt.Available(target, selected))))
             {
-                return SecretOutcome<InfisicalRotationProgress>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
+                return SecretOutcome<InfisicalRotationProgress>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
             }
             if (!Enum.IsDefined(precondition))
             {
-                return SecretOutcome<InfisicalRotationProgress>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalRotationProgress>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             if (precondition != InfisicalRotationPrecondition.None)
             {
-                return SecretOutcome<InfisicalRotationProgress>.Failure(SecretStatus.Unsupported, reason: SecretFailureReason.UnsupportedContract);
+                return SecretOutcome<InfisicalRotationProgress>.Failure(new SecretError(SecretErrorCode.UnsupportedContract));
             }
             bool? enabled = action switch
             {
@@ -155,7 +157,7 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
             if (!outcome.IsSuccess) return outcome;
             var progress = outcome.Value;
             if (enabled is not null && progress.AutoRotationEnabled != enabled)
-                return SecretOutcome<InfisicalRotationProgress>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
+                return SecretOutcome<InfisicalRotationProgress>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
             budget.Check();
             receipt?.Observe(progress, enabled is null ? InfisicalRotationEffect.AcceptedPending :
                 InfisicalRotationEffect.AutomaticRotationSettingApplied);
@@ -196,7 +198,7 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
         {
             lock (_gate)
             {
-                if (_disposed || _admission.IsClosed) return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Invalid);
+                if (_disposed || _admission.IsClosed) return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             InfisicalNativeRequestIntent intent;
             const string collection = "/api/v2/secret-rotations";
@@ -219,7 +221,7 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
                 intent = new(method, action == InfisicalRotationAction.RotateSecrets ? path + "/rotate-secrets" : path);
             }
             if (!intent.TryBind(request, _transport.Origin))
-                return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
             budget.Check();
             var tokenOutcome = await InfisicalDiagnostics.InvokeHostAsync(budget, () => _administration.Tokens.GetTokenAsync(admission.Token)).ConfigureAwait(false);
             if (!tokenOutcome.IsSuccess)
@@ -227,7 +229,7 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
                 budget.Check();
                 lock (_gate)
                 {
-                    if (_disposed || _admission.IsClosed) return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Invalid);
+                    if (_disposed || _admission.IsClosed) return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
                 }
                 return tokenOutcome.ConvertFailure<HttpResponseMessage>();
             }
@@ -235,21 +237,21 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
             budget.Check();
             lock (_gate)
             {
-                if (_disposed || _admission.IsClosed) return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Invalid);
+                if (_disposed || _admission.IsClosed) return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             if (token.ExpiresAt <= _timing.Clock.GetUtcNow())
             {
-                return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Expired);
+                return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Expired));
             }
             if (InfisicalBearer.CreateHeader(token.Material) is not { } authorization)
-                return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
             request.Headers.Authorization = authorization;
             budget.Check();
             lock (_gate)
             {
                 budget.Check();
                 if (_disposed || _admission.IsClosed || action is { } selected && !receipt!.Begin(target, selected))
-                    return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Invalid);
+                    return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
                 reserved = true;
             }
             if (action is not null) HttpOperationMetadata.MarkMutation(request);
@@ -257,7 +259,7 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
             response = await _transport.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (response.RequestMessage?.RequestUri is { } final && final != request.RequestUri)
             {
-                return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
+                return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
             }
             if (response.IsSuccessStatusCode)
             {
@@ -266,20 +268,20 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
                 response = null;
                 return completed;
             }
-            SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalRotation);
-            if (action is not null && (status is SecretStatus.Invalid or SecretStatus.Denied or
-                SecretStatus.Conflict || (int)response.StatusCode == 404))
+            SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalRotation);
+            if (action is not null && code is SecretErrorCode.Invalid or SecretErrorCode.Denied or
+                SecretErrorCode.Conflict or SecretErrorCode.NotFoundOrInaccessible)
             {
                 receipt!.Reject();
             }
-            if (receipt?.Dispatch == InfisicalRotationDispatch.ResponseUnknown) status = SecretStatus.Unknown;
+            if (receipt?.Dispatch == InfisicalRotationDispatch.ResponseUnknown) code = SecretErrorCode.Unknown;
             return await InfisicalFailureResponse.ReadAsync<HttpResponseMessage>(response, _transport.ResponseLimit,
-                _timing.Clock, status, cancellationToken: cancellationToken).ConfigureAwait(false);
+                _timing.Clock, code, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!reserved && !cancellationToken.IsCancellationRequested &&
             _shutdown.IsCancellationRequested)
         {
-            return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -293,11 +295,11 @@ public sealed partial class InfisicalRotationClient : IAsyncDisposable
             {
                 lock (_gate)
                 {
-                    if (_disposed || _admission.IsClosed) return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Invalid);
+                    if (_disposed || _admission.IsClosed) return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(SecretErrorCode.Invalid));
                 }
             }
-            return SecretOutcome<HttpResponseMessage>.Failure(SecretStatus.Unknown, reason: exception is JsonException
-                    ? SecretFailureReason.InvalidResponse : SecretFailureReason.TransportFailure);
+            return SecretOutcome<HttpResponseMessage>.Failure(new SecretError(exception is JsonException
+                    ? SecretErrorCode.UncertainResponse : SecretErrorCode.DispatchTransportFailure));
         }
         finally
         {

@@ -1,13 +1,10 @@
 using System.Diagnostics;
+using SecretKit.Core;
+using SecretKit.Infisical.Internal;
 using SecretKit.Internal;
 using SecretKit.Telemetry.Internal;
 
 namespace SecretKit.Infisical;
-
-internal enum InfisicalOperation
-{
-    Read, Inventory, Native, StaticMutation, Dynamic, Rotation, UniversalLogin, ProofLogin, Renewal, Revocation
-}
 
 /// <summary>Controls deferred export of completed Infisical runtime diagnostics.</summary>
 public static class InfisicalDiagnostics
@@ -53,8 +50,13 @@ public static class InfisicalDiagnostics
         if (interval is not { } measured) return null;
         TagList tags = new()
         {
-            { "operation", operation.ToString() }, { "outcome", completion.Status.ToString() },
-            { "reason", completion.Reason.ToString() }, { "dispatch", completion.Dispatch.ToString() },
+            { "operation", operation.ToString() }, { "outcome", completion.OutcomeTag },
+            { "reason", operation == InfisicalOperation.Renewal ? completion.Termination switch
+                {
+                    OperationTermination.DeadlineExceeded => OperationFailureTags.Reason(SecretErrorCode.DeadlineExceeded),
+                    OperationTermination.DependencyCanceled => OperationFailureTags.Reason(SecretErrorCode.TransportFailure),
+                    _ => completion.ReasonTag
+                } : completion.ReasonTag }, { "dispatch", completion.Dispatch.ToString() },
             { "termination", completion.Termination.ToString() }
         };
         return Publication.Emit(tags, measured.StartUtc, measured.Duration, measured.Parent, destination);

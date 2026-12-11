@@ -4,10 +4,12 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Organization;
+using SecretKit.Infisical.Internal.Secrets;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
-
-using static SecretKit.Infisical.OrganizationProjection;
+using static SecretKit.Infisical.Internal.Organization.OrganizationProjection;
 
 namespace SecretKit.Infisical;
 
@@ -36,7 +38,7 @@ public sealed partial class InfisicalInventoryClient
             InfisicalDispatch.ValidateItemLimit(maximumItems);
             if (target.Address is not InfisicalTagAddress { Selector: null } address)
             {
-                return SecretOutcome<InfisicalNativeList<InfisicalTag>>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalNativeList<InfisicalTag>>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             return await ReadOrganizationAsync(_dispatch, target, new(HttpMethod.Get), null, null, null,
                 OrganizationWireContext.Default.ListSecretTagsResult, (value, token) => ProjectOrganizationList(value.Tags,
@@ -60,7 +62,7 @@ public sealed partial class InfisicalInventoryClient
             InfisicalDispatch.ValidateItemLimit(maximumItems);
             if (target.Address is not InfisicalFolderAddress address)
             {
-                return SecretOutcome<InfisicalNativeList<InfisicalFolder>>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalNativeList<InfisicalFolder>>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             var operation = new InfisicalNativeOperation(HttpMethod.Get, InfisicalNativeOperationKind.ListFolders,
                 Recursive: recursive, LastSecretModified: lastSecretModified);
@@ -96,14 +98,11 @@ public sealed partial class InfisicalInventoryClient
         {
             context.Budget.Check();
             if (item is null)
-                return SecretOutcome<IReadOnlyList<InfisicalFolder>>.Failure(SecretStatus.Unknown,
-                    reason: SecretFailureReason.InvalidResponse);
+                return SecretOutcome<IReadOnlyList<InfisicalFolder>>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
             if (item.EnvId != address.EnvironmentId)
-                return SecretOutcome<IReadOnlyList<InfisicalFolder>>.Failure(SecretStatus.Invalid,
-                    reason: SecretFailureReason.InvalidResponse);
+                return SecretOutcome<IReadOnlyList<InfisicalFolder>>.Failure(new SecretError(SecretErrorCode.InvalidResponse));
             if (!Guid.TryParse(item.Id, out _))
-                return SecretOutcome<IReadOnlyList<InfisicalFolder>>.Failure(SecretStatus.Unknown,
-                    reason: SecretFailureReason.InvalidResponse);
+                return SecretOutcome<IReadOnlyList<InfisicalFolder>>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
             folders.Add(new(item.Id, item.EnvId, item.Name, item.ParentId, item.RelativePath, item.Description));
             if (folders.Count > selection.MaximumFolders)
             {

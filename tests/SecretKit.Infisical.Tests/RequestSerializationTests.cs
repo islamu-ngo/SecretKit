@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.Infisical;
+using SecretKit.Infisical.Internal;
 using SecretKit.Internal;
 
 namespace SecretKit.Infisical.Tests;
@@ -33,8 +34,8 @@ public sealed class RequestSerializationTests
         await Assert.That(encoded.SequenceEqual(Encoding.UTF8.GetBytes("\"" + value + "\""))).IsTrue();
         var rejected = InfisicalOperationBudget.Serialize(
             writer => writer.WriteStringValue(new string('\u00e9', 600)), 1024);
-        await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(rejected.Reason).IsEqualTo(SecretFailureReason.RequestTooLarge);
+        await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(rejected.Error?.Code).IsEqualTo(SecretErrorCode.RequestTooLarge);
     }
 
     [Test]

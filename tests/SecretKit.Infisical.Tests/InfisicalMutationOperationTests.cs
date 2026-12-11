@@ -15,7 +15,7 @@ public sealed class InfisicalMutationOperationTests
         using var value = SecretMaterial.FromText("value-canary");
         var operation = new InfisicalSecretClient(client).PrepareCreate(new(client.Authority, new InfisicalSecretAddress("p", "e", "/", "k")), value);
         Guid receiptId = operation.Receipt.LocalId;
-        await Assert.That((await operation.ExecuteAsync()).Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That((await operation.ExecuteAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
         await Assert.That(operation.Receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         tokens.Fail = false;
         await Assert.That((await operation.ExecuteAsync()).IsSuccess).IsTrue();
@@ -42,7 +42,7 @@ public sealed class InfisicalMutationOperationTests
             await Assert.That(async () => await operation.ExecuteAsync()).Throws<InvalidOperationException>();
         }
         finally { wire.Release.SetResult(); }
-        await Assert.That((await pending).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await pending).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(operation.Receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(async () => await operation.ExecuteAsync()).Throws<InvalidOperationException>();
         await Assert.That(wire.Requests).IsEqualTo(1);
@@ -54,7 +54,7 @@ public sealed class InfisicalMutationOperationTests
     {
         public bool Fail { get; set; }
         public ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken cancellationToken) =>
-            ValueTask.FromResult(Fail ? SecretOutcome<InfisicalAccessToken>.Failure(SecretStatus.Unavailable) :
+            ValueTask.FromResult(Fail ? SecretOutcome<InfisicalAccessToken>.Failure(new SecretError(SecretErrorCode.Unavailable)) :
                 SecretOutcome<InfisicalAccessToken>.Success(new(SecretMaterial.FromText("token-canary"))));
     }
     private sealed class Wire : HttpMessageHandler

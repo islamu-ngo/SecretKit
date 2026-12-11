@@ -33,7 +33,7 @@ public sealed class ValidationWireTests
 
         if (status == HttpStatusCode.Created)
         {
-            await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(outcome.IsSuccess).IsTrue();
             await Assert.That(outcome.Value.Id).IsEqualTo(Phase5TestSupport.Id);
             await Assert.That(outcome.Value.Kind).IsEqualTo(kind);
             await Assert.That(outcome.Value.IsActive).IsFalse();
@@ -41,11 +41,11 @@ public sealed class ValidationWireTests
         }
         else
         {
-            await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
-            await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+            await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+            await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-            await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, input, admin, receipt)).Status)
-                .IsEqualTo(SecretStatus.Invalid);
+            await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, input, admin, receipt)).Error?.Category)
+                .IsEqualTo(SecretErrorCategory.Invalid);
         }
         await Assert.That(wire.Requests).IsEqualTo(1);
     }
@@ -74,8 +74,8 @@ public sealed class ValidationWireTests
 
         var outcome = await new InfisicalPolicyClient(client).GetValidationRuleAsync(target);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
     }
 
     [Test]
@@ -92,8 +92,8 @@ public sealed class ValidationWireTests
 
         var outcome = await new InfisicalPolicyClient(client).ListValidationRulesAsync(target, 1, allKinds);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
     }
 
     [Test]
@@ -193,10 +193,10 @@ public sealed class ValidationWireTests
         var target = new SecretReference(client.Authority, new InfisicalValidationAddress(
             "project", kind, list ? null : Phase5TestSupport.Id));
 
-        SecretStatus status = list ? (await new InfisicalPolicyClient(client).ListValidationRulesAsync(target)).Status :
-            (await new InfisicalPolicyClient(client).GetValidationRuleAsync(target)).Status;
+        SecretErrorCategory? status = list ? (await new InfisicalPolicyClient(client).ListValidationRulesAsync(target)).Error?.Category :
+            (await new InfisicalPolicyClient(client).GetValidationRuleAsync(target)).Error?.Category;
 
-        await Assert.That(status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(status).IsNull();
         await Assert.That(observations.ToArray()).IsEquivalentTo(new (object?, object?)[] { ("Native", "Success") });
     }
 

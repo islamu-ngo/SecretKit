@@ -1,6 +1,6 @@
 using SecretKit.Core;
 
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal.Dynamic;
 
 // One parent authority per client/definition UUID. Children retain this state; the
 // parent never retains children or material. Permits span operations, not monitor locks.
@@ -16,21 +16,21 @@ internal sealed class InfisicalDefinitionLifecycle(string name)
     internal InfisicalLeaseLocalState MaterialState => _materialState;
     internal bool CanUse => !_exclusive && _materialState == InfisicalLeaseLocalState.Active;
 
-    internal SecretStatus Begin(string? selectedName, bool exclusive, bool cleanup = false)
+    internal SecretErrorCode? Begin(string? selectedName, bool exclusive, bool cleanup = false)
     {
         lock (Gate)
         {
             if (selectedName is not null && selectedName != _currentName)
-                return SecretStatus.Invalid;
+                return SecretErrorCode.Invalid;
             if (_materialState == InfisicalLeaseLocalState.Revoked)
-                return SecretStatus.Invalid;
+                return SecretErrorCode.Invalid;
             if (_exclusive || (exclusive && _activeChildPermits != 0))
-                return SecretStatus.Conflict;
+                return SecretErrorCode.Conflict;
             if (_materialState == InfisicalLeaseLocalState.EffectUnknown && !cleanup)
-                return SecretStatus.Unknown;
+                return SecretErrorCode.Unknown;
             if (exclusive) _exclusive = true;
             else _activeChildPermits++;
-            return SecretStatus.Success;
+            return null;
         }
     }
 

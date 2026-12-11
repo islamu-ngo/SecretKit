@@ -64,12 +64,12 @@ public sealed class SuppliedTokenSourceTests
 
         var result = await source.GetTokenAsync(CancellationToken.None);
         using var token = result.IsSuccess ? result.Value : null;
-        await Assert.That(result.Status).IsEqualTo(secondsAfterExpiry < 0 ? SecretStatus.Success : SecretStatus.Expired);
+        await Assert.That(result.Error?.Category).IsEqualTo(secondsAfterExpiry < 0 ? null : SecretErrorCategory.Expired);
         if (token is not null)
             await Assert.That(token.ExpiresAt).IsEqualTo(expiry);
         else
         {
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.CredentialUnavailable);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.CredentialExpired);
             await Assert.That(() => result.Value).Throws<InvalidOperationException>();
         }
     }
@@ -98,7 +98,7 @@ public sealed class SuppliedTokenSourceTests
 
         var result = await source.GetTokenAsync(CancellationToken.None);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Expired);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Expired);
         await Assert.That(token.Material.Reveal()).IsEqualTo("retained-canary");
     }
 

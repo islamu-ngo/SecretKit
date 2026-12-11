@@ -4,6 +4,9 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Authentication;
+using SecretKit.Infisical.Internal.Transport;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
@@ -84,7 +87,7 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
             ArgumentNullException.ThrowIfNull(receipt);
             operationToken.ThrowIfCancellationRequested();
             if (!ReferenceEquals(receipt.Owner, this) || receipt.Evidence != DispatchEvidence.NotDispatched)
-                return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
+                return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
             if (string.IsNullOrWhiteSpace(clientId) || clientId.Length > 1024 ||
                 clientId.AsSpan().ContainsAny(InfisicalOperationBudget.ControlCharacters) ||
                 organizationSlug is not null && (organizationSlug.Length < LoginWithUniversalAuthInput.OrganizationSlugMinimumLength ||
@@ -92,7 +95,7 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
                     organizationSlug.AsSpan().ContainsAny(InfisicalOperationBudget.ControlCharacters)))
                 throw new ArgumentException("Invalid protected login selection.");
 
-            using var custody = new WireMaterialScope(8, credentialWrites: true);
+            using var custody = new RuntimeWireMaterialScope(8, credentialWrites: true);
             var input = new LoginWithUniversalAuthInput { ClientId = clientId, ClientSecret = clientSecret };
             if (organizationSlug is not null) input.OrganizationSlug = organizationSlug;
             var serialized = BoundedJson.Serialize(writer => JsonSerializer.Serialize(writer, input, custody.Context.LoginWithUniversalAuthInput), _requestLimit);
@@ -109,27 +112,27 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
                 budget.Check();
                 HttpOperationMetadata.MarkMutation(request);
                 if (!receipt.TryBeginDispatch())
-                    return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Invalid);
+                    return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.Invalid));
                 using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
                 using HttpResponseMessage response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
-                    SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
-                    if ((int)response.StatusCode is >= 400 and < 500 && status != SecretStatus.Unknown)
+                    SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
+                    if ((int)response.StatusCode is >= 400 and < 500 && code != SecretErrorCode.Unknown)
                         receipt.Record(DispatchEvidence.Rejected);
                     return await InfisicalFailureResponse.ReadAsync<InfisicalUniversalLogin>(response,
-                        _responseLimit, _time, status, resource: false, cancellationToken: operationToken).ConfigureAwait(false);
+                        _responseLimit, _time, code, cancellationToken: operationToken).ConfigureAwait(false);
                 }
                 var dto = await WireMaterialScope.ReadAsync(response, _responseLimit, custody.Context.LoginWithUniversalAuthResult, operationToken).ConfigureAwait(false);
                 if (dto is null)
-                    return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.ResponseTooLarge);
+                    return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.UncertainResponseTooLarge));
                 double seconds = dto.ExpiresIn, max = dto.AccessTokenMaxTTL;
                 if (dto.TokenType != "Bearer" ||
                     !double.IsFinite(seconds) || seconds < 0.0000001 || seconds > 315360000 ||
                     !double.IsFinite(max) || max < 0 || max > 315360000 ||
                     !dto.AccessToken.Use(static text => text.Length is >= 1 and <= 16384 &&
                         !text.ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters)))
-                    return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
+                    return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
                 DateTimeOffset expiresAt = sentAt.AddSeconds(seconds);
                 var result = new InfisicalUniversalLogin(new(dto.AccessToken, expiresAt),
                     seconds, max, _origin, sentAt, _time);
@@ -149,8 +152,8 @@ public sealed class InfisicalUniversalAuthentication : IDisposable
             catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
                 InvalidOperationException or ArgumentOutOfRangeException or NotSupportedException)
             {
-                return SecretOutcome<InfisicalUniversalLogin>.Failure(SecretStatus.Unknown, reason: error is HttpRequestException or IOException
-                    ? SecretFailureReason.TransportFailure : SecretFailureReason.InvalidResponse);
+                return SecretOutcome<InfisicalUniversalLogin>.Failure(new SecretError(error is HttpRequestException or IOException
+                    ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.UncertainResponse));
             }
             finally
             {

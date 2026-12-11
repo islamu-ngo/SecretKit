@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
 
 namespace SecretKit.Infisical.Tests;
 
@@ -38,10 +39,10 @@ public sealed class RotationOutcomeTests
             new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
-        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That((await client.GetAsync(target)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That((await client.GetAsync(target)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That((await client.ListAsync(new(client.Authority,
-            new InfisicalRotationScope("private-project")))).Status).IsEqualTo(SecretStatus.Unknown);
+            new InfisicalRotationScope("private-project")))).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.NotDispatched);
         await Assert.That(wire.Requests).IsEqualTo(0);
     }
@@ -114,7 +115,7 @@ public sealed class RotationOutcomeTests
             await entered.Task.WaitAsync(deadline.Token);
             cancellation.Cancel();
             if (failure == "unsuccessful")
-                acquisition.SetResult(SecretOutcome<InfisicalAccessToken>.Failure(SecretStatus.Denied));
+                acquisition.SetResult(SecretOutcome<InfisicalAccessToken>.Failure(new SecretError(SecretErrorCode.Denied)));
             else
                 acquisition.SetException(failure == "http" ?
                     new HttpRequestException("protected-acquisition-canary") :
@@ -158,7 +159,7 @@ public sealed class RotationOutcomeTests
             await Assert.That(trigger.Effect).IsEqualTo(InfisicalRotationEffect.AcceptedPending);
             await Assert.That(wire.Rotations).IsEqualTo(1);
             await Assert.That(pending.Address.Profile).IsEqualTo(profile);
-            await Assert.That((await client.RotateSecretsAsync(target, trigger)).Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That((await client.RotateSecretsAsync(target, trigger)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(wire.Rotations).IsEqualTo(1);
             foreach (bool enabled in new[] { false, true })
             {
@@ -236,8 +237,8 @@ public sealed class RotationOutcomeTests
 
         var result = await client.ListAsync(scope, maximumItems);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
     }
 
     [Test]
@@ -252,45 +253,45 @@ public sealed class RotationOutcomeTests
         var target = Target(client);
         var trigger = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         var sameCoordinates = Target(client);
-        await Assert.That((await client.RotateSecretsAsync(sameCoordinates, trigger)).Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That((await client.SetAutomaticRotationAsync(target, false, trigger)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.RotateSecretsAsync(sameCoordinates, trigger)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.SetAutomaticRotationAsync(target, false, trigger)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         foreach (var condition in new[] { InfisicalRotationPrecondition.RequireCompareAndSwap,
             InfisicalRotationPrecondition.RequireIdempotency })
         {
-            await Assert.That((await client.RotateSecretsAsync(target, trigger, condition)).Status).IsEqualTo(SecretStatus.Unsupported);
+            await Assert.That((await client.RotateSecretsAsync(target, trigger, condition)).Error?.Category).IsEqualTo(SecretErrorCategory.Unsupported);
         }
         var otherProject = new SecretReference(client.Authority,
             new InfisicalRotationAddress("other-project", "private-env", "/private-path",
                 InfisicalRotationProfile.PostgresCredentials, Id));
-        await Assert.That((await client.GetAsync(otherProject)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.GetAsync(otherProject)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         var otherInstance = new SecretReference(new SecretAuthority(), target.Address);
-        await Assert.That((await client.GetAsync(otherInstance)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.GetAsync(otherInstance)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await using var scopedConnection = Connection(http, tokens);
         await using var scoped = new InfisicalRotationClient(scopedConnection,
             new(scopedConnection.Authority, tokens, "private-project", environment: "different-env", folder: "/different-path"));
-        await Assert.That((await scoped.GetAsync(Target(scoped))).Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That((await scoped.ListAsync(new(scoped.Authority, new InfisicalRotationScope("private-project")))).Status)
-            .IsEqualTo(SecretStatus.Invalid);
-        await Assert.That((await client.ListAsync(new(client.Authority, new InfisicalRotationScope("private-project")), 0)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
-        await Assert.That((await client.ListAsync(new(client.Authority, new InfisicalRotationScope("private-project")), 4097)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await scoped.GetAsync(Target(scoped))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await scoped.ListAsync(new(scoped.Authority, new InfisicalRotationScope("private-project")))).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.ListAsync(new(client.Authority, new InfisicalRotationScope("private-project")), 0)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.ListAsync(new(client.Authority, new InfisicalRotationScope("private-project")), 4097)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(trigger.Dispatch).IsEqualTo(InfisicalRotationDispatch.NotDispatched);
         await Assert.That(wire.Requests).IsEqualTo(0);
     }
 
     [Test]
-    [Arguments(400, SecretStatus.Invalid, InfisicalRotationDispatch.Rejected)]
-    [Arguments(401, SecretStatus.Denied, InfisicalRotationDispatch.Rejected)]
-    [Arguments(403, SecretStatus.Denied, InfisicalRotationDispatch.Rejected)]
-    [Arguments(404, SecretStatus.Unknown, InfisicalRotationDispatch.Rejected)]
-    [Arguments(409, SecretStatus.Conflict, InfisicalRotationDispatch.Rejected)]
-    [Arguments(422, SecretStatus.Invalid, InfisicalRotationDispatch.Rejected)]
-    [Arguments(429, SecretStatus.Unknown, InfisicalRotationDispatch.ResponseUnknown)]
-    [Arguments(500, SecretStatus.Unknown, InfisicalRotationDispatch.ResponseUnknown)]
-    [Arguments(202, SecretStatus.Unknown, InfisicalRotationDispatch.ResponseUnknown)]
-    [Arguments(302, SecretStatus.Unknown, InfisicalRotationDispatch.ResponseUnknown)]
-    public async Task HttpFailureCannotBecomeProviderApplied(int code, SecretStatus expected,
+    [Arguments(400, SecretErrorCategory.Invalid, InfisicalRotationDispatch.Rejected)]
+    [Arguments(401, SecretErrorCategory.Denied, InfisicalRotationDispatch.Rejected)]
+    [Arguments(403, SecretErrorCategory.Denied, InfisicalRotationDispatch.Rejected)]
+    [Arguments(404, SecretErrorCategory.Unknown, InfisicalRotationDispatch.Rejected)]
+    [Arguments(409, SecretErrorCategory.Conflict, InfisicalRotationDispatch.Rejected)]
+    [Arguments(422, SecretErrorCategory.Invalid, InfisicalRotationDispatch.Rejected)]
+    [Arguments(429, SecretErrorCategory.Unknown, InfisicalRotationDispatch.ResponseUnknown)]
+    [Arguments(500, SecretErrorCategory.Unknown, InfisicalRotationDispatch.ResponseUnknown)]
+    [Arguments(202, SecretErrorCategory.Unknown, InfisicalRotationDispatch.ResponseUnknown)]
+    [Arguments(302, SecretErrorCategory.Unknown, InfisicalRotationDispatch.ResponseUnknown)]
+    public async Task HttpFailureCannotBecomeProviderApplied(int code, SecretErrorCategory? expected,
         InfisicalRotationDispatch dispatch)
     {
         using var wire = new RotationWire { ResponseCode = code };
@@ -301,7 +302,7 @@ public sealed class RotationOutcomeTests
             new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
-        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(expected);
+        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Error?.Category).IsEqualTo(expected);
         await Assert.That(receipt.Dispatch).IsEqualTo(dispatch);
         await Assert.That(receipt.Effect).IsEqualTo(InfisicalRotationEffect.Unknown);
         await Assert.That(receipt.ResponseProgress is null).IsTrue();
@@ -334,7 +335,7 @@ public sealed class RotationOutcomeTests
             new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
-        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.ResponseUnknown);
         await Assert.That(wire.Rotations).IsEqualTo(1);
     }
@@ -352,7 +353,7 @@ public sealed class RotationOutcomeTests
             new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
-        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(wire.Rotations).IsEqualTo(1);
         await Assert.That(receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.ResponseUnknown);
         await Assert.That(wire.BodyDisposed).IsTrue();
@@ -372,7 +373,7 @@ public sealed class RotationOutcomeTests
             new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
-        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.ResponseUnknown);
     }
 
@@ -387,14 +388,14 @@ public sealed class RotationOutcomeTests
             new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
-        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(wire.Rotations).IsEqualTo(1);
         wire.LoseResponse = false;
         wire.Status = "success";
         await Assert.That((await client.GetAsync(target)).Value.NativeStatus).IsEqualTo("success");
         await Assert.That(receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.ResponseUnknown);
         await Assert.That(receipt.ResponseProgress is null).IsTrue();
-        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Rotations).IsEqualTo(1);
     }
 
@@ -423,7 +424,7 @@ public sealed class RotationOutcomeTests
         await Assert.That(async () => await operation.WaitAsync(TimeSpan.FromSeconds(5))).Throws<OperationCanceledException>();
         await Assert.That(wire.Rotations).IsEqualTo(1);
         await Assert.That(after.Dispatch).IsEqualTo(InfisicalRotationDispatch.ResponseUnknown);
-        await Assert.That((await client.RotateSecretsAsync(target, after)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.RotateSecretsAsync(target, after)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -439,7 +440,7 @@ public sealed class RotationOutcomeTests
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
         var first = client.RotateSecretsAsync(target, receipt).AsTask();
         await wire.Committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.RotateSecretsAsync(target, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         wire.Release.TrySetResult();
         await Assert.That((await first.WaitAsync(TimeSpan.FromSeconds(5))).IsSuccess).IsTrue();
         await Assert.That(wire.Rotations).IsEqualTo(1);
@@ -482,7 +483,7 @@ public sealed class RotationOutcomeTests
             new(clientConnection.Authority, tokens, "private-project"));
         var target = Target(client);
         var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.DisableAutomaticRotation);
-        await Assert.That((await client.SetAutomaticRotationAsync(target, false, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.SetAutomaticRotationAsync(target, false, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.ResponseUnknown);
         await Assert.That(wire.Enabled).IsTrue();
     }
@@ -618,7 +619,7 @@ public sealed class RotationOutcomeTests
         SecretOutcome<InfisicalRotationProgress> result = await client.RotateSecretsAsync(target, receipt);
         await stop!.WaitAsync(TimeSpan.FromSeconds(10));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.NotDispatched);
         await Assert.That(wire.Requests).IsEqualTo(0);
         await Assert.That(() => tokens.LastCopy!.Reveal()).Throws<ObjectDisposedException>();
@@ -747,7 +748,7 @@ public sealed class RotationOutcomeTests
             tokens.CallbackRelease.TrySetResult();
             tokens.OperationRelease.TrySetResult();
             SecretOutcome<InfisicalRotationProgress> result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(wire.Requests).IsEqualTo(0);
             await Assert.That(() => tokens.LastCopy!.Reveal()).Throws<ObjectDisposedException>();
             await Assert.That(client.DisposeAsync().AsTask()).IsSameReferenceAs(stop);
@@ -845,7 +846,7 @@ public sealed class RotationOutcomeTests
         SecretOutcome<InfisicalRotationProgress> result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
         await stop.WaitAsync(TimeSpan.FromSeconds(5));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.NotDispatched);
         await Assert.That(wire.Requests).IsEqualTo(0);
     }

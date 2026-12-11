@@ -385,7 +385,7 @@ public sealed class DiagnosticTimingTests
             try
             {
                 var nested = new InfisicalSecretClient(client).ReadAsync(Reference(client)).AsTask().WaitAsync(Bound).GetAwaiter().GetResult();
-                if (nested.Status != SecretStatus.Conflict)
+                if (nested.Error?.Category != SecretErrorCategory.Conflict)
                     error = new InvalidOperationException("Reentrant operation lost its result.");
                 client.DisposeAsync().AsTask().WaitAsync(Bound).GetAwaiter().GetResult();
             }
@@ -401,7 +401,7 @@ public sealed class DiagnosticTimingTests
 
         await Assert.That(reentered).IsTrue();
         await Assert.That(error).IsNull();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Conflict);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Conflict);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Conflict);
         await Assert.That(material.Reveal()).IsEqualTo("mutation-canary");
         await Assert.That(ReferenceEquals(Activity.Current, parent)).IsTrue();
@@ -443,9 +443,9 @@ public sealed class DiagnosticTimingTests
         else
         {
             var result = await pending.WaitAsync(Bound);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
-            await Assert.That(result.Reason).IsEqualTo(cause == "deadline"
-                ? SecretFailureReason.DeadlineExceeded : SecretFailureReason.TransportFailure);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
+            await Assert.That(result.Error?.Code).IsEqualTo(cause == "deadline"
+                ? SecretErrorCode.DeadlineExceeded : SecretErrorCode.TransportFailure);
         }
         if (stopping is not null) await stopping.WaitAsync(Bound);
         SpanObservation span = capture.Spans.Single();
@@ -534,30 +534,34 @@ public sealed class DiagnosticTimingTests
     public async Task InventoryDefersNestedLoginUntilAdmissionIsReleased(string path)
     {
         var clock = new Clock();
-        using var wire = new HeldWire { LoginImmediately = true, Clock = clock,
-            Body = path == "organization" ? """{"tags":[]}""" : """{"secrets":[]}""" };
+        using var wire = new HeldWire
+        {
+            LoginImmediately = true,
+            Clock = clock,
+            Body = path == "organization" ? """{"tags":[]}""" : """{"secrets":[]}"""
+        };
         await using var runtime = InfisicalRuntimeSession.CreateDeferred(Options(wire, clock),
             _ => ValueTask.FromResult(SecretMaterial.FromText("bootstrap-canary")));
         var connection = runtime.Connection;
         using var capture = new Capture(ActivitySamplingResult.AllData);
         var client = new InfisicalInventoryClient(connection);
 
-        Task<SecretStatus> pending = InspectAsync();
+        Task<SecretErrorCategory?> pending = InspectAsync();
         await wire.Entered.Task.WaitAsync(Bound);
         bool publishedBeforeRelease = !capture.Spans.IsEmpty || !capture.Durations.IsEmpty;
         wire.Release.TrySetResult();
-        SecretStatus status = await pending.WaitAsync(Bound);
+        SecretErrorCategory? status = await pending.WaitAsync(Bound);
 
         await Assert.That(publishedBeforeRelease).IsFalse();
-        await Assert.That(status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(status).IsNull();
         await Assert.That(capture.Spans.Count(span => Equals(span.Tags["operation"], "UniversalLogin"))).IsEqualTo(1);
         await Assert.That(capture.Durations.Count).IsEqualTo(2);
 
-        async Task<SecretStatus> InspectAsync() => path switch
+        async Task<SecretErrorCategory?> InspectAsync() => path switch
         {
-            "portable" => (await client.InspectAsync(new InfisicalInventoryScope(connection.Authority, "project-canary", "test", "/"))).Status,
-            "native" => (await client.InspectNativeAsync(new(connection.Authority, "project-canary", "test", "/"))).Status,
-            _ => (await client.ListTagsAsync(new(connection.Authority, new InfisicalTagAddress("project-canary")))).Status
+            "portable" => (await client.InspectAsync(new InfisicalInventoryScope(connection.Authority, "project-canary", "test", "/"))).Error?.Category,
+            "native" => (await client.InspectNativeAsync(new(connection.Authority, "project-canary", "test", "/"))).Error?.Category,
+            _ => (await client.ListTagsAsync(new(connection.Authority, new InfisicalTagAddress("project-canary")))).Error?.Category
         };
     }
 
@@ -604,7 +608,7 @@ public sealed class DiagnosticTimingTests
         await Assert.That(cleanupCompleted).IsTrue();
         await Assert.That(drainFailure).IsNull();
         await Assert.That(drained).IsTrue();
-        await Assert.That(outcome.Status).IsEqualTo(success ? SecretStatus.Success : SecretStatus.Denied);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(success ? null : SecretErrorCategory.Denied);
         await Assert.That(capture.Spans.Count(span => Equals(span.Tags["operation"], "UniversalLogin"))).IsEqualTo(2);
 
         async ValueTask ObserveLogin()
@@ -696,8 +700,8 @@ public sealed class DiagnosticTimingTests
         if (cause == "shutdown")
             await Assert.That(async () => await survivingWait.WaitAsync(Bound)).Throws<OperationCanceledException>();
         else
-            await Assert.That((await survivingWait.WaitAsync(Bound)).Status).IsEqualTo(
-                cause == "success" ? SecretStatus.Success : SecretStatus.Unknown);
+            await Assert.That((await survivingWait.WaitAsync(Bound)).Error?.Category).IsEqualTo(
+                cause == "success" ? null : SecretErrorCategory.Unknown);
         await exported.Task.WaitAsync(Bound);
         if (stopping is not null) await stopping.WaitAsync(Bound);
         await Assert.That(callbackError).IsNull();

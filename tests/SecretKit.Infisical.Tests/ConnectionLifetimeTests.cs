@@ -70,14 +70,14 @@ public sealed class ConnectionLifetimeTests
             else
             {
                 administration.Release.TrySetResult();
-                await Assert.That((await listRotations.WaitAsync(deadline.Token)).Status).IsEqualTo(SecretStatus.Invalid);
+                await Assert.That((await listRotations.WaitAsync(deadline.Token)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             }
             await Assert.That(stop.IsCompleted).IsFalse();
             runtime.Release.TrySetResult();
             administration.Release.TrySetResult();
             await stop.WaitAsync(deadline.Token);
             await Assert.That(async () => await listDefinitions.WaitAsync(deadline.Token)).Throws<OperationCanceledException>();
-            await Assert.That((await listRotations.WaitAsync(deadline.Token)).Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That((await listRotations.WaitAsync(deadline.Token)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         }
         finally
         {
@@ -98,7 +98,7 @@ public sealed class ConnectionLifetimeTests
             Entered.TrySetResult();
             await Release.Task;
             cancellationToken.ThrowIfCancellationRequested();
-            return SecretOutcome<InfisicalAccessToken>.Failure(SecretStatus.Denied);
+            return SecretOutcome<InfisicalAccessToken>.Failure(new SecretError(SecretErrorCode.Denied));
         }
     }
 }

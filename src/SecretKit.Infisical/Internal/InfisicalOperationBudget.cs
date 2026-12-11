@@ -5,7 +5,7 @@ using SecretKit.Core;
 using SecretKit.Internal;
 using SecretKit.Telemetry.Internal;
 
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal;
 
 internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider time, CancellationToken caller,
     CancellationToken shutdown = default) : OperationBudget(timeout, time, caller, shutdown)
@@ -22,7 +22,7 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
         token.Use(maximum, static (chars, limit) =>
         {
             if (chars.Length is < 1 or > 16384 || chars.ContainsAny(ControlCharacters))
-                return SecretOutcome<byte[]>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<byte[]>.Failure(new SecretError(SecretErrorCode.Invalid));
             using var buffer = new BoundedRequestBuffer(limit);
             try
             {
@@ -36,7 +36,7 @@ internal sealed class InfisicalOperationBudget(TimeSpan timeout, TimeProvider ti
             }
             catch (RequestBodyBudgetExceededException)
             {
-                return SecretOutcome<byte[]>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
+                return SecretOutcome<byte[]>.Failure(new SecretError(SecretErrorCode.RequestTooLarge));
             }
         });
 

@@ -32,8 +32,8 @@ public sealed class UniversalAuthenticationTests
         await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.RenewalDue);
         await Assert.That(session.LastRenewal).IsNull();
         clock.Now = requestStarted.AddSeconds(120);
-        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Status)
-            .IsEqualTo(SecretStatus.RecoveryRequired);
+        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.RecoveryRequired);
         await Assert.That(token.Material.Reveal()).IsEqualTo("issued-canary");
     }
 
@@ -100,9 +100,9 @@ public sealed class UniversalAuthenticationTests
         await using var session = InfisicalPeriodicTokenSession.FromLogin(login, evidence,
             TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5));
 
-        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Status)
-            .IsEqualTo(SecretStatus.RecoveryRequired);
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.RecoveryRequired);
+        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.RecoveryRequired);
+        await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
         await Assert.That(session.LastRenewal).IsNull();
     }
 
@@ -157,7 +157,7 @@ public sealed class UniversalAuthenticationTests
         using var secret = SecretMaterial.FromText("bootstrap-canary");
         var receipt = client.CreateReceipt();
         var result = await client.LoginAsync("client-canary", secret, receipt, "selected-org");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         using var login = result.Value;
         await Assert.That(login.ExpiresIn).IsEqualTo(TimeSpan.FromSeconds(120));
         await Assert.That(login.AccessTokenMaxTtl).IsEqualTo(TimeSpan.FromSeconds(30));
@@ -170,7 +170,7 @@ public sealed class UniversalAuthenticationTests
         await Assert.That(JsonSerializer.Serialize(login).Contains("canary", StringComparison.Ordinal)).IsFalse();
         await Assert.That(handler.Observed).IsTrue();
         var replay = await client.LoginAsync("client-canary", secret, receipt);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(handler.Requests).IsEqualTo(1);
     }
 
@@ -189,8 +189,8 @@ public sealed class UniversalAuthenticationTests
         var receipt = client.CreateReceipt();
         var result = await client.LoginAsync("client-canary", secret, receipt);
         if (result.IsSuccess) result.Value.Dispose();
-        await Assert.That(result.Status).IsEqualTo(mode == "extra" ? SecretStatus.Success :
-            mode == "denied" ? SecretStatus.Denied : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(mode == "extra" ? null :
+            mode == "denied" ? SecretErrorCategory.Denied : SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(mode == "extra" ? DispatchEvidence.Applied :
             mode == "denied" ? DispatchEvidence.Rejected : DispatchEvidence.PossiblyDispatched);
         await Assert.That(handler.Requests).IsEqualTo(1);
@@ -204,7 +204,7 @@ public sealed class UniversalAuthenticationTests
         using var other = new InfisicalUniversalAuthentication(new("https://other.test"), new Wire());
         using var secret = SecretMaterial.FromText("bootstrap-canary");
         var result = await client.LoginAsync("client-canary", secret, other.CreateReceipt());
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         using var canceled = new CancellationTokenSource();
         canceled.Cancel();
         await Assert.That(async () => await client.LoginAsync("client-canary", secret,
@@ -225,7 +225,7 @@ public sealed class UniversalAuthenticationTests
             receipt, cancellationToken: cancellation.Token).AsTask();
         await observed;
         var replay = await client.LoginAsync("client-canary", secret, receipt);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         cancellation.Cancel();
         await Assert.That(async () => await pending).Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);

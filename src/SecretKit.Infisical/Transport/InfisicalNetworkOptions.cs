@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Internal.Transport;
 using SecretKit.Internal;
 
 namespace SecretKit.Infisical;

@@ -5,7 +5,9 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
-using SecretKit.Infisical.Dynamic;
+using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Dynamic;
+using SecretKit.Infisical.Internal.Transport;
 using SecretKit.Internal;
 
 namespace SecretKit.Infisical;

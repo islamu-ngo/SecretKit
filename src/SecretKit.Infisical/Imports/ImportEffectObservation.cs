@@ -12,19 +12,21 @@ public enum InfisicalEffectEvidence { /** <summary>No effect was established.</s
 /// </summary>
 public sealed class InfisicalImportEffectObservation
 {
-    internal InfisicalImportEffectObservation(SecretStatus visibility, SecretStatus delivery,
+    internal InfisicalImportEffectObservation(SecretError? visibilityError, SecretError? deliveryError,
         InfisicalImport? import, DateTimeOffset? deliveredAt, string? deliveredVersion)
     {
-        VisibilityStatus = visibility;
-        DeliveryStatus = delivery;
+        VisibilityError = visibilityError;
+        DeliveryError = deliveryError;
         Import = import;
         DeliveredAt = deliveredAt;
         DeliveredVersion = deliveredVersion;
     }
-    /// <summary>Outcome of fresh import inspection, independent of intended-reader delivery.</summary>
-    public SecretStatus VisibilityStatus { get; }
-    /// <summary>Outcome of a separate fresh read by the explicitly supplied intended client.</summary>
-    public SecretStatus DeliveryStatus { get; }
+    /// <summary>Whether fresh import inspection succeeded, independently of intended-reader delivery.</summary>
+    public bool VisibilitySucceeded => VisibilityError is null;
+    /// <summary>Failure from fresh import inspection, or null on success.</summary>
+    public SecretError? VisibilityError { get; }
+    /// <summary>Failure from the separate intended-client read, or null on success.</summary>
+    public SecretError? DeliveryError { get; }
     /// <summary>Observed configuration presence only; not destination application.</summary>
     public InfisicalEffectEvidence ImportCreated => Import is null ? InfisicalEffectEvidence.Unknown : InfisicalEffectEvidence.Observed;
     /// <summary>Whether inspected configuration requests replication, or null if unobserved.</summary>
@@ -32,7 +34,7 @@ public sealed class InfisicalImportEffectObservation
     /// <summary>Provider-reported replication success, not intended-reader delivery proof.</summary>
     public bool? ReplicationReportedSuccessful => Import?.ReplicationReportedSuccessful;
     /// <summary>Whether the fresh intended-client read succeeded; administrative visibility cannot substitute for it.</summary>
-    public bool FreshIntendedReadSucceeded => DeliveryStatus == SecretStatus.Success;
+    public bool FreshIntendedReadSucceeded => DeliveryError is null;
     /// <summary>The observed import, or null when inspection did not succeed.</summary>
     [JsonIgnore]
     public InfisicalImport? Import { get; }
@@ -68,7 +70,7 @@ public sealed partial class InfisicalImportClient
             secret.Folder != address.Folder || secret.Version is not null ||
             !intendedReader.HasSameOrigin(_origin))
         {
-            return SecretOutcome<InfisicalImportEffectObservation>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<InfisicalImportEffectObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
         SecretOutcome<InfisicalImport> visibility = await GetImportAsync(target, cancellationToken).ConfigureAwait(false);
         // Denied/unknown inspection still cannot stand in for an independently authorized runtime read.
@@ -81,7 +83,7 @@ public sealed partial class InfisicalImportClient
             deliveredAt = read.Observation.ObservedAt;
             version = read.Observation.Version;
         }
-        return SecretOutcome<InfisicalImportEffectObservation>.Success(new(visibility.Status, delivery.Status,
+        return SecretOutcome<InfisicalImportEffectObservation>.Success(new(visibility.Error, delivery.Error,
             visibility.IsSuccess ? visibility.Value : null, deliveredAt, version));
     }
 }

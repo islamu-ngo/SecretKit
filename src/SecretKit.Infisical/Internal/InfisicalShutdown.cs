@@ -1,4 +1,6 @@
-namespace SecretKit.Infisical;
+using SecretKit.Infisical.Internal.Authentication;
+
+namespace SecretKit.Infisical.Internal;
 
 // The bounded result and actual retirement have different lifetimes. Neither host timer setup
 // nor a failing cancellation callback may strand the drain or the owned cleanup.

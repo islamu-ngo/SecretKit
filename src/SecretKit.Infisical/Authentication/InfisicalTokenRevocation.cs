@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
@@ -44,7 +45,7 @@ public sealed partial class InfisicalProofAuthentication
             ArgumentNullException.ThrowIfNull(receipt);
             operationToken.ThrowIfCancellationRequested();
             if (!ReferenceEquals(receipt.Owner, this) || receipt.Evidence != DispatchEvidence.NotDispatched)
-                return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(new SecretError(SecretErrorCode.Invalid));
             var serialized = InfisicalOperationBudget.SerializeAccessToken(token, _requestLimit);
             if (!serialized.IsSuccess) return serialized.ConvertFailure<InfisicalTokenRevocationReceipt>();
             byte[] payload = serialized.Value;
@@ -56,22 +57,22 @@ public sealed partial class InfisicalProofAuthentication
                 _binding.BindRequest(request);
                 budget.Check();
                 HttpOperationMetadata.MarkMutation(request);
-                if (!receipt.TryBeginDispatch()) return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(SecretStatus.Invalid);
+                if (!receipt.TryBeginDispatch()) return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(new SecretError(SecretErrorCode.Invalid));
                 using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
                 using var response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
-                    SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
-                    if ((int)response.StatusCode is >= 400 and < 500 && status != SecretStatus.Unknown)
+                    SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
+                    if ((int)response.StatusCode is >= 400 and < 500 && code != SecretErrorCode.Unknown)
                         receipt.Record(DispatchEvidence.Rejected);
                     return await InfisicalFailureResponse.ReadAsync<InfisicalTokenRevocationReceipt>(response,
-                        _responseLimit, _time, status, resource: false, cancellationToken: operationToken).ConfigureAwait(false);
+                        _responseLimit, _time, code, cancellationToken: operationToken).ConfigureAwait(false);
                 }
-                using var custody = new WireMaterialScope(8);
+                using var custody = new RuntimeWireMaterialScope(8);
                 var dto = await WireMaterialScope.ReadAsync(response, _responseLimit,
                     custody.Context.RevokeIdentityAccessTokenResult, operationToken).ConfigureAwait(false);
                 if (dto is null)
-                    return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.ResponseTooLarge);
+                    return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(new SecretError(SecretErrorCode.UncertainResponseTooLarge));
                 receipt.Record(DispatchEvidence.Applied);
                 operationToken.ThrowIfCancellationRequested();
                 return SecretOutcome<InfisicalTokenRevocationReceipt>.Success(receipt);
@@ -79,8 +80,8 @@ public sealed partial class InfisicalProofAuthentication
             catch (OperationCanceledException) { throw new OperationCanceledException("Token revocation canceled.", operationToken); }
             catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidOperationException or NotSupportedException)
             {
-                return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(SecretStatus.Unknown,
-                    reason: error is HttpRequestException or IOException ? SecretFailureReason.TransportFailure : SecretFailureReason.InvalidResponse);
+                return SecretOutcome<InfisicalTokenRevocationReceipt>.Failure(new SecretError(
+                    error is HttpRequestException or IOException ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.UncertainResponse));
             }
             finally
             {

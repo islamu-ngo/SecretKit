@@ -66,15 +66,15 @@ public sealed class ReferenceBoundaryTests
         var authority = new InfisicalNativeAuthority(client.Authority, forbidden, "project");
         var oversized = new InfisicalValidationInput("rule", passwordConstraints: new(2049),
             providers: [InfisicalValidationProvider.SqlDatabase]);
-        await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, oversized, authority, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, oversized, authority, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         var wrongProvider = new InfisicalValidationInput("rule", passwordConstraints: new(8),
             providers: [InfisicalValidationProvider.PostgresCredentials]);
-        await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, wrongProvider, authority, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, wrongProvider, authority, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         var valid = new InfisicalValidationInput("rule", passwordConstraints: new(8), providers: [InfisicalValidationProvider.SqlDatabase]);
         var wrongProject = new InfisicalNativeAuthority(client.Authority, forbidden, "other-project");
-        await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, valid, wrongProject, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, valid, wrongProject, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         var folderOnly = new InfisicalNativeAuthority(client.Authority, forbidden, "project", "dev", "/other");
-        await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, valid, folderOnly, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, valid, folderOnly, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
 
@@ -87,7 +87,7 @@ public sealed class ReferenceBoundaryTests
         var receipt = client.CreateReceipt(target);
         var result = await new InfisicalPolicyClient(client).CreateValidationRuleAsync(target, new("protected-policy-name"),
             Phase5TestSupport.Admin(client), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(JsonSerializer.Serialize(result).Contains("protected-policy-name", StringComparison.Ordinal)).IsFalse();
     }
@@ -125,7 +125,7 @@ public sealed class ReferenceBoundaryTests
         using SecretRead imported = (await new InfisicalSecretClient(client).ReadAsync(expanded)).Value;
         await Assert.That(imported.Material.Reveal()).IsEqualTo("bottom-import-wins");
         backend.Denied = true;
-        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(expanded)).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(expanded)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
     }
 
     private sealed class ReferenceBackend : HttpMessageHandler

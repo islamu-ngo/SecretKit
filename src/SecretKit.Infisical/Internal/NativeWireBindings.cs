@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal;
 
 internal static class NativeWireBindings
 {

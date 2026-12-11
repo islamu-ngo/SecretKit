@@ -39,7 +39,7 @@ public sealed class InfisicalReadTests
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
         using SecretRead? read = outcome.IsSuccess ? outcome.Value : null;
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
     }
 
@@ -59,7 +59,7 @@ public sealed class InfisicalReadTests
         SecretOutcome<SecretInventory> outcome = await new InfisicalInventoryClient(client).InspectAsync(
             new InfisicalInventoryScope(client.Authority, "project", "test", "/"));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
     }
 
@@ -84,7 +84,7 @@ public sealed class InfisicalReadTests
         await using InfisicalConnection client = Client(new WireHandler((_, _) =>
             Task.FromResult(Json(new { secrets = new[] { row } }))));
         var result = await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, "project", "test", "/"));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => result.Value).Throws<InvalidOperationException>();
         await Assert.That(JsonSerializer.Serialize(result).Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
@@ -119,7 +119,7 @@ public sealed class InfisicalReadTests
 
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client, version: 7));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
     }
 
@@ -190,7 +190,7 @@ public sealed class InfisicalReadTests
 
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(JsonSerializer.Serialize(outcome).Contains(canary, StringComparison.Ordinal)).IsFalse();
     }
 
@@ -228,10 +228,10 @@ public sealed class InfisicalReadTests
     }
 
     [Test]
-    [Arguments("true", SecretStatus.Denied)]
-    [Arguments("null", SecretStatus.Unknown)]
-    [Arguments("\"false\"", SecretStatus.Unknown)]
-    public async Task WithheldOrUnverifiedMaterialIsNeverDeliveryEvidence(string visibility, SecretStatus expected)
+    [Arguments("true", SecretErrorCategory.Denied)]
+    [Arguments("null", SecretErrorCategory.Unknown)]
+    [Arguments("\"false\"", SecretErrorCategory.Unknown)]
+    public async Task WithheldOrUnverifiedMaterialIsNeverDeliveryEvidence(string visibility, SecretErrorCategory? expected)
     {
         await using InfisicalConnection client = Client(new WireHandler((_, _) => Task.FromResult(Json(new
         {
@@ -255,7 +255,7 @@ public sealed class InfisicalReadTests
 
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(expected);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(expected);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
     }
 
@@ -267,7 +267,7 @@ public sealed class InfisicalReadTests
 
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -280,7 +280,7 @@ public sealed class InfisicalReadTests
 
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
         await Assert.That(JsonSerializer.Serialize(outcome).Contains(canary, StringComparison.Ordinal)).IsFalse();
     }
 
@@ -309,7 +309,7 @@ public sealed class InfisicalReadTests
 
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -327,8 +327,8 @@ public sealed class InfisicalReadTests
 
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Throttled);
-        await Assert.That(outcome.RetryAfter!.Value >= TimeSpan.Zero).IsTrue();
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Throttled);
+        await Assert.That(outcome.Error?.RetryAfter!.Value >= TimeSpan.Zero).IsTrue();
     }
 
     [Test]
@@ -342,19 +342,19 @@ public sealed class InfisicalReadTests
 
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(reference);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
-    [Arguments(400, SecretStatus.Invalid)]
-    [Arguments(401, SecretStatus.Denied)]
-    [Arguments(403, SecretStatus.Denied)]
-    [Arguments(404, SecretStatus.Unknown)]
-    [Arguments(409, SecretStatus.Conflict)]
-    [Arguments(429, SecretStatus.Throttled)]
-    [Arguments(503, SecretStatus.Unavailable)]
-    [Arguments(302, SecretStatus.Invalid)]
-    public async Task ExpectedFailuresNeverBecomeAbsenceOrExposeBodies(int code, SecretStatus status)
+    [Arguments(400, SecretErrorCategory.Invalid)]
+    [Arguments(401, SecretErrorCategory.Denied)]
+    [Arguments(403, SecretErrorCategory.Denied)]
+    [Arguments(404, SecretErrorCategory.Unknown)]
+    [Arguments(409, SecretErrorCategory.Conflict)]
+    [Arguments(429, SecretErrorCategory.Throttled)]
+    [Arguments(503, SecretErrorCategory.Unavailable)]
+    [Arguments(302, SecretErrorCategory.Invalid)]
+    public async Task ExpectedFailuresNeverBecomeAbsenceOrExposeBodies(int code, SecretErrorCategory? status)
     {
         string canary = NewMaterial();
         await using InfisicalConnection client = Client(new WireHandler((_, _) =>
@@ -362,11 +362,11 @@ public sealed class InfisicalReadTests
 
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(status);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(status);
         if (code == 404)
-            await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+            await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
         await Assert.That(JsonSerializer.Serialize(outcome).Contains(canary, StringComparison.Ordinal)).IsFalse();
-        await Assert.That(outcome.RetryAfter).IsNull();
+        await Assert.That(outcome.Error?.RetryAfter).IsNull();
     }
 
     [Test]
@@ -380,11 +380,11 @@ public sealed class InfisicalReadTests
         var scope = client.CreateScope("project", "test");
 
         SecretOutcome<SecretRead> scopedRead = await scope.ReadAsync("test-key");
-        await Assert.That(scopedRead.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(scopedRead.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+        await Assert.That(scopedRead.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(scopedRead.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
         await Assert.That(() => scopedRead.Value).Throws<InvalidOperationException>();
-        await Assert.That((await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client))).Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That((await scope.InspectAsync("test-key")).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client))).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That((await scope.InspectAsync("test-key")).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -397,8 +397,8 @@ public sealed class InfisicalReadTests
 
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsTrue();
-        await Assert.That(result.Value.Selection.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(result.Value.Selection.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+        await Assert.That(result.Value.Selection.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(result.Value.Selection.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
     }
 
     [Test]
@@ -425,7 +425,7 @@ public sealed class InfisicalReadTests
 
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -448,7 +448,7 @@ public sealed class InfisicalReadTests
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client, version: 7));
         using SecretRead? read = outcome.IsSuccess ? outcome.Value : null;
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
         await Assert.That(JsonSerializer.Serialize(outcome).Contains(canary, StringComparison.Ordinal)).IsFalse();
     }
@@ -537,7 +537,7 @@ public sealed class InfisicalReadTests
 
         SecretOutcome<SecretRead> outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]

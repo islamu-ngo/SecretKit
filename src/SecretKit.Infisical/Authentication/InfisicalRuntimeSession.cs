@@ -1,5 +1,7 @@
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Authentication;
 using SecretKit.Telemetry.Internal;
 
 namespace SecretKit.Infisical;
@@ -102,7 +104,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         }
         catch (OperationCanceledException) { completion.TrySetCanceled(_openingCancellation.Token); }
         catch (Exception error) when (SessionRetirement.Fatal(error) is { } fatal) { completion.TrySetException(fatal); }
-        catch (Exception) { completion.TrySetResult(SecretOutcome<InfisicalRuntimeSession>.Failure(SecretStatus.Unavailable)); }
+        catch (Exception) { completion.TrySetResult(SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.Unavailable))); }
     }
 
     private async Task<SecretOutcome<InfisicalRuntimeSession>> AuthenticateCoreAsync(DiagnosticPublication.Scope diagnostics)
@@ -119,7 +121,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
                     budget.Check();
                     if (!AdmitsOpeningPolicy(_options))
                     {
-                        return SecretOutcome<InfisicalRuntimeSession>.Failure(SecretStatus.RecoveryRequired);
+                        return SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
                     }
                     Func<CancellationToken, ValueTask<SecretMaterial>> bootstrap;
                     lock (_gate)
@@ -152,16 +154,14 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
                         _options.RequestTimeout, _options.Network, _time);
                     if (candidate.State is InfisicalTokenSessionState.RecoveryRequired or InfisicalTokenSessionState.Expired)
                     {
-                        return SecretOutcome<InfisicalRuntimeSession>.Failure(SecretStatus.RecoveryRequired);
+                        return SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
                     }
                     budget.Check();
                 }
                 catch (OperationCanceledException)
                 {
-                    SecretFailureReason reason = budget.CancellationReason();
-                    return SecretOutcome<InfisicalRuntimeSession>.Failure(
-                        OpeningAttempt.LoginReceipt?.Evidence == DispatchEvidence.PossiblyDispatched
-                            ? SecretStatus.Unknown : SecretStatus.Unavailable, reason: reason);
+                    return SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(budget.CancellationCode(
+                        OpeningAttempt.LoginReceipt?.Evidence == DispatchEvidence.PossiblyDispatched)));
                 }
             }
             lock (_gate)
@@ -210,7 +210,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(clientSecret);
         ArgumentNullException.ThrowIfNull(attempt);
         if (!attempt.TryBegin())
-            return SecretOutcome<InfisicalRuntimeSession>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.Invalid));
         cancellationToken.ThrowIfCancellationRequested();
         options.ValidateForBootstrap();
         using var diagnostics = InfisicalDiagnostics.HoldPublication();
@@ -219,7 +219,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         try
         {
             if (!AdmitsOpeningPolicy(options))
-                return SecretOutcome<InfisicalRuntimeSession>.Failure(SecretStatus.RecoveryRequired);
+                return SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
             var authenticated = await LoginOnceAsync(options, clientSecret, attempt, diagnostics, cancellationToken)
                 .ConfigureAwait(false);
             if (!authenticated.IsSuccess)
@@ -276,7 +276,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(token);
         options.ValidateForTokenHandoff();
         if (admittedEvidence is null)
-            return SecretOutcome<InfisicalRuntimeSession>.Failure(SecretStatus.RecoveryRequired);
+            return SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
         return CreateOwned(options, token, admittedEvidence);
     }
 
@@ -292,7 +292,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
             if (session.State is InfisicalTokenSessionState.RecoveryRequired or InfisicalTokenSessionState.Expired)
             {
                 _ = RetireUnpublishedAsync(null, session);
-                return SecretOutcome<InfisicalRuntimeSession>.Failure(SecretStatus.RecoveryRequired);
+                return SecretOutcome<InfisicalRuntimeSession>.Failure(new SecretError(SecretErrorCode.RecoveryRequired));
             }
             var runtime = new InfisicalRuntimeSession(session, options);
             connection = runtime.Connection;
@@ -397,7 +397,7 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
             var outcome = await runtime.EnsureAuthenticatedAsync(cancellationToken).ConfigureAwait(false);
             return outcome.IsSuccess
                 ? await runtime.TokenSession.GetTokenAsync(cancellationToken).ConfigureAwait(false)
-                : SecretOutcome<InfisicalAccessToken>.Failure(outcome.Status, outcome.RetryAfter, outcome.Reason);
+                : outcome.ConvertFailure<InfisicalAccessToken>();
         }
     }
 
@@ -424,52 +424,4 @@ public sealed class InfisicalRuntimeSession : IAsyncDisposable
 
     /// <summary>Returns a fixed label without credentials or selected coordinates.</summary>
     public override string ToString() => "[InfisicalRuntimeSession]";
-}
-
-// Stop admission is latched by the session; this owner keeps draining after a public timeout.
-internal static class SessionRetirement
-{
-    internal static Exception? Fatal(Exception error) => FatalException.Find(error);
-
-    internal static Exception Failure(Exception error) => Fatal(error) ?? new InvalidOperationException("Session retirement failed.");
-
-    internal static Exception Combine(Exception? previous, Exception next) =>
-        (previous is null ? null : Fatal(previous)) ?? Fatal(next) ?? previous ?? Failure(next);
-
-    internal static async Task CompleteAsync(TaskCompletionSource completion, Func<Task<Exception?>> drain,
-        TimeSpan timeout, TimeProvider time, TaskCompletionSource<Exception?>? actual = null)
-    {
-        var retired = actual ?? new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        async Task RetireAsync()
-        {
-            try { retired.TrySetResult(await drain().ConfigureAwait(false)); }
-            catch (Exception error) { retired.TrySetResult(Failure(error)); }
-        }
-        Task<Exception?> bounded;
-        try { bounded = retired.Task.WaitAsync(timeout, time); }
-        catch (Exception error)
-        {
-            _ = RetireAsync();
-            completion.TrySetException(Failure(error));
-            return;
-        }
-        _ = RetireAsync();
-        try
-        {
-            if (await bounded.ConfigureAwait(false) is { } error) completion.TrySetException(error);
-            else completion.TrySetResult();
-        }
-        catch (TimeoutException) { completion.TrySetException(new TimeoutException("Session shutdown timed out.")); }
-        catch (Exception error) { completion.TrySetException(Failure(error)); }
-    }
-
-    // Never abandon another owned child because a sibling failed.
-    internal static async Task<Exception?> JoinAsync(Task? pending, Exception? previous = null, bool allowCancellation = false)
-    {
-        if (pending is not null)
-            try { await pending.ConfigureAwait(false); }
-            catch (OperationCanceledException) when (allowCancellation) { }
-            catch (Exception error) { return Combine(previous, error); }
-        return previous;
-    }
 }

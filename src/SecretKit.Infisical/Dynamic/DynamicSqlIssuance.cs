@@ -2,7 +2,7 @@ using SecretKit.Core;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
-namespace SecretKit.Infisical.Dynamic;
+namespace SecretKit.Infisical.Internal.Dynamic;
 
 internal sealed class DynamicSqlIssuance(InfisicalDynamicClient facade, DynamicClientState state,
     DynamicWire wire, DynamicProjection projection, InfisicalOperationTiming timing)
@@ -35,20 +35,20 @@ internal sealed class DynamicSqlIssuance(InfisicalDynamicClient facade, DynamicC
             ArgumentNullException.ThrowIfNull(definition);
             if (!facade.ValidMutation(definition.Target, null, receipt, InfisicalDynamicOperation.Acquire, budget.Token))
             {
-                return SecretOutcome<InfisicalDatabaseLease>.Failure(SecretStatus.Invalid, reason: definition.Target.Owner != facade
-                    ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
+                return SecretOutcome<InfisicalDatabaseLease>.Failure(new SecretError(definition.Target.Owner != facade
+                    ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
             }
             if (definition.Provider != InfisicalDynamicProvider.SqlDatabase)
             {
-                return SecretOutcome<InfisicalDatabaseLease>.Failure(SecretStatus.ContractNotEstablished);
+                return SecretOutcome<InfisicalDatabaseLease>.Failure(new SecretError(SecretErrorCode.ContractNotEstablished));
             }
             if (definition.MaximumTtl is { } maximum && (ttl ?? definition.DefaultTtl).Duration > maximum.Duration)
             {
-                return SecretOutcome<InfisicalDatabaseLease>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalDatabaseLease>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
-            SecretStatus admission = definition.Lifecycle.Begin(definition.Target.Name, false);
-            if (admission != SecretStatus.Success)
-                return SecretOutcome<InfisicalDatabaseLease>.Failure(admission);
+            SecretErrorCode? admission = definition.Lifecycle.Begin(definition.Target.Name, false);
+            if (admission is { } admissionCode)
+                return SecretOutcome<InfisicalDatabaseLease>.Failure(new SecretError(admissionCode));
             admitted = definition.Lifecycle;
             using var custody = new WireMaterialScope(32);
             var response = await wire.SendTypedAsync(
@@ -76,7 +76,7 @@ internal sealed class DynamicSqlIssuance(InfisicalDynamicClient facade, DynamicC
                 acknowledgement.Data is not { } data ||
                 observation!.ExpiresAt <= timing.Clock.GetUtcNow())
             {
-                return SecretOutcome<InfisicalDatabaseLease>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
+                return SecretOutcome<InfisicalDatabaseLease>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
             }
             observation.Reference.Lifecycle.ObserveRead(observation);
             receipt.Record(DispatchEvidence.Applied);

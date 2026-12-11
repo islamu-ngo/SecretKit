@@ -152,7 +152,7 @@ public sealed class ClientDisposalBoundaryTests
         universal.Dispose();
         universalWire.Release.SetResult();
         SecretOutcome<InfisicalUniversalLogin> universalOutcome = await universalTask.WaitAsync(TimeSpan.FromSeconds(5));
-        await Assert.That(universalOutcome.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(universalOutcome.IsSuccess).IsTrue();
         universalOutcome.Value.Dispose();
         await Assert.That(() => universal.CreateReceipt()).Throws<ObjectDisposedException>();
 
@@ -165,7 +165,7 @@ public sealed class ClientDisposalBoundaryTests
         proofClient.Dispose();
         proofWire.Release.SetResult();
         SecretOutcome<InfisicalProofLogin> proofOutcome = await proofTask.WaitAsync(TimeSpan.FromSeconds(5));
-        await Assert.That(proofOutcome.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(proofOutcome.IsSuccess).IsTrue();
         proofOutcome.Value.Dispose();
 
         var revokeWire = new HeldJsonWire("""{"message":"Successfully revoked token"}""");
@@ -176,7 +176,7 @@ public sealed class ClientDisposalBoundaryTests
         revokeClient.Dispose();
         revokeWire.Release.SetResult();
         SecretOutcome<InfisicalTokenRevocationReceipt> revokeOutcome = await revokeTask.WaitAsync(TimeSpan.FromSeconds(5));
-        await Assert.That(revokeOutcome.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(revokeOutcome.IsSuccess).IsTrue();
     }
 
     [Test]

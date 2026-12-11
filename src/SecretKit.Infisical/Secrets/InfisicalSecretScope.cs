@@ -55,12 +55,12 @@ public sealed class InfisicalSecretScope
             if (!observation.Reference.BelongsTo(_owner) ||
                 observation.Reference.Address is not InfisicalSecretAddress address ||
                 address.ProjectId != _scope.ProjectId || address.Environment != _scope.Environment || address.Folder != _scope.Folder)
-                return SecretOutcome<InfisicalScopedInspection>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
+                return SecretOutcome<InfisicalScopedInspection>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
             if (address.Key == key)
                 selected ??= new(reference, observation.Version, observation.ObservedAt, observation.Validity, observation.ExpiresAt);
         }
         var keyOutcome = selected is null
-            ? SecretOutcome<SecretObservation>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.NotFoundOrInaccessible)
+            ? SecretOutcome<SecretObservation>.Failure(new SecretError(SecretErrorCode.NotFoundOrInaccessible))
             : SecretOutcome<SecretObservation>.Success(selected);
         return SecretOutcome<InfisicalScopedInspection>.Success(new(keyOutcome, outcome.Value.IsComplete, maximumItems));
     }

@@ -4,10 +4,11 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Organization;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
-
-using static SecretKit.Infisical.OrganizationProjection;
+using static SecretKit.Infisical.Internal.Organization.OrganizationProjection;
 
 namespace SecretKit.Infisical;
 
@@ -26,7 +27,7 @@ public sealed partial class InfisicalPolicyClient
         }
         if (target.Address is not InfisicalEnvironmentAddress { Selection: InfisicalOrganizationSelector.Slug } address)
         {
-            return ValueTask.FromResult(SecretOutcome<InfisicalEnvironment>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<InfisicalEnvironment>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
         return _organization.EnvironmentOperationAsync(target, HttpMethod.Post,
             maximum => InfisicalOperationBudget.Serialize(writer =>
@@ -83,7 +84,7 @@ public sealed partial class InfisicalPolicyClient
         InfisicalNativeAddress.NativeText(color);
         if (target.Address is not InfisicalTagAddress { Selection: InfisicalOrganizationSelector.Slug, Selector: not null } address)
         {
-            return ValueTask.FromResult(SecretOutcome<InfisicalTag>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<InfisicalTag>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
         return _organization.TagOperationAsync(target, HttpMethod.Post, maximum => InfisicalOperationBudget.Serialize(writer =>
         {
@@ -138,7 +139,7 @@ public sealed partial class InfisicalPolicyClient
         }
         if (target.Address is not InfisicalFolderAddress { Name: not null } address)
         {
-            return ValueTask.FromResult(SecretOutcome<InfisicalFolder>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<InfisicalFolder>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
         return _organization.FolderOperationAsync(target, method, maximum => InfisicalOperationBudget.Serialize(writer =>
         {
@@ -160,7 +161,7 @@ public sealed partial class InfisicalPolicyClient
         _admission.Check(cancellationToken);
         if (target.Address is not InfisicalFolderAddress address)
         {
-            return ValueTask.FromResult(SecretOutcome<InfisicalFolder>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<InfisicalFolder>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
         return _organization.FolderOperationAsync(target, HttpMethod.Delete, maximum => InfisicalOperationBudget.Serialize(writer =>
         {
@@ -192,10 +193,10 @@ public sealed partial class InfisicalPolicyClient
                 updates.Select(item => item.Id).Distinct(StringComparer.Ordinal).Count() != updates.Count ||
                 target.Address is not InfisicalFolderAddress address)
             {
-                return SecretOutcome<InfisicalNativeList<InfisicalFolder>>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalNativeList<InfisicalFolder>>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             InfisicalFolderUpdate[] owned = updates.ToArray();
-            var outcome = await ReadOrganizationAsync(_dispatch, target,
+            return await ReadOrganizationAsync(_dispatch, target,
                 new(HttpMethod.Patch, InfisicalNativeOperationKind.UpdateFolders),
                 maximum => InfisicalOperationBudget.Serialize(writer =>
                 {
@@ -228,9 +229,7 @@ public sealed partial class InfisicalPolicyClient
                         return folder;
                     }, token);
                     return new InfisicalNativeList<InfisicalFolder>(folders.Items, folders.Items.Count == owned.Length);
-                }, budget).ConfigureAwait(false);
-            if (outcome.IsSuccess && outcome.Value.IsComplete) _receipts.Record(receipt, DispatchEvidence.Applied);
-            return outcome;
+                }, budget, isApplied: static result => result.IsComplete).ConfigureAwait(false);
         }
     }
 
@@ -251,9 +250,9 @@ public sealed partial class InfisicalPolicyClient
             if (target.Address is not InfisicalFolderAddress { Id: not null } address ||
                 address.ProjectId != destination.ProjectId || !authority.Matches(Authority, destination))
             {
-                return SecretOutcome<InfisicalFolderMove>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalFolderMove>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
-            var outcome = await ReadOrganizationAsync(_dispatch, target,
+            return await ReadOrganizationAsync(_dispatch, target,
                 new(HttpMethod.Post, InfisicalNativeOperationKind.MoveFolder),
                 maximum => InfisicalOperationBudget.Serialize(writer =>
                 {
@@ -272,8 +271,6 @@ public sealed partial class InfisicalPolicyClient
                     return new InfisicalFolderMove(item.FolderId, item.SourceEnvironment, item.SourcePath,
                         item.DestinationEnvironment, item.DestinationPath);
                 }, budget).ConfigureAwait(false);
-            if (outcome.IsSuccess) _receipts.Record(receipt, DispatchEvidence.Applied);
-            return outcome;
         }
     }
 }

@@ -20,7 +20,7 @@ public sealed class InfisicalMutationTests
 
         SecretOutcome<InfisicalStaticChange> result = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Committed.Task.IsCompleted).IsFalse();
     }
@@ -28,7 +28,7 @@ public sealed class InfisicalMutationTests
     private sealed class UnavailableTokens : IInfisicalTokenSource
     {
         public ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken cancellationToken) =>
-            ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Failure(SecretStatus.Denied));
+            ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Failure(new SecretError(SecretErrorCode.Denied)));
     }
 
     [Test]
@@ -47,7 +47,7 @@ public sealed class InfisicalMutationTests
         await Assert.That(() => other.CreateReceipt(target)).Throws<ArgumentException>();
         using SecretMaterial material = SecretMaterial.FromText(Material());
         var rejected = await new InfisicalSecretClient(other).CreateAsync(Target(other), material, receipt);
-        await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Committed.Task.IsCompleted).IsFalse();
 
@@ -100,30 +100,30 @@ public sealed class InfisicalMutationTests
     }
 
     [Test]
-    [Arguments("secretKey", "\"foreign\"", SecretStatus.Unknown)]
-    [Arguments("secretKey", "\"KEY\"", SecretStatus.Unknown)]
-    [Arguments("workspace", "\"foreign\"", SecretStatus.Unknown)]
-    [Arguments("environment", "\"foreign\"", SecretStatus.Unknown)]
-    [Arguments("secretPath", "\"/foreign\"", SecretStatus.Unknown)]
-    [Arguments("type", "\"personal\"", SecretStatus.Unknown)]
-    [Arguments("version", "0", SecretStatus.Unknown)]
-    [Arguments("version", "-1", SecretStatus.Unknown)]
-    [Arguments("version", "1.0", SecretStatus.Unknown)]
-    [Arguments("version", "1e0", SecretStatus.Unknown)]
-    [Arguments("version", "2147483648", SecretStatus.Unknown)]
-    [Arguments("secretKey", null, SecretStatus.Unknown)]
-    [Arguments("workspace", null, SecretStatus.Unknown)]
-    [Arguments("environment", null, SecretStatus.Unknown)]
-    [Arguments("version", null, SecretStatus.Unknown)]
-    [Arguments("version", "\"1\"", SecretStatus.Unknown)]
-    [Arguments("secretPath", null, SecretStatus.Success)]
-    [Arguments("type", null, SecretStatus.Success)]
-    [Arguments("secretPath", "null", SecretStatus.Unknown)]
-    [Arguments("secretPath", "1", SecretStatus.Unknown)]
-    [Arguments("type", "null", SecretStatus.Unknown)]
-    [Arguments("type", "1", SecretStatus.Unknown)]
+    [Arguments("secretKey", "\"foreign\"", SecretErrorCategory.Unknown)]
+    [Arguments("secretKey", "\"KEY\"", SecretErrorCategory.Unknown)]
+    [Arguments("workspace", "\"foreign\"", SecretErrorCategory.Unknown)]
+    [Arguments("environment", "\"foreign\"", SecretErrorCategory.Unknown)]
+    [Arguments("secretPath", "\"/foreign\"", SecretErrorCategory.Unknown)]
+    [Arguments("type", "\"personal\"", SecretErrorCategory.Unknown)]
+    [Arguments("version", "0", SecretErrorCategory.Unknown)]
+    [Arguments("version", "-1", SecretErrorCategory.Unknown)]
+    [Arguments("version", "1.0", SecretErrorCategory.Unknown)]
+    [Arguments("version", "1e0", SecretErrorCategory.Unknown)]
+    [Arguments("version", "2147483648", SecretErrorCategory.Unknown)]
+    [Arguments("secretKey", null, SecretErrorCategory.Unknown)]
+    [Arguments("workspace", null, SecretErrorCategory.Unknown)]
+    [Arguments("environment", null, SecretErrorCategory.Unknown)]
+    [Arguments("version", null, SecretErrorCategory.Unknown)]
+    [Arguments("version", "\"1\"", SecretErrorCategory.Unknown)]
+    [Arguments("secretPath", null, null)]
+    [Arguments("type", null, null)]
+    [Arguments("secretPath", "null", SecretErrorCategory.Unknown)]
+    [Arguments("secretPath", "1", SecretErrorCategory.Unknown)]
+    [Arguments("type", "null", SecretErrorCategory.Unknown)]
+    [Arguments("type", "1", SecretErrorCategory.Unknown)]
     public async Task MutationEvidenceDistinguishesContradictionsFromMissingFields(
-        string field, string? wireValue, SecretStatus expected)
+        string field, string? wireValue, SecretErrorCategory? expected)
     {
         JsonElement template = JsonSerializer.SerializeToElement(new
         {
@@ -148,14 +148,14 @@ public sealed class InfisicalMutationTests
         var receipt = client.CreateReceipt(target);
         using SecretMaterial material = SecretMaterial.FromText(Material());
         var result = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
-        await Assert.That(result.Status).IsEqualTo(expected);
-        await Assert.That(receipt.Evidence).IsEqualTo(expected == SecretStatus.Success
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
+        await Assert.That(receipt.Evidence).IsEqualTo(expected == null
             ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
         // The backend committed once even when its response cannot prove the
         // selected effect. A read does not rewrite that receipt's evidence.
         using SecretRead read = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo(material.Reveal());
-        await Assert.That((await new InfisicalSecretClient(client).CreateAsync(target, material, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalSecretClient(client).CreateAsync(target, material, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -195,13 +195,13 @@ public sealed class InfisicalMutationTests
 
         SecretOutcome<InfisicalStaticChange> result = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         using SecretRead observed = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(observed.Material.Reveal()).IsEqualTo(value);
         await Assert.That(observed.Observation.Version).IsEqualTo("1");
         SecretOutcome<InfisicalStaticChange> replay = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         using SecretRead unchanged = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(unchanged.Observation.Version).IsEqualTo("1");
     }
@@ -217,7 +217,7 @@ public sealed class InfisicalMutationTests
 
         SecretOutcome<InfisicalStaticChange> result = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(() => result.Value).Throws<InvalidOperationException>();
         using SecretRead observed = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
@@ -226,7 +226,7 @@ public sealed class InfisicalMutationTests
 
         SecretOutcome<InfisicalStaticChange> replay = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
 
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         using SecretRead unchanged = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(unchanged.Observation.Version).IsEqualTo("1");
     }
@@ -245,7 +245,7 @@ public sealed class InfisicalMutationTests
         await Assert.That(result.Value.Disposition).IsEqualTo(InfisicalChangeDisposition.SubmittedForApproval);
         await Assert.That(result.Value.Version is null).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
-        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(target)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(target)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(JsonSerializer.Serialize(result.Value).Contains(result.Value.ApprovalId!, StringComparison.Ordinal)).IsFalse();
     }
 
@@ -264,12 +264,12 @@ public sealed class InfisicalMutationTests
             ? await new InfisicalSecretClient(client).UpdateValueAsync(target, material, receipt)
             : await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
         await Assert.That(() => result.Value).Throws<InvalidOperationException>();
-        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(target)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(target)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         SecretOutcome<InfisicalStaticChange> replay = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
     }
 
@@ -287,7 +287,7 @@ public sealed class InfisicalMutationTests
         await Assert.That(async () => await new InfisicalSecretClient(client).CreateAsync(target, material, receipt, cancellation.Token))
             .Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
-        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(target)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(target)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -310,7 +310,7 @@ public sealed class InfisicalMutationTests
         await Assert.That(observed.Observation.Version).IsEqualTo("1");
         await Assert.That(observed.Material.Reveal()).IsEqualTo(material.Reveal());
         SecretOutcome<InfisicalStaticChange> replay = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         using SecretRead unchanged = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
         await Assert.That(unchanged.Observation.Version).IsEqualTo("1");
@@ -348,9 +348,9 @@ public sealed class InfisicalMutationTests
 
         SecretOutcome<InfisicalStaticChange> result = await new InfisicalSecretClient(client).UpdateValueAsync(target, material, receipt);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unsupported);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unsupported);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
-        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(Target(client))).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalSecretClient(client).ReadAsync(Target(client))).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     private static string Material() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));

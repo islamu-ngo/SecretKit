@@ -20,8 +20,8 @@ public sealed class DxBoundaryTests
         using var secret = SecretMaterial.FromText("bootstrap-canary");
         var outcome = await authentication.LoginAsync("client-canary", secret, authentication.CreateReceipt());
         using var login = outcome.IsSuccess ? outcome.Value : null;
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
     }
 
     [Test]

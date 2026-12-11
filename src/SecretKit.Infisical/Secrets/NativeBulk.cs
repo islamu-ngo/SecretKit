@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Secrets;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
@@ -322,15 +324,14 @@ public sealed partial class InfisicalSecretClient
                 receipt is null || target.Address is not InfisicalBulkAddress address ||
                 !_dispatch.NativeTargetValid(target, authority, receipt.Envelope))
             {
-                return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             InfisicalBulkSecret[] owned = inputs.ToArray();
             if (owned.Select(input => (input.Key.ToUpperInvariant(), input.Type)).Distinct().Count() != owned.Length ||
                 owned.Select(input => ((input.NewName ?? input.Key).ToUpperInvariant(), input.Type)).Distinct().Count() != owned.Length)
             {
-                return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
-            SecretOutcome<BulkRead> outcome;
             var copiedMaterials = new SecretMaterial?[owned.Length];
             try
             {
@@ -346,12 +347,12 @@ public sealed partial class InfisicalSecretClient
                         (input.CreationMetadata?.Sum(pair => (long)pair.Key.Length + pair.Value.Length) ?? 0);
                     if (inputCharacters > _requestLimit)
                     {
-                        return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
+                        return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.RequestTooLarge));
                     }
                     // The bulk result does not identify row paths. Do not manufacture per-path correlation.
                     if (input.SecretPath is not null && input.SecretPath != address.Folder)
                     {
-                        return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Unsupported, reason: SecretFailureReason.UnsupportedContract);
+                        return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.UnsupportedContract));
                     }
                     if (method == HttpMethod.Post && (input.Material is null || input.NewName is not null ||
                             input.SecretPath is not null || input.ReminderNote is not null || input.ReminderRepeatDays is not null ||
@@ -363,14 +364,14 @@ public sealed partial class InfisicalSecretClient
                             input.ReminderNote is not null || input.ReminderRepeatDays is not null ||
                             input.ClearReminderNote || input.ClearReminderRepeatDays || input.CreationMetadata is not null))
                     {
-                        return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Invalid);
+                        return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
                     }
                     if (input.Material is not null)
                     {
                         int materialBytes = input.Material.GetUtf8ByteCount();
                         if (materialBytes > _requestLimit - inputCharacters)
                         {
-                            return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
+                            return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.RequestTooLarge));
                         }
                         inputCharacters += materialBytes;
                         copiedMaterials[index] = input.Material.Copy();
@@ -379,69 +380,75 @@ public sealed partial class InfisicalSecretClient
                 InfisicalBulkOperation operation = method == HttpMethod.Post ? InfisicalBulkOperation.Create :
                     method == HttpMethod.Patch ? InfisicalBulkOperation.Update : InfisicalBulkOperation.Delete;
                 if (!receipt.Claim(Connection, target, owned, operation, mode))
-                    return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Invalid);
-                outcome = await ReadBulkAcknowledgementAsync(target, method,
+                    return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
+                return await ReadBulkAcknowledgementAsync(target, method,
                     SerializeBulkPayload(address, owned, copiedMaterials, method, mode),
-                    authority, receipt, budget).ConfigureAwait(false);
+                    authority, receipt, budget,
+                    read => ObserveBulkAcknowledgement(read, address, owned, receipt)).ConfigureAwait(false);
             }
             finally
             {
                 DisposeBulkMaterials(copiedMaterials);
             }
-            if (!outcome.IsSuccess) { return outcome.ConvertFailure<InfisicalBulkObservation>(); }
-            BulkAcknowledgement root = outcome.Value.Acknowledgement;
-            if (root.HasApproval)
-            {
-                if (root.Approval is not { } approval || root.HasSecrets ||
-                    !Guid.TryParse(approval.Id, out _) || address.FolderId is null ||
-                    approval.FolderId != address.FolderId || !Guid.TryParse(approval.PolicyId, out _) ||
-                    approval.HasMergedField && approval.HasMerged is not false)
-                {
-                    return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                }
-                _receipts.Record(receipt.Envelope, DispatchEvidence.Pending);
-                for (int index = 0; index < owned.Length; index++)
-                    receipt.RecordItem(index, DispatchEvidence.Pending, null);
-                return SecretOutcome<InfisicalBulkObservation>.Success(new(receipt.Items, approval.Id));
-            }
-            if (root.Secrets is not { } items)
-            {
-                return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-            }
-            var seen = new HashSet<int>();
-            // The complete envelope is already admitted. Preserve its bounded
-            // row evidence before RunWithBudgetAsync checks publication cancellation.
-            for (int row = 0; row < items.Length; row++)
-            {
-                if (outcome.Value.FirstDuplicateRow == row || items[row]?.Value is not { } item)
-                    return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                string key = item.SecretKey;
-                string? type = item.Type;
-                int index = Array.FindIndex(owned, input => (input.NewName ?? input.Key) == key &&
-                    (input.Type == InfisicalSecretType.Shared ? "shared" : "personal") == type);
-                if (index < 0 || !seen.Add(index) ||
-                    item.Workspace != address.ProjectId || item.Environment != address.Environment ||
-                    item.HasSecretPath && item.SecretPath != address.Folder ||
-                    item.Version.PositiveInt32 is not { } version)
-                {
-                    return SecretOutcome<InfisicalBulkObservation>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
-                }
-                receipt.RecordItem(index, DispatchEvidence.Applied,
-                    version.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            }
-            var result = new InfisicalBulkObservation(receipt.Items, null);
-            if (result.AllApplied) { _receipts.Record(receipt.Envelope, DispatchEvidence.Applied); }
-            return SecretOutcome<InfisicalBulkObservation>.Success(result);
         }
+    }
+
+    private SecretOutcome<InfisicalBulkObservation> ObserveBulkAcknowledgement(BulkRead read,
+        InfisicalBulkAddress address, InfisicalBulkSecret[] owned, InfisicalBulkReceipt receipt)
+    {
+        BulkAcknowledgement root = read.Acknowledgement;
+        if (root.HasApproval)
+        {
+            if (root.Approval is not { } approval || root.HasSecrets ||
+                !Guid.TryParse(approval.Id, out _) || address.FolderId is null ||
+                approval.FolderId != address.FolderId || !Guid.TryParse(approval.PolicyId, out _) ||
+                approval.HasMergedField && approval.HasMerged is not false)
+            {
+                return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
+            }
+            _receipts.Record(receipt.Envelope, DispatchEvidence.Pending);
+            for (int index = 0; index < owned.Length; index++)
+                receipt.RecordItem(index, DispatchEvidence.Pending, null);
+            return SecretOutcome<InfisicalBulkObservation>.Success(new(receipt.Items, approval.Id));
+        }
+        if (root.Secrets is not { } items)
+        {
+            return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
+        }
+        var seen = new HashSet<int>();
+        // The complete envelope is already admitted. Preserve its bounded
+        // row evidence before RunWithBudgetAsync checks publication cancellation.
+        for (int row = 0; row < items.Length; row++)
+        {
+            if (read.FirstDuplicateRow == row || items[row]?.Value is not { } item)
+                return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
+            string key = item.SecretKey;
+            string? type = item.Type;
+            int index = Array.FindIndex(owned, input => (input.NewName ?? input.Key) == key &&
+                (input.Type == InfisicalSecretType.Shared ? "shared" : "personal") == type);
+            if (index < 0 || !seen.Add(index) ||
+                item.Workspace != address.ProjectId || item.Environment != address.Environment ||
+                item.HasSecretPath && item.SecretPath != address.Folder ||
+                item.Version.PositiveInt32 is not { } version)
+            {
+                return SecretOutcome<InfisicalBulkObservation>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
+            }
+            receipt.RecordItem(index, DispatchEvidence.Applied,
+                version.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        var result = new InfisicalBulkObservation(receipt.Items, null);
+        if (result.AllApplied) { _receipts.Record(receipt.Envelope, DispatchEvidence.Applied); }
+        return SecretOutcome<InfisicalBulkObservation>.Success(result);
     }
 
     private sealed record BulkRead(BulkAcknowledgement Acknowledgement, int? FirstDuplicateRow);
 
-    private ValueTask<SecretOutcome<BulkRead>> ReadBulkAcknowledgementAsync(SecretReference target,
+    private ValueTask<SecretOutcome<InfisicalBulkObservation>> ReadBulkAcknowledgementAsync(SecretReference target,
         HttpMethod method, Func<int, SecretOutcome<byte[]>> serialize, InfisicalNativeAuthority authority,
-        InfisicalBulkReceipt receipt, OperationBudget budget) =>
+        InfisicalBulkReceipt receipt, OperationBudget budget,
+        Func<BulkRead, SecretOutcome<InfisicalBulkObservation>> observe) =>
         _dispatch.NativeResponseAsync(target, new(method), serialize, authority, receipt.Envelope,
-            (request, dispatchBudget) => _dispatch.ReadResponseAsync<BulkRead>(request, dispatchBudget,
+            (request, dispatchBudget) => _dispatch.ReadResponseAsync<BulkRead, InfisicalBulkObservation>(request, dispatchBudget,
                 async (response, limit, token) =>
                 {
                     var rows = new JsonRowEvidence("secrets");
@@ -456,7 +463,7 @@ public sealed partial class InfisicalSecretClient
                         acknowledgement = await WireMaterialScope.ReadAcknowledgementAsync(response, limit,
                             BulkWireContext.Default.DeleteManySecretsV4Result, token, rows: rows).ConfigureAwait(false);
                     return acknowledgement is null ? null : new(acknowledgement, rows.FirstDuplicateRow);
-                }, receipt.Envelope, target, authority.Tokens, receipt, typedResponse: true), budget);
+                }, observe, receipt.Envelope, target, authority.Tokens, receipt, typedResponse: true), budget);
 
     private static Func<int, SecretOutcome<byte[]>> SerializeBulkPayload(InfisicalBulkAddress address, InfisicalBulkSecret[] owned,
         SecretMaterial?[] copiedMaterials, HttpMethod method, InfisicalBulkUpdateMode mode) =>

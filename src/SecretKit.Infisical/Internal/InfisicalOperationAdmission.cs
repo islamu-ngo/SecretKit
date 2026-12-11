@@ -1,6 +1,6 @@
 using SecretKit.Internal;
 
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal;
 
 internal sealed record InfisicalOperationTiming(TimeSpan Timeout, TimeProvider Clock);
 

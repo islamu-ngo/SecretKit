@@ -1,6 +1,6 @@
 using SecretKit.Internal;
 
-namespace SecretKit.Infisical.Dynamic;
+namespace SecretKit.Infisical.Internal.Dynamic;
 
 internal sealed class DynamicClientState : IAsyncDisposable
 {

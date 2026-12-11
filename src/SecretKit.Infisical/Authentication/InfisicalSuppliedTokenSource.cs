@@ -42,7 +42,7 @@ public sealed class InfisicalSuppliedTokenSource : IInfisicalTokenSource, IDispo
             cancellationToken.ThrowIfCancellationRequested();
             if (_expiresAt <= now)
                 return ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Failure(
-                    SecretStatus.Expired, reason: SecretFailureReason.CredentialUnavailable));
+                    new SecretError(SecretErrorCode.CredentialExpired)));
             return ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Success(
                 new InfisicalAccessToken(_material.Copy(), _expiresAt)));
         }

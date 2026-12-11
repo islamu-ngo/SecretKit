@@ -56,8 +56,8 @@ public sealed class ImportWireTests
         var outcome = await new InfisicalImportClient(client).ReadImportedSecretsAsync(Target(client));
         using var values = outcome.IsSuccess ? outcome.Value : null;
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
     }
 
     [Test]
@@ -84,10 +84,10 @@ public sealed class ImportWireTests
 
         var outcome = await new InfisicalImportClient(client).DeleteImportAsync(target, admin, receipt);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await new InfisicalImportClient(client).DeleteImportAsync(target, admin, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalImportClient(client).DeleteImportAsync(target, admin, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -106,8 +106,8 @@ public sealed class ImportWireTests
         if (!validTail)
         {
             if (outcome.IsSuccess) outcome.Value.Dispose();
-            await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
-            await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+            await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+            await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
             return;
         }
         using InfisicalImportedSecrets result = outcome.Value;
@@ -132,8 +132,8 @@ public sealed class ImportWireTests
         var outcome = await new InfisicalImportClient(client).ReadImportedSecretsAsync(Target(client), maximumItems: 1);
 
         if (outcome.IsSuccess) outcome.Value.Dispose();
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.ResponseTooLarge);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.ResponseTooLarge);
     }
 
     private static SecretReference Target(InfisicalConnection client, string? id = null) =>

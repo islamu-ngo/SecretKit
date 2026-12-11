@@ -33,8 +33,8 @@ public sealed class DefinitionLifecycleTests
         wire.RawNextResponse = prior;
         var later = (await client.InspectDefinitionAsync(definition.Target)).Value;
         int tokens = wire.TokenCalls;
-        await Assert.That((await client.AcquireDatabaseAsync(later, new(later.Target, InfisicalDynamicOperation.Acquire))).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.AcquireDatabaseAsync(later, new(later.Target, InfisicalDynamicOperation.Acquire))).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.TokenCalls).IsEqualTo(tokens);
     }
 
@@ -55,25 +55,25 @@ public sealed class DefinitionLifecycleTests
         var receipt = new InfisicalDynamicMutationReceipt(definition.Target, operation);
         wire.DropNextMutation = true;
 
-        await Assert.That(await MutateParentAsync(client, definition, receipt, rename)).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(await MutateParentAsync(client, definition, receipt, rename)).IsEqualTo(SecretErrorCategory.Unknown);
 
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(second.State).IsEqualTo(InfisicalLeaseLocalState.EffectUnknown);
         await Assert.That(() => copy.RevealPassword()).Throws<InvalidOperationException>();
         int tokens = wire.TokenCalls;
-        await Assert.That(await MutateParentAsync(client, definition, receipt, rename)).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That((await client.RenewAsync(first, new(first.Reference, InfisicalDynamicOperation.Renew))).Status)
-            .IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(await MutateParentAsync(client, definition, receipt, rename)).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.RenewAsync(first, new(first.Reference, InfisicalDynamicOperation.Renew))).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(wire.TokenCalls).IsEqualTo(tokens);
         wire.RawNextResponse = prior;
         var read = (await client.InspectDefinitionAsync(definition.Target)).Value;
         tokens = wire.TokenCalls;
-        await Assert.That((await client.AcquireDatabaseAsync(read, new(read.Target, InfisicalDynamicOperation.Acquire))).Status)
-            .IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.AcquireDatabaseAsync(read, new(read.Target, InfisicalDynamicOperation.Acquire))).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(wire.TokenCalls).IsEqualTo(tokens);
         var cleanup = new InfisicalDynamicMutationReceipt(first.Reference, InfisicalDynamicOperation.Revoke);
         var cleaned = await client.RevokeLeaseAsync(first.Reference, cleanup);
-        await Assert.That(cleaned.Status).IsEqualTo(rename ? SecretStatus.Success : SecretStatus.Unknown);
+        await Assert.That(cleaned.Error?.Category).IsEqualTo(rename ? null : SecretErrorCategory.Unknown);
         await Assert.That(wire.TokenCalls).IsEqualTo(tokens + 1);
         await Assert.That(cleanup.Evidence).IsEqualTo(rename ? DispatchEvidence.Applied : DispatchEvidence.Rejected);
         await Assert.That(second.State).IsEqualTo(InfisicalLeaseLocalState.EffectUnknown);
@@ -100,7 +100,7 @@ public sealed class DefinitionLifecycleTests
             rename ? InfisicalDynamicOperation.UpdateDefinition : InfisicalDynamicOperation.DeleteDefinition);
 
         await Assert.That(await MutateParentAsync(client, definition, receipt, rename))
-            .IsEqualTo(status == HttpStatusCode.Conflict ? SecretStatus.Conflict : SecretStatus.Denied);
+            .IsEqualTo(status == HttpStatusCode.Conflict ? SecretErrorCategory.Conflict : SecretErrorCategory.Denied);
 
         await Assert.That(copy.RevealPassword()).IsEqualTo(password);
         await Assert.That(lease.State).IsEqualTo(InfisicalLeaseLocalState.Active);
@@ -134,15 +134,15 @@ public sealed class DefinitionLifecycleTests
         int tokens = wire.TokenCalls;
         try
         {
-            await Assert.That(await MutateParentAsync(client, definition, receipt, rename)).IsEqualTo(SecretStatus.Conflict);
+            await Assert.That(await MutateParentAsync(client, definition, receipt, rename)).IsEqualTo(SecretErrorCategory.Conflict);
             await Assert.That(wire.TokenCalls).IsEqualTo(tokens);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
             using var unrelated = (await client.AcquireDatabaseAsync(other, new(other.Target, InfisicalDynamicOperation.Acquire))).Value;
             await Assert.That(unrelated.State).IsEqualTo(InfisicalLeaseLocalState.Active);
         }
         finally { wire.ReleaseCommit(); await pending; }
-        await Assert.That(await pending).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await MutateParentAsync(client, definition, receipt, rename)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await pending).IsNull();
+        await Assert.That(await MutateParentAsync(client, definition, receipt, rename)).IsNull();
     }
 
     [Test]
@@ -166,13 +166,13 @@ public sealed class DefinitionLifecycleTests
         {
             foreach (var operation in new[] { InfisicalDynamicOperation.Acquire, InfisicalDynamicOperation.Renew,
                 InfisicalDynamicOperation.Revoke, InfisicalDynamicOperation.UpdateDefinition })
-                await Assert.That(await InvokeChildAsync(client, definition, lease, operation)).IsEqualTo(SecretStatus.Conflict);
+                await Assert.That(await InvokeChildAsync(client, definition, lease, operation)).IsEqualTo(SecretErrorCategory.Conflict);
             await Assert.That(wire.TokenCalls).IsEqualTo(tokens);
-            await Assert.That(lease.CopyCredentials().Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(lease.CopyCredentials().Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             await Assert.That(() => copy.RevealPassword()).Throws<InvalidOperationException>();
         }
         finally { wire.ReleaseCommit(); await pending; }
-        await Assert.That(await pending).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await pending).IsNull();
     }
 
     [Test]
@@ -196,7 +196,7 @@ public sealed class DefinitionLifecycleTests
             using var firstLease = (await first).Value;
             int tokens = wire.TokenCalls;
             await Assert.That((await client.DeleteDefinitionAsync(definition,
-                new(definition.Target, InfisicalDynamicOperation.DeleteDefinition))).Status).IsEqualTo(SecretStatus.Conflict);
+                new(definition.Target, InfisicalDynamicOperation.DeleteDefinition))).Error?.Category).IsEqualTo(SecretErrorCategory.Conflict);
             await Assert.That(wire.TokenCalls).IsEqualTo(tokens);
         }
         finally
@@ -228,7 +228,7 @@ public sealed class DefinitionLifecycleTests
         wire.DropNextMutation = responseLost;
         var renamed = await client.UpdateDefinitionAsync(original, new(newName: "renamed"),
             new(original.Target, InfisicalDynamicOperation.UpdateDefinition));
-        await Assert.That(renamed.Status).IsEqualTo(responseLost ? SecretStatus.Unknown : SecretStatus.Success);
+        await Assert.That(renamed.Error?.Category).IsEqualTo(responseLost ? SecretErrorCategory.Unknown : null);
         var replacement = await wire.CreateDatabaseAsync(client);
         using var replacementLease = (await client.AcquireDatabaseAsync(replacement,
             new(replacement.Target, InfisicalDynamicOperation.Acquire))).Value;
@@ -238,19 +238,19 @@ public sealed class DefinitionLifecycleTests
         int tokens = wire.TokenCalls;
         int sends = wire.SendCount;
 
-        SecretStatus result;
+        SecretErrorCategory? result;
         if (operation == InfisicalDynamicOperation.DeleteDefinition)
-            result = (await client.DeleteDefinitionAsync(original, receipt)).Status;
+            result = (await client.DeleteDefinitionAsync(original, receipt)).Error?.Category;
         else if (operation == InfisicalDynamicOperation.UpdateDefinition)
-            result = (await client.UpdateDefinitionAsync(original, new(defaultTtl: new(TimeSpan.FromSeconds(30))), receipt)).Status;
+            result = (await client.UpdateDefinitionAsync(original, new(defaultTtl: new(TimeSpan.FromSeconds(30))), receipt)).Error?.Category;
         else
         {
             var acquired = await client.AcquireDatabaseAsync(original, receipt);
             using var unexpected = acquired.IsSuccess ? acquired.Value : null;
-            result = acquired.Status;
+            result = acquired.Error?.Category;
         }
 
-        await Assert.That(result).IsEqualTo(responseLost ? SecretStatus.Unknown : SecretStatus.Invalid);
+        await Assert.That(result).IsEqualTo(responseLost ? SecretErrorCategory.Unknown : SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(wire.TokenCalls).IsEqualTo(tokens);
         await Assert.That(wire.SendCount).IsEqualTo(sends);
@@ -262,27 +262,27 @@ public sealed class DefinitionLifecycleTests
         await Assert.That(unchanged.Version).IsEqualTo(replacement.Version);
     }
 
-    private static async Task<SecretStatus> MutateParentAsync(InfisicalDynamicClient client,
+    private static async Task<SecretErrorCategory?> MutateParentAsync(InfisicalDynamicClient client,
         InfisicalDynamicDefinition definition, InfisicalDynamicMutationReceipt receipt, bool rename) =>
         rename
-            ? (await client.UpdateDefinitionAsync(definition, new(newName: "renamed"), receipt)).Status
-            : (await client.DeleteDefinitionAsync(definition, receipt)).Status;
+            ? (await client.UpdateDefinitionAsync(definition, new(newName: "renamed"), receipt)).Error?.Category
+            : (await client.DeleteDefinitionAsync(definition, receipt)).Error?.Category;
 
-    private static async Task<SecretStatus> InvokeChildAsync(InfisicalDynamicClient client,
+    private static async Task<SecretErrorCategory?> InvokeChildAsync(InfisicalDynamicClient client,
         InfisicalDynamicDefinition definition, InfisicalDatabaseLease lease, InfisicalDynamicOperation operation)
     {
         switch (operation)
         {
             case InfisicalDynamicOperation.Acquire:
                 var acquired = await client.AcquireDatabaseAsync(definition, new(definition.Target, operation));
-                using (var material = acquired.IsSuccess ? acquired.Value : null) { return acquired.Status; }
+                using (var material = acquired.IsSuccess ? acquired.Value : null) { return acquired.Error?.Category; }
             case InfisicalDynamicOperation.UpdateDefinition:
                 return (await client.UpdateDefinitionAsync(definition,
-                    new(defaultTtl: new(TimeSpan.FromSeconds(30))), new(definition.Target, operation))).Status;
+                    new(defaultTtl: new(TimeSpan.FromSeconds(30))), new(definition.Target, operation))).Error?.Category;
             case InfisicalDynamicOperation.Renew:
-                return (await client.RenewAsync(lease, new(lease.Reference, operation))).Status;
+                return (await client.RenewAsync(lease, new(lease.Reference, operation))).Error?.Category;
             case InfisicalDynamicOperation.Revoke:
-                return (await client.RevokeLeaseAsync(lease.Reference, new(lease.Reference, operation))).Status;
+                return (await client.RevokeLeaseAsync(lease.Reference, new(lease.Reference, operation))).Error?.Category;
             default:
                 throw new InvalidOperationException("Unexpected child operation.");
         }

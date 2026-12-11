@@ -75,8 +75,8 @@ public sealed class AuthenticationEnvelopeTests
 
         var result = await client.LoginAsync("client", material, receipt);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.RequestTooLarge);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.RequestTooLarge);
         await Assert.That(wire.Requests).IsEqualTo(0);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
@@ -93,17 +93,17 @@ public sealed class AuthenticationEnvelopeTests
         using var material = SecretMaterial.FromText("test-token");
         var clock = new InfisicalTransportOwnershipTests.ShutdownClock();
         var origin = new Uri("https://header-first.test");
-        SecretFailureReason reason;
+        SecretErrorCode? reason;
         if (operation == "read")
         {
             await using var client = new InfisicalConnection(origin, new FailureEvidenceTests.Tokens(), network, clock);
-            reason = (await new InfisicalSecretClient(client).ReadAsync(FailureEvidenceTests.Reference(client))).Reason;
+            reason = (await new InfisicalSecretClient(client).ReadAsync(FailureEvidenceTests.Reference(client))).Error?.Code;
         }
         else if (operation == "login")
         {
             using var client = new InfisicalUniversalAuthentication(origin, network, clock);
             var receipt = client.CreateReceipt();
-            reason = (await client.LoginAsync("client", material, receipt)).Reason;
+            reason = (await client.LoginAsync("client", material, receipt)).Error?.Code;
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         }
         else
@@ -117,10 +117,10 @@ public sealed class AuthenticationEnvelopeTests
                     Period = TimeSpan.FromMinutes(2),
                     ReportedMaximumTtl = TimeSpan.Zero
                 }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), network, clock);
-            reason = (await session.RenewAsync()).Reason;
+            reason = (await session.RenewAsync()).Error?.Code;
             await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
         }
-        await Assert.That(reason).IsEqualTo(SecretFailureReason.ResponseTooLarge);
+        await Assert.That(reason).IsEqualTo(operation == "read" ? SecretErrorCode.ResponseTooLarge : SecretErrorCode.UncertainResponseTooLarge);
     }
 
     private sealed class ForbiddenBody : HttpContent
@@ -167,7 +167,7 @@ public sealed class AuthenticationEnvelopeTests
             outcome = (await client.RevokeTokenAsync(token, receipt)).ConvertFailure<object>();
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
             var reused = await client.RevokeTokenAsync(token, receipt);
-            await Assert.That(reused.CorrelationId).IsNull();
+            await Assert.That(reused.Error?.CorrelationId).IsNull();
         }
         else
         {
@@ -184,13 +184,13 @@ public sealed class AuthenticationEnvelopeTests
             await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
             await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
             var terminal = await session.RenewAsync();
-            await Assert.That(terminal.Status).IsEqualTo(SecretStatus.RecoveryRequired);
-            await Assert.That(terminal.CorrelationId).IsNull();
-            await Assert.That(terminal.RetryAfter).IsNull();
+            await Assert.That(terminal.Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
+            await Assert.That(terminal.Error?.CorrelationId).IsNull();
+            await Assert.That(terminal.Error?.RetryAfter).IsNull();
         }
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Throttled);
-        await Assert.That(outcome.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(42));
-        await Assert.That(outcome.CorrelationId!.Reveal()).IsEqualTo("auth-private-canary");
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Throttled);
+        await Assert.That(outcome.Error?.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(42));
+        await Assert.That(outcome.Error?.CorrelationId!.Reveal()).IsEqualTo("auth-private-canary");
         await Assert.That(JsonSerializer.Serialize(outcome).Contains("canary", StringComparison.Ordinal)).IsFalse();
         await Assert.That(wire.Requests).IsEqualTo(1);
     }
@@ -259,7 +259,7 @@ public sealed class AuthenticationEnvelopeTests
                     Period = TimeSpan.FromMinutes(2),
                     ReportedMaximumTtl = TimeSpan.Zero
                 }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), network, clock);
-            await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
             await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
         }
@@ -288,8 +288,8 @@ public sealed class AuthenticationEnvelopeTests
                 ReportedMaximumTtl = TimeSpan.Zero
             }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) }, clock);
-        var status = (await session.RenewAsync()).Status;
-        await Assert.That(status).IsEqualTo(duplicate ? SecretStatus.Unknown : SecretStatus.Success);
+        var status = (await session.RenewAsync()).Error?.Category;
+        await Assert.That(status).IsEqualTo(duplicate ? SecretErrorCategory.Unknown : null);
         await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(duplicate
             ? InfisicalRenewalEvidence.PossiblyDispatched : InfisicalRenewalEvidence.Applied);
     }

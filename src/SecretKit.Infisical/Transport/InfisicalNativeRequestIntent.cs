@@ -1,4 +1,4 @@
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal.Transport;
 
 // Expected coordinates come from the typed operation, never from the request builder.
 internal sealed class InfisicalNativeRequestIntent

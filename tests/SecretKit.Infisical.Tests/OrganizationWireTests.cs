@@ -27,8 +27,8 @@ public sealed class OrganizationWireTests
 
         var result = await new InfisicalPolicyClient(client).CreateEnvironmentAsync(target, "Development", Phase5TestSupport.Admin(client), receipt);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -44,8 +44,8 @@ public sealed class OrganizationWireTests
 
         var result = await new InfisicalInventoryClient(client).GetTagAsync(target);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
     }
 
     [Test]
@@ -63,8 +63,8 @@ public sealed class OrganizationWireTests
 
         var result = await new InfisicalInventoryClient(client).GetFolderAsync(target);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
     }
 
     private sealed class Reply(string body) : HttpMessageHandler

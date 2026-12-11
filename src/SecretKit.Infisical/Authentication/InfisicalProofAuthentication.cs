@@ -6,6 +6,9 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Authentication;
+using SecretKit.Infisical.Internal.Transport;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
@@ -258,12 +261,12 @@ public sealed partial class InfisicalProofAuthentication : IDisposable
             ArgumentNullException.ThrowIfNull(receipt);
             operationToken.ThrowIfCancellationRequested();
             if (!ReferenceEquals(receipt.Owner, this) || receipt.Evidence != DispatchEvidence.NotDispatched)
-                return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
+                return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
             byte[] payload = proof.CopyPayload();
             try
             {
                 if (payload.Length > _requestLimit)
-                    return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
+                    return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.RequestTooLarge));
                 using var content = new ByteArrayContent(payload);
                 content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                 using HttpRequestMessage request = BuildRequest(proof.Strategy, content);
@@ -271,29 +274,29 @@ public sealed partial class InfisicalProofAuthentication : IDisposable
                 DateTimeOffset sentAt = _time.GetUtcNow();
                 budget.Check();
                 HttpOperationMetadata.MarkMutation(request);
-                if (!receipt.TryBeginDispatch()) return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Invalid);
+                if (!receipt.TryBeginDispatch()) return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.Invalid));
                 using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(budget.CallbackObservations);
                 using HttpResponseMessage response = await _wire.SendAsync(request, operationToken).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
-                    SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
-                    if ((int)response.StatusCode is >= 400 and < 500 && status != SecretStatus.Unknown)
+                    SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalAuthentication);
+                    if ((int)response.StatusCode is >= 400 and < 500 && code != SecretErrorCode.Unknown)
                         receipt.Record(DispatchEvidence.Rejected);
                     return await InfisicalFailureResponse.ReadAsync<InfisicalProofLogin>(response,
-                        _responseLimit, _time, status, resource: false, cancellationToken: operationToken).ConfigureAwait(false);
+                        _responseLimit, _time, code, cancellationToken: operationToken).ConfigureAwait(false);
                 }
-                using var custody = new WireMaterialScope(8);
+                using var custody = new RuntimeWireMaterialScope(8);
                 var dto = await WireMaterialScope.ReadAsync(response, _responseLimit,
                     custody.Context.LoginWithUniversalAuthResult, operationToken).ConfigureAwait(false);
                 if (dto is null)
-                    return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.ResponseTooLarge);
+                    return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.UncertainResponseTooLarge));
                 double seconds = dto.ExpiresIn, max = dto.AccessTokenMaxTTL;
                 if (dto.TokenType != "Bearer" ||
                     !double.IsFinite(seconds) || seconds < 0.0000001 || seconds > 315360000 ||
                     !double.IsFinite(max) || max < 0 || max > 315360000 ||
                     !dto.AccessToken.Use(static text => text.Length is >= 1 and <= 16384 &&
                         !text.ContainsAnyExcept(InfisicalOperationBudget.VisibleAsciiCharacters)))
-                    return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
+                    return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
                 DateTimeOffset expiresAt = sentAt.AddSeconds(seconds);
                 var result = new InfisicalProofLogin(new(dto.AccessToken, expiresAt), seconds, max);
                 receipt.Record(DispatchEvidence.Applied);
@@ -309,8 +312,8 @@ public sealed partial class InfisicalProofAuthentication : IDisposable
             catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
                 InvalidOperationException or ArgumentOutOfRangeException)
             {
-                return SecretOutcome<InfisicalProofLogin>.Failure(SecretStatus.Unknown, reason: error is HttpRequestException or IOException
-                    ? SecretFailureReason.TransportFailure : SecretFailureReason.InvalidResponse);
+                return SecretOutcome<InfisicalProofLogin>.Failure(new SecretError(error is HttpRequestException or IOException
+                    ? SecretErrorCode.DispatchTransportFailure : SecretErrorCode.UncertainResponse));
             }
             finally
             {

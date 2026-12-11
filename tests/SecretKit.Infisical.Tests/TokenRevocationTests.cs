@@ -23,34 +23,34 @@ public sealed class TokenRevocationTests
         });
         using var client = new InfisicalProofAuthentication(new("https://auth.test"), wire);
         var receipt = client.CreateRevocationReceipt();
-        var status = (await client.RevokeTokenAsync(token, receipt)).Status;
-        await Assert.That(status).IsEqualTo(SecretStatus.Success);
+        var status = (await client.RevokeTokenAsync(token, receipt)).Error?.Category;
+        await Assert.That(status).IsNull();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(JsonSerializer.Serialize(receipt).Contains("private", StringComparison.Ordinal)).IsFalse();
-        await Assert.That((await client.RevokeTokenAsync(token, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.RevokeTokenAsync(token, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Sends).IsEqualTo(1);
         await Assert.That(token.Reveal()).IsEqualTo("selected-token-canary");
     }
 
     [Test]
-    [Arguments(401, "private", SecretStatus.Denied, DispatchEvidence.Rejected)]
-    [Arguments(403, "private", SecretStatus.Denied, DispatchEvidence.Rejected)]
-    [Arguments(400, "private", SecretStatus.Invalid, DispatchEvidence.Rejected)]
-    [Arguments(422, "private", SecretStatus.Invalid, DispatchEvidence.Rejected)]
-    [Arguments(429, "private", SecretStatus.Throttled, DispatchEvidence.Rejected)]
-    [Arguments(500, "private", SecretStatus.Unknown, DispatchEvidence.PossiblyDispatched)]
-    [Arguments(302, "private", SecretStatus.Unknown, DispatchEvidence.PossiblyDispatched)]
-    [Arguments(200, "{}", SecretStatus.Unknown, DispatchEvidence.PossiblyDispatched)]
-    [Arguments(200, "{\"message\":123}", SecretStatus.Unknown, DispatchEvidence.PossiblyDispatched)]
-    [Arguments(200, "{\"message\":\"x\",\"extra\":\"canary\"}", SecretStatus.Unknown, DispatchEvidence.PossiblyDispatched)]
-    [Arguments(200, "{\"message\":\"x\",\"message\":\"y\"}", SecretStatus.Unknown, DispatchEvidence.PossiblyDispatched)]
-    public async Task StatusAndClosedAcknowledgementKeepUncertainty(int code, string body, SecretStatus expected, DispatchEvidence evidence)
+    [Arguments(401, "private", SecretErrorCategory.Denied, DispatchEvidence.Rejected)]
+    [Arguments(403, "private", SecretErrorCategory.Denied, DispatchEvidence.Rejected)]
+    [Arguments(400, "private", SecretErrorCategory.Invalid, DispatchEvidence.Rejected)]
+    [Arguments(422, "private", SecretErrorCategory.Invalid, DispatchEvidence.Rejected)]
+    [Arguments(429, "private", SecretErrorCategory.Throttled, DispatchEvidence.Rejected)]
+    [Arguments(500, "private", SecretErrorCategory.Unknown, DispatchEvidence.PossiblyDispatched)]
+    [Arguments(302, "private", SecretErrorCategory.Unknown, DispatchEvidence.PossiblyDispatched)]
+    [Arguments(200, "{}", SecretErrorCategory.Unknown, DispatchEvidence.PossiblyDispatched)]
+    [Arguments(200, "{\"message\":123}", SecretErrorCategory.Unknown, DispatchEvidence.PossiblyDispatched)]
+    [Arguments(200, "{\"message\":\"x\",\"extra\":\"canary\"}", SecretErrorCategory.Unknown, DispatchEvidence.PossiblyDispatched)]
+    [Arguments(200, "{\"message\":\"x\",\"message\":\"y\"}", SecretErrorCategory.Unknown, DispatchEvidence.PossiblyDispatched)]
+    public async Task StatusAndClosedAcknowledgementKeepUncertainty(int code, string body, SecretErrorCategory? expected, DispatchEvidence evidence)
     {
         using var token = SecretMaterial.FromText("selected");
         var wire = new Wire((_, _) => Task.FromResult(Response(code, body)));
         using var client = new InfisicalProofAuthentication(new("https://auth.test"), wire);
         var receipt = client.CreateRevocationReceipt();
-        await Assert.That((await client.RevokeTokenAsync(token, receipt)).Status).IsEqualTo(expected);
+        await Assert.That((await client.RevokeTokenAsync(token, receipt)).Error?.Category).IsEqualTo(expected);
         await Assert.That(receipt.Evidence).IsEqualTo(evidence);
         await Assert.That(wire.Sends).IsEqualTo(1);
     }
@@ -62,11 +62,11 @@ public sealed class TokenRevocationTests
         var wire = new Wire((_, _) => throw new InvalidOperationException("Must not dispatch."));
         using var client = new InfisicalProofAuthentication(new("https://auth.test"), wire);
         using var other = new InfisicalProofAuthentication(new("https://auth.test"), wire);
-        await Assert.That((await client.RevokeTokenAsync(token, other.CreateRevocationReceipt())).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.RevokeTokenAsync(token, other.CreateRevocationReceipt())).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         var receipt = client.CreateRevocationReceipt();
-        await Assert.That(async () => (await client.RevokeTokenAsync(token, receipt, cancellation.Token)).Status).Throws<OperationCanceledException>();
+        await Assert.That(async () => (await client.RevokeTokenAsync(token, receipt, cancellation.Token)).Error?.Category).Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(wire.Sends).IsEqualTo(0);
     }
@@ -83,10 +83,10 @@ public sealed class TokenRevocationTests
         });
         using var client = new InfisicalProofAuthentication(new("https://auth.test"), wire);
         var receipt = client.CreateRevocationReceipt();
-        await Assert.That((await client.RevokeTokenAsync(token, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.RevokeTokenAsync(token, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(committed).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await client.RevokeTokenAsync(token, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.RevokeTokenAsync(token, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Sends).IsEqualTo(1);
     }
 
@@ -103,7 +103,7 @@ public sealed class TokenRevocationTests
         });
         using var client = new InfisicalProofAuthentication(new("https://auth.test"), wire);
         var receipt = client.CreateRevocationReceipt();
-        await Assert.That(async () => (await client.RevokeTokenAsync(token, receipt, cancellation.Token)).Status).Throws<OperationCanceledException>();
+        await Assert.That(async () => (await client.RevokeTokenAsync(token, receipt, cancellation.Token)).Error?.Category).Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.Sends).IsEqualTo(1);
     }
@@ -116,7 +116,7 @@ public sealed class TokenRevocationTests
         using var client = new InfisicalProofAuthentication(new("https://auth.test"), wire,
             new InfisicalNetworkOptions { MaximumResponseBytes = 1024 });
         var receipt = client.CreateRevocationReceipt();
-        await Assert.That((await client.RevokeTokenAsync(token, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.RevokeTokenAsync(token, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 

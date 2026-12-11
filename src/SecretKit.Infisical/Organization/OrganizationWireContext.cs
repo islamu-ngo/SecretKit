@@ -5,7 +5,7 @@ using SecretKit.Core;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal.Organization;
 
 [JsonSerializable(typeof(GetEnvironmentByIdResult))]
 [JsonSerializable(typeof(GetEnvironmentBySlugResult))]
@@ -37,13 +37,18 @@ internal static class OrganizationProjection
     internal static ValueTask<SecretOutcome<TResult>> ReadOrganizationAsync<TWire, TResult>(InfisicalDispatch dispatch,
         SecretReference target, InfisicalNativeOperation operation, Func<int, SecretOutcome<byte[]>>? payload,
         InfisicalNativeAuthority? authority, MutationReceipt? receipt, JsonTypeInfo<TWire> metadata,
-        Func<TWire, CancellationToken, TResult> project, OperationBudget parent)
+        Func<TWire, CancellationToken, TResult> project, OperationBudget parent,
+        Func<TResult, bool>? isApplied = null)
         where TWire : class, IWireResponse where TResult : class =>
         dispatch.NativeChildResponseAsync(target, operation, payload, authority, receipt,
             readResponse: (request, budget) => dispatch.ReadResponseAsync<TResult>(request, budget, async (response, limit, token) =>
             {
                 TWire? value = await WireMaterialScope.ReadAsync(response, limit, metadata, token).ConfigureAwait(false);
-                return value is null ? null : project(value, token);
+                if (value is null) return null;
+                TResult result = project(value, token);
+                if (receipt is not null && (isApplied is null || isApplied(result)))
+                    dispatch.RecordApplied(receipt);
+                return result;
             }, receipt, target, authority?.Tokens, typedResponse: true),
             parent: parent);
 

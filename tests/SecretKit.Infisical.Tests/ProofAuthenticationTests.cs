@@ -85,7 +85,7 @@ public sealed class ProofAuthenticationTests
         using var client = new InfisicalProofAuthentication(new("https://auth.test"), wire, timeProvider: clock);
         var receipt = client.CreateReceipt();
         var outcome = await client.LoginAsync(proof, receipt);
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(outcome.IsSuccess).IsTrue();
         using var result = outcome.Value;
         await Assert.That(result.ExpiresIn).IsEqualTo(TimeSpan.FromSeconds(120.5));
         await Assert.That(result.AccessTokenMaxTtl).IsEqualTo(TimeSpan.FromSeconds(30.25));
@@ -98,16 +98,16 @@ public sealed class ProofAuthenticationTests
         await Assert.That(JsonSerializer.Serialize(proof).Contains("canary", StringComparison.Ordinal)).IsFalse();
         await Assert.That(JsonSerializer.Serialize(result).Contains("canary", StringComparison.Ordinal)).IsFalse();
         await Assert.That(proof.ToString().Contains("canary", StringComparison.Ordinal)).IsFalse();
-        await Assert.That((await client.LoginAsync(proof, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.LoginAsync(proof, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Requests).IsEqualTo(1);
         using var extraClient = new InfisicalProofAuthentication(new("https://auth.test"),
             new Wire(_ => Task.FromResult(Response(Success[..^1] + ""","notDeclared":"private-extra"}"""))));
         var extraReceipt = extraClient.CreateReceipt();
         var extra = await extraClient.LoginAsync(proof, extraReceipt);
         if (extra.IsSuccess) extra.Value.Dispose();
-        await Assert.That(extra.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(extra.IsSuccess).IsTrue();
         await Assert.That(extraReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
-        await Assert.That((await extraClient.LoginAsync(proof, extraReceipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await extraClient.LoginAsync(proof, extraReceipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -141,7 +141,7 @@ public sealed class ProofAuthenticationTests
             return Response(Success);
         }));
         var outcome = await client.LoginAsync(proof, client.CreateReceipt());
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(outcome.IsSuccess).IsTrue();
         outcome.Value.Dispose();
     }
 
@@ -172,9 +172,9 @@ public sealed class ProofAuthenticationTests
         var wire = new Wire(_ => Task.FromResult(Response(json)));
         using var client = new InfisicalProofAuthentication(new("https://auth.test"), wire);
         var receipt = client.CreateReceipt();
-        await Assert.That((await client.LoginAsync(proof, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.LoginAsync(proof, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await client.LoginAsync(proof, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.LoginAsync(proof, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Requests).IsEqualTo(1);
     }
 
@@ -189,30 +189,30 @@ public sealed class ProofAuthenticationTests
         using var client = new InfisicalProofAuthentication(new("https://auth.test"),
             new Wire(_ => Task.FromResult(Response(json))), timeProvider: clock);
         var outcome = await client.LoginAsync(proof, client.CreateReceipt());
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(outcome.IsSuccess).IsTrue();
         using var login = outcome.Value;
         await Assert.That(login.AccessTokenMaxTtl).IsEqualTo(TimeSpan.FromSeconds(maximum));
         await Assert.That(login.Token.ExpiresAt).IsEqualTo(clock.GetUtcNow().AddSeconds(120.5));
     }
 
     [Test]
-    [Arguments(400, SecretStatus.Invalid)]
-    [Arguments(401, SecretStatus.Denied)]
-    [Arguments(403, SecretStatus.Denied)]
-    [Arguments(422, SecretStatus.Invalid)]
-    [Arguments(429, SecretStatus.Throttled)]
-    [Arguments(404, SecretStatus.Unknown)]
-    [Arguments(500, SecretStatus.Unknown)]
-    [Arguments(302, SecretStatus.Unknown)]
-    public async Task NativeErrorsAreBoundedAndRetainDispatchEvidence(int code, SecretStatus expected)
+    [Arguments(400, SecretErrorCategory.Invalid)]
+    [Arguments(401, SecretErrorCategory.Denied)]
+    [Arguments(403, SecretErrorCategory.Denied)]
+    [Arguments(422, SecretErrorCategory.Invalid)]
+    [Arguments(429, SecretErrorCategory.Throttled)]
+    [Arguments(404, SecretErrorCategory.Unknown)]
+    [Arguments(500, SecretErrorCategory.Unknown)]
+    [Arguments(302, SecretErrorCategory.Unknown)]
+    public async Task NativeErrorsAreBoundedAndRetainDispatchEvidence(int code, SecretErrorCategory? expected)
     {
         using var proof = InfisicalLoginProof.TlsCertificate(Identity);
         using var client = new InfisicalProofAuthentication(new("https://auth.test"),
             new Wire(_ => Task.FromResult(Response("private-error-canary", (HttpStatusCode)code))));
         var receipt = client.CreateReceipt();
         var result = await client.LoginAsync(proof, receipt);
-        await Assert.That(result.Status).IsEqualTo(expected);
-        await Assert.That(receipt.Evidence).IsEqualTo(expected == SecretStatus.Unknown
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
+        await Assert.That(receipt.Evidence).IsEqualTo(expected == SecretErrorCategory.Unknown
             ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Rejected);
         await Assert.That(result.ToString()!.Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
@@ -230,7 +230,7 @@ public sealed class ProofAuthenticationTests
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
         }), new InfisicalNetworkOptions { MaximumResponseBytes = 1024 });
         var receipt = client.CreateReceipt();
-        await Assert.That((await client.LoginAsync(proof, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.LoginAsync(proof, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -269,7 +269,7 @@ public sealed class ProofAuthenticationTests
         var wire = new Wire(_ => Task.FromResult(Response(Success)));
         using var client = new InfisicalProofAuthentication(new("https://auth.test"), wire);
         using var other = new InfisicalProofAuthentication(new("https://other.test"), new Wire(_ => Task.FromResult(Response(Success))));
-        await Assert.That((await client.LoginAsync(proof, other.CreateReceipt())).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.LoginAsync(proof, other.CreateReceipt())).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         var receipt = client.CreateReceipt();
@@ -301,7 +301,7 @@ public sealed class ProofAuthenticationTests
         Task observed = committed.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var pending = client.LoginAsync(proof, receipt, cancellation.Token).AsTask();
         await observed;
-        await Assert.That((await client.LoginAsync(proof, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.LoginAsync(proof, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         proof.Dispose();
         if (cancel)
         {
@@ -311,7 +311,7 @@ public sealed class ProofAuthenticationTests
         else
         {
             release.TrySetResult();
-            await Assert.That((await pending).Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That((await pending).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         }
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.Requests).IsEqualTo(1);

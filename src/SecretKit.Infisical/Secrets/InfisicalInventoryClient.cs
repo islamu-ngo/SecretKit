@@ -5,6 +5,9 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Organization;
+using SecretKit.Infisical.Internal.Secrets;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
@@ -56,7 +59,7 @@ public sealed partial class InfisicalInventoryClient : ISecretInventory
             parent.Token.ThrowIfCancellationRequested();
             if (!scope.BelongsTo(Authority) || scope is not InfisicalInventoryScope folder)
             {
-                return SecretOutcome<SecretInventory>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
+                return SecretOutcome<SecretInventory>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
             }
 
             using var linked = InfisicalOperationBudget.CreateChild(parent, _timing.Timeout, _timing.Clock, _admission.Shutdown);
@@ -74,9 +77,9 @@ public sealed partial class InfisicalInventoryClient : ISecretInventory
                     return outcome.ConvertFailure<SecretInventory>();
                 }
 
-                SecretStatus parsed = ParseInventoryPage(outcome.Value, folder.Folder, inventory, qualifyRevisions: false);
-                if (parsed != SecretStatus.Success)
-                    return SecretOutcome<SecretInventory>.Failure(parsed, reason: SecretFailureReason.InvalidResponse);
+                SecretErrorCode? parsed = ParseInventoryPage(outcome.Value, folder.Folder, inventory, qualifyRevisions: false);
+                if (parsed is { } parseError)
+                    return SecretOutcome<SecretInventory>.Failure(new SecretError(parseError));
 
                 linked.Check();
                 return SecretOutcome<SecretInventory>.Success(new SecretInventory(inventory.Entries.Select(entry =>
@@ -85,7 +88,7 @@ public sealed partial class InfisicalInventoryClient : ISecretInventory
             }
             catch (OperationCanceledException)
             {
-                return SecretOutcome<SecretInventory>.Failure(SecretStatus.Unavailable, reason: linked.CancellationReason());
+                return SecretOutcome<SecretInventory>.Failure(new SecretError(linked.CancellationCode()));
             }
             finally
             {

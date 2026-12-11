@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Wire;
+namespace SecretKit.Infisical.Internal;
 
 [JsonSerializable(typeof(GetSecretByNameV4Result))]
 [JsonSerializable(typeof(LoginWithUniversalAuthResult))]
@@ -13,7 +14,13 @@ namespace SecretKit.Infisical.Wire;
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 internal partial class RuntimeWireContext : JsonSerializerContext;
 
-internal sealed partial class WireMaterialScope
+// Keep one shared converter and one typed context inside the runtime operation's lifetime.
+internal sealed class RuntimeWireMaterialScope(int depth, bool credentialWrites = false) : IDisposable
 {
-    internal RuntimeWireContext Context => field ??= new(Options);
+    private readonly WireMaterialScope _custody = new(depth, credentialWrites);
+
+    internal RuntimeWireContext Context => field ??= new(_custody.Options);
+
+    internal void Transfer() => _custody.Transfer();
+    public void Dispose() => _custody.Dispose();
 }

@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal.Dynamic;
 
 namespace SecretKit.Infisical;
 
@@ -281,15 +282,15 @@ public sealed class InfisicalDatabaseLease : IDisposable
             {
                 if (_disposed)
                 {
-                    return SecretOutcome<InfisicalDatabaseCredentials>.Failure(SecretStatus.Invalid);
+                    return SecretOutcome<InfisicalDatabaseCredentials>.Failure(new SecretError(SecretErrorCode.Invalid));
                 }
                 if (_lifecycle.StateAt(now) == InfisicalLeaseLocalState.Expired)
                 {
-                    return SecretOutcome<InfisicalDatabaseCredentials>.Failure(SecretStatus.Expired);
+                    return SecretOutcome<InfisicalDatabaseCredentials>.Failure(new SecretError(SecretErrorCode.Expired));
                 }
                 if (!_lifecycle.CanUse(now))
                 {
-                    return SecretOutcome<InfisicalDatabaseCredentials>.Failure(SecretStatus.Unknown);
+                    return SecretOutcome<InfisicalDatabaseCredentials>.Failure(new SecretError(SecretErrorCode.Unknown));
                 }
                 // Disposal of the lease does not invalidate the independently owned copy.
                 return SecretOutcome<InfisicalDatabaseCredentials>.Success(_credentials.Copy());

@@ -25,11 +25,11 @@ public sealed class InfisicalSecretScopeTests
     [Test]
     public async Task ScopedReadPreservesAbsenceAndRequiredReadFailureDiagnosticsRemainCoordinateFree()
     {
-        var reader = new Reader { Status = SecretStatus.Absent };
+        var reader = new Reader { ErrorCode = SecretErrorCode.Absent };
         var inventory = new Inventory(reader.Authority);
         var scope = new InfisicalSecretScope(reader.Authority, reader, inventory, "canary-project", "canary-env");
-        await Assert.That((await scope.ReadAsync("canary-key")).Status).IsEqualTo(SecretStatus.Absent);
-        reader.Status = SecretStatus.Denied;
+        await Assert.That((await scope.ReadAsync("canary-key")).Error?.Category).IsEqualTo(SecretErrorCategory.Absent);
+        reader.ErrorCode = SecretErrorCode.Denied;
         try
         {
             using var read = await scope.GetSecretAsync("canary-key");
@@ -37,7 +37,7 @@ public sealed class InfisicalSecretScopeTests
         }
         catch (SecretUnavailableException error)
         {
-            await Assert.That(error.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(error.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(error.ToString().Contains("canary", StringComparison.Ordinal)).IsFalse();
         }
         using var cancellation = new CancellationTokenSource();
@@ -48,18 +48,18 @@ public sealed class InfisicalSecretScopeTests
     [Test]
     public async Task IncompleteInventoryNeverEstablishesAbsence()
     {
-        var reader = new Reader { Status = SecretStatus.Denied };
+        var reader = new Reader { ErrorCode = SecretErrorCode.Denied };
         var inventory = new Inventory(reader.Authority) { Complete = false };
         var scope = new InfisicalSecretScope(reader.Authority, reader, inventory, "canary-project", "canary-env");
         var partial = (await scope.InspectAsync("missing", 1)).Value;
         await Assert.That(partial.IsComplete).IsFalse();
         await Assert.That(partial.MaximumItems).IsEqualTo(1);
-        await Assert.That(partial.Selection.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(partial.Selection.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+        await Assert.That(partial.Selection.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(partial.Selection.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
         inventory.Complete = true;
         var complete = (await scope.InspectAsync("missing", 10000)).Value;
         await Assert.That(complete.IsComplete).IsTrue();
-        await Assert.That(complete.Selection.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(complete.Selection.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(inventory.RequestedLimits).IsEquivalentTo(new[] { 1, 10000 });
     }
 
@@ -79,10 +79,10 @@ public sealed class InfisicalSecretScopeTests
     public async Task FailedScanDoesNotReturnCompletenessOrSelection()
     {
         var reader = new Reader();
-        var inventory = new Inventory(reader.Authority) { Status = SecretStatus.Denied };
+        var inventory = new Inventory(reader.Authority) { ErrorCode = SecretErrorCode.Denied };
         var scope = new InfisicalSecretScope(reader.Authority, reader, inventory, "canary-project", "canary-env");
         var result = await scope.InspectAsync("key");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(result.TryGetValue(out _)).IsFalse();
         await Assert.That(inventory.RequestedLimits.Count).IsEqualTo(1);
     }
@@ -95,7 +95,7 @@ public sealed class InfisicalSecretScopeTests
         var scope = new InfisicalSecretScope(reader.Authority, reader, inventory, "canary-project", "canary-env");
         inventory.Items = [new(new(reader.Authority, new InfisicalSecretAddress("canary-project", "canary-env", "/", "key")),
             "7", DateTimeOffset.UnixEpoch, SecretValidity.Unknown)];
-        reader.Status = SecretStatus.Denied;
+        reader.ErrorCode = SecretErrorCode.Denied;
         var result = await scope.InspectAsync("key");
         await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsFalse();
@@ -105,27 +105,27 @@ public sealed class InfisicalSecretScopeTests
         await Assert.That(reader.Reads).IsEqualTo(0);
         inventory.Items = [new(new(reader.Authority, new InfisicalSecretAddress("foreign-project", "canary-env", "/", "key")),
             "8", DateTimeOffset.UnixEpoch, SecretValidity.Unknown)];
-        await Assert.That((await scope.InspectAsync("key")).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await scope.InspectAsync("key")).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         inventory.Items = [new(new(new SecretAuthority(), new InfisicalSecretAddress("canary-project", "canary-env", "/", "key")),
             "7", DateTimeOffset.UnixEpoch, SecretValidity.Unknown)];
         var foreignAuthority = await scope.InspectAsync("key");
-        await Assert.That(foreignAuthority.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(foreignAuthority.Reason).IsEqualTo(SecretFailureReason.AuthorityMismatch);
+        await Assert.That(foreignAuthority.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(foreignAuthority.Error?.Code).IsEqualTo(SecretErrorCode.AuthorityMismatch);
     }
 
     private sealed class Reader : ISecretReader
     {
         public SecretAuthority Authority { get; } = new();
         internal int Reads { get; private set; }
-        public SecretStatus Status { get; set; } = SecretStatus.Success;
+        public SecretErrorCode? ErrorCode { get; set; }
         public ValueTask<SecretOutcome<SecretRead>> ReadAsync(SecretReference reference, CancellationToken cancellationToken = default)
         {
             Reads++;
             cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.FromResult(Status == SecretStatus.Success
+            return ValueTask.FromResult(ErrorCode is not { } code
                 ? SecretOutcome<SecretRead>.Success(new(SecretMaterial.FromText("value-canary"),
                     new(reference, null, DateTimeOffset.UnixEpoch, SecretValidity.Valid)))
-                : SecretOutcome<SecretRead>.Failure(Status));
+                : SecretOutcome<SecretRead>.Failure(new SecretError(code)));
         }
     }
 
@@ -133,15 +133,15 @@ public sealed class InfisicalSecretScopeTests
     {
         public SecretAuthority Authority { get; } = authority;
         public bool Complete { get; set; } = true;
-        public SecretStatus Status { get; set; } = SecretStatus.Success;
+        public SecretErrorCode? ErrorCode { get; set; }
         public List<int> RequestedLimits { get; } = [];
         public SecretObservation[] Items { get; set; } = [];
         public ValueTask<SecretOutcome<SecretInventory>> InspectAsync(SecretInventoryScope scope, CancellationToken cancellationToken = default)
         {
             RequestedLimits.Add(((InfisicalInventoryScope)scope).MaximumItems);
-            return ValueTask.FromResult(Status == SecretStatus.Success
+            return ValueTask.FromResult(ErrorCode is not { } code
                 ? SecretOutcome<SecretInventory>.Success(new(Items, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, Complete))
-                : SecretOutcome<SecretInventory>.Failure(Status));
+                : SecretOutcome<SecretInventory>.Failure(new SecretError(code)));
         }
     }
 }

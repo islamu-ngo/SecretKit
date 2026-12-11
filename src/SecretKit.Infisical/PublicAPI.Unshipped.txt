@@ -457,13 +457,14 @@ SecretKit.Infisical.InfisicalImportedSecrets.Items.get -> System.Collections.Gen
 SecretKit.Infisical.InfisicalImportEffectObservation
 SecretKit.Infisical.InfisicalImportEffectObservation.DeliveredAt.get -> System.DateTimeOffset?
 SecretKit.Infisical.InfisicalImportEffectObservation.DeliveredVersion.get -> string?
-SecretKit.Infisical.InfisicalImportEffectObservation.DeliveryStatus.get -> SecretKit.Core.SecretStatus
+SecretKit.Infisical.InfisicalImportEffectObservation.DeliveryError.get -> SecretKit.Core.SecretError?
 SecretKit.Infisical.InfisicalImportEffectObservation.FreshIntendedReadSucceeded.get -> bool
 SecretKit.Infisical.InfisicalImportEffectObservation.Import.get -> SecretKit.Infisical.InfisicalImport?
 SecretKit.Infisical.InfisicalImportEffectObservation.ImportCreated.get -> SecretKit.Infisical.InfisicalEffectEvidence
 SecretKit.Infisical.InfisicalImportEffectObservation.ReplicationReportedSuccessful.get -> bool?
 SecretKit.Infisical.InfisicalImportEffectObservation.ReplicationRequested.get -> bool?
-SecretKit.Infisical.InfisicalImportEffectObservation.VisibilityStatus.get -> SecretKit.Core.SecretStatus
+SecretKit.Infisical.InfisicalImportEffectObservation.VisibilityError.get -> SecretKit.Core.SecretError?
+SecretKit.Infisical.InfisicalImportEffectObservation.VisibilitySucceeded.get -> bool
 SecretKit.Infisical.InfisicalImportSource
 SecretKit.Infisical.InfisicalImportSource.Environment.get -> string!
 SecretKit.Infisical.InfisicalImportSource.InfisicalImportSource(string! environment, string! path, string? sourceProjectId = null) -> void
@@ -953,7 +954,7 @@ static SecretKit.Infisical.Dynamic.NativeTotpDefinitionProfile.ForManualSecret(s
 static SecretKit.Infisical.InfisicalContractAvailability.Describe(SecretKit.Infisical.InfisicalUnestablishedContract contract) -> SecretKit.Core.SecretCapabilityEvidence!
 static SecretKit.Infisical.InfisicalDiagnostics.Defer() -> System.IDisposable!
 static SecretKit.Infisical.InfisicalDiagnostics.FatalDiagnosticFailures.get -> long
-static SecretKit.Infisical.InfisicalErrorResponse.Project<T>(System.Text.Json.JsonElement root, System.Net.HttpStatusCode statusCode, SecretKit.Core.SecretOutcome<T>! fallback) -> SecretKit.Core.SecretOutcome<T>!
+static SecretKit.Infisical.InfisicalErrorResponse.Project(System.Text.Json.JsonElement root, System.Net.HttpStatusCode statusCode, SecretKit.Core.SecretError! fallback) -> SecretKit.Core.SecretError!
 static SecretKit.Infisical.InfisicalLoginProof.AliCloud(string! identityId, SecretKit.Core.SecretMaterial! accessKeyId, SecretKit.Core.SecretMaterial! signature, SecretKit.Core.SecretMaterial! signatureNonce, string! timestamp, string! version, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
 static SecretKit.Infisical.InfisicalLoginProof.Aws(string! identityId, SecretKit.Core.SecretMaterial! iamRequestBody, SecretKit.Core.SecretMaterial! iamRequestHeaders, string? iamHttpRequestMethod = null, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!
 static SecretKit.Infisical.InfisicalLoginProof.Azure(string! identityId, SecretKit.Core.SecretMaterial! jwt, string? organizationSlug = null) -> SecretKit.Infisical.InfisicalLoginProof!

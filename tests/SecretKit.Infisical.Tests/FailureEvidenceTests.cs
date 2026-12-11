@@ -22,8 +22,8 @@ public sealed class FailureEvidenceTests
 
         var outcome = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Throttled);
-        await Assert.That(outcome.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(42));
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Throttled);
+        await Assert.That(outcome.Error?.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(42));
         await Assert.That(wire.Requests).IsEqualTo(1);
     }
 
@@ -93,7 +93,7 @@ public sealed class FailureEvidenceTests
         await using var client = new InfisicalConnection(new("https://api.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) }, clock);
         var result = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
-        await Assert.That(result.RetryAfter).IsEqualTo(zero ? TimeSpan.Zero : (TimeSpan?)null);
+        await Assert.That(result.Error?.RetryAfter).IsEqualTo(zero ? TimeSpan.Zero : (TimeSpan?)null);
         await Assert.That(wire.Requests).IsEqualTo(1);
     }
 
@@ -120,19 +120,19 @@ public sealed class FailureEvidenceTests
         var authority = new InfisicalNativeAuthority(client.Authority, tokens, "project-canary");
         await using var rotation = new InfisicalRotationClient(client, authority);
         var rotations = await rotation.ListAsync(new(client.Authority, new InfisicalRotationScope("project-canary")));
-        await Assert.That(tags.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
-        await Assert.That(imports.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
-        await Assert.That(rules.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
-        await Assert.That(definitions.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
-        await Assert.That(rotations.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
+        await Assert.That(tags.Error?.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
+        await Assert.That(imports.Error?.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
+        await Assert.That(rules.Error?.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
+        await Assert.That(definitions.Error?.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
+        await Assert.That(rotations.Error?.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
         var target = Reference(client);
         var receipt = client.CreateReceipt(target);
         using var material = SecretMaterial.FromText("mutation-canary");
         var mutation = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
-        await Assert.That(mutation.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(mutation.RetryAfter).IsNull();
+        await Assert.That(mutation.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(mutation.Error?.RetryAfter).IsNull();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await new InfisicalSecretClient(client).CreateAsync(target, material, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalSecretClient(client).CreateAsync(target, material, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Requests).IsEqualTo(6);
     }
 
@@ -159,9 +159,9 @@ public sealed class FailureEvidenceTests
         var native = await new InfisicalSecretClient(client).ReadNativeAsync(reference);
         var inventory = await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, "project-canary", "test", "/"));
         TimeSpan expected = TimeSpan.FromSeconds(Math.Min(seconds, 86400));
-        await Assert.That(common.RetryAfter).IsEqualTo(expected);
-        await Assert.That(native.RetryAfter).IsEqualTo(expected);
-        await Assert.That(inventory.RetryAfter).IsEqualTo(expected);
+        await Assert.That(common.Error?.RetryAfter).IsEqualTo(expected);
+        await Assert.That(native.Error?.RetryAfter).IsEqualTo(expected);
+        await Assert.That(inventory.Error?.RetryAfter).IsEqualTo(expected);
         await Assert.That(wire.Requests).IsEqualTo(3);
         await Assert.That(JsonSerializer.Serialize(common).Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
@@ -173,8 +173,8 @@ public sealed class FailureEvidenceTests
         await using var client = new InfisicalConnection(new("https://coordinate-canary.test"), new Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
         var outcome = await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client));
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unavailable);
-        await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.TransportFailure);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
+        await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.TransportFailure);
         await Assert.That(JsonSerializer.Serialize(outcome).Contains("canary", StringComparison.Ordinal)).IsFalse();
         await Assert.That(wire.Requests).IsEqualTo(1);
     }
@@ -195,7 +195,7 @@ public sealed class FailureEvidenceTests
         var receipt = client.CreateReceipt(target);
         using var material = SecretMaterial.FromText("material-canary");
         var result = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Conflict);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Conflict);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Conflict);
         await Assert.That(wire.Requests).IsEqualTo(1);
         await Assert.That(JsonSerializer.Serialize(result).Contains("canary", StringComparison.Ordinal)).IsFalse();
@@ -259,8 +259,8 @@ public sealed class FailureEvidenceTests
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) }))
         {
             var result = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
-            await Assert.That(result.CorrelationId!.Reveal()).IsEqualTo("private-correlation-canary");
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
+            await Assert.That(result.Error?.CorrelationId!.Reveal()).IsEqualTo("private-correlation-canary");
         }
         await Assert.That(activities > 0).IsTrue();
         await Assert.That(measurements > 0).IsTrue();

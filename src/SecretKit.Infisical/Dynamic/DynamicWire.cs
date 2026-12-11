@@ -3,10 +3,11 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal.Transport;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
-namespace SecretKit.Infisical.Dynamic;
+namespace SecretKit.Infisical.Internal.Dynamic;
 
 internal sealed class DynamicWire(InfisicalDynamicScope scope, DynamicClientState state,
     InfisicalRequestChannel transport, IInfisicalTokenSource runtimeTokens, TimeProvider clock)
@@ -51,15 +52,15 @@ internal sealed class DynamicWire(InfisicalDynamicScope scope, DynamicClientStat
                     ? await WireMaterialScope.ReadAsync(response, transport.ResponseLimit, metadata, token, limits).ConfigureAwait(false)
                     : await WireMaterialScope.ReadAcknowledgementAsync(response, transport.ResponseLimit, metadata, token, limits).ConfigureAwait(false);
                 return parsed is null
-                    ? Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.ResponseTooLarge)
+                    ? Failure<T>(receipt, SecretErrorCode.ResponseTooLarge, SecretErrorCode.UncertainResponseTooLarge)
                     : SecretOutcome<T>.Success(parsed);
             }
             catch (JsonException error) when (error is not StructuralJsonException &&
                 (int)response.StatusCode == T.SuccessStatus)
             {
                 return receipt is null
-                    ? SecretOutcome<T>.Failure(SecretStatus.Invalid)
-                    : Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
+                    ? SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid))
+                    : Failure<T>(receipt, SecretErrorCode.InvalidResponse, SecretErrorCode.UncertainResponse);
             }
         }
     }
@@ -86,65 +87,63 @@ internal sealed class DynamicWire(InfisicalDynamicScope scope, DynamicClientStat
             linked.Check();
             using HttpRequestMessage request = operation(content);
             if (!intent.TryBind(request, transport.Origin))
-                return Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
+                return Failure<T>(receipt, SecretErrorCode.InvalidResponse, SecretErrorCode.UncertainResponse);
             SecretOutcome<InfisicalAccessToken> supplied =
                 await InfisicalDiagnostics.InvokeHostAsync(linked, () => runtimeTokens.GetTokenAsync(linked.Token)).ConfigureAwait(false);
             if (!supplied.IsSuccess)
             {
                 linked.Check();
-                return SecretOutcome<T>.Failure(supplied.Status, supplied.RetryAfter,
-                    supplied.Reason == SecretFailureReason.None ? SecretFailureReason.CredentialUnavailable : supplied.Reason,
-                    supplied.CorrelationId);
+                return supplied.ConvertFailure<T>();
             }
             using InfisicalAccessToken access = supplied.Value;
             linked.Check();
             if (access.ExpiresAt <= clock.GetUtcNow())
-                return Failure<T>(SecretStatus.Expired, receipt);
+                return Failure<T>(receipt, SecretErrorCode.Expired, SecretErrorCode.Unknown);
             if (InfisicalBearer.CreateHeader(access.Material) is not { } authorization)
-                return Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
+                return Failure<T>(receipt, SecretErrorCode.InvalidResponse, SecretErrorCode.UncertainResponse);
             request.Headers.Authorization = authorization;
             linked.Check();
             if (receipt is not null) HttpOperationMetadata.MarkMutation(request);
             if (receipt is not null && !receipt.Begin())
-                return Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
+                return Failure<T>(receipt, SecretErrorCode.InvalidResponse, SecretErrorCode.UncertainResponse);
             using var responseCallbacks = InfisicalDiagnostics.CaptureHostCallbacks(linked.CallbackObservations);
             using HttpResponseMessage response = await transport.SendAsync(request, linked.Token).ConfigureAwait(false);
             if (response.RequestMessage?.RequestUri is { } returnedUri &&
                 returnedUri != request.RequestUri)
             {
-                return Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
+                return Failure<T>(receipt, SecretErrorCode.InvalidResponse, SecretErrorCode.UncertainResponse);
             }
             if (!response.IsSuccessStatusCode)
             {
-                SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalDynamic);
+                SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalDynamic);
                 if (receipt is not null && (int)response.StatusCode is >= 400 and < 500)
                 {
-                    receipt.Record(status == SecretStatus.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected);
+                    receipt.Record(code == SecretErrorCode.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected);
                 }
-                if (receipt?.Evidence == DispatchEvidence.PossiblyDispatched) status = SecretStatus.Unknown;
+                if (Uncertain(receipt)) code = SecretErrorCode.Unknown;
                 return await InfisicalFailureResponse.ReadAsync<T>(response, transport.ResponseLimit, clock,
-                    status, cancellationToken: linked.Token).ConfigureAwait(false);
+                    code, cancellationToken: linked.Token).ConfigureAwait(false);
             }
             return await readBody(response, linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            return Failure<T>(SecretStatus.Unavailable, receipt, linked.CancellationReason());
+            return SecretOutcome<T>.Failure(new SecretError(linked.CancellationCode(Uncertain(receipt))));
         }
         catch (HttpRequestException)
         {
             linked.Check();
-            return Failure<T>(SecretStatus.Unavailable, receipt, SecretFailureReason.TransportFailure);
+            return Failure<T>(receipt, SecretErrorCode.TransportFailure, SecretErrorCode.DispatchTransportFailure);
         }
         catch (IOException)
         {
             linked.Check();
-            return Failure<T>(SecretStatus.Unavailable, receipt, SecretFailureReason.TransportFailure);
+            return Failure<T>(receipt, SecretErrorCode.TransportFailure, SecretErrorCode.DispatchTransportFailure);
         }
         catch (JsonException)
         {
             linked.Check();
-            return Failure<T>(SecretStatus.Invalid, receipt, SecretFailureReason.InvalidResponse);
+            return Failure<T>(receipt, SecretErrorCode.InvalidResponse, SecretErrorCode.UncertainResponse);
         }
         finally
         {
@@ -155,11 +154,10 @@ internal sealed class DynamicWire(InfisicalDynamicScope scope, DynamicClientStat
         }
     }
 
-    private static SecretOutcome<T> Failure<T>(SecretStatus status, InfisicalDynamicMutationReceipt? receipt,
-        SecretFailureReason reason = SecretFailureReason.None, TimeSpan? retryAfter = null) where T : notnull
-    {
-        if (receipt?.Evidence == DispatchEvidence.PossiblyDispatched) status = SecretStatus.Unknown;
-        return SecretOutcome<T>.Failure(status,
-            status is SecretStatus.Throttled or SecretStatus.Unavailable ? retryAfter : null, reason);
-    }
+    private static bool Uncertain(InfisicalDynamicMutationReceipt? receipt) =>
+        receipt?.Evidence == DispatchEvidence.PossiblyDispatched;
+
+    private static SecretOutcome<T> Failure<T>(InfisicalDynamicMutationReceipt? receipt,
+        SecretErrorCode code, SecretErrorCode uncertainCode) where T : notnull =>
+        SecretOutcome<T>.Failure(new SecretError(Uncertain(receipt) ? uncertainCode : code));
 }

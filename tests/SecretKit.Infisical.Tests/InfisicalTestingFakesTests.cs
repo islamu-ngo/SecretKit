@@ -18,9 +18,9 @@ public sealed class InfisicalTestingFakesTests
         reader.Remove(address);
         await Assert.That(first.Material.Reveal()).IsEqualTo("fixture-value");
         await Assert.That(ReferenceEquals(first.Observation.Reference, reference)).IsTrue();
-        await Assert.That((await reader.ReadAsync(reference)).Status).IsEqualTo(SecretStatus.Absent);
-        await Assert.That((await reader.ReadAsync(new SecretReference(new SecretAuthority(), address))).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await reader.ReadAsync(reference)).Error?.Category).IsEqualTo(SecretErrorCategory.Absent);
+        await Assert.That((await reader.ReadAsync(new SecretReference(new SecretAuthority(), address))).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -53,8 +53,8 @@ public sealed class InfisicalTestingFakesTests
         await Assert.That(inventory.IsComplete).IsFalse();
         await Assert.That(inventory.Items[0].Reference.BelongsTo(reader.Authority)).IsTrue();
         await Assert.That((await new InfisicalSecretScope(reader.Authority, reader, reader, "other-project", "test-env")
-            .InspectAsync("first")).Value.Selection.Status)
-            .IsEqualTo(SecretStatus.Unknown);
+            .InspectAsync("first")).Value.Selection.Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Unknown);
         reader.Dispose();
         await Assert.That(async () => await reader.ReadAsync(inventory.Items[0].Reference))
             .Throws<ObjectDisposedException>();
@@ -66,10 +66,10 @@ public sealed class InfisicalTestingFakesTests
         using var reader = new InMemoryInfisicalSecretReader();
         var reference = new SecretReference(reader.Authority,
             new InfisicalSecretAddress("test-project", "test-env", "/", "test-key"));
-        foreach (SecretStatus status in new[] { SecretStatus.Absent, SecretStatus.Denied, SecretStatus.Unavailable })
+        foreach (SecretErrorCode code in new[] { SecretErrorCode.Absent, SecretErrorCode.Denied, SecretErrorCode.Unavailable })
         {
-            reader.Failure = status;
-            await Assert.That((await reader.ReadAsync(reference)).Status).IsEqualTo(status);
+            reader.Failure = code;
+            await Assert.That((await reader.ReadAsync(reference)).Error?.Code).IsEqualTo(code);
         }
         await Assert.That(async () => await reader.ReadAsync(reference, new CancellationToken(true)))
             .Throws<OperationCanceledException>();
@@ -89,7 +89,7 @@ public sealed class InfisicalTestingFakesTests
         await Assert.That(old.Material.Reveal()).IsEqualTo("fixture-token-one");
         await Assert.That(current.Material.Reveal()).IsEqualTo("fixture-token-two");
         clock.Now = clock.Now.AddMinutes(2);
-        await Assert.That((await source.GetTokenAsync(default)).Status).IsEqualTo(SecretStatus.Expired);
+        await Assert.That((await source.GetTokenAsync(default)).Error?.Category).IsEqualTo(SecretErrorCategory.Expired);
         source.Dispose();
         await Assert.That(async () => await source.GetTokenAsync(default)).Throws<ObjectDisposedException>();
     }

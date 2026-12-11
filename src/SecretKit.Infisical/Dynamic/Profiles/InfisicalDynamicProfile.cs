@@ -1,5 +1,6 @@
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal.Dynamic.Profiles;
 using SecretKit.Internal;
 
 namespace SecretKit.Infisical.Dynamic;

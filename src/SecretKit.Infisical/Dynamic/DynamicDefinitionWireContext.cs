@@ -1,8 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Wire;
+namespace SecretKit.Infisical.Internal.Dynamic;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 internal sealed class DynamicDefinitionWireRow

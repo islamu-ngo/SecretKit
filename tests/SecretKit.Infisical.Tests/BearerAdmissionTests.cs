@@ -1,5 +1,6 @@
 using System.Net;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
 
 namespace SecretKit.Infisical.Tests;
 
@@ -42,8 +43,8 @@ public sealed class BearerAdmissionTests
         var outcome = await new InfisicalSecretClient(client).ReadAsync(
             new SecretReference(client.Authority, new InfisicalSecretAddress("p", "e", "/", "k")));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(outcome.Reason).IsEqualTo(SecretFailureReason.CredentialUnavailable);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.CredentialUnavailable);
         await Assert.That(wire.Requests).IsEqualTo(0);
     }
 
@@ -51,6 +52,27 @@ public sealed class BearerAdmissionTests
     {
         public ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken cancellationToken) =>
             ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Success(new(SecretMaterial.FromText(token))));
+    }
+
+    [Test]
+    public async Task RuntimeReadPreservesCallbackErrorWithoutDispatch()
+    {
+        var error = new SecretError(SecretErrorCode.Throttled, TimeSpan.FromSeconds(7));
+        using var wire = new CountingWire();
+        await using var connection = new InfisicalConnection(new("https://api.test"), new RejectingTokens(error),
+            new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
+
+        var result = await new InfisicalSecretClient(connection).ReadAsync(
+            new SecretReference(connection.Authority, new InfisicalSecretAddress("p", "e", "/", "k")));
+
+        await Assert.That(result.Error).IsSameReferenceAs(error);
+        await Assert.That(wire.Requests).IsEqualTo(0);
+    }
+
+    private sealed class RejectingTokens(SecretError error) : IInfisicalTokenSource
+    {
+        public ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken cancellationToken) =>
+            ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Failure(error));
     }
 
     private sealed class CountingWire : HttpMessageHandler

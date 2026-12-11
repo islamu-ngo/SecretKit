@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
@@ -96,7 +97,7 @@ public sealed partial class InfisicalSecretClient : ISecretReader
         if (!reference.BelongsTo(Authority) || reference.Address is not InfisicalSecretAddress address ||
             qualifyRevision && (address.Resolution != InfisicalResolution.Raw || address.IncludeImports))
         {
-            return SecretOutcome<AcquiredRead>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
+            return SecretOutcome<AcquiredRead>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
         }
 
         IDisposable operationLease = _admission.Enter();
@@ -106,7 +107,7 @@ public sealed partial class InfisicalSecretClient : ISecretReader
                 address.Environment, address.Folder, address.Version?.ToString(CultureInfo.InvariantCulture), "shared", "true",
                 NativeWireBindings.Boolean(address.Resolution == InfisicalResolution.ExpandedReferences),
                 NativeWireBindings.Boolean(address.IncludeImports));
-            using var custody = new WireMaterialScope(32);
+            using var custody = new RuntimeWireMaterialScope(32);
             SecretOutcome<GetSecretByNameV4Result> outcome = await _dispatch.ReadResponseAsync(request, budget,
                 (response, limit, token) => WireMaterialScope.ReadAsync(response, limit,
                     custody.Context.GetSecretByNameV4Result, token), typedResponse: true).ConfigureAwait(false);
@@ -117,12 +118,12 @@ public sealed partial class InfisicalSecretClient : ISecretReader
 
             Secret secret = outcome.Value.Secret;
             if (secret.SecretKey != address.Key)
-                return SecretOutcome<AcquiredRead>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<AcquiredRead>.Failure(new SecretError(SecretErrorCode.Invalid));
             if (secret.SecretValueHidden)
-                return SecretOutcome<AcquiredRead>.Failure(SecretStatus.Denied);
+                return SecretOutcome<AcquiredRead>.Failure(new SecretError(SecretErrorCode.Denied));
             if (secret.Workspace != address.ProjectId || secret.Type != "shared" ||
                 !address.IncludeImports && (secret.Environment != address.Environment || secret.SecretPath != address.Folder))
-                return SecretOutcome<AcquiredRead>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<AcquiredRead>.Failure(new SecretError(SecretErrorCode.Invalid));
             if (secret.Tags?.Any(static tag => tag is null) == true ||
                 secret.SecretMetadata?.Any(static pair => pair is null ||
                     pair.Key.Scalars < SecretMetadata.KeyMinimumLength ||
@@ -136,8 +137,8 @@ public sealed partial class InfisicalSecretClient : ISecretReader
             if (address.Version is { } requestedVersion &&
                 observedVersion != requestedVersion.ToString(CultureInfo.InvariantCulture))
             {
-                return SecretOutcome<AcquiredRead>.Failure(observedVersion is null
-                    ? SecretStatus.Unknown : SecretStatus.Invalid);
+                return SecretOutcome<AcquiredRead>.Failure(new SecretError(observedVersion is null
+                    ? SecretErrorCode.Unknown : SecretErrorCode.Invalid));
             }
 
             InfisicalSecretRevision? revision = null;
@@ -147,7 +148,7 @@ public sealed partial class InfisicalSecretClient : ISecretReader
                 if (string.IsNullOrWhiteSpace(resource) || resource.Length > 1024 ||
                     resource.AsSpan().ContainsAny(InfisicalOperationBudget.ControlCharacters) ||
                     secret.Version.PositiveInt32 is not { } version)
-                    return SecretOutcome<AcquiredRead>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
+                    return SecretOutcome<AcquiredRead>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
                 revision = new(_origin, address.ProjectId, address.Environment, address.Folder, resource, version);
             }
 
@@ -160,11 +161,11 @@ public sealed partial class InfisicalSecretClient : ISecretReader
         catch (JsonException)
         {
             budget.Check();
-            return SecretOutcome<AcquiredRead>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
+            return SecretOutcome<AcquiredRead>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
         }
         catch (OperationCanceledException)
         {
-            return SecretOutcome<AcquiredRead>.Failure(SecretStatus.Unavailable, reason: budget.CancellationReason());
+            return SecretOutcome<AcquiredRead>.Failure(new SecretError(budget.CancellationCode()));
         }
         finally
         {

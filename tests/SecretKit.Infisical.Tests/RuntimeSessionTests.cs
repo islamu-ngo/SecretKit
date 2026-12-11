@@ -17,7 +17,7 @@ public sealed class RuntimeSessionTests
         using var bootstrap = SecretMaterial.FromText("bootstrap-canary");
         var attempt = new InfisicalRuntimeOpenAttempt();
         var result = await InfisicalRuntimeSession.OpenUniversalAsync(Options(wire, clock), bootstrap, attempt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await using var runtime = result.Value;
         await Assert.That(attempt.LoginReceipt!.Evidence).IsEqualTo(DispatchEvidence.Applied);
         bootstrap.Dispose();
@@ -27,7 +27,7 @@ public sealed class RuntimeSessionTests
         await Assert.That(wire.Paths.ToArray()).IsEquivalentTo(["/api/v1/auth/universal-auth/login"]);
         var repeated = await InfisicalRuntimeSession.OpenUniversalAsync(
             Options(wire, clock), bootstrap, attempt);
-        await Assert.That(repeated.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(repeated.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await runtime.StopAsync();
         await Assert.That(token.Material.Reveal()).IsEqualTo("runtime-token");
         await Assert.That(wire.Disposed).IsFalse();
@@ -44,7 +44,7 @@ public sealed class RuntimeSessionTests
         using var supplied = SecretMaterial.FromText("supplied-token");
         var result = InfisicalRuntimeSession.CreateFromToken(
             Options(wire, clock, lifetime), supplied, Evidence(clock, lifetime, maximum));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await using var runtime = result.Value;
         supplied.Dispose();
         using var copy = (await runtime.TokenSession.GetTokenAsync(default)).Value;
@@ -89,7 +89,7 @@ public sealed class RuntimeSessionTests
         var evidence = expired ? Evidence(clock, InfisicalTokenLifetime.Finite, 3600,
             clock.GetUtcNow().AddSeconds(-1)) : null;
         var result = InfisicalRuntimeSession.CreateFromToken(Options(wire, clock), supplied, evidence);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.RecoveryRequired);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
         await Assert.That(wire.Paths.IsEmpty).IsTrue();
         await Assert.That(supplied.Reveal()).IsEqualTo("supplied-token");
     }
@@ -107,7 +107,7 @@ public sealed class RuntimeSessionTests
             Options(wire, clock), bootstrap, attempt, cancel.Token)).Throws<OperationCanceledException>();
         await Assert.That(wire.Paths.IsEmpty).IsTrue();
         var repeated = await InfisicalRuntimeSession.OpenUniversalAsync(Options(wire, clock), bootstrap, attempt);
-        await Assert.That(repeated.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(repeated.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -142,7 +142,7 @@ public sealed class RuntimeSessionTests
         await wire.LoginEntered.Task.WaitAsync(Bound);
         var receipt = attempt.LoginReceipt!;
         var repeated = await InfisicalRuntimeSession.OpenUniversalAsync(Options(wire, clock), bootstrap, attempt);
-        await Assert.That(repeated.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(repeated.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(attempt.LoginReceipt!).IsSameReferenceAs(receipt);
         wire.LoginRelease.TrySetResult();
         await using var runtime = (await opening.WaitAsync(Bound)).Value;
@@ -178,7 +178,7 @@ public sealed class RuntimeSessionTests
         // Periodic policy deliberately cannot cover the returned token's lifetime.
         var result = await InfisicalRuntimeSession.OpenUniversalAsync(
             Options(wire, clock, lifetime, TimeSpan.FromMinutes(5)), bootstrap, attempt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.RecoveryRequired);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
         await Assert.That(!wire.Paths.IsEmpty).IsEqualTo(dispatched);
         if (dispatched)
             await Assert.That(attempt.LoginReceipt!.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -192,7 +192,7 @@ public sealed class RuntimeSessionTests
         using var bootstrap = SecretMaterial.FromText("bootstrap-canary");
         var result = await InfisicalRuntimeSession.OpenUniversalAsync(
             Options(wire, clock, InfisicalTokenLifetime.Periodic), bootstrap, new());
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await using var runtime = result.Value;
         clock.Advance(TimeSpan.FromMinutes(9));
         await Assert.That(runtime.TokenSession.State).IsEqualTo(InfisicalTokenSessionState.RenewalDue);
@@ -207,7 +207,7 @@ public sealed class RuntimeSessionTests
         using var bootstrap = SecretMaterial.FromText("bootstrap-canary");
         var attempt = new InfisicalRuntimeOpenAttempt();
         var result = await InfisicalRuntimeSession.OpenUniversalAsync(Options(wire, clock), bootstrap, attempt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(attempt.LoginReceipt!.Evidence).IsEqualTo(DispatchEvidence.Rejected);
         await Assert.That(bootstrap.Reveal()).IsEqualTo("bootstrap-canary");
     }
@@ -381,7 +381,7 @@ public sealed class RuntimeSessionTests
         using var wire = new Wire { HoldRenewal = true };
         using var bootstrap = SecretMaterial.FromText("bootstrap-canary");
         var opened = await InfisicalRuntimeSession.OpenUniversalAsync(Options(wire, clock), bootstrap, new());
-        await Assert.That(opened.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(opened.IsSuccess).IsTrue();
         await using var runtime = opened.Value;
 
         Task<SecretOutcome<InfisicalTokenRenewal>> renewTask = runtime.TokenSession.RenewAsync().AsTask();
@@ -443,7 +443,7 @@ public sealed class RuntimeSessionTests
             await ExpectOriginal(first, fault);
             await ExpectOriginal(second, fault);
             await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
-            await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.RecoveryRequired);
+            await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
             await Assert.That(wire.Paths.ToArray()).IsEquivalentTo(["/api/v1/auth/token/renew"]);
         }
         finally { await ExpectOriginal(runtime.StopAsync(), fault); }
@@ -486,7 +486,7 @@ public sealed class RuntimeSessionTests
         }
         else
         {
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             await Assert.That(runtime.TokenSession.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
             await Assert.That(runtime.TokenSession.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
         }
@@ -548,9 +548,9 @@ public sealed class RuntimeSessionTests
             }
             else
             {
-                await Assert.That((await first.WaitAsync(Bound)).Status).IsEqualTo(SecretStatus.Unavailable);
-                await Assert.That((await second.WaitAsync(Bound)).Status).IsEqualTo(SecretStatus.Unavailable);
-                await Assert.That((await runtime.EnsureAuthenticatedAsync()).Status).IsEqualTo(SecretStatus.Unavailable);
+                await Assert.That((await first.WaitAsync(Bound)).Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
+                await Assert.That((await second.WaitAsync(Bound)).Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
+                await Assert.That((await runtime.EnsureAuthenticatedAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
             }
             await Assert.That(runtime.IsAuthenticated).IsFalse();
             await Assert.That(runtime.OpeningAttempt.LoginReceipt!.Evidence).IsEqualTo(DispatchEvidence.Applied);

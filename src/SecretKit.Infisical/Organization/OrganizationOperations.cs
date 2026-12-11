@@ -6,10 +6,9 @@ using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
+using static SecretKit.Infisical.Internal.Organization.OrganizationProjection;
 
-using static SecretKit.Infisical.OrganizationProjection;
-
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal.Organization;
 
 internal sealed class OrganizationOperations(InfisicalOperationAdmission admission, InfisicalOperationTiming timing, InfisicalDispatch dispatch)
 {
@@ -29,12 +28,12 @@ internal sealed class OrganizationOperations(InfisicalOperationAdmission admissi
                 ((restore || method == HttpMethod.Patch || method == HttpMethod.Delete) &&
                     address.Selection != InfisicalOrganizationSelector.Id))
             {
-                return SecretOutcome<InfisicalEnvironment>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalEnvironment>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             var operation = new InfisicalNativeOperation(method,
                 restore ? InfisicalNativeOperationKind.RestoreEnvironment : InfisicalNativeOperationKind.Standard,
                 HardDelete: hardDelete);
-            var outcome = await ((method.Method, restore, address.Selection) switch
+            return await ((method.Method, restore, address.Selection) switch
             {
                 ("GET", _, InfisicalOrganizationSelector.Id) => Read(OrganizationWireContext.Default.GetEnvironmentByIdResult, value =>
                     Project(value.Environment.ProjectId, value.Environment.Id, value.Environment.Name,
@@ -56,8 +55,6 @@ internal sealed class OrganizationOperations(InfisicalOperationAdmission admissi
                         value.Environment.Slug, value.Environment.Position, value.Environment.SoftDeletedAt, value.Environment.DeleteAfter, value.ProjectId)),
                 _ => throw new InvalidOperationException("Invalid environment operation.")
             });
-            if (outcome.IsSuccess && receipt is not null) dispatch.RecordApplied(receipt);
-            return outcome;
 
             ConfiguredValueTaskAwaitable<SecretOutcome<InfisicalEnvironment>> Read<T>(
                 JsonTypeInfo<T> metadata, Func<T, InfisicalEnvironment> project)
@@ -86,9 +83,9 @@ internal sealed class OrganizationOperations(InfisicalOperationAdmission admissi
             if (target.Address is not InfisicalTagAddress { Selector: not null } address ||
                 ((method == HttpMethod.Patch || method == HttpMethod.Delete) && address.Selection != InfisicalOrganizationSelector.Id))
             {
-                return SecretOutcome<InfisicalTag>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalTag>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
-            var outcome = await ((method.Method, address.Selection) switch
+            return await ((method.Method, address.Selection) switch
             {
                 ("GET", InfisicalOrganizationSelector.Id) => Read(OrganizationWireContext.Default.GetSecretTagByIdResult, value =>
                     ProjectTag(address, value.Tag.ProjectId, value.Tag.Id, value.Tag.Slug, value.Tag.Color, value.Tag.Name)),
@@ -102,8 +99,6 @@ internal sealed class OrganizationOperations(InfisicalOperationAdmission admissi
                     ProjectTag(address, value.Tag.ProjectId, value.Tag.Id, value.Tag.Slug, value.Tag.Color)),
                 _ => throw new InvalidOperationException("Invalid tag operation.")
             });
-            if (outcome.IsSuccess && receipt is not null) dispatch.RecordApplied(receipt);
-            return outcome;
 
             ConfiguredValueTaskAwaitable<SecretOutcome<InfisicalTag>> Read<T>(
                 JsonTypeInfo<T> metadata, Func<T, InfisicalTag> project)
@@ -126,9 +121,9 @@ internal sealed class OrganizationOperations(InfisicalOperationAdmission admissi
                 ((method == HttpMethod.Get || method == HttpMethod.Patch) && address.Id is null) ||
                 (method == HttpMethod.Delete && address.Id is null && address.Name is null))
             {
-                return SecretOutcome<InfisicalFolder>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalFolder>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
-            var outcome = await (method.Method switch
+            return await (method.Method switch
             {
                 "GET" => Read(OrganizationWireContext.Default.GetSecretFolderByIdResult, value =>
                 {
@@ -146,8 +141,6 @@ internal sealed class OrganizationOperations(InfisicalOperationAdmission admissi
                     value.Folder.Id, value.Folder.Name, value.Folder.ParentId, null, value.Folder.Description)),
                 _ => throw new InvalidOperationException("Invalid folder operation.")
             });
-            if (outcome.IsSuccess && receipt is not null) dispatch.RecordApplied(receipt);
-            return outcome;
 
             ConfiguredValueTaskAwaitable<SecretOutcome<InfisicalFolder>> Read<T>(
                 JsonTypeInfo<T> metadata, Func<T, InfisicalFolder> project)

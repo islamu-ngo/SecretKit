@@ -1,6 +1,6 @@
 using SecretKit.Core;
 
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal.Dynamic;
 
 // Scalar authority shared by aliases and independent material copies. Never owns a material
 // wrapper, reference, receipt or callback. The client registry holds only a weak reference.
@@ -59,7 +59,7 @@ internal sealed class InfisicalLeaseLifecycle
         }
     }
 
-    internal SecretStatus BeginMutation(bool renewal, DateTimeOffset now,
+    internal SecretErrorCode? BeginMutation(bool renewal, DateTimeOffset now,
         out (DateTimeOffset CreatedAt, decimal Version) baseline)
     {
         lock (Parent.Gate)
@@ -67,15 +67,15 @@ internal sealed class InfisicalLeaseLifecycle
             {
                 baseline = (_createdAt, _version);
                 if (_mutation || _state == InfisicalLeaseLocalState.Revoked)
-                    return SecretStatus.Conflict;
+                    return SecretErrorCode.Conflict;
                 if (renewal)
                 {
                     InfisicalLeaseLocalState state = StateAt(now);
-                    if (state == InfisicalLeaseLocalState.Expired) return SecretStatus.Expired;
-                    if (state != InfisicalLeaseLocalState.Active) return SecretStatus.Conflict;
+                    if (state == InfisicalLeaseLocalState.Expired) return SecretErrorCode.Expired;
+                    if (state != InfisicalLeaseLocalState.Active) return SecretErrorCode.Conflict;
                 }
                 _mutation = true;
-                return SecretStatus.Success;
+                return null;
             }
     }
 

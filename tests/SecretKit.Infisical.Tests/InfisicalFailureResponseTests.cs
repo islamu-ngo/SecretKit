@@ -13,7 +13,7 @@ public sealed class InfisicalFailureResponseTests
     public async Task PublicErrorProjectionRejectsAmbiguousEvidenceInCallerParsedJson(string body)
     {
         using var document = JsonDocument.Parse(body);
-        var fallback = SecretOutcome<object>.Failure(SecretStatus.Denied);
+        var fallback = new SecretError(SecretErrorCode.Denied);
 
         var projected = InfisicalErrorResponse.Project(document.RootElement, HttpStatusCode.Forbidden, fallback);
 
@@ -21,17 +21,54 @@ public sealed class InfisicalFailureResponseTests
     }
 
     [Test]
-    [Arguments(400, "BadRequest", SecretFailureReason.ValidationFailed)]
-    [Arguments(422, "ValidationFailure", SecretFailureReason.ValidationFailed)]
-    [Arguments(401, "UnauthorizedError", SecretFailureReason.AuthenticationRejected)]
-    [Arguments(403, "PermissionDenied", SecretFailureReason.PermissionDenied)]
-    [Arguments(403, "ForbiddenError", SecretFailureReason.PermissionDenied)]
-    [Arguments(404, "NotFound", SecretFailureReason.NotFoundOrInaccessible)]
-    [Arguments(403, "Unrecognized", SecretFailureReason.None)]
-    [Arguments(500, "InternalServerError", SecretFailureReason.None)]
-    [Arguments(503, "ServiceUnavailable", SecretFailureReason.None)]
+    [Arguments(403, "PermissionDenied", SecretErrorCode.Denied, SecretErrorCode.PermissionDenied)]
+    [Arguments(403, "PermissionDenied", SecretErrorCode.Unknown, SecretErrorCode.Unknown)]
+    [Arguments(404, "NotFound", SecretErrorCode.NotFoundOrInaccessible, SecretErrorCode.NotFoundOrInaccessible)]
+    [Arguments(404, "NotFound", SecretErrorCode.Unknown, SecretErrorCode.Unknown)]
+    public async Task PublicClosedProjectionRefinesOnlyCompatibleClassifications(
+        int status, string error, SecretErrorCode fallback, SecretErrorCode expected)
+    {
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            statusCode = status,
+            error,
+            reqId = "request-private-canary",
+            message = "body-private-canary"
+        }));
+
+        SecretError projected = InfisicalErrorResponse.Project(document.RootElement, (HttpStatusCode)status, new SecretError(fallback));
+
+        await Assert.That(projected.Code).IsEqualTo(expected);
+        await Assert.That(projected.CorrelationId!.Reveal()).IsEqualTo("request-private-canary");
+        await Assert.That((projected + JsonSerializer.Serialize(projected)).Contains("canary", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [Test]
+    [Arguments(-1, 86400)]
+    [Arguments(7, 7)]
+    public async Task PublicClosedProjectionCaps429BodyAdviceAndPreservesSelectedHeaderAdvice(int header, int expected)
+    {
+        using var document = JsonDocument.Parse("""{"message":"Rate limit exceeded. Please try again in 90000 seconds"}""");
+        var fallback = new SecretError(SecretErrorCode.Throttled, header < 0 ? null : TimeSpan.FromSeconds(header));
+
+        SecretError projected = InfisicalErrorResponse.Project(document.RootElement, HttpStatusCode.TooManyRequests, fallback);
+
+        await Assert.That(projected.Code).IsEqualTo(SecretErrorCode.Throttled);
+        await Assert.That(projected.RetryAfter).IsEqualTo((TimeSpan?)TimeSpan.FromSeconds(expected));
+    }
+
+    [Test]
+    [Arguments(400, "BadRequest", SecretErrorCode.ValidationFailed)]
+    [Arguments(422, "ValidationFailure", SecretErrorCode.ValidationFailed)]
+    [Arguments(401, "UnauthorizedError", SecretErrorCode.AuthenticationRejected)]
+    [Arguments(403, "PermissionDenied", SecretErrorCode.PermissionDenied)]
+    [Arguments(403, "ForbiddenError", SecretErrorCode.PermissionDenied)]
+    [Arguments(404, "NotFound", SecretErrorCode.NotFoundOrInaccessible)]
+    [Arguments(403, "Unrecognized", SecretErrorCode.Denied)]
+    [Arguments(500, "InternalServerError", SecretErrorCode.Unavailable)]
+    [Arguments(503, "ServiceUnavailable", SecretErrorCode.Unavailable)]
     public async Task PublicReadRetainsOnlyClosedEvidenceAndExplicitCorrelation(
-        int status, string error, SecretFailureReason reason)
+        int status, string error, SecretErrorCode reason)
     {
         using var wire = new Wire(status, JsonSerializer.Serialize(new
         {
@@ -45,8 +82,8 @@ public sealed class InfisicalFailureResponseTests
 
         var result = await new InfisicalSecretClient(client).ReadNativeAsync(Reference(client));
 
-        await Assert.That(result.Reason).IsEqualTo(reason);
-        await Assert.That(result.CorrelationId!.Reveal()).IsEqualTo("request-private-canary");
+        await Assert.That(result.Error?.Code).IsEqualTo(reason);
+        await Assert.That(result.Error?.CorrelationId!.Reveal()).IsEqualTo("request-private-canary");
         string implicitOutput = result + JsonSerializer.Serialize(result);
         await Assert.That(implicitOutput.Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
@@ -66,9 +103,9 @@ public sealed class InfisicalFailureResponseTests
 
         var result = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.None);
-        await Assert.That(result.CorrelationId).IsNull();
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.Denied);
+        await Assert.That(result.Error?.CorrelationId).IsNull();
     }
 
     [Test]
@@ -80,8 +117,8 @@ public sealed class InfisicalFailureResponseTests
         using var wire = new Wire(403, JsonSerializer.Serialize(new { reqId = identifier, error = "PermissionDenied" }));
         await using var client = Client(wire);
         var result = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
-        await Assert.That(result.CorrelationId).IsNull();
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.PermissionDenied);
+        await Assert.That(result.Error?.CorrelationId).IsNull();
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.PermissionDenied);
     }
 
     [Test]
@@ -96,7 +133,7 @@ public sealed class InfisicalFailureResponseTests
         using var wire = new Wire(status, JsonSerializer.Serialize(new { message }));
         await using var client = Client(wire);
         var result = await new InfisicalSecretClient(client).ReadAsync(Reference(client));
-        await Assert.That(result.RetryAfter).IsEqualTo(seconds < 0 ? null : (TimeSpan?)TimeSpan.FromSeconds(seconds));
+        await Assert.That(result.Error?.RetryAfter).IsEqualTo(seconds < 0 ? null : (TimeSpan?)TimeSpan.FromSeconds(seconds));
         await Assert.That(wire.Requests).IsEqualTo(1);
     }
 
@@ -115,8 +152,10 @@ public sealed class InfisicalFailureResponseTests
 
         var result = await new InfisicalSecretClient(client).CreateAsync(target, value, receipt);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Throttled);
-        await Assert.That(result.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Throttled);
+        await Assert.That(result.Error!.Code).IsEqualTo(SecretErrorCode.Throttled);
+        await Assert.That(result.Error.ResponseDetailLimitExceeded).IsEqualTo(oversized);
+        await Assert.That(result.Error?.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
     }
 
@@ -134,8 +173,8 @@ public sealed class InfisicalFailureResponseTests
 
         wire.Release.TrySetResult();
 
-        await Assert.That((await first).CorrelationId!.Reveal()).IsEqualTo("first");
-        await Assert.That((await second).CorrelationId!.Reveal()).IsEqualTo("second");
+        await Assert.That((await first).Error?.CorrelationId!.Reveal()).IsEqualTo("first");
+        await Assert.That((await second).Error?.CorrelationId!.Reveal()).IsEqualTo("second");
     }
 
     private sealed class ConcurrentWire : HttpMessageHandler

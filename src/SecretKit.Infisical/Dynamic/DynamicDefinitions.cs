@@ -1,8 +1,9 @@
 using SecretKit.Core;
+using SecretKit.Infisical.Dynamic;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
-namespace SecretKit.Infisical.Dynamic;
+namespace SecretKit.Infisical.Internal.Dynamic;
 
 internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicClientState state,
     DynamicWire wire, DynamicProjection projection, InfisicalOperationTiming timing)
@@ -29,7 +30,7 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
             }
             if (response.Value.DynamicSecrets is not { } items || items.Length > state.MaximumItems)
             {
-                return SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             var definitions = new List<InfisicalDynamicDefinition>();
             var ids = new HashSet<Guid>();
@@ -40,7 +41,7 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
                 var definition = item is null ? null : projection.ProjectDefinition(item);
                 if (definition is null || !ids.Add(definition.Id) || !names.Add(definition.Target.Name))
                 {
-                    return SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>.Failure(SecretStatus.Invalid);
+                    return SecretOutcome<InfisicalNativeList<InfisicalDynamicDefinition>>.Failure(new SecretError(SecretErrorCode.Invalid));
                 }
                 definitions.Add(definition);
             }
@@ -63,7 +64,7 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
             budget.Check();
             if (target.Owner != facade)
             {
-                return SecretOutcome<InfisicalDynamicDefinition>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
+                return SecretOutcome<InfisicalDynamicDefinition>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
             }
             var response = await wire.SendTypedAsync(
                 wire.ReadIntent(DynamicWire.DefinitionPath + "/" + Uri.EscapeDataString(target.Name)),
@@ -92,8 +93,8 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
             if (!facade.ValidMutation(target, null, receipt, InfisicalDynamicOperation.CreateDefinition, budget.Token) ||
                 maximumTtl?.Duration < defaultTtl.Duration)
             {
-                return SecretOutcome<InfisicalDynamicDefinition>.Failure(SecretStatus.Invalid, reason: target?.Owner != facade
-                    ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
+                return SecretOutcome<InfisicalDynamicDefinition>.Failure(new SecretError(target?.Owner != facade
+                    ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
             }
             Func<int, SecretOutcome<byte[]>> body = wire.Body(writer =>
             {
@@ -163,13 +164,13 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
                 (!patch.ClearMaximumTtl &&
                     (patch.MaximumTtl ?? definition.MaximumTtl)?.Duration < (patch.DefaultTtl ?? definition.DefaultTtl).Duration))
             {
-                return SecretOutcome<InfisicalDynamicDefinition>.Failure(SecretStatus.Invalid, reason: definition.Target.Owner != facade
-                    ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
+                return SecretOutcome<InfisicalDynamicDefinition>.Failure(new SecretError(definition.Target.Owner != facade
+                    ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
             }
             exclusive = patch.NewName is not null;
-            SecretStatus admission = definition.Lifecycle.Begin(definition.Target.Name, exclusive);
-            if (admission != SecretStatus.Success)
-                return SecretOutcome<InfisicalDynamicDefinition>.Failure(admission);
+            SecretErrorCode? admission = definition.Lifecycle.Begin(definition.Target.Name, exclusive);
+            if (admission is { } admissionCode)
+                return SecretOutcome<InfisicalDynamicDefinition>.Failure(new SecretError(admissionCode));
             admitted = definition.Lifecycle;
             Func<int, SecretOutcome<byte[]>> body = wire.Body(writer =>
             {
@@ -207,12 +208,12 @@ internal sealed class DynamicDefinitions(InfisicalDynamicClient facade, DynamicC
             ArgumentNullException.ThrowIfNull(definition);
             if (!facade.ValidMutation(definition.Target, null, receipt, InfisicalDynamicOperation.DeleteDefinition, budget.Token))
             {
-                return SecretOutcome<InfisicalDynamicDeletion>.Failure(SecretStatus.Invalid, reason: definition.Target.Owner != facade
-                    ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
+                return SecretOutcome<InfisicalDynamicDeletion>.Failure(new SecretError(definition.Target.Owner != facade
+                    ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
             }
-            SecretStatus admission = definition.Lifecycle.Begin(definition.Target.Name, true);
-            if (admission != SecretStatus.Success)
-                return SecretOutcome<InfisicalDynamicDeletion>.Failure(admission);
+            SecretErrorCode? admission = definition.Lifecycle.Begin(definition.Target.Name, true);
+            if (admission is { } admissionCode)
+                return SecretOutcome<InfisicalDynamicDeletion>.Failure(new SecretError(admissionCode));
             admitted = definition.Lifecycle;
             var response = await wire.SendTypedAsync(
                 new(HttpMethod.Delete, DynamicWire.DefinitionPath + "/" + Uri.EscapeDataString(definition.Target.Name)),

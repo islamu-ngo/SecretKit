@@ -1,6 +1,7 @@
 using System.Net;
 using SecretKit.Core;
 using SecretKit.Infisical.Dynamic;
+using SecretKit.Infisical.Internal.Transport;
 
 namespace SecretKit.Infisical.Tests;
 
@@ -258,7 +259,7 @@ public sealed class NativeRequestIntentTests
 
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Sent).IsFalse();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.NotDispatched);
         await Assert.That(content.Disposed).IsTrue();
     }
@@ -310,7 +311,7 @@ public sealed class NativeRequestIntentTests
 
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Sent).IsFalse();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(async () => await ownedContent!.ReadAsByteArrayAsync()).Throws<ObjectDisposedException>();
     }

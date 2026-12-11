@@ -2,7 +2,7 @@ using System.Net.Http.Headers;
 using SecretKit.Core;
 using SecretKit.Internal;
 
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal;
 
 internal static class InfisicalBearer
 {

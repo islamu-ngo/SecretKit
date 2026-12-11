@@ -1,4 +1,5 @@
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
 
 namespace SecretKit.Infisical;
 

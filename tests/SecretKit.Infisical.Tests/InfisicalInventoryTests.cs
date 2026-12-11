@@ -65,7 +65,7 @@ public sealed class InfisicalInventoryTests
         row[field] = JsonSerializer.Deserialize<JsonElement>(encoded);
         using var wire = new Wire((_, _) => Task.FromResult(Json(new { secrets = new[] { row } })));
         await using var client = Client(wire);
-        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client))).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -103,13 +103,13 @@ public sealed class InfisicalInventoryTests
 
         var result = await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client));
 
-        await Assert.That(result.Status).IsEqualTo(complete ? SecretStatus.Success : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(complete ? null : SecretErrorCategory.Unknown);
         if (complete)
         {
             await Assert.That(result.Value.Entries.Count).IsEqualTo(0);
             await Assert.That(result.Value.IsComplete).IsTrue();
         }
-        else await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.InvalidResponse);
+        else await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponse);
     }
 
     [Test]
@@ -156,7 +156,7 @@ public sealed class InfisicalInventoryTests
             : Json(new { folders = new[] { Folder(path) } })));
         await using var client = Client(wire);
         var result = await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, recursive: true));
-        if (invalid) await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        if (invalid) await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         else
         {
             await Assert.That(result.Value.IsComplete).IsFalse();
@@ -216,7 +216,7 @@ public sealed class InfisicalInventoryTests
         second[duplicateId ? "secretKey" : "id"] = "other";
         using var wire = new Wire((_, _) => Task.FromResult(Json(new { secrets = new[] { Row(), second } })));
         await using var client = Client(wire);
-        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client))).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -225,8 +225,8 @@ public sealed class InfisicalInventoryTests
         using var wire = new Wire((_, _) => throw new InvalidOperationException("Foreign selection dispatched."));
         await using var client = Client(wire, tokens: new Phase5TestSupport.Tokens("token", forbidden: true));
         var result = await new InfisicalInventoryClient(client).InspectNativeAsync(new(new SecretAuthority(), "project", "test", "/"));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.AuthorityMismatch);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.AuthorityMismatch);
     }
 
     [Test]
@@ -351,7 +351,7 @@ public sealed class InfisicalInventoryTests
                     : new[] { Folder("/child"), Folder("/child") }
             })));
         await using var client = Client(wire);
-        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -400,8 +400,8 @@ public sealed class InfisicalInventoryTests
         else
         {
             var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
         }
     }
 
@@ -417,7 +417,7 @@ public sealed class InfisicalInventoryTests
         })));
         await using var client = Client(wire);
         var result = await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "test", "/", includeImports: true));
-        if (source is not null) await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        if (source is not null) await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         else
         {
             await Assert.That(result.Value.IsComplete).IsFalse();
@@ -442,7 +442,7 @@ public sealed class InfisicalInventoryTests
                 }));
         });
         await using var client = Client(wire);
-        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -456,7 +456,7 @@ public sealed class InfisicalInventoryTests
                     createdAt = "2026-11-01T00:00:00Z", updatedAt = "2026-11-01T00:00:00Z" } }
             })));
         await using var client = Client(wire);
-        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -533,17 +533,54 @@ public sealed class InfisicalInventoryTests
         if (native)
         {
             var result = await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
-            await Assert.That(result.CorrelationId!.Reveal()).IsEqualTo("private-request");
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
+            await Assert.That(result.Error?.CorrelationId!.Reveal()).IsEqualTo("private-request");
         }
         else
         {
             var result = await new InfisicalInventoryClient(client).InspectAsync(new InfisicalInventoryScope(client.Authority, "project", "test", "/"));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
-            await Assert.That(result.CorrelationId!.Reveal()).IsEqualTo("private-request");
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
+            await Assert.That(result.Error?.CorrelationId!.Reveal()).IsEqualTo("private-request");
         }
+    }
+
+    [Test]
+    [Arguments("ordinary")]
+    [Arguments("missing")]
+    [Arguments("malformed")]
+    [Arguments("declared")]
+    [Arguments("streamed")]
+    public async Task PortableInventoryKeepsDenialAndDistinguishesOversizedFailureDetail(string detail)
+    {
+        bool oversized = detail is "declared" or "streamed";
+        const int limit = 1024;
+        using var body = new CountedBody(new byte[detail == "missing" ? 0 : limit + 1], seekable: detail != "streamed");
+        using var wire = new Wire((_, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Forbidden)
+            {
+                Content = detail switch
+                {
+                    "declared" or "missing" or "streamed" => new StreamContent(body),
+                    "malformed" => new StringContent("malformed-private-canary"),
+                    _ => new StringContent("{}")
+                }
+            };
+            return Task.FromResult(response);
+        });
+        await using var connection = new InfisicalConnection(new("https://api.test"), new Tokens(),
+            new() { MaximumResponseBytes = limit, Transport = InfisicalTransportOptions.HostControlled(wire) });
+        var client = new InfisicalInventoryClient(connection);
+
+        var outcome = await client.InspectAsync(new InfisicalInventoryScope(connection.Authority, "project", "test", "/"));
+
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That(outcome.Error!.Code).IsEqualTo(SecretErrorCode.Denied);
+        await Assert.That(outcome.Error.ResponseDetailLimitExceeded).IsEqualTo(oversized);
+        await Assert.That(body.Consumed).IsEqualTo(detail == "streamed" ? limit + 1 : 0);
+        await Assert.That((outcome + JsonSerializer.Serialize(outcome)).Contains("private-canary", StringComparison.Ordinal)).IsFalse();
     }
 
     [Test]
@@ -575,7 +612,7 @@ public sealed class InfisicalInventoryTests
         row["environment"] = "foreign";
         using var wire = new Wire((_, _) => Task.FromResult(Json(new { secrets = new[] { row } })));
         await using var client = Client(wire);
-        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client))).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -594,7 +631,7 @@ public sealed class InfisicalInventoryTests
             return Task.FromResult(Json(new { folders = new[] { child } }));
         });
         await using var client = Client(wire);
-        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalInventoryClient(client).InspectNativeAsync(Selection(client, true))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -636,7 +673,7 @@ public sealed class InfisicalInventoryTests
         if (callerCancellation)
             await Assert.That(async () => await pending.WaitAsync(TimeSpan.FromSeconds(5))).Throws<OperationCanceledException>();
         else
-            await Assert.That((await pending.WaitAsync(TimeSpan.FromSeconds(5))).Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That((await pending.WaitAsync(TimeSpan.FromSeconds(5))).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
     }
 
     private sealed class StalledFailureBody(TaskCompletionSource entered) : MemoryStream
@@ -649,8 +686,9 @@ public sealed class InfisicalInventoryTests
         }
     }
 
-    private sealed class CountedBody(byte[] bytes) : MemoryStream(bytes)
+    private sealed class CountedBody(byte[] bytes, bool seekable = true) : MemoryStream(bytes)
     {
+        public override bool CanSeek => seekable && base.CanSeek;
         internal int Consumed { get; private set; }
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
@@ -694,7 +732,7 @@ public sealed class InfisicalInventoryTests
             })));
             await using var personalClient = Client(personalWire);
             var rejected = await new InfisicalInventoryClient(personalClient).InspectNativeAsync(new(personalClient.Authority, "project", "test", "/", includeImports: importedPersonal));
-            await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         }
     }
 

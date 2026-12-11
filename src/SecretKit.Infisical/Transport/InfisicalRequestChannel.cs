@@ -1,6 +1,6 @@
 using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal.Transport;
 
 // The connection owns the binding. Operation clients can bind and send, but cannot dispose it.
 internal sealed class InfisicalRequestChannel(Uri origin, InfisicalTransportBinding binding, int requestLimit, int responseLimit)

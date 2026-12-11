@@ -2,7 +2,7 @@ using SecretKit.Core;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
-namespace SecretKit.Infisical.Dynamic;
+namespace SecretKit.Infisical.Internal.Dynamic;
 
 internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClientState state,
     DynamicWire wire, DynamicProjection projection, InfisicalOperationTiming timing)
@@ -22,8 +22,8 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
             budget.Check();
             if (definition.Target.Owner != facade)
             {
-                return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(SecretStatus.Invalid, reason: definition.Target.Owner != facade
-                    ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
+                return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(new SecretError(definition.Target.Owner != facade
+                    ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
             }
             var response = await wire.SendTypedAsync(
                 wire.ReadIntent(DynamicWire.DefinitionPath + "/" + Uri.EscapeDataString(definition.Target.Name) + "/leases"),
@@ -35,7 +35,7 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
             }
             if (response.Value.Leases is not { } items || items.Length > state.MaximumItems)
             {
-                return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             var observations = new List<InfisicalLeaseObservation>();
             var ids = new HashSet<Guid>();
@@ -45,7 +45,7 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
                 if (item is null || !projection.TryLease(item, definition, null, out InfisicalLeaseObservation? observation) ||
                     !ids.Add(observation!.Reference.Id))
                 {
-                    return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(SecretStatus.Invalid);
+                    return SecretOutcome<InfisicalNativeList<InfisicalLeaseObservation>>.Failure(new SecretError(SecretErrorCode.Invalid));
                 }
                 observations.Add(observation);
             }
@@ -70,8 +70,8 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
             budget.Check();
             if (reference.Definition.Target.Owner != facade)
             {
-                return SecretOutcome<InfisicalLeaseObservation>.Failure(SecretStatus.Invalid, reason: reference.Definition.Target.Owner != facade
-                    ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
+                return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(reference.Definition.Target.Owner != facade
+                    ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
             }
             var response = await wire.SendTypedAsync(
                 wire.ReadIntent(DynamicWire.LeasePath + "/" + reference.Id.ToString("D")),
@@ -85,7 +85,7 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
                 projection.ProjectDefinition(lease.DynamicSecret, reference.Definition.Target, reference.Definition.Id) is null ||
                 !projection.TryLease(lease, reference.Definition, reference, out InfisicalLeaseObservation? observation))
             {
-                return SecretOutcome<InfisicalLeaseObservation>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             observation!.Reference.Lifecycle.ObserveRead(observation);
             return SecretOutcome<InfisicalLeaseObservation>.Success(observation);
@@ -128,8 +128,8 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
         {
             if (!facade.ValidMutation(null, reference, receipt, InfisicalDynamicOperation.Renew, budget.Token))
             {
-                return SecretOutcome<InfisicalLeaseObservation>.Failure(SecretStatus.Invalid, reason: reference.Definition.Target.Owner != facade
-                    ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
+                return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(reference.Definition.Target.Owner != facade
+                    ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
             }
             InfisicalLeaseLifecycle lifecycle = reference.Lifecycle;
             DateTimeOffset now = timing.Clock.GetUtcNow();
@@ -138,14 +138,14 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
                 lock (lifecycle.Gate)
                 {
                     if (materialOwner?.IsDisposed == true)
-                        return SecretOutcome<InfisicalLeaseObservation>.Failure(SecretStatus.Invalid);
-                    SecretStatus parentAdmission = lifecycle.Parent.Begin(null, false);
-                    if (parentAdmission != SecretStatus.Success)
-                        return SecretOutcome<InfisicalLeaseObservation>.Failure(parentAdmission);
+                        return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(SecretErrorCode.Invalid));
+                    SecretErrorCode? parentAdmission = lifecycle.Parent.Begin(null, false);
+                    if (parentAdmission is { } parentCode)
+                        return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(parentCode));
                     admitted = lifecycle.Parent;
-                    SecretStatus admission = lifecycle.BeginMutation(true, now, out baseline);
-                    if (admission != SecretStatus.Success)
-                        return SecretOutcome<InfisicalLeaseObservation>.Failure(admission);
+                    SecretErrorCode? admission = lifecycle.BeginMutation(true, now, out baseline);
+                    if (admission is { } admissionCode)
+                        return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(admissionCode));
                 }
             try
             {
@@ -168,7 +168,7 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
                     observation!.ExpiresAt <= timing.Clock.GetUtcNow() ||
                     !lifecycle.ApplyRenewal(observation, baseline, receipt))
                 {
-                    return SecretOutcome<InfisicalLeaseObservation>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
+                    return SecretOutcome<InfisicalLeaseObservation>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
                 }
                 return SecretOutcome<InfisicalLeaseObservation>.Success(observation);
             }
@@ -217,17 +217,17 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
             ArgumentNullException.ThrowIfNull(reference);
             if (!facade.ValidMutation(null, reference, receipt, InfisicalDynamicOperation.Revoke, budget.Token))
             {
-                return SecretOutcome<InfisicalDynamicDeletion>.Failure(SecretStatus.Invalid, reason: reference.Definition.Target.Owner != facade
-                    ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.None);
+                return SecretOutcome<InfisicalDynamicDeletion>.Failure(new SecretError(reference.Definition.Target.Owner != facade
+                    ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.Invalid));
             }
             InfisicalLeaseLifecycle lifecycle = reference.Lifecycle;
-            SecretStatus parentAdmission = lifecycle.Parent.Begin(null, false, cleanup: true);
-            if (parentAdmission != SecretStatus.Success)
-                return SecretOutcome<InfisicalDynamicDeletion>.Failure(parentAdmission);
+            SecretErrorCode? parentAdmission = lifecycle.Parent.Begin(null, false, cleanup: true);
+            if (parentAdmission is { } parentCode)
+                return SecretOutcome<InfisicalDynamicDeletion>.Failure(new SecretError(parentCode));
             admitted = lifecycle.Parent;
-            SecretStatus admission = lifecycle.BeginMutation(false, timing.Clock.GetUtcNow(), out _);
-            if (admission != SecretStatus.Success)
-                return SecretOutcome<InfisicalDynamicDeletion>.Failure(admission);
+            SecretErrorCode? admission = lifecycle.BeginMutation(false, timing.Clock.GetUtcNow(), out _);
+            if (admission is { } admissionCode)
+                return SecretOutcome<InfisicalDynamicDeletion>.Failure(new SecretError(admissionCode));
             try
             {
                 var response = await wire.SendTypedAsync(
@@ -242,7 +242,7 @@ internal sealed class DynamicLeases(InfisicalDynamicClient facade, DynamicClient
                 if (response.Value.Lease is not { } returned ||
                     !projection.TryLease(returned, reference.Definition, reference, out InfisicalLeaseObservation? observation))
                 {
-                    return SecretOutcome<InfisicalDynamicDeletion>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
+                    return SecretOutcome<InfisicalDynamicDeletion>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
                 }
                 receipt.Record(DispatchEvidence.Applied);
                 return SecretOutcome<InfisicalDynamicDeletion>.Success(new(forceRecordRemoval, observation!.NativeStatus));

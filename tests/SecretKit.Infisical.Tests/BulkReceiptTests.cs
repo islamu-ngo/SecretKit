@@ -25,7 +25,7 @@ public sealed class BulkReceiptTests
 
         var result = await new InfisicalSecretClient(client).UpdateSecretsAsync(target, inputs, Phase5TestSupport.Admin(client), receipt);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(receipt.Items.All(item => item.Evidence == DispatchEvidence.NotDispatched)).IsTrue();
         await Assert.That(wire.Values.Count).IsEqualTo(0);
@@ -60,7 +60,7 @@ public sealed class BulkReceiptTests
         var result = await new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs, Phase5TestSupport.Admin(client), receipt);
         await Assert.That(wire.Committed).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Items[0].Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(receipt.Items[0].Version).IsEqualTo("1");
         await Assert.That(receipt.Items[1].Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
@@ -98,7 +98,7 @@ public sealed class BulkReceiptTests
         var result = await new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs, Phase5TestSupport.Admin(client), receipt);
 
         await Assert.That(wire.Committed).IsTrue();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(receipt.Items.Single().Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(receipt.Items.Single().Version).IsNull();
@@ -174,13 +174,13 @@ public sealed class BulkReceiptTests
         InfisicalBulkSecret[] inputs = [new("first", material)];
         var receipt = new InfisicalBulkReceipt(client, target, inputs, InfisicalBulkOperation.Create);
         var result = await new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs, Phase5TestSupport.Admin(client), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Items.Single().Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.Values["first"]).IsEqualTo("lost-bulk");
         var forbidden = new InfisicalNativeAuthority(client.Authority,
             new Phase5TestSupport.Tokens("unused", true), "project");
-        await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs, forbidden, receipt)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, inputs, forbidden, receipt)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -209,7 +209,7 @@ public sealed class BulkReceiptTests
         var result = mismatch is "operation" or "mode"
             ? await new InfisicalSecretClient(selected).UpdateSecretsAsync(target, submitted, forbidden, receipt)
             : await new InfisicalSecretClient(selected).CreateSecretsAsync(target, submitted, forbidden, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(receipt.Items.All(item => item.Evidence == DispatchEvidence.NotDispatched)).IsTrue();
         await Assert.That(wire.Values.Count).IsEqualTo(0);
@@ -224,8 +224,8 @@ public sealed class BulkReceiptTests
         var receipt = new InfisicalBulkReceipt(client, target, [], InfisicalBulkOperation.Create);
         var forbidden = new InfisicalNativeAuthority(client.Authority,
             new Phase5TestSupport.Tokens("unused", true), "project");
-        await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, [], forbidden, receipt)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await new InfisicalSecretClient(client).CreateSecretsAsync(target, [], forbidden, receipt)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(new InfisicalBulkObservation([], null).AllApplied).IsFalse();
         await Assert.That(wire.Values.Count).IsEqualTo(0);

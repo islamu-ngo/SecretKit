@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Secrets;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
@@ -73,19 +75,18 @@ public sealed partial class InfisicalSecretClient
             if (!target.BelongsTo(Authority) || target.Address is not InfisicalSecretAddress address ||
                 !_receipts.Owns(receipt) || !receipt.IsFor(target) || receipt.Evidence != DispatchEvidence.NotDispatched)
             {
-                return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<InfisicalStaticChange>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
 
             if (address.Version is not null || address.IncludeImports ||
                 address.Resolution != InfisicalResolution.Raw)
             {
-                return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Unsupported, reason: SecretFailureReason.UnsupportedContract);
+                return SecretOutcome<InfisicalStaticChange>.Failure(new SecretError(SecretErrorCode.UnsupportedContract));
             }
 
             // Copy before awaiting token/network work; the caller continues owning its original.
             if (material.GetUtf8ByteCount() > _requestLimit)
-                return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Invalid,
-                    reason: SecretFailureReason.RequestTooLarge);
+                return SecretOutcome<InfisicalStaticChange>.Failure(new SecretError(SecretErrorCode.RequestTooLarge));
             SecretOutcome<byte[]> serialized;
             using (SecretMaterial owned = material.Copy())
             {
@@ -127,16 +128,12 @@ public sealed partial class InfisicalSecretClient
                     ? await ReadChangeAsync(context.CreateSecretV4Result).ConfigureAwait(false)
                     : await ReadChangeAsync(context.UpdateSecretV4Result).ConfigureAwait(false);
 
-                async ValueTask<SecretOutcome<InfisicalStaticChange>> ReadChangeAsync<T>(JsonTypeInfo<T> metadata)
-                    where T : StaticMutationAcknowledgement, IWireResponse
-                {
-                    var result = await _dispatch.ReadResponseAsync(request, budget,
+                ValueTask<SecretOutcome<InfisicalStaticChange>> ReadChangeAsync<T>(JsonTypeInfo<T> metadata)
+                    where T : StaticMutationAcknowledgement, IWireResponse =>
+                    _dispatch.ReadResponseAsync(request, budget,
                         (response, limit, token) => WireMaterialScope.ReadAcknowledgementAsync(response, limit, metadata, token),
-                        receipt, target, typedResponse: true).ConfigureAwait(false);
-                    return result.IsSuccess
-                        ? ObserveStaticChange(result.Value, address, receipt)
-                        : result.ConvertFailure<InfisicalStaticChange>();
-                }
+                        acknowledgement => ObserveStaticChange(acknowledgement, address, receipt),
+                        receipt, target, typedResponse: true);
             }
             finally
             {
@@ -170,6 +167,6 @@ public sealed partial class InfisicalSecretClient
                 InfisicalChangeDisposition.Applied, version.ToString(CultureInfo.InvariantCulture), null));
         }
 
-        return SecretOutcome<InfisicalStaticChange>.Failure(SecretStatus.Unknown, reason: SecretFailureReason.InvalidResponse);
+        return SecretOutcome<InfisicalStaticChange>.Failure(new SecretError(SecretErrorCode.UncertainResponse));
     }
 }

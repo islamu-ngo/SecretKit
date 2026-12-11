@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using SecretKit.Core;
 using SecretKit.Infisical.Dynamic;
+using SecretKit.Infisical.Internal.Dynamic;
 
 namespace SecretKit.Infisical;
 

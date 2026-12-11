@@ -30,13 +30,13 @@ public sealed class InfisicalTransportOwnershipTests
             ShutdownTimeout = TimeSpan.FromSeconds(5)
         };
         IAsyncDisposable client;
-        Func<Task<SecretStatus>> begin;
+        Func<Task<SecretErrorCategory?>> begin;
         if (dynamic)
         {
             var dynamicConnection = new InfisicalConnection(origin, tokens, network, clock);
             var native = new InfisicalDynamicClient(dynamicConnection, new("project", "test", "/", Guid.NewGuid()));
             client = dynamicConnection;
-            begin = async () => (await native.ListDefinitionsAsync(caller.Token)).Status;
+            begin = async () => (await native.ListDefinitionsAsync(caller.Token)).Error?.Category;
         }
         else
         {
@@ -45,11 +45,11 @@ public sealed class InfisicalTransportOwnershipTests
             var rotation = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "project"));
             var scope = new SecretReference(rotationConnection.Authority, new InfisicalRotationScope("project"));
             client = rotationConnection;
-            begin = async () => (await rotation.ListAsync(scope, cancellationToken: caller.Token)).Status;
+            begin = async () => (await rotation.ListAsync(scope, cancellationToken: caller.Token)).Error?.Category;
         }
 
         // A completed request leaves an actual SDK-owned socket pooled for cleanup.
-        Task<SecretStatus> first = begin();
+        Task<SecretErrorCategory?> first = begin();
         using TcpClient connection = await listener.AcceptTcpClientAsync(deadline.Token);
         await using NetworkStream stream = connection.GetStream();
         using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
@@ -58,9 +58,9 @@ public sealed class InfisicalTransportOwnershipTests
         await stream.WriteAsync(Encoding.ASCII.GetBytes(
             $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\n\r\n"), deadline.Token);
         await stream.WriteAsync(body, deadline.Token);
-        await Assert.That(await first.WaitAsync(deadline.Token)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await first.WaitAsync(deadline.Token)).IsNull();
         Task<int> closed = stream.ReadAsync(new byte[1], deadline.Token).AsTask();
-        Task<SecretStatus> pending = begin();
+        Task<SecretErrorCategory?> pending = begin();
         try
         {
             await tokens.Entered.Task.WaitAsync(deadline.Token);
@@ -75,7 +75,7 @@ public sealed class InfisicalTransportOwnershipTests
             if (dynamic)
                 await Assert.That(async () => await pending.WaitAsync(deadline.Token)).Throws<OperationCanceledException>();
             else
-                await Assert.That(await pending.WaitAsync(deadline.Token)).IsEqualTo(SecretStatus.Invalid);
+                await Assert.That(await pending.WaitAsync(deadline.Token)).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(await closed.WaitAsync(deadline.Token)).IsEqualTo(0);
             InvalidOperationException? failure = null;
             try { await stop.WaitAsync(deadline.Token); }
@@ -134,7 +134,7 @@ public sealed class InfisicalTransportOwnershipTests
             await tokens.CallbackEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             tokens.CallbackRelease.TrySetResult();
             tokens.OperationRelease.TrySetResult();
-            await Assert.That((await pending.WaitAsync(TimeSpan.FromSeconds(5))).Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That((await pending.WaitAsync(TimeSpan.FromSeconds(5))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await drain!.WaitAsync(TimeSpan.FromSeconds(5));
             await Assert.That(wire.Sent).IsFalse();
             await Assert.That(() => tokens.LastCopy!.Reveal()).Throws<ObjectDisposedException>();
@@ -353,11 +353,11 @@ public sealed class InfisicalTransportOwnershipTests
             new InfisicalSecretAddress(canary, canary, "/" + canary, canary)), deadline.Token);
         if (result.IsSuccess) result.Value.Dispose();
         await response;
-        await Assert.That(result.Status).IsEqualTo(code switch
+        await Assert.That(result.Error?.Category).IsEqualTo(code switch
         {
-            200 => SecretStatus.Success,
-            403 => SecretStatus.Denied,
-            _ => SecretStatus.Unavailable
+            200 => null,
+            403 => SecretErrorCategory.Denied,
+            _ => SecretErrorCategory.Unavailable
         });
         foreach (string observation in capture.Activities.Concat(capture.Measurements).Concat(capture.Events))
         {
@@ -513,7 +513,7 @@ public sealed class InfisicalTransportOwnershipTests
             new() { AllowLoopbackDevelopmentHttp = true });
 
         var result = await new InfisicalSecretClient(client).ReadAsync(Reference(client), deadline.Token);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(await server).IsTrue();
         await Assert.That(foreignConnection.IsCompleted).IsFalse();
         foreignStop.Cancel();

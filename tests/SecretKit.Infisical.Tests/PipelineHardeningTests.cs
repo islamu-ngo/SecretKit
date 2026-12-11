@@ -10,12 +10,12 @@ namespace SecretKit.Infisical.Tests;
 public sealed class PipelineHardeningTests
 {
     [Test]
-    [Arguments("valid", SecretStatus.Unknown, SecretFailureReason.InvalidResponse)]
-    [Arguments("malformed", SecretStatus.Invalid, SecretFailureReason.InvalidResponse)]
-    [Arguments("duplicate", SecretStatus.Invalid, SecretFailureReason.InvalidResponse)]
-    [Arguments("overflow", SecretStatus.Invalid, SecretFailureReason.ResponseTooLarge)]
+    [Arguments("valid", SecretErrorCategory.Unknown, SecretErrorCode.UncertainResponse)]
+    [Arguments("malformed", SecretErrorCategory.Invalid, SecretErrorCode.InvalidResponse)]
+    [Arguments("duplicate", SecretErrorCategory.Invalid, SecretErrorCode.InvalidResponse)]
+    [Arguments("overflow", SecretErrorCategory.Invalid, SecretErrorCode.ResponseTooLarge)]
     public async Task NamedReadSettlesTheWholeBodyBeforeClassifyingTypedFailure(
-        string tail, SecretStatus status, SecretFailureReason reason)
+        string tail, SecretErrorCategory? status, SecretErrorCode reason)
     {
         const string prefix = """{"secret":{"secretValue":"early-material","secretKey":42""";
         string suffix = tail switch
@@ -38,8 +38,8 @@ public sealed class PipelineHardeningTests
         var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
             new InfisicalSecretAddress("project", "test", "/", "key")));
 
-        await Assert.That(result.Status).IsEqualTo(status);
-        await Assert.That(result.Reason).IsEqualTo(reason);
+        await Assert.That(result.Error?.Category).IsEqualTo(status);
+        await Assert.That(result.Error?.Code).IsEqualTo(reason);
     }
 
     [Test]
@@ -64,8 +64,8 @@ public sealed class PipelineHardeningTests
         var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
             new InfisicalSecretAddress("project", "test", "/", "key")));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.ResponseTooLarge);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.ResponseTooLarge);
         await Assert.That(body.ReadBytes).IsEqualTo(limit + 1);
         await Assert.That(body.Disposed).IsTrue();
     }

@@ -1,8 +1,8 @@
 using System.Globalization;
 using SecretKit.Core;
-using SecretKit.Infisical.Wire;
+using SecretKit.Infisical.Dynamic;
 
-namespace SecretKit.Infisical.Dynamic;
+namespace SecretKit.Infisical.Internal.Dynamic;
 
 internal sealed class DynamicProjection(InfisicalDynamicClient facade, DynamicClientState state)
 {
@@ -37,8 +37,8 @@ internal sealed class DynamicProjection(InfisicalDynamicClient facade, DynamicCl
             ProjectDefinition(returned, target, expectedId) is not { } definition ||
             (expectedProvider is not null && definition.Provider != expectedProvider))
         {
-            return SecretOutcome<InfisicalDynamicDefinition>.Failure(receipt is null ? SecretStatus.Invalid : SecretStatus.Unknown,
-                reason: SecretFailureReason.InvalidResponse);
+            return SecretOutcome<InfisicalDynamicDefinition>.Failure(new SecretError(receipt is null
+                ? SecretErrorCode.InvalidResponse : SecretErrorCode.UncertainResponse));
         }
         receipt?.Record(DispatchEvidence.Applied);
         return SecretOutcome<InfisicalDynamicDefinition>.Success(definition);

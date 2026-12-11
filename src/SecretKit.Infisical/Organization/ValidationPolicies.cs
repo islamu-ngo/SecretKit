@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
 
 namespace SecretKit.Infisical;
 
@@ -291,7 +292,7 @@ public sealed partial class InfisicalPolicyClient
                     environment: input.Environment ?? address.Environment, secretPath: input.SecretPath))) ||
             !ValidationInputValid(input, address.Kind, update))
         {
-            return ValueTask.FromResult(SecretOutcome<InfisicalValidationRule>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<InfisicalValidationRule>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
         return ValidationOperationAsync(target, update ? HttpMethod.Patch : HttpMethod.Post,
             maximum => InfisicalOperationBudget.Serialize(writer =>

@@ -1,6 +1,8 @@
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.Infisical.Dynamic;
+using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Transport;
 
 namespace SecretKit.Infisical.Tests;
 
@@ -24,10 +26,10 @@ public sealed class DynamicDefinitionTests
         var foreign = await sibling.CreateDefinitionAsync(target, profile, ttl, null, receipt);
         var differentTarget = await owner.CreateDefinitionAsync(sameName, profile, ttl, null, receipt);
 
-        await Assert.That(foreign.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(foreign.Reason).IsEqualTo(SecretFailureReason.AuthorityMismatch);
-        await Assert.That(differentTarget.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(differentTarget.Reason).IsEqualTo(SecretFailureReason.None);
+        await Assert.That(foreign.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(foreign.Error?.Code).IsEqualTo(SecretErrorCode.AuthorityMismatch);
+        await Assert.That(differentTarget.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(differentTarget.Error?.Code).IsEqualTo(SecretErrorCode.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(wire.TokenCalls).IsEqualTo(0);
         await Assert.That(wire.SendCount).IsEqualTo(0);
@@ -66,7 +68,7 @@ public sealed class DynamicDefinitionTests
         await Assert.That((await client.ListLeasesAsync(definition)).Value.Items.Count).IsEqualTo(1);
         using InfisicalDatabaseLease second = (await client.AcquireDatabaseAsync(updated.Value,
             new(target, InfisicalDynamicOperation.Acquire))).Value;
-        await Assert.That((await client.ListLeasesAsync(definition)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ListLeasesAsync(definition)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -84,7 +86,7 @@ public sealed class DynamicDefinitionTests
         await using var clientConnection = wire.Connection();
         await using InfisicalDynamicClient client = new InfisicalDynamicClient(clientConnection, wire.Scope, maximumItems: 1);
         await Assert.That((await client.InspectDefinitionAsync(client.Definition("second"))).IsSuccess).IsTrue();
-        await Assert.That((await client.ListDefinitionsAsync()).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ListDefinitionsAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -115,7 +117,7 @@ public sealed class DynamicDefinitionTests
         var read = await client.ListDefinitionsAsync();
         await Assert.That(read.IsSuccess).IsEqualTo(limit == "valid");
         if (limit != "valid")
-            await Assert.That(read.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(read.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         string returned = JsonSerializer.Serialize(new
         {
             id = definition.Id,
@@ -141,7 +143,7 @@ public sealed class DynamicDefinitionTests
                 : await client.UpdateDefinitionAsync(definition, new(inputs: profile), receipt);
             await Assert.That(result.IsSuccess).IsEqualTo(limit == "valid");
             if (limit != "valid")
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             await Assert.That(receipt.Evidence).IsEqualTo(limit == "valid"
                 ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
         }
@@ -284,7 +286,7 @@ public sealed class DynamicDefinitionTests
                 if (profile.Provider != InfisicalDynamicProvider.SqlDatabase)
                 {
                     var acquire = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.Acquire);
-                    await Assert.That((await client.AcquireDatabaseAsync(result, acquire)).Status).IsEqualTo(SecretStatus.ContractNotEstablished);
+                    await Assert.That((await client.AcquireDatabaseAsync(result, acquire)).Error?.Category).IsEqualTo(SecretErrorCategory.ContractNotEstablished);
                     await Assert.That(acquire.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
                 }
             }
@@ -323,7 +325,7 @@ public sealed class DynamicDefinitionTests
         var delete = new InfisicalDynamicMutationReceipt(updated.Target, InfisicalDynamicOperation.DeleteDefinition);
         InfisicalDynamicDeletion result = (await client.DeleteDefinitionAsync(updated, delete)).Value;
         await Assert.That(result.ForcedRecordRemoval).IsFalse();
-        await Assert.That((await client.InspectDefinitionAsync(updated.Target)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.InspectDefinitionAsync(updated.Target)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(wire.LeaseCount).IsEqualTo(0);
         await Assert.That(wire.DefinitionCount).IsEqualTo(0);
         await Assert.That(delete.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -389,7 +391,7 @@ public sealed class DynamicDefinitionTests
         await Assert.That(updated.Id).IsEqualTo(original.Id);
         await Assert.That(updated.Target.Name).IsEqualTo("renamed");
         await Assert.That(updated.MaximumTtl is null).IsTrue();
-        await Assert.That((await client.InspectDefinitionAsync(original.Target)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.InspectDefinitionAsync(original.Target)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(wire.Inputs("renamed").GetProperty("password").GetString()).IsEqualTo(material);
         await Assert.That(JsonSerializer.Serialize(patch).Contains(material, StringComparison.Ordinal)).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -415,8 +417,8 @@ public sealed class DynamicDefinitionTests
                 _ => throw new NotSupportedException("Opaque serializer detail."), maximum),
             receipt, budget, (_, _) => throw new InvalidOperationException("Response must not be read."));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.None);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
 
@@ -432,8 +434,8 @@ public sealed class DynamicDefinitionTests
         var receipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
         var oversized = await client.CreateDefinitionAsync(target, profile,
             new(TimeSpan.FromSeconds(60)), null, receipt);
-        await Assert.That(oversized.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(oversized.Reason).IsEqualTo(SecretFailureReason.RequestTooLarge);
+        await Assert.That(oversized.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(oversized.Error?.Code).IsEqualTo(SecretErrorCode.RequestTooLarge);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(wire.DefinitionCount).IsEqualTo(0);
         foreach (string raw in new[]
@@ -445,13 +447,13 @@ public sealed class DynamicDefinitionTests
         })
         {
             wire.RawNextResponse = raw;
-            await Assert.That((await client.ListDefinitionsAsync()).Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That((await client.ListDefinitionsAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         }
         string error = DynamicWireFixture.Material();
         wire.RawNextResponse = error;
         wire.StatusNextResponse = System.Net.HttpStatusCode.Forbidden;
         SecretOutcome<InfisicalDynamicDefinition> denied = await client.InspectDefinitionAsync(target);
-        await Assert.That(denied.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That((denied + JsonSerializer.Serialize(denied)).Contains(error, StringComparison.Ordinal)).IsFalse();
     }
 
@@ -487,7 +489,7 @@ public sealed class DynamicDefinitionTests
         wire.NextStreamingResponse = new StreamingContent("{\"dynamicSecrets\":[]}");
         await Assert.That((await client.ListDefinitionsAsync()).Value.Items.Count).IsEqualTo(0);
         wire.NextStreamingResponse = new StreamingContent(new string('x', 2048));
-        await Assert.That((await client.ListDefinitionsAsync()).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ListDefinitionsAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.LeaseCount).IsEqualTo(0);
     }
 
@@ -531,7 +533,7 @@ public sealed class DynamicDefinitionTests
 
         var result = await client.ListDefinitionsAsync();
 
-        await Assert.That(result.Status).IsEqualTo(fault == "exact" ? SecretStatus.Success : SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(fault == "exact" ? null : SecretErrorCategory.Invalid);
         if (fault == "exact")
         {
             await Assert.That(result.Value.Items.Count).IsEqualTo(2);

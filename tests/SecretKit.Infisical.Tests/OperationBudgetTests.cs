@@ -23,7 +23,7 @@ public sealed class OperationBudgetTests
         };
         using var secret = SecretMaterial.FromText("bootstrap");
         DispatchEvidence evidence;
-        SecretFailureReason reason;
+        SecretErrorCode? reason;
         if (proofLogin)
         {
             using var authentication = new InfisicalProofAuthentication(new("https://auth.test"), network, clock);
@@ -32,7 +32,7 @@ public sealed class OperationBudgetTests
             var result = await authentication.LoginAsync(proof, receipt);
             using var issued = result.IsSuccess ? result.Value : null;
             evidence = receipt.Evidence;
-            reason = result.Reason;
+            reason = result.Error?.Code;
         }
         else
         {
@@ -41,11 +41,11 @@ public sealed class OperationBudgetTests
             var result = await authentication.LoginAsync("client", secret, receipt);
             using var issued = result.IsSuccess ? result.Value : null;
             evidence = receipt.Evidence;
-            reason = result.Reason;
+            reason = result.Error?.Code;
         }
         await Assert.That(wire.Requests).IsEqualTo(0);
         await Assert.That(evidence).IsEqualTo(DispatchEvidence.NotDispatched);
-        await Assert.That(reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+        await Assert.That(reason).IsEqualTo(SecretErrorCode.DeadlineExceeded);
     }
 
     private sealed class DispatchClock : TimeProvider
@@ -106,8 +106,8 @@ public sealed class OperationBudgetTests
         else
         {
             var result = await pending;
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
         }
         await Assert.That(body.Disposed).IsTrue();
         await Assert.That(timersAtBody).IsEqualTo(1);
@@ -164,7 +164,7 @@ public sealed class OperationBudgetTests
         if (cancelCaller)
             await Assert.That(async () => await pending).Throws<OperationCanceledException>();
         else
-            await Assert.That((await pending).Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That((await pending).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(mutation ? DispatchEvidence.Rejected : DispatchEvidence.NotDispatched);
         await Assert.That(body.Disposed).IsTrue();
         await Assert.That(wire.Requests).IsEqualTo(1);
@@ -196,10 +196,10 @@ public sealed class OperationBudgetTests
         InfisicalBulkSecret[] inputs = [new("key", material)];
         var bulkReceipt = new InfisicalBulkReceipt(client, bulk, inputs, InfisicalBulkOperation.Create);
         var bulkResult = await new InfisicalSecretClient(client).CreateSecretsAsync(bulk, inputs, authority, bulkReceipt);
-        await Assert.That(tagResult.Reason).IsEqualTo(SecretFailureReason.RequestTooLarge);
-        await Assert.That(importResult.Reason).IsEqualTo(SecretFailureReason.RequestTooLarge);
-        await Assert.That(ruleResult.Reason).IsEqualTo(SecretFailureReason.RequestTooLarge);
-        await Assert.That(bulkResult.Reason).IsEqualTo(SecretFailureReason.RequestTooLarge);
+        await Assert.That(tagResult.Error?.Code).IsEqualTo(SecretErrorCode.RequestTooLarge);
+        await Assert.That(importResult.Error?.Code).IsEqualTo(SecretErrorCode.RequestTooLarge);
+        await Assert.That(ruleResult.Error?.Code).IsEqualTo(SecretErrorCode.RequestTooLarge);
+        await Assert.That(bulkResult.Error?.Code).IsEqualTo(SecretErrorCode.RequestTooLarge);
         await Assert.That(bulkReceipt.Envelope.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(wire.Requests).IsEqualTo(0);
     }
@@ -250,26 +250,26 @@ public sealed class OperationBudgetTests
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire), MaximumResponseBytes = 1024 });
         var target = FailureEvidenceTests.Reference(client);
         var read = await new InfisicalSecretClient(client).ReadNativeAsync(target);
-        await Assert.That(read.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(read.Reason).IsEqualTo(SecretFailureReason.ResponseTooLarge);
+        await Assert.That(read.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(read.Error?.Code).IsEqualTo(SecretErrorCode.ResponseTooLarge);
         using var material = SecretMaterial.FromText("value");
         var receipt = client.CreateReceipt(target);
         var mutation = await new InfisicalSecretClient(client).CreateAsync(target, material, receipt);
-        await Assert.That(mutation.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(mutation.Reason).IsEqualTo(SecretFailureReason.ResponseTooLarge);
+        await Assert.That(mutation.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(mutation.Error?.Code).IsEqualTo(SecretErrorCode.UncertainResponseTooLarge);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.Requests).IsEqualTo(2);
     }
 
     [Test]
-    [Arguments("read", SecretStatus.Unavailable)]
-    [Arguments("dynamic", SecretStatus.Unavailable)]
-    [Arguments("rotation", SecretStatus.Unavailable)]
-    [Arguments("universal", SecretStatus.Unknown)]
-    [Arguments("proof", SecretStatus.Unknown)]
-    [Arguments("revocation", SecretStatus.Unknown)]
-    [Arguments("renewal", SecretStatus.Unknown)]
-    public async Task EveryDispatchOwnerBoundsStreamingAndSettlesOwnedBody(string owner, SecretStatus expected)
+    [Arguments("read", SecretErrorCategory.Unavailable)]
+    [Arguments("dynamic", SecretErrorCategory.Unavailable)]
+    [Arguments("rotation", SecretErrorCategory.Unavailable)]
+    [Arguments("universal", SecretErrorCategory.Unknown)]
+    [Arguments("proof", SecretErrorCategory.Unknown)]
+    [Arguments("revocation", SecretErrorCategory.Unknown)]
+    [Arguments("renewal", SecretErrorCategory.Unknown)]
+    public async Task EveryDispatchOwnerBoundsStreamingAndSettlesOwnedBody(string owner, SecretErrorCategory? expected)
     {
         var clock = new InfisicalTransportOwnershipTests.ShutdownClock();
         using var body = new StalledBody();
@@ -280,14 +280,14 @@ public sealed class OperationBudgetTests
             Transport = InfisicalTransportOptions.HostControlled(wire),
             OperationTimeout = TimeSpan.FromSeconds(2)
         };
-        Task<SecretStatus> pending = ExecuteAsync();
+        Task<SecretErrorCategory?> pending = ExecuteAsync();
         await body.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         clock.Advance(TimeSpan.FromSeconds(3));
         await Assert.That(await pending.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(expected);
         await Assert.That(body.Disposed).IsTrue();
         await Assert.That(wire.Requests).IsEqualTo(1);
 
-        async Task<SecretStatus> ExecuteAsync()
+        async Task<SecretErrorCategory?> ExecuteAsync()
         {
             var tokens = new FailureEvidenceTests.Tokens();
             using var material = SecretMaterial.FromText("owned-token");
@@ -295,25 +295,25 @@ public sealed class OperationBudgetTests
             {
                 case "read":
                     await using (var client = new InfisicalConnection(new("https://api.test"), tokens, network, clock))
-                        return (await new InfisicalSecretClient(client).ReadAsync(FailureEvidenceTests.Reference(client))).Status;
+                        return (await new InfisicalSecretClient(client).ReadAsync(FailureEvidenceTests.Reference(client))).Error?.Category;
                 case "dynamic":
                     await using (var dynamicConnection = new InfisicalConnection(new("https://api.test"), tokens, network, clock))
                     await using (var client = new InfisicalDynamicClient(dynamicConnection, new("project", "test", "/", Guid.NewGuid())))
-                        return (await client.ListDefinitionsAsync()).Status;
+                        return (await client.ListDefinitionsAsync()).Error?.Category;
                 case "rotation":
                     await using (var rotationConnection = new InfisicalConnection(new("https://api.test"), tokens, network, clock))
                     await using (var client = new InfisicalRotationClient(rotationConnection, new(rotationConnection.Authority, tokens, "project")))
-                        return (await client.ListAsync(new(rotationConnection.Authority, new InfisicalRotationScope("project")))).Status;
+                        return (await client.ListAsync(new(rotationConnection.Authority, new InfisicalRotationScope("project")))).Error?.Category;
                 case "universal":
                     using (var client = new InfisicalUniversalAuthentication(new("https://api.test"), network, clock))
-                        return (await client.LoginAsync("client", material, client.CreateReceipt())).Status;
+                        return (await client.LoginAsync("client", material, client.CreateReceipt())).Error?.Category;
                 case "proof":
                     using (var client = new InfisicalProofAuthentication(new("https://api.test"), network, clock))
                     using (var proof = InfisicalLoginProof.Jwt("identity", material))
-                        return (await client.LoginAsync(proof, client.CreateReceipt())).Status;
+                        return (await client.LoginAsync(proof, client.CreateReceipt())).Error?.Category;
                 case "revocation":
                     using (var client = new InfisicalProofAuthentication(new("https://api.test"), network, clock))
-                        return (await client.RevokeTokenAsync(material, client.CreateRevocationReceipt())).Status;
+                        return (await client.RevokeTokenAsync(material, client.CreateRevocationReceipt())).Error?.Category;
                 case "renewal":
                     await using (var session = new InfisicalPeriodicTokenSession(new("https://api.test"), material,
                         new InfisicalTokenLifetimeEvidence
@@ -324,7 +324,7 @@ public sealed class OperationBudgetTests
                             Period = TimeSpan.FromMinutes(2),
                             ReportedMaximumTtl = TimeSpan.Zero
                         }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), network, clock))
-                        return (await session.RenewAsync()).Status;
+                        return (await session.RenewAsync()).Error?.Category;
                 default: throw new InvalidOperationException("Unexpected dispatch owner.");
             }
         }
@@ -357,8 +357,8 @@ public sealed class OperationBudgetTests
         else
         {
             var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
         }
         await Assert.That(() => tokens.Issued!.Material.Reveal()).Throws<ObjectDisposedException>();
         await Assert.That(wire.Requests).IsEqualTo(0);
@@ -371,8 +371,8 @@ public sealed class OperationBudgetTests
         await using var client = new InfisicalConnection(new("https://api.test"), new FailureEvidenceTests.Tokens(),
             new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) });
         var result = await new InfisicalSecretClient(client).ReadAsync(FailureEvidenceTests.Reference(client));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.TransportFailure);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.TransportFailure);
     }
 
     [Test]
@@ -391,8 +391,8 @@ public sealed class OperationBudgetTests
         var target = FailureEvidenceTests.Reference(client);
         var receipt = client.CreateReceipt(target);
         var result = await new InfisicalSecretClient(client).CreateAsync(target, value, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.RequestTooLarge);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.RequestTooLarge);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(wire.Requests).IsEqualTo(0);
         using var read = (await new InfisicalSecretClient(client).ReadAsync(target)).Value;
@@ -422,8 +422,68 @@ public sealed class OperationBudgetTests
         var receipt = authentication.CreateReceipt();
         var result = await authentication.LoginAsync("client", secret, receipt);
         await Assert.That(result.IsSuccess).IsFalse();
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task RejectionSurvivesOptionalClockFailureUnlessFatalOrCanceled(bool fatal, bool cancelCaller)
+    {
+        using var caller = new CancellationTokenSource();
+        var clock = new OneShotClock();
+        bool clockFailed = false;
+        Exception failure = fatal ? new OutOfMemoryException("Synthetic clock failure.") :
+            new InvalidOperationException("Synthetic clock failure.");
+        using var wire = new FailureEvidenceTests.Wire(_ => new(HttpStatusCode.Forbidden)
+        {
+            Content = new OnDisposeContent("""{"statusCode":403,"error":"ForbiddenError","message":"fixture"}""",
+                () => clock.Next = () =>
+                {
+                    clockFailed = true;
+                    if (cancelCaller) caller.Cancel();
+                    throw failure;
+                })
+        });
+        await using var connection = new InfisicalConnection(new("https://api.test"), new FailureEvidenceTests.Tokens(),
+            new InfisicalNetworkOptions { Transport = InfisicalTransportOptions.HostControlled(wire) }, clock);
+        var target = FailureEvidenceTests.Reference(connection);
+        var receipt = connection.CreateReceipt(target);
+        using var value = SecretMaterial.FromText("fixture");
+        var client = new InfisicalSecretClient(connection);
+
+        if (fatal)
+        {
+            var escaped = await Assert.That(async () => await client.CreateAsync(target, value, receipt, caller.Token))
+                .Throws<OutOfMemoryException>();
+            await Assert.That(escaped).IsSameReferenceAs(failure);
+        }
+        else if (cancelCaller)
+        {
+            var canceled = await Assert.That(async () => await client.CreateAsync(target, value, receipt, caller.Token))
+                .Throws<OperationCanceledException>();
+            await Assert.That(canceled!.CancellationToken).IsEqualTo(caller.Token);
+        }
+        else
+        {
+            var result = await client.CreateAsync(target, value, receipt, caller.Token);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.PermissionDenied);
+        }
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
+        await Assert.That(clockFailed).IsTrue();
+    }
+
+    private sealed class OneShotClock : TimeProvider
+    {
+        internal Action? Next;
+
+        public override long GetTimestamp()
+        {
+            Interlocked.Exchange(ref Next, null)?.Invoke();
+            return base.GetTimestamp();
+        }
     }
 
     private sealed class LateTokens(TaskCompletionSource entered, TaskCompletionSource release) : IInfisicalTokenSource

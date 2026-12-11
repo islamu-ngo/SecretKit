@@ -1,6 +1,6 @@
 using SecretKit.Internal;
 
-namespace SecretKit.Infisical;
+namespace SecretKit.Infisical.Internal.Transport;
 
 // Provider configuration is projected once; ownership and dispatch-free construction are neutral.
 internal sealed class InfisicalTransportBinding(Uri origin, InfisicalNetworkOptions network,

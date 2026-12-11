@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.Infisical.Dynamic;
+using SecretKit.Infisical.Internal.Rotation;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Tests;
@@ -132,43 +133,42 @@ public sealed class SpanSerializationHardeningTests
         await Assert.That(() => credentials.UseUsername(_ => { })).Throws<ObjectDisposedException>();
         await Assert.That(() => credentials.UsePasswordUtf8(_ => { })).Throws<ObjectDisposedException>();
 
-        // Concurrent span access racing against lease expiry must never deadlock or leak stale material after expiry.
+        // Hold one callback of each encoding open across expiry, then check their original copies in place.
         using InfisicalDatabaseCredentials racingCopy = lease.CopyCredentials().Value;
-        using var gate = new ManualResetEventSlim(false);
-        Task[] workers = Enumerable.Range(0, 8).Select(index => Task.Run(() =>
+        var bound = TimeSpan.FromSeconds(10);
+        var utf16Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var utf8Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // The synchronous span callbacks block on their own workers, not the thread pool.
+        var workers = new List<Task<bool>>(2);
+        try
         {
-            gate.Wait();
-            for (int iteration = 0; iteration < 25; iteration++)
+            workers.Add(Task.Factory.StartNew(() => racingCopy.UsePassword(chars =>
             {
-                try
-                {
-                    if ((index & 1) == 0)
-                    {
-                        bool match = racingCopy.UsePassword(expectedPassword, static (chars, expected) => chars.SequenceEqual(expected));
-                        if (!match) throw new InvalidOperationException("Mismatched password span.");
-                    }
-                    else
-                    {
-                        bool match = racingCopy.UsePasswordUtf8(expectedPasswordUtf8, static (utf8, expected) => utf8.SequenceEqual(expected));
-                        if (!match) throw new InvalidOperationException("Mismatched password UTF-8 span.");
-                    }
-                }
-                catch (InvalidOperationException ex) when (ex.Message.Contains("not locally usable", StringComparison.Ordinal))
-                {
-                    break;
-                }
-            }
-        })).ToArray();
-        Task expirer = Task.Run(() =>
-        {
-            gate.Wait();
-            Thread.Sleep(2);
+                utf16Entered.SetResult();
+                release.Task.WaitAsync(bound).GetAwaiter().GetResult();
+                return chars.SequenceEqual(expectedPassword);
+            }), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+            workers.Add(Task.Factory.StartNew(() => racingCopy.UsePasswordUtf8(bytes =>
+            {
+                utf8Entered.SetResult();
+                release.Task.WaitAsync(bound).GetAwaiter().GetResult();
+                return bytes.SequenceEqual(expectedPasswordUtf8);
+            }), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+
+            await Task.WhenAll(utf16Entered.Task, utf8Entered.Task).WaitAsync(bound);
             wire.Time.Advance(TimeSpan.FromHours(1));
-        });
-        gate.Set();
-        await Task.WhenAll([.. workers, expirer]).WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(() => racingCopy.UseUsername(_ => { })).Throws<InvalidOperationException>();
-        await Assert.That(() => racingCopy.UsePasswordUtf8(_ => { })).Throws<InvalidOperationException>();
+            await Assert.That(() => racingCopy.UseUsername(_ => { })).Throws<InvalidOperationException>();
+            await Assert.That(() => racingCopy.UsePasswordUtf8(_ => { })).Throws<InvalidOperationException>();
+        }
+        finally
+        {
+            release.SetResult();
+            await Task.WhenAll(workers);
+        }
+        foreach (var worker in workers)
+            await Assert.That(await worker).IsTrue();
     }
 
     [Test]

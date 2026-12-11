@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Internal;
+using SecretKit.Infisical.Internal.Imports;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical;
@@ -202,7 +204,7 @@ public sealed partial class InfisicalImportClient
     {
         _admission.Check(cancellationToken);
         if (target.Address is not InfisicalImportAddress { ImportId: not null } address)
-            return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(new SecretError(SecretErrorCode.Invalid)));
         return ReadImportAsync(target, new(HttpMethod.Get), null, null, null,
             ImportWireContext.Default.GetSecretImportResult, result => ProjectImport(result.SecretImport, address),
             cancellationToken);
@@ -219,7 +221,7 @@ public sealed partial class InfisicalImportClient
         ArgumentNullException.ThrowIfNull(source);
         if (target.Address is not InfisicalImportAddress { ImportId: null } address)
         {
-            return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
         Func<int, SecretOutcome<byte[]>> payload = maximum => InfisicalOperationBudget.Serialize(writer =>
         {
@@ -257,7 +259,7 @@ public sealed partial class InfisicalImportClient
         if (position is { } number && !double.IsFinite(number)) { throw new ArgumentException("Invalid import position."); }
         if (target.Address is not InfisicalImportAddress { ImportId: not null } address)
         {
-            return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
         Func<int, SecretOutcome<byte[]>> payload = maximum => InfisicalOperationBudget.Serialize(writer =>
         {
@@ -289,7 +291,7 @@ public sealed partial class InfisicalImportClient
         _admission.Check(cancellationToken);
         if (target.Address is not InfisicalImportAddress { ImportId: not null } address)
         {
-            return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<InfisicalImport>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
         return ReadImportAsync(target, new(HttpMethod.Delete), maximum => InfisicalOperationBudget.Serialize(writer =>
         {
@@ -313,7 +315,7 @@ public sealed partial class InfisicalImportClient
         _admission.Check(cancellationToken);
         InfisicalDispatch.ValidateItemLimit(maximumItems);
         if (target.Address is not InfisicalImportAddress { ImportId: null } address)
-            return ValueTask.FromResult(SecretOutcome<InfisicalNativeList<InfisicalImport>>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<InfisicalNativeList<InfisicalImport>>.Failure(new SecretError(SecretErrorCode.Invalid)));
         return ReadImportAsync(target, new(HttpMethod.Get), null, null, null,
             ImportWireContext.Default.ListSecretImportsResult,
             result => ProjectListedImports(result, address, maximumItems),
@@ -329,7 +331,7 @@ public sealed partial class InfisicalImportClient
         _admission.Check(cancellationToken);
         InfisicalDispatch.ValidateItemLimit(maximumItems);
         if (target.Address is not InfisicalImportAddress { ImportId: null })
-            return ValueTask.FromResult(SecretOutcome<InfisicalImportedSecrets>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<InfisicalImportedSecrets>.Failure(new SecretError(SecretErrorCode.Invalid)));
         return InfisicalOperationBudget.RunWithBudgetAsync(_timing.Timeout, _timing.Clock, InfisicalOperation.Native,
             operationBudget => _dispatch.NativeResponseAsync(target, new(HttpMethod.Get, InfisicalNativeOperationKind.ReadImportedSecrets),
             null, null, null, (request, budget) => _dispatch.ReadResponseAsync<InfisicalImportedSecrets>(request, budget,
