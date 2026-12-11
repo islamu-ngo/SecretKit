@@ -29,7 +29,7 @@ public sealed class PortableInventoryTests
         await using IProviderFixture second = PortableReadTests.Create(azure);
         first.RejectUse = true;
         SecretOutcome<SecretInventory> result = await first.Inventory.InspectAsync(second.Scope());
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => result.Value).Throws<InvalidOperationException>();
     }
 

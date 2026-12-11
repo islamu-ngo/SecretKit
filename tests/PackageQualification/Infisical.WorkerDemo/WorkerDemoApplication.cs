@@ -75,7 +75,7 @@ internal static class WorkerDemoApplication
             Network = network
         }, token, input.LifetimeEvidence);
         if (!opened.IsSuccess)
-            return DemoOutput.Write(Category(opened.Status), 4);
+            return DemoOutput.Write(Category(opened.Error.Category), 4);
         await using InfisicalRuntimeSession runtime = opened.Value;
         InfisicalPeriodicTokenSession session = runtime.TokenSession;
         InfisicalConnection client = runtime.Connection;
@@ -83,9 +83,9 @@ internal static class WorkerDemoApplication
             new InfisicalSecretAddress(connection.Project, connection.Environment, connection.Folder, connection.Key));
 
         // Admission must finish before dependent services are constructed or started.
-        SecretStatus admission = await ReadRequiredSecretAsync(client, reference, cancellationToken);
-        if (admission != SecretStatus.Success)
-            return DemoOutput.Write(Category(admission), 4);
+        SecretError? admission = await ReadRequiredSecretAsync(client, reference, cancellationToken);
+        if (admission is not null)
+            return DemoOutput.Write(Category(admission.Category), 4);
         DemoOutput.Write("prepared", 0);
 
         // The application owns the aggregate; the host owns only opt-in maintenance.
@@ -95,13 +95,13 @@ internal static class WorkerDemoApplication
         return result == 0 ? DemoOutput.Write("stopped", 0) : result;
     }
 
-    private static async Task<SecretStatus> ReadRequiredSecretAsync(
+    private static async Task<SecretError?> ReadRequiredSecretAsync(
         InfisicalConnection client, SecretReference reference, CancellationToken cancellationToken)
     {
         var admission = await new InfisicalSecretClient(client).ReadAsync(reference, cancellationToken);
         if (admission.IsSuccess)
             admission.Value.Dispose();
-        return admission.Status;
+        return admission.Error;
     }
 
     private static IHost BuildHost(SecretWorker worker,
@@ -149,6 +149,6 @@ internal static class WorkerDemoApplication
         }
     }
 
-    private static string Category(SecretStatus status) => status == SecretStatus.RecoveryRequired
-        ? "recovery-required" : status.ToString().ToLowerInvariant();
+    internal static string Category(SecretErrorCategory category) => category == SecretErrorCategory.RecoveryRequired
+        ? "recovery-required" : category.ToString().ToLowerInvariant();
 }

@@ -15,11 +15,11 @@ public sealed class StalePolicyTests
         await using var coordinator = fixture.Create(policy);
         SecretGenerationObservation initial = await coordinator.EnableAsync();
         fixture.Time.Now += TimeSpan.FromMinutes(4);
-        fixture.ValidationFailure = SecretStatus.Invalid;
+        fixture.ValidationFailure = SecretErrorCode.Invalid;
 
         SecretGenerationObservation rejected = await coordinator.EnableAsync();
 
-        await Assert.That(rejected.LastStatus).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(rejected.LastErrorCode).IsEqualTo(SecretErrorCode.Invalid);
         await Assert.That(rejected.Active).IsEqualTo(policy == SecretGenerationStalePolicy.BoundedLastKnown);
         await Assert.That(fixture.Clients.Count).IsEqualTo(1);
         if (policy == SecretGenerationStalePolicy.BoundedLastKnown)
@@ -68,9 +68,9 @@ public sealed class StalePolicyTests
         var fixture = new RuntimeFixture { Value = "test-known" };
         await using var coordinator = fixture.Create();
         await coordinator.EnableAsync();
-        fixture.Failure = SecretStatus.Denied;
+        fixture.Failure = SecretErrorCode.Denied;
         SecretGenerationObservation denied = await coordinator.CheckAgainAsync();
-        await Assert.That(denied.LastStatus).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(denied.LastErrorCode).IsEqualTo(SecretErrorCode.Denied);
         await Assert.That(denied.Active).IsFalse();
         await Assert.That(fixture.Clients.Single().Disposed).IsTrue();
     }
@@ -82,7 +82,7 @@ public sealed class StalePolicyTests
         await using var coordinator = fixture.Create(SecretGenerationStalePolicy.BoundedLastKnown);
         SecretGenerationObservation initial = await coordinator.EnableAsync();
         fixture.Time.Now += TimeSpan.FromMinutes(4);
-        fixture.Failure = SecretStatus.Unavailable;
+        fixture.Failure = SecretErrorCode.Unavailable;
         SecretGenerationObservation stale = await coordinator.CheckAgainAsync();
         await Assert.That(stale.Freshness).IsEqualTo(SecretGenerationFreshness.Stale);
         await Assert.That(stale.UsableUntil).IsEqualTo(initial.UsableUntil);
@@ -120,7 +120,7 @@ public sealed class StalePolicyTests
         };
         await using var coordinator = fixture.Create();
         SecretGenerationObservation expired = await coordinator.EnableAsync();
-        await Assert.That(expired.LastStatus).IsEqualTo(SecretStatus.Expired);
+        await Assert.That(expired.LastErrorCode).IsEqualTo(SecretErrorCode.Expired);
         await Assert.That(coordinator.Acquire()).IsNull();
         await Assert.That(fixture.Clients.Single().Disposed).IsTrue();
     }
@@ -132,7 +132,7 @@ public sealed class StalePolicyTests
         await using var coordinator = fixture.Create(SecretGenerationStalePolicy.BoundedLastKnown);
         SecretGenerationObservation first = await coordinator.EnableAsync();
         fixture.Time.Now += TimeSpan.FromMinutes(4);
-        fixture.Failure = SecretStatus.Unknown;
+        fixture.Failure = SecretErrorCode.Unknown;
         await coordinator.CheckAgainAsync();
         fixture.Failure = null;
         fixture.Value = "test-fresh";

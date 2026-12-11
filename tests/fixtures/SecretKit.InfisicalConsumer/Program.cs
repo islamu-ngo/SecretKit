@@ -128,15 +128,13 @@ internal static class InstalledWorkflow
         using InfisicalSecretRead first = (await Read(200, SecretBody())).Value;
         Require(first.Material.Reveal() == Value && constructed == 1);
         SecretOutcome<InfisicalSecretRead> optional = await Read(404, "{}");
-        Require(optional.Status == SecretStatus.Unknown &&
-            optional.Reason == SecretFailureReason.NotFoundOrInaccessible &&
+        Require(optional.Error?.Code == SecretErrorCode.NotFoundOrInaccessible &&
             constructed == 1 && complete.First == Value);
         var readScope = client.CreateScope(Project, "test");
         SecretOutcome<SecretRead> scopedOptional = await wire.Exchange(
             () => readScope.ReadAsync(Key, deadline.Token).AsTask(),
             "GET", "/api/v4/secrets/" + Key, 404, "{}", Token);
-        Require(scopedOptional.Status == SecretStatus.Unknown &&
-            scopedOptional.Reason == SecretFailureReason.NotFoundOrInaccessible &&
+        Require(scopedOptional.Error?.Code == SecretErrorCode.NotFoundOrInaccessible &&
             !scopedOptional.TryGetValue(out _));
         scenarios.Add(new { id = "S09", subset = "two-required-denied-or-unestablished-no-construction", status = "passed" });
         scenarios.Add(new { id = "S10", subset = "separate-optional-ambiguity-preserves-required-consumer", status = "passed" });
@@ -147,15 +145,15 @@ internal static class InstalledWorkflow
             () => replacementSecrets.ReadNativeAsync(Reference(replacement), deadline.Token).AsTask(),
             "GET", "/api/v4/secrets/" + Key, 200, SecretBody(), Token)).Value;
         Require(first.Revision == same.Revision);
-        Require((await replacementSecrets.ReadNativeAsync(reference, deadline.Token)).Status == SecretStatus.Invalid);
+        Require((await replacementSecrets.ReadNativeAsync(reference, deadline.Token)).Error?.Code == SecretErrorCode.AuthorityMismatch);
         using InfisicalSecretRead drift = (await Read(200, SecretBody(version: 2))).Value;
         using InfisicalSecretRead recreated = (await Read(200, SecretBody(resource: "recreated-canary"))).Value;
         Require(first.Revision != drift.Revision && first.Revision != recreated.Revision);
         first.Dispose();
         Require(same.Material.Reveal() == Value);
-        Require((await Read(200, SecretBody(hidden: true))).Status == SecretStatus.Denied);
-        Require((await Read(200, SecretBody(version: 0))).Status == SecretStatus.Unknown);
-        Require((await Read(200, SecretBody(project: "foreign-canary"))).Status == SecretStatus.Invalid);
+        Require((await Read(200, SecretBody(hidden: true))).Error?.Code == SecretErrorCode.Denied);
+        Require((await Read(200, SecretBody(version: 0))).Error?.Code == SecretErrorCode.UncertainResponse);
+        Require((await Read(200, SecretBody(project: "foreign-canary"))).Error?.Code == SecretErrorCode.Invalid);
         scenarios.Add(new { id = "S03", subset = "exact-raw-value", status = "passed" });
         scenarios.Add(new { id = "S04", subset = "cross-client-version-and-recreation-revision", status = "passed" });
         scenarios.Add(new { id = "S05", subset = "foreign-authority-hidden-version-and-scope-rejection", status = "passed" });
@@ -189,14 +187,14 @@ internal static class InstalledWorkflow
         Require(!partialHit.IsComplete && partialHit.MaximumItems == 1 &&
             partialHit.Selection.Value.Version == "1" &&
             partialHit.Selection.Value.Reference.BelongsTo(client.Authority));
-        Require(!partialMiss.IsComplete && partialMiss.Selection.Status == SecretStatus.Unknown &&
+        Require(!partialMiss.IsComplete && partialMiss.Selection.Error?.Code == SecretErrorCode.NotFoundOrInaccessible &&
             completeMiss.IsComplete && completeMiss.MaximumItems == 2 &&
-            completeMiss.Selection.Status == SecretStatus.Unknown &&
-            deniedInspection.Status == SecretStatus.Denied && !deniedInspection.TryGetValue(out _));
+            completeMiss.Selection.Error?.Code == SecretErrorCode.NotFoundOrInaccessible &&
+            deniedInspection.Error?.Code == SecretErrorCode.Denied && !deniedInspection.TryGetValue(out _));
         Require(!JsonSerializer.Serialize(partialHit).Contains("inventory-material", StringComparison.Ordinal));
         string foreignInventory = inventoryBody.Replace(Project, "foreign-canary", StringComparison.Ordinal);
         Require((await wire.Exchange(() => clientInventory.InspectAsync(scope, deadline.Token).AsTask(),
-            "GET", "/api/v4/secrets", 200, foreignInventory, Token)).Status == SecretStatus.Invalid);
+            "GET", "/api/v4/secrets", 200, foreignInventory, Token)).Error?.Code == SecretErrorCode.InvalidResponse);
         scenarios.Add(new { id = "S06", subset = "metadata-query-scope-truncation-and-no-material", status = "passed" });
 
         using SecretMaterial update = SecretMaterial.FromText("installed-updated-canary");
@@ -210,13 +208,13 @@ internal static class InstalledWorkflow
         Require(pending.IsSuccess && pending.Value.Disposition == InfisicalChangeDisposition.SubmittedForApproval &&
             pendingReceipt.Evidence == DispatchEvidence.Pending);
         var rejectedReceipt = client.CreateReceipt(reference);
-        Require((await Change(rejectedReceipt, 403, "{}")).Status == SecretStatus.Denied &&
+        Require((await Change(rejectedReceipt, 403, "{}")).Error?.Code == SecretErrorCode.Denied &&
             rejectedReceipt.Evidence == DispatchEvidence.Rejected);
         var unknownReceipt = client.CreateReceipt(reference);
-        Require((await Change(unknownReceipt, 200, "{}")).Status == SecretStatus.Unknown &&
+        Require((await Change(unknownReceipt, 200, "{}")).Error?.Code == SecretErrorCode.UncertainResponse &&
             unknownReceipt.Evidence == DispatchEvidence.PossiblyDispatched);
-        Require((await clientSecrets.UpdateValueAsync(reference, update, unknownReceipt, deadline.Token)).Status ==
-            SecretStatus.Invalid);
+        Require((await clientSecrets.UpdateValueAsync(reference, update, unknownReceipt, deadline.Token)).Error?.Code ==
+            SecretErrorCode.Invalid);
         Require(update.Reveal() == "installed-updated-canary");
         scenarios.Add(new { id = "S12", subset = "applied-pending-rejected-unknown-no-replay", status = "passed" });
 
@@ -237,8 +235,7 @@ internal static class InstalledWorkflow
                 new SecretCollectionOptions(maximumSelections: 1, maximumMaterialBytes: 1024),
                 deadline.Token).AsTask(),
             "GET", "/api/v4/secrets/" + Key, 404, "{}", Token);
-        Require(!optionalPrepared.IsSuccess && optionalPrepared.Status == SecretStatus.Unknown &&
-            optionalPrepared.Reason == SecretFailureReason.NotFoundOrInaccessible);
+        Require(optionalPrepared.Error?.Code == SecretErrorCode.NotFoundOrInaccessible);
         Require(configuration["Application:Value"] == Value);
         Require((await wire.Exchange(() => requiredLoader.RefreshAsync(deadline.Token).AsTask(),
             "GET", "/api/v4/secrets/" + Key, 200, SecretBody(version: 2, value: "next-generation-canary"),
@@ -249,7 +246,7 @@ internal static class InstalledWorkflow
         using (SecretRead pinned = old.Read("required")) Require(pinned.Material.Reveal() == Value);
         Require(configuration["Application:Value"] == "next-generation-canary");
         Require((await wire.Exchange(() => requiredLoader.RefreshAsync(deadline.Token).AsTask(),
-            "GET", "/api/v4/secrets/" + Key, 403, "{}", Token)).Status == SecretStatus.Denied);
+            "GET", "/api/v4/secrets/" + Key, 403, "{}", Token)).Error?.Code == SecretErrorCode.Denied);
         using (SecretSnapshotHandle retained = requiredLoader.Acquire()) Require(retained.Generation == 2);
         requiredLoader.Dispose();
         old.Dispose();
@@ -261,15 +258,15 @@ internal static class InstalledWorkflow
         clock.Advance(TimeSpan.FromSeconds(20));
         Require((await wire.Exchange(() => session.RenewAsync(deadline.Token).AsTask(),
             "POST", "/api/v1/auth/token/renew", 200, TokenBody("installed-renewed-canary"), null,
-            body => body.GetProperty("accessToken").GetString() == Token)).Status == SecretStatus.Success);
+            body => body.GetProperty("accessToken").GetString() == Token)).IsSuccess);
         Require(session.LastRenewal?.Evidence == InfisicalRenewalEvidence.Applied);
         using (InfisicalAccessToken renewed = (await session.GetTokenAsync(deadline.Token)).Value)
             Require(renewed.Material.Reveal() == "installed-renewed-canary" &&
                 renewed.ExpiresAt == clock.GetUtcNow().AddSeconds(60));
         clock.Advance(TimeSpan.FromSeconds(61));
-        Require((await session.GetTokenAsync(deadline.Token)).Status == SecretStatus.RecoveryRequired);
+        Require((await session.GetTokenAsync(deadline.Token)).Error?.Code == SecretErrorCode.RecoveryRequired);
         Require(session.State == InfisicalTokenSessionState.Expired);
-        Require((await session.RenewAsync(deadline.Token)).Status == SecretStatus.RecoveryRequired);
+        Require((await session.RenewAsync(deadline.Token)).Error?.Code == SecretErrorCode.RecoveryRequired);
         scenarios.Add(new { id = "S07", subset = "login-bound-finite-lifetime-and-explicit-renewal", status = "passed" });
         scenarios.Add(new { id = "S08", subset = "expiry-requires-recovery-without-login-or-renewal", status = "passed" });
 #if HOSTING
@@ -319,9 +316,8 @@ internal static class InstalledWorkflow
                 secondStatus == 200 ? SecretBody(key: "secondary", value: "secondary-material-canary") : "{}", Token);
             if (!second.IsSuccess)
             {
-                Require(second.Status == (secondStatus == 403 ? SecretStatus.Denied : SecretStatus.Unknown));
-                if (secondStatus == 404)
-                    Require(second.Reason == SecretFailureReason.NotFoundOrInaccessible);
+                Require(second.Error.Code == (secondStatus == 403
+                    ? SecretErrorCode.Denied : SecretErrorCode.NotFoundOrInaccessible));
                 return null;
             }
             using InfisicalSecretRead requiredSecond = second.Value;

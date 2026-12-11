@@ -29,8 +29,8 @@ public sealed class PortableReadTests
         first.RejectUse = second.RejectUse = true;
         SecretOutcome<SecretRead> foreignFirst = await first.Reader.ReadAsync(second.Reference);
         SecretOutcome<SecretRead> foreignSecond = await second.Reader.ReadAsync(first.Reference);
-        await Assert.That(foreignFirst.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(foreignSecond.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(foreignFirst.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(foreignSecond.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => foreignFirst.Value).Throws<InvalidOperationException>();
         await Assert.That(() => foreignSecond.Value).Throws<InvalidOperationException>();
         first.RejectUse = second.RejectUse = false;
@@ -55,10 +55,10 @@ public sealed class PortableReadTests
         Task<SecretOutcome<SecretRead>> secondPending = second.Reader.ReadAsync(second.Reference, deadline.Token).AsTask();
         await Task.WhenAll(firstEntered.Task, secondEntered.Task).WaitAsync(deadline.Token);
         first.RejectUse = second.RejectUse = true;
-        await Assert.That((await first.Reader.ReadAsync(second.Reference, deadline.Token)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
-        await Assert.That((await second.Reader.ReadAsync(first.Reference, deadline.Token)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await first.Reader.ReadAsync(second.Reference, deadline.Token)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await second.Reader.ReadAsync(first.Reference, deadline.Token)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         first.RejectUse = second.RejectUse = false;
         release.SetResult();
         SecretOutcome<SecretRead>[] results = await Task.WhenAll(firstPending, secondPending);
@@ -89,19 +89,20 @@ public sealed class PortableReadTests
     }
 
     [Test]
-    [Arguments(false, 404, SecretStatus.Unknown)]
-    [Arguments(true, 404, SecretStatus.Absent)]
-    [Arguments(false, 403, SecretStatus.Denied)]
-    [Arguments(true, 403, SecretStatus.Denied)]
-    [Arguments(false, 503, SecretStatus.Unavailable)]
-    [Arguments(true, 503, SecretStatus.Unavailable)]
-    public async Task NativeFailuresExposeNoMaterial(bool azure, int status, SecretStatus expected)
+    [Arguments(false, 404, SecretErrorCategory.Unknown, SecretErrorCode.NotFoundOrInaccessible)]
+    [Arguments(true, 404, SecretErrorCategory.Absent, SecretErrorCode.Absent)]
+    [Arguments(false, 403, SecretErrorCategory.Denied, SecretErrorCode.Denied)]
+    [Arguments(true, 403, SecretErrorCategory.Denied, SecretErrorCode.Denied)]
+    [Arguments(false, 503, SecretErrorCategory.Unavailable, SecretErrorCode.Unavailable)]
+    [Arguments(true, 503, SecretErrorCategory.Unavailable, SecretErrorCode.Unavailable)]
+    public async Task NativeFailuresExposeNoMaterial(bool azure, int status, SecretErrorCategory expected, SecretErrorCode expectedCode)
     {
         await using IProviderFixture fixture = Create(azure);
         fixture.Wire.Respond = (_, _) => Task.FromResult(FixtureHandler.Json("{}", status));
         SecretOutcome<SecretRead> result = await fixture.Reader.ReadAsync(fixture.Reference);
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
         await Assert.That(() => result.Value).Throws<InvalidOperationException>();
+        await Assert.That(result.Error?.Code).IsEqualTo(expectedCode);
     }
 
     [Test]
@@ -111,10 +112,10 @@ public sealed class PortableReadTests
     {
         await using IProviderFixture fixture = Create(azure);
         fixture.Wire.Respond = (_, _) => Task.FromResult(fixture.ReadResponse("material", true));
-        await Assert.That((await fixture.Reader.ReadAsync(fixture.Reference)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await fixture.Reader.ReadAsync(fixture.Reference)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         fixture.Wire.Respond = (_, _) => Task.FromResult(fixture.ReadResponse(new string('x', 2048)));
         SecretOutcome<SecretRead> oversized = await fixture.Reader.ReadAsync(fixture.Reference);
-        await Assert.That(oversized.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(oversized.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => oversized.Value).Throws<InvalidOperationException>();
         fixture.Wire.Respond = (_, _) => Task.FromResult(FixtureHandler.Json("{"));
         SecretOutcome<SecretRead> malformed = await fixture.Reader.ReadAsync(fixture.Reference);

@@ -14,9 +14,9 @@ public sealed class AbsenceCharacterizationTests
     }
 
     [Test]
-    [Arguments(true, SecretStatus.Absent)]
-    [Arguments(false, SecretStatus.Unknown)]
-    public async Task RequiredReadThrowsWithTheProviderSpecific404Status(bool azure, SecretStatus expected)
+    [Arguments(true, SecretErrorCode.Absent)]
+    [Arguments(false, SecretErrorCode.NotFoundOrInaccessible)]
+    public async Task RequiredReadThrowsWithTheProviderSpecific404Status(bool azure, SecretErrorCode expected)
     {
         await using IProviderFixture fixture = PortableReadTests.Create(azure);
         fixture.Wire.Respond = (_, _) => Task.FromResult(FixtureHandler.Json("{}", 404));
@@ -25,6 +25,6 @@ public sealed class AbsenceCharacterizationTests
         try { using SecretRead result = await fixture.Reader.GetSecretAsync(fixture.Reference); }
         catch (SecretUnavailableException error) { failure = error; }
 
-        await Assert.That(failure?.Status).IsEqualTo(expected);
+        await Assert.That(failure?.Error?.Code).IsEqualTo(expected);
     }
 }

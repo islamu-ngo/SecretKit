@@ -312,7 +312,15 @@ public sealed class CandidateTests
     }
 
     [Test]
-    public async Task PreparationCopiesOneOriginalFamilyAndChecksSourceInventoryHashes()
+    [Arguments("src/SecretKit.Infisical/Client.cs")]
+    [Arguments("global.json")]
+    [Arguments("src/SecretKit.Infisical.Management/SecretKit.Infisical.Management.csproj")]
+    [Arguments("docs/internal/providers/infisical-management-descriptors.json")]
+    [Arguments("eng/openapi/GenerateManagementDescriptors.cs")]
+    [Arguments("eng/openapi/ManagementDescriptorTemplate.cs")]
+    [Arguments("eng/openapi/ManagementDescriptors.targets")]
+    [Arguments("eng/openapi/infisical-management-grants.tsv")]
+    public async Task PreparationCopiesOneOriginalFamilyAndChecksSourceInventoryHashes(string changedInput)
     {
         using var fixture = new ProducerFixture();
         string proposalDirectory = Path.Combine(fixture.Observations, "docs/internal/releases");
@@ -348,9 +356,13 @@ public sealed class CandidateTests
         await Assert.That(Directory.GetFiles(fixture.Output, "*.snupkg").Length).IsEqualTo(0);
         await Assert.That(File.Exists(Path.Combine(fixture.Output, "manifest.json"))).IsFalse();
         Directory.Delete(fixture.Output, recursive: true);
-        File.AppendAllText(Path.Combine(fixture.Observations, "src/SecretKit.Infisical/Client.cs"), "changed");
-        await Assert.That(() => Candidate.Prepare(fixture.Observations, fixture.Bundle.Root, fixture.Output,
+        string changed = Path.Combine(fixture.Observations, changedInput);
+        await Assert.That(File.Exists(changed)).IsTrue();
+        File.AppendAllText(changed, "changed");
+        var failure = await Assert.That(() => Candidate.Prepare(fixture.Observations, fixture.Bundle.Root, fixture.Output,
             TestBundle.Commit, 12, 1)).Throws<ReleaseException>();
+        await Assert.That(failure!.Message).IsEqualTo("candidate-admission-source");
+        await Assert.That(Directory.Exists(fixture.Output)).IsFalse();
     }
 
     private sealed class ProducerFixture : IDisposable

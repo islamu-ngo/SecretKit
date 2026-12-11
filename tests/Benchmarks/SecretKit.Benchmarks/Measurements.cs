@@ -139,7 +139,7 @@ internal static class Measurements
         using var prepared = (await PreparedSecretConfiguration.PrepareAsync(
             selections, options: CollectionOptions())).Value;
         using SecretRead copy = prepared.Read("key0");
-        bool optionalAbsent = prepared.ReadOutcome("optional").Status == SecretStatus.Absent;
+        bool optionalAbsent = prepared.ReadOutcome("optional").Error?.Code == SecretErrorCode.Absent;
         IConfigurationRoot configuration = prepared.Export(
             [.. Mapping(), new("optional", "Work:Optional")]);
         bool preparedNullPresent = configuration.Providers.Single().TryGet("Work:Optional", out string? optional) &&
@@ -225,7 +225,8 @@ internal static class Measurements
         try { await pending.WaitAsync(Bound); }
         catch (OperationCanceledException) { cancelled = true; }
         using var current = loader.Acquire();
-        return cancelled && current.Generation == old.Generation && loader.LastAttempt!.WasCanceled;
+        return cancelled && current.Generation == old.Generation &&
+            loader.LastAttempt?.State == SecretCollectionState.Canceled;
     }
 
     private static SecretCollectionOptions CollectionOptions() => new(
@@ -279,7 +280,7 @@ internal static class Measurements
             cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref Reads);
             if (((Address)reference.Address).Absent)
-                return SecretOutcome<SecretRead>.Failure(SecretStatus.Absent);
+                return SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Absent));
             if (Block)
             {
                 Entered.TrySetResult();

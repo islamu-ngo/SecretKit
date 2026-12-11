@@ -268,9 +268,9 @@ public sealed class RuntimeGenerationTests
     {
         var scope = (IDisposable)Activator.CreateInstance(WireType("WireMaterialScope"),
             BindingFlags.Instance | BindingFlags.NonPublic, binder: null, [64, false], culture: null)!;
-        var context = (JsonSerializerContext)scope.GetType().GetProperty("Context", BindingFlags.Instance | BindingFlags.NonPublic)!
+        var scopeOptions = (JsonSerializerOptions)scope.GetType().GetProperty("Options", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(scope)!;
-        options = new JsonSerializerOptions(context.Options);
+        options = new JsonSerializerOptions(scopeOptions);
         return scope;
     }
 
@@ -278,7 +278,8 @@ public sealed class RuntimeGenerationTests
         (JsonSerializerContext)Activator.CreateInstance(WireType("WireUnionContext"), options)!;
 
     private static JsonSerializerContext RuntimeContext(JsonSerializerOptions options) =>
-        (JsonSerializerContext)Activator.CreateInstance(WireType("RuntimeWireContext"), options)!;
+        (JsonSerializerContext)Activator.CreateInstance(typeof(InfisicalConnection).Assembly
+            .GetType("SecretKit.Infisical.Internal.RuntimeWireContext", throwOnError: true)!, options)!;
 
     private sealed class RejectStringConverter : JsonConverter<string>
     {

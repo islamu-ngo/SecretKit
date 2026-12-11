@@ -38,44 +38,44 @@ internal static class InstalledInfisical
             new(client.Authority, new InfisicalSecretAddress(selectedProject, environment, path, name, version));
         var selected = Reference(runtime, project);
         var delivered = await runtimeSecrets.ReadAsync(selected, deadline.Token);
-        Require(delivered.Status == SecretStatus.Success);
+        Require(delivered.IsSuccess);
         using var read = delivered.Value;
         Require(read.Material.Reveal() == expected);
         Require(int.TryParse(read.Observation.Version, NumberStyles.None, CultureInfo.InvariantCulture, out int version) && version > 0);
         var versioned = await runtimeSecrets.ReadAsync(Reference(runtime, project, version: version), deadline.Token);
-        Require(versioned.Status == SecretStatus.Success);
+        Require(versioned.IsSuccess);
         using (var exact = versioned.Value)
             Require(exact.Material.Reveal() == expected && exact.Observation.Version == read.Observation.Version);
 
         var concurrent = await Task.WhenAll(adminSecrets.ReadAsync(Reference(admin, project), deadline.Token).AsTask(),
             adminSecrets.ReadAsync(Reference(admin, otherProject), deadline.Token).AsTask());
-        Require(concurrent.All(result => result.Status == SecretStatus.Success));
+        Require(concurrent.All(result => result.IsSuccess));
         using (var first = concurrent[0].Value)
         using (var second = concurrent[1].Value)
             Require(first.Material.Reveal() == expected && second.Material.Reveal() == otherExpected && expected != otherExpected);
         // An Infisical 404 cannot distinguish a missing key from a concealed resource or route.
         var missing = await runtimeSecrets.ReadAsync(Reference(runtime, project, "SDK_ABSENT_VALUE"), deadline.Token);
-        Require(missing.Status == SecretStatus.Unknown && missing.Reason == SecretFailureReason.NotFoundOrInaccessible);
-        Require((await runtimeSecrets.ReadAsync(Reference(runtime, otherProject), deadline.Token)).Status == SecretStatus.Denied);
-        Require((await deniedSecrets.ReadAsync(Reference(denied, project), deadline.Token)).Status == SecretStatus.Denied);
+        Require(missing.Error?.Code == SecretErrorCode.NotFoundOrInaccessible);
+        Require((await runtimeSecrets.ReadAsync(Reference(runtime, otherProject), deadline.Token)).Error?.Category == SecretErrorCategory.Denied);
+        Require((await deniedSecrets.ReadAsync(Reference(denied, project), deadline.Token)).Error?.Category == SecretErrorCategory.Denied);
         var wrongEnvironment = await runtimeSecrets.ReadAsync(Reference(runtime, project, environment: "sdk-missing"), deadline.Token);
-        Require(wrongEnvironment.Status == SecretStatus.Unknown && wrongEnvironment.Reason == SecretFailureReason.NotFoundOrInaccessible);
+        Require(wrongEnvironment.Error?.Code == SecretErrorCode.NotFoundOrInaccessible);
         var wrongPath = await runtimeSecrets.ReadAsync(Reference(runtime, project, path: "/sdk-missing"), deadline.Token);
-        Require(wrongPath.Status == SecretStatus.Unknown && wrongPath.Reason == SecretFailureReason.NotFoundOrInaccessible);
+        Require(wrongPath.Error?.Code == SecretErrorCode.NotFoundOrInaccessible);
         using var replacement = SecretMaterial.FromText(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         var deniedTarget = Reference(runtime, project, "SDK_DENIED_PACKAGE_WRITE");
         var deniedReceipt = runtime.CreateReceipt(deniedTarget);
-        Require((await runtimeSecrets.CreateAsync(deniedTarget, replacement, deniedReceipt, deadline.Token)).Status == SecretStatus.Denied);
+        Require((await runtimeSecrets.CreateAsync(deniedTarget, replacement, deniedReceipt, deadline.Token)).Error?.Category == SecretErrorCategory.Denied);
         Require(deniedReceipt.Evidence == DispatchEvidence.Rejected);
         var scope = new InfisicalInventoryScope(admin.Authority, project, "dev", "/");
         var inventory = await adminInventory.InspectAsync(scope, deadline.Token);
-        Require(inventory.Status == SecretStatus.Success && inventory.Value.IsComplete && inventory.Value.Items.Count > 0);
+        Require(inventory.IsSuccess && inventory.Value.IsComplete && inventory.Value.Items.Count > 0);
         Console.WriteLine("INSTALLED_NATIVE_READ_WRITE_INVENTORY_AND_IDENTITIES_PASSED");
 
         var missingBootstrap = await BootstrapScenario.PrepareAsync(runtimeSecrets,
             new Dictionary<string, SecretReference> { ["consumer:required"] = Reference(runtime, project, "SDK_ABSENT_VALUE") },
             deadline.Token);
-        Require(!missingBootstrap.IsSuccess && missingBootstrap.Status == SecretStatus.Unknown);
+        Require(missingBootstrap.Error?.Code == SecretErrorCode.NotFoundOrInaccessible);
         var prepared = await BootstrapScenario.PrepareAsync(runtimeSecrets,
             new Dictionary<string, SecretReference> { ["consumer:required"] = selected }, deadline.Token);
         Require(prepared.IsSuccess);
@@ -98,7 +98,7 @@ internal static class InstalledInfisical
             [new("optional", false, [new KeyRequirement("optional", optional, DeliveryKind.Direct)])];
         var absent = await assessment.CheckAsync(scope, requirements, deadline.Token);
         Require(absent.CanProceed && !absent.Features.Single().CanEnable &&
-            absent.Features.Single().Keys.Single() is { State: AssessmentState.Unverified, ReadStatus: SecretStatus.Unknown });
+            absent.Features.Single().Keys.Single() is { State: AssessmentState.Unverified, ReadErrorCode: SecretErrorCode.NotFoundOrInaccessible });
         var optionalTarget = Reference(admin, project, "SDK_OPTIONAL_PACKAGE_VALUE");
         var optionalReceipt = admin.CreateReceipt(optionalTarget);
         Require((await adminSecrets.CreateAsync(optionalTarget, replacement, optionalReceipt, deadline.Token)).IsSuccess);

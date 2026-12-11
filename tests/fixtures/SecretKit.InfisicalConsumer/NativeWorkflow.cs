@@ -271,7 +271,7 @@ internal static class NativeWorkflow
         {
             var result = await new InfisicalSecretClient(deniedReader).ReadNativeAsync(Select(deniedReader, s.ReadKey), token);
             if (result.IsSuccess) result.Value.Dispose();
-            return result.Status == SecretStatus.Denied;
+            return result.Error?.Category == SecretErrorCategory.Denied;
         });
         using var material = SecretMaterial.FromText(Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)));
         using var replacementMaterial = SecretMaterial.FromText(Convert.ToHexString(
@@ -282,7 +282,7 @@ internal static class NativeWorkflow
             SecretReference reference = Select(reader, s.ReadKey);
             var receipt = reader.CreateReceipt(reference);
             var result = await readerSecrets.UpdateValueAsync(reference, material, receipt, token);
-            return result.Status == SecretStatus.Denied && receipt.Evidence == DispatchEvidence.Rejected;
+            return result.Error?.Category == SecretErrorCategory.Denied && receipt.Evidence == DispatchEvidence.Rejected;
         });
         InfisicalSecretRevision? writtenRevision = null;
         await Observe("create", () => Change(s.WriteKey, create: true, pending: false));
@@ -321,7 +321,7 @@ internal static class NativeWorkflow
                     var challenged = await readerSecrets.ReadNativeAsync(Foreign(reader), token);
                     if (challenged.IsSuccess) challenged.Value.Dispose();
                     foreignDenied = value.Material.Reveal() == issuance.ForeignValue &&
-                        challenged.Status == SecretStatus.Denied;
+                        challenged.Error?.Code == SecretErrorCode.Denied;
                 }
             }
             catch (OperationCanceledException) { }
@@ -340,7 +340,7 @@ internal static class NativeWorkflow
                 {
                     LocalTrialExchange started = await Exchange(id, "start", token);
                     Require(started.Issued is null || started.Issued.Id == id);
-                    report.SupplementalCases[index] = started.Status == SecretStatus.Success &&
+                    report.SupplementalCases[index] = started.IsSuccess &&
                         started.Effect == DispatchEvidence.Applied && started.Issued is { } trial ?
                         await NativeLifetimeTrials.RunAsync(trial, s, handler, timeProvider ?? TimeProvider.System,
                             (operation, ct) => Exchange(id, operation, ct),
@@ -450,7 +450,7 @@ internal static class NativeWorkflow
                     });
                     if (!auth.ObserveExpiry)
                         await Observe("renew-token", async () =>
-                            (await session.RenewAsync(token)).Status == SecretStatus.Success &&
+                            (await session.RenewAsync(token)).IsSuccess &&
                             session.LastRenewal?.Evidence == InfisicalRenewalEvidence.Applied);
                     else if (login.ExpiresIn <= TimeSpan.FromSeconds(45))
                         await Observe("expired-token", async () =>
@@ -466,7 +466,7 @@ internal static class NativeWorkflow
                             if (rejected.IsSuccess) rejected.Value.Dispose();
                             var local = await session.GetTokenAsync(token);
                             if (local.IsSuccess) local.Value.Dispose();
-                            return rejected.Status == SecretStatus.Denied && local.Status == SecretStatus.RecoveryRequired;
+                            return rejected.Error?.Code == SecretErrorCode.Denied && local.Error?.Code == SecretErrorCode.RecoveryRequired;
                         });
                 }
                 if (auth.RecoveryClientSecret is not null &&
@@ -496,7 +496,7 @@ internal static class NativeWorkflow
                             await using var recoveredSession = InfisicalPeriodicTokenSession.FromLogin(recovered, evidence,
                                 TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(10), network);
                             await Observe("renew-token", async () =>
-                                (await recoveredSession.RenewAsync(token)).Status == SecretStatus.Success &&
+                                (await recoveredSession.RenewAsync(token)).IsSuccess &&
                                 recoveredSession.LastRenewal?.Evidence == InfisicalRenewalEvidence.Applied);
                         }
                         return true;

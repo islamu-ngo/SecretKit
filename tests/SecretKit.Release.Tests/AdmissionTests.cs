@@ -45,6 +45,15 @@ public sealed class AdmissionTests
     [Arguments("eng/openapi/templates/Unreviewed.liquid", false)]
     [Arguments("eng/openapi/templates/../WireShape.liquid", false)]
     [Arguments("eng/openapi/DeriveWire.cs", true)]
+    [Arguments("global.json", true)]
+    [Arguments("src/SecretKit.Infisical.Management/SecretKit.Infisical.Management.csproj", true)]
+    [Arguments("docs/internal/providers/infisical-management-descriptors.json", true)]
+    [Arguments("eng/openapi/GenerateManagementDescriptors.cs", true)]
+    [Arguments("eng/openapi/ManagementDescriptorTemplate.cs", true)]
+    [Arguments("eng/openapi/ManagementDescriptors.targets", true)]
+    [Arguments("eng/openapi/infisical-management-grants.tsv", true)]
+    [Arguments("eng/openapi/ManagementGrantBinding.cs", false)]
+    [Arguments("eng/openapi/unknown-grants.tsv", false)]
     [Arguments("eng/openapi/DeriveRuntime.cs", false)]
     [Arguments("eng/openapi/nswag.management.json", true)]
     [Arguments("eng/openapi/infisical-wire-management.openapi.json", true)]
@@ -314,6 +323,24 @@ public sealed class AdmissionTests
             "implemented-subset", "Selected-authority owned material, not metadata-only visibility.",
             ["read-effect", "denied-read"], ["owned-environment", "runtime-identity", "observer-identity"])],
         ["Removed third-party connection/sync catalog; no callable compatibility aliases."]);
+
+    [Test]
+    [Arguments("global.json")]
+    [Arguments("src/SecretKit.Infisical.Management/SecretKit.Infisical.Management.csproj")]
+    [Arguments("docs/internal/providers/infisical-management-descriptors.json")]
+    [Arguments("eng/openapi/GenerateManagementDescriptors.cs")]
+    [Arguments("eng/openapi/ManagementDescriptorTemplate.cs")]
+    [Arguments("eng/openapi/ManagementDescriptors.targets")]
+    [Arguments("eng/openapi/infisical-management-grants.tsv")]
+    public async Task MissingDescriptorProductionInputCannotBeAdmitted(string path)
+    {
+        AdmissionInventory inventory = Example();
+        string[] members = inventory.Operations.Select(operation => operation.Member).ToArray();
+        Admission.Validate(inventory, members);
+        var missing = inventory with { Sources = inventory.Sources.Where(source => source.File != path).ToArray() };
+        var failure = await Assert.That(() => Admission.Validate(missing, members)).Throws<ReleaseException>();
+        await Assert.That(failure!.Message).IsEqualTo("admission-runtime-contract-inputs");
+    }
 
     [Test]
     public void CurrentAdmissionIsIndependentOfHistoricalResearchOrPassingCases()

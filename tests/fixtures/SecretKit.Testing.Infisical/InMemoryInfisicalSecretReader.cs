@@ -13,7 +13,7 @@ public sealed class InMemoryInfisicalSecretReader(TimeProvider? clock = null)
         ArgumentNullException.ThrowIfNull(scope);
         cancellationToken.ThrowIfCancellationRequested();
         if (scope is not InfisicalInventoryScope native)
-            return ValueTask.FromResult(SecretOutcome<SecretInventory>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<SecretInventory>.Failure(new(SecretErrorCode.Invalid)));
         return InspectCollection(scope, address => address is InfisicalSecretAddress item &&
             item.ProjectId == native.ProjectId && item.Environment == native.Environment &&
             item.Folder == native.Folder && item.Version is null &&

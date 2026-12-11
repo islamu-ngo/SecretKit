@@ -45,7 +45,7 @@ internal static class EnterpriseHardeningWorkflow
             using var large = SecretMaterial.FromText(new string('x', 2048));
             var receipt = client.CreateReceipt(reference);
             var rejected = await clientSecrets.UpdateValueAsync(reference, large, receipt, bound.Token);
-            Require(rejected.Reason == SecretFailureReason.RequestTooLarge &&
+            Require(rejected.Error?.Code == SecretErrorCode.RequestTooLarge &&
                 receipt.Evidence == DispatchEvidence.NotDispatched && wire.Requests == 0);
             Observe("S03", "selected-request-limit-before-dispatch");
 
@@ -55,8 +55,8 @@ internal static class EnterpriseHardeningWorkflow
                 wire.Advice = advice;
                 int before = wire.Requests;
                 var result = await clientSecrets.ReadAsync(reference, bound.Token);
-                Require(result.Status == SecretStatus.Throttled &&
-                    result.RetryAfter == (advice == "invalid" ? null : TimeSpan.FromHours(24)) &&
+                Require(result.Error is { Code: SecretErrorCode.Throttled } error &&
+                    error.RetryAfter == (advice == "invalid" ? null : TimeSpan.FromHours(24)) &&
                     wire.Requests == before + 1);
             }
             Observe("S12", "clamped-and-malformed-advice-without-retry");

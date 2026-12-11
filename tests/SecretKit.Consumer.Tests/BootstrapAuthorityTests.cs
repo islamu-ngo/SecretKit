@@ -9,10 +9,10 @@ namespace SecretKit.Consumer.Tests;
 public sealed class BootstrapAuthorityTests
 {
     [Test]
-    [Arguments(SecretValidity.Unknown, SecretStatus.Invalid)]
-    [Arguments(SecretValidity.Expired, SecretStatus.Expired)]
+    [Arguments(SecretValidity.Unknown, SecretErrorCode.Invalid)]
+    [Arguments(SecretValidity.Expired, SecretErrorCode.Expired)]
     public async Task UnprovenRequiredMaterialCannotBecomeBootstrapCandidate(
-        SecretValidity validity, SecretStatus expected)
+        SecretValidity validity, SecretErrorCode expected)
     {
         var reader = new Reader((reference, _) => ValueTask.FromResult(
             SecretOutcome<SecretRead>.Success(new(SecretMaterial.FromText(Material()),
@@ -21,32 +21,32 @@ public sealed class BootstrapAuthorityTests
         SecretOutcome<BootstrapCandidate> result = await BootstrapScenario.PrepareAsync(reader, Bindings(reader));
         if (result.IsSuccess) result.Value.Dispose();
 
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Code).IsEqualTo(expected);
     }
 
     [Test]
-    [Arguments(SecretStatus.Absent)]
-    [Arguments(SecretStatus.Denied)]
-    [Arguments(SecretStatus.Unavailable)]
-    public async Task RequiredFailureNeverConstructsDatabaseOrFallsBack(SecretStatus failure)
+    [Arguments(SecretErrorCode.Absent)]
+    [Arguments(SecretErrorCode.Denied)]
+    [Arguments(SecretErrorCode.Unavailable)]
+    public async Task RequiredFailureNeverConstructsDatabaseOrFallsBack(SecretErrorCode failure)
     {
         var reader = new Reader((reference, _) =>
-            ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(failure)));
+            ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(new SecretError(failure))));
         SecretOutcome<BootstrapCandidate> result = await BootstrapScenario.PrepareAsync(reader, Bindings(reader));
 
-        await Assert.That(result.Status).IsEqualTo(failure);
+        await Assert.That(result.Error?.Code).IsEqualTo(failure);
         await Assert.That(() => result.Value).Throws<InvalidOperationException>();
     }
 
     [Test]
-    [Arguments(SecretStatus.Absent)]
-    [Arguments(SecretStatus.Denied)]
-    public async Task IndependentOptionalFailureLeavesRequiredConsumerUsable(SecretStatus failure)
+    [Arguments(SecretErrorCode.Absent)]
+    [Arguments(SecretErrorCode.Denied)]
+    public async Task IndependentOptionalFailureLeavesRequiredConsumerUsable(SecretErrorCode failure)
     {
         var reader = new Reader((reference, _) => ValueTask.FromResult(Success(reference, "required")));
         using BootstrapCandidate required = (await BootstrapScenario.PrepareAsync(reader, Bindings(reader))).Value;
         var optionalReader = new Reader((_, _) =>
-            ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(failure)));
+            ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(new SecretError(failure))));
         await using var optional = new SecretGenerationCoordinator<IRuntimeIntegrationClient>(optionalReader, Bindings(optionalReader),
             (_, _) => throw new InvalidOperationException("Incomplete optional group reached construction."),
             SecretGenerationStalePolicy.FailClosed, TimeSpan.FromMinutes(1), TimeProvider.System);
@@ -57,7 +57,7 @@ public sealed class BootstrapAuthorityTests
         using SecretRead password = required.Read("Database:Password");
         await Assert.That(username.Material.Reveal()).IsEqualTo("required");
         await Assert.That(password.Material.Reveal()).IsEqualTo("required");
-        await Assert.That(checkedAgain.LastStatus).IsEqualTo(failure);
+        await Assert.That(checkedAgain.LastErrorCode).IsEqualTo(failure);
         await Assert.That(optional.Acquire()).IsNull();
     }
 
@@ -98,7 +98,7 @@ public sealed class BootstrapAuthorityTests
         var reader = new Reader((reference, _) => ValueTask.FromResult(ReferenceEquals(reference.Address, first)
             ? SecretOutcome<SecretRead>.Success(new SecretRead(material,
                 new SecretObservation(reference, null, DateTimeOffset.UtcNow, SecretValidity.Valid)))
-            : SecretOutcome<SecretRead>.Failure(SecretStatus.Denied)));
+            : SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.Denied))));
         var bindings = new Dictionary<string, SecretReference>
         {
             ["Database:Username"] = new(reader.Authority, first),
@@ -107,7 +107,7 @@ public sealed class BootstrapAuthorityTests
 
         SecretOutcome<BootstrapCandidate> result = await BootstrapScenario.PrepareAsync(reader, bindings);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.Denied);
         await Assert.That(() => material.Reveal()).Throws<ObjectDisposedException>();
     }
 
@@ -123,7 +123,7 @@ public sealed class BootstrapAuthorityTests
 
         SecretOutcome<BootstrapCandidate> result = await BootstrapScenario.PrepareAsync(reader, mappings);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.Invalid);
     }
 
     [Test]

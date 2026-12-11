@@ -103,7 +103,10 @@ public sealed class SharedSourceManifestTests
     {
         var start = new ProcessStartInfo("dotnet")
         {
-            WorkingDirectory = Root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            WorkingDirectory = Root,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
             ArgumentList = { "msbuild", $"src/{package}/{package}.csproj", "-nologo", "-p:Configuration=Release", "-getItem:Compile" }
         };
         if (overlay is not null) start.ArgumentList.Add("-p:CustomAfterMicrosoftCommonTargets=" + overlay);

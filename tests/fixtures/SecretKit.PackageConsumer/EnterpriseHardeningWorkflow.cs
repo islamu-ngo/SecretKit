@@ -14,6 +14,7 @@ internal static class EnterpriseHardeningWorkflow
 
     internal static async Task<int> RunAsync()
     {
+        string stage = "S03";
         try
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -33,10 +34,11 @@ internal static class EnterpriseHardeningWorkflow
                 var receipt = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
-                Require(result.Reason == SecretFailureReason.RequestTooLarge &&
+                Require(result.Error?.Code == SecretErrorCode.RequestTooLarge &&
                     receipt.Evidence == DispatchEvidence.NotDispatched && tokens.Requests == 0 && wire.Requests == 0);
             }
             Observe("S03", "management-selected-limit-before-credential-acquisition");
+            stage = "S13";
             foreach (string number in new[] { "9007199254740993", "0.12345678901234567890123456789", "1e999" })
             {
                 wire.Body = "{\"identityTokenAuth\":{\"id\":\"" + Identity + "\",\"identityId\":\"" + Identity +
@@ -53,6 +55,7 @@ internal static class EnterpriseHardeningWorkflow
                 else Require(!returned.TryGetInt64(out _) && !returned.TryGetDecimal(out _));
             }
             Observe("S13", "management-exact-large-integral-fraction-and-exponent-tokens");
+            stage = "S12";
             foreach (int status in new[] { 429, 503 })
             {
                 wire.Status = status;
@@ -62,12 +65,14 @@ internal static class EnterpriseHardeningWorkflow
                 var grant = authority.IssueGrant(request.OperationId, request.Target);
                 int before = wire.Requests;
                 var result = await client.ExecuteAsync(request, authority, grant, receipt, deadline.Token);
-                Require(result.Status == (status == 429 ? SecretStatus.Throttled : SecretStatus.Unavailable) &&
-                    result.RetryAfter == TimeSpan.FromHours(24));
-                Require((await client.ExecuteAsync(request, authority, grant, receipt, deadline.Token)).Status ==
-                    SecretStatus.Invalid && wire.Requests == before + 1);
+                Require(result.Error is { } error &&
+                    error.Code == (status == 429 ? SecretErrorCode.Throttled : SecretErrorCode.Unavailable) &&
+                    error.RetryAfter == TimeSpan.FromHours(24));
+                Require((await client.ExecuteAsync(request, authority, grant, receipt, deadline.Token)).Error?.Code ==
+                    SecretErrorCode.Invalid && wire.Requests == before + 1);
             }
             Observe("S12", "management-advice-clamp-and-no-mutation-replay");
+            stage = "S02";
             wire.Status = 200;
             wire.Advice = null;
             wire.LoseResponse = true;
@@ -77,12 +82,13 @@ internal static class EnterpriseHardeningWorkflow
                 var grant = authority.IssueGrant(request.OperationId, request.Target);
                 int before = wire.Requests;
                 var result = await client.ExecuteAsync(request, authority, grant, receipt, deadline.Token);
-                Require(result.Status == SecretStatus.Unknown && receipt.Evidence == DispatchEvidence.PossiblyDispatched);
-                Require((await client.ExecuteAsync(request, authority, grant, receipt, deadline.Token)).Status ==
-                    SecretStatus.Invalid && wire.Requests == before + 1);
+                Require(result.Error?.Code == SecretErrorCode.Unknown && receipt.Evidence == DispatchEvidence.PossiblyDispatched);
+                Require((await client.ExecuteAsync(request, authority, grant, receipt, deadline.Token)).Error?.Code ==
+                    SecretErrorCode.Invalid && wire.Requests == before + 1);
             }
             Observe("S02", "management-response-loss-retains-uncertainty-and-rejects-replay");
 
+            stage = "S10";
             using var azureWire = new Wire();
             using var http = new HttpClient(azureWire);
             using var azureTransport = new HttpClientTransport(http);
@@ -92,15 +98,22 @@ internal static class EnterpriseHardeningWorkflow
             azureWire.Body = """
                 {"value":"azure-value-canary","id":"https://foreign.vault.azure.net/secrets/fixture/0123456789abcdef0123456789abcdef","attributes":{"enabled":true}}
                 """;
-            Require((await azure.ReadAsync(reference, deadline.Token)).Status == SecretStatus.Invalid);
+            Require((await azure.ReadAsync(reference, deadline.Token)).Error?.Code == SecretErrorCode.InvalidResponse);
             Observe("S10", "azure-foreign-returned-coordinate-rejects-material");
+            stage = "S11";
             azureWire.LoseResponse = true;
-            Require((await azure.ReadAsync(reference, deadline.Token)).Status == SecretStatus.Unavailable);
+            var readFailure = await azure.ReadAsync(reference, deadline.Token);
+            stage = $"S11/read/{readFailure.Error?.Code}";
+            // The installed Azure SDK surfaces this fixture exception as an
+            // unavailable response, not as a raw HttpRequestException.
+            Require(readFailure.Error?.Code == SecretErrorCode.Unavailable);
             using var value = SecretMaterial.FromText("azure-value-canary");
             var azureReceipt = azure.CreateReceipt(reference);
             var lost = await azure.SetSecretAsync(new AzureSetSecretRequest(reference, value), azureReceipt, deadline.Token);
-            Require(lost.Status == SecretStatus.Unknown && azureReceipt.Evidence == DispatchEvidence.PossiblyDispatched);
+            stage = $"S11/mutation/{lost.Error?.Code}/{azureReceipt.Evidence}";
+            Require(lost.Error?.Code == SecretErrorCode.Unknown && azureReceipt.Evidence == DispatchEvidence.PossiblyDispatched);
             Observe("S11", "azure-transport-failure-read-versus-mutation-uncertainty");
+            stage = "S05";
             const string statusUrl = "https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/operations/55555555-5555-5555-5555-555555555555?api-version=2026-02-01";
             int mutations = 0;
             int phase = 0;
@@ -133,13 +146,16 @@ internal static class EnterpriseHardeningWorkflow
             var started = await administration.PurgeDeletedVaultAsync(scope, purgeReceipt, deadline.Token);
             Require(started.IsSuccess);
             using var original = started.Value;
-            Require(await original.CheckStatusAsync(deadline.Token) == SecretStatus.Pending);
+            var pending = await original.CheckStatusAsync(deadline.Token);
+            Require(pending.IsSuccess && pending.Value == NativeProvisioningState.Pending);
             phase = 1;
-            Require(await original.CheckStatusAsync(deadline.Token) == SecretStatus.Denied &&
+            Require((await original.CheckStatusAsync(deadline.Token)).Error?.Code == SecretErrorCode.Denied &&
                 original.State == NativeProvisioningState.Pending);
             Observe("S05", "denied-status-does-not-poison-original-azure-handle");
+            stage = "S06";
             phase = 2;
-            Require(await original.CheckStatusAsync(deadline.Token) == SecretStatus.Success &&
+            var terminal = await original.CheckStatusAsync(deadline.Token);
+            Require(terminal.IsSuccess && terminal.Value == NativeProvisioningState.Succeeded &&
                 original.State == NativeProvisioningState.Succeeded && mutations == 1 &&
                 purgeReceipt.Evidence == DispatchEvidence.Pending);
             Observe("S06", "later-original-handle-terminal-evidence-without-new-mutation");
@@ -158,7 +174,7 @@ internal static class EnterpriseHardeningWorkflow
         }
         catch
         {
-            Console.Error.WriteLine("Enterprise hardening workflow failed; protected diagnostics withheld.");
+            Console.Error.WriteLine($"Enterprise hardening workflow failed at {stage}; protected diagnostics withheld.");
             return 1;
         }
     }

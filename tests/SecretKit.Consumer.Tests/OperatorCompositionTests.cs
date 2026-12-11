@@ -10,12 +10,12 @@ namespace SecretKit.Consumer.Tests;
 public sealed class OperatorCompositionTests
 {
     [Test]
-    [Arguments("", SecretStatus.Success, 2)]
-    [Arguments("conflict", SecretStatus.Success, 2)]
-    [Arguments("lost", SecretStatus.Unknown, 1)]
-    [Arguments("wrong-child", SecretStatus.Unknown, 1)]
+    [Arguments("", null, 2)]
+    [Arguments("conflict", null, 2)]
+    [Arguments("lost", SecretErrorCategory.Unknown, 1)]
+    [Arguments("wrong-child", SecretErrorCategory.Unknown, 1)]
     public async Task ExplicitPathKeepsEachReceiptAndStopsAfterUncertainCreation(string fault,
-        SecretStatus expected, int created)
+        SecretErrorCategory? expected, int created)
     {
         using var wire = new FolderWire(fault);
         using var material = SecretMaterial.FromText("operator-admin");
@@ -24,9 +24,9 @@ public sealed class OperatorCompositionTests
         var authority = new InfisicalNativeAuthority(client.Authority, tokens, "project", "dev");
         var receipts = new List<MutationReceipt>();
 
-        SecretStatus result = await CreateReviewedPathAsync(client, authority, receipts);
+        SecretError? result = await CreateReviewedPathAsync(client, authority, receipts);
 
-        await Assert.That(result).IsEqualTo(expected);
+        await Assert.That(result?.Category).IsEqualTo(expected);
         await Assert.That(wire.Folders.Count).IsEqualTo(created);
         await Assert.That(receipts.Count).IsEqualTo(created);
         await Assert.That(receipts[0].Evidence).IsEqualTo(fault switch
@@ -35,12 +35,12 @@ public sealed class OperatorCompositionTests
             "conflict" or "wrong-child" => DispatchEvidence.Conflict,
             _ => DispatchEvidence.Applied
         });
-        if (result == SecretStatus.Success)
+        if (result is null)
             await Assert.That(wire.Folders.ContainsKey("/parent/child")).IsTrue();
     }
 
     // This executable host recipe creates two explicitly reviewed segments, not an SDK auto-create policy.
-    private static async Task<SecretStatus> CreateReviewedPathAsync(InfisicalConnection client,
+    private static async Task<SecretError?> CreateReviewedPathAsync(InfisicalConnection client,
         InfisicalNativeAuthority authority, List<MutationReceipt> receipts)
     {
         string parent = "/";
@@ -51,10 +51,10 @@ public sealed class OperatorCompositionTests
             var scope = new SecretReference(client.Authority,
                 new InfisicalFolderAddress("project", "dev", OperatorWorkflow.EnvironmentId, parent));
             var listed = await new InfisicalInventoryClient(client).ListFoldersAsync(scope, maximumItems: 10, cancellationToken: budget.Token);
-            if (!listed.IsSuccess) return listed.Status;
-            if (!listed.Value.IsComplete) return SecretStatus.Unknown;
+            if (!listed.IsSuccess) return listed.Error;
+            if (!listed.Value.IsComplete) return new SecretError(SecretErrorCode.Unknown);
             var existing = listed.Value.Items.Where(item => item.Name == name && item.Path == expectedPath).ToArray();
-            if (existing.Length > 1) return SecretStatus.Unknown;
+            if (existing.Length > 1) return new SecretError(SecretErrorCode.Unknown);
             if (existing.Length == 0)
             {
                 var target = new SecretReference(client.Authority,
@@ -64,26 +64,26 @@ public sealed class OperatorCompositionTests
                 var created = await new InfisicalPolicyClient(client).CreateFolderAsync(target, authority, receipt, cancellationToken: budget.Token);
                 if (!created.IsSuccess)
                 {
-                    if (created.Status != SecretStatus.Conflict || receipt.Evidence != DispatchEvidence.Conflict)
-                        return created.Status;
+                    if (created.Error!.Category != SecretErrorCategory.Conflict || receipt.Evidence != DispatchEvidence.Conflict)
+                        return created.Error;
                     // One explicit bounded inspection may resolve confirmed conflict; never replay creation.
                     var inspected = await new InfisicalInventoryClient(client).ListFoldersAsync(scope, maximumItems: 10, cancellationToken: budget.Token);
                     if (!inspected.IsSuccess || !inspected.Value.IsComplete ||
                         inspected.Value.Items.Count(item => item.Name == name && item.Path == expectedPath) != 1)
-                        return SecretStatus.Unknown;
+                        return new SecretError(SecretErrorCode.Unknown);
                 }
-                else if (created.Value.Path != expectedPath) return SecretStatus.Unknown;
+                else if (created.Value.Path != expectedPath) return new SecretError(SecretErrorCode.Unknown);
             }
             parent = expectedPath;
         }
-        return SecretStatus.Success;
+        return null;
     }
 
     [Test]
-    [Arguments(false, SecretStatus.Success, DispatchEvidence.Applied)]
-    [Arguments(true, SecretStatus.Unknown, DispatchEvidence.PossiblyDispatched)]
+    [Arguments(false, null, DispatchEvidence.Applied)]
+    [Arguments(true, SecretErrorCategory.Unknown, DispatchEvidence.PossiblyDispatched)]
     public async Task OneItemDeleteRetainsReceiptWhenAcknowledgmentIsLost(bool loseResponse,
-        SecretStatus expected, DispatchEvidence evidence)
+        SecretErrorCategory? expected, DispatchEvidence evidence)
     {
         using var wire = new DeleteWire(loseResponse);
         using var material = SecretMaterial.FromText("operator-admin");
@@ -96,7 +96,8 @@ public sealed class OperatorCompositionTests
 
         var result = await new InfisicalSecretClient(client).DeleteSecretsAsync(target, items, authority, receipt);
 
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.IsSuccess).IsEqualTo(expected is null);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
         await Assert.That(receipt.Items.Single().Evidence).IsEqualTo(evidence);
         await Assert.That(wire.Exists).IsFalse();
         await Assert.That(wire.Deletes).IsEqualTo(1);

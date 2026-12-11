@@ -191,7 +191,7 @@ public sealed class ActivationRevisionTests
         catch (InvalidOperationException exception) { failure = exception; }
         await Assert.That(failure).IsNotNull();
         await Assert.That(failure!.ToString().Contains(canary, StringComparison.Ordinal)).IsFalse();
-        await Assert.That(coordinator.Observe().LastStatus).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(coordinator.Observe().LastErrorCode).IsEqualTo(SecretErrorCode.Unknown);
         await Assert.That(async () => await coordinator.DisposeAsync()).Throws<InvalidOperationException>();
         await Assert.That(client.AsynchronousDisposals).IsEqualTo(1);
     }
@@ -244,7 +244,7 @@ public sealed class ActivationRevisionTests
         try
         {
             SecretGenerationObservation result = await coordinator.CheckAgainAsync();
-            await Assert.That(result.LastStatus).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(result.LastErrorCode).IsEqualTo(SecretErrorCode.Unknown);
             await Assert.That(result.Active).IsFalse();
         }
         finally
@@ -326,7 +326,7 @@ public sealed class ActivationRevisionTests
         SecretGenerationObservation checkedAgain = await coordinator.CheckAgainAsync();
 
         await Assert.That(checkedAgain.DesiredEnabled).IsTrue();
-        await Assert.That(checkedAgain.LastStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(checkedAgain.LastAttemptState).IsEqualTo(SecretCollectionState.Succeeded);
         await Assert.That(checkedAgain.Active).IsFalse();
         await Assert.That(coordinator.Acquire()).IsNull();
         await Assert.That(fixture.Clients.Single().Disposed).IsTrue();
@@ -356,7 +356,7 @@ public sealed class ActivationRevisionTests
         finally { release.TrySetResult(); }
         await enable.WaitAsync(TimeSpan.FromSeconds(10));
 
-        await Assert.That(checkedAgain.LastStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(checkedAgain.LastAttemptState).IsEqualTo(SecretCollectionState.Succeeded);
         await using SecretGenerationLease<IRuntimeIntegrationClient>? lease = coordinator.Acquire();
         await Assert.That(lease).IsNotNull();
         await Assert.That(await lease!.ExecuteAsync(static (client, token) => client.ExecuteAsync(token)))
@@ -372,7 +372,7 @@ public sealed class ActivationRevisionTests
         var fixture = new RuntimeFixture();
         await using var coordinator = fixture.Create();
         SecretGenerationObservation absent = await coordinator.EnableAsync();
-        await Assert.That(absent.LastStatus).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(absent.LastErrorCode).IsEqualTo(SecretErrorCode.Absent);
         await Assert.That(coordinator.Acquire()).IsNull();
         fixture.Value = "new-test-credential";
         await Assert.That(coordinator.Observe().Active).IsFalse();
@@ -389,7 +389,7 @@ public sealed class ActivationRevisionTests
         var fixture = new RuntimeFixture { Value = "test-first" };
         await using var coordinator = fixture.Create();
         SecretGenerationObservation prepared = await coordinator.CheckAgainAsync();
-        await Assert.That(prepared.LastStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(prepared.LastAttemptState).IsEqualTo(SecretCollectionState.Succeeded);
         await Assert.That(prepared.Active).IsFalse();
         await Assert.That(fixture.Clients.Single().Disposed).IsTrue();
         fixture.Value = "test-second";
@@ -500,15 +500,17 @@ public sealed class ActivationRevisionTests
     }
 
     [Test]
-    [Arguments(SecretStatus.Pending)]
-    [Arguments(SecretStatus.Denied)]
-    [Arguments(SecretStatus.Unavailable)]
-    [Arguments(SecretStatus.Unknown)]
-    public async Task ReadOutcomesRemainDistinctAndDoNotConstructClients(SecretStatus status)
+    [Arguments(SecretErrorCode.Pending)]
+    [Arguments(SecretErrorCode.Denied)]
+    [Arguments(SecretErrorCode.Unavailable)]
+    [Arguments(SecretErrorCode.Unknown)]
+    public async Task ReadOutcomesRemainDistinctAndDoNotConstructClients(SecretErrorCode status)
     {
         var fixture = new RuntimeFixture { Failure = status };
         await using var coordinator = fixture.Create();
-        await Assert.That((await coordinator.EnableAsync()).LastStatus).IsEqualTo(status);
+        var result = await coordinator.EnableAsync();
+        await Assert.That(result.LastAttemptState).IsEqualTo(SecretCollectionState.Failed);
+        await Assert.That(result.LastErrorCode).IsEqualTo(status);
         await Assert.That(fixture.Clients.Count).IsEqualTo(0);
         await Assert.That(coordinator.Acquire()).IsNull();
     }
@@ -516,9 +518,9 @@ public sealed class ActivationRevisionTests
     [Test]
     public async Task AppValidatorOwnsAcceptanceAndCanRejectReadableCredential()
     {
-        var fixture = new RuntimeFixture { Value = "test-rejected", ValidationFailure = SecretStatus.Invalid };
+        var fixture = new RuntimeFixture { Value = "test-rejected", ValidationFailure = SecretErrorCode.Invalid };
         await using var coordinator = fixture.Create();
-        await Assert.That((await coordinator.EnableAsync()).LastStatus).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await coordinator.EnableAsync()).LastErrorCode).IsEqualTo(SecretErrorCode.Invalid);
         await Assert.That(coordinator.Acquire()).IsNull();
     }
 
@@ -588,7 +590,7 @@ public sealed class ActivationRevisionTests
                 return ValueTask.FromResult(SecretOutcome<IRuntimeIntegrationClient>.Success(
                     new RuntimeFixture.Client("invalid-partial")));
             }, SecretGenerationStalePolicy.FailClosed, TimeSpan.FromMinutes(1), fixture.Time);
-        await Assert.That((await coordinator.EnableAsync()).LastStatus).IsEqualTo(SecretStatus.Absent);
+        await Assert.That((await coordinator.EnableAsync()).LastErrorCode).IsEqualTo(SecretErrorCode.Absent);
         await Assert.That(validated).IsFalse();
         await Assert.That(coordinator.Acquire()).IsNull();
     }
@@ -611,7 +613,8 @@ public sealed class ActivationRevisionTests
         await Assert.That(async () => await coordinator.EnableAsync(cancellation.Token))
             .Throws<OperationCanceledException>();
         await Assert.That(client.Disposed).IsTrue();
-        await Assert.That(coordinator.Observe().LastStatus).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(coordinator.Observe().LastAttemptState).IsEqualTo(SecretCollectionState.Canceled);
+        await Assert.That(coordinator.Observe().LastErrorCode).IsNull();
         await Assert.That(coordinator.Acquire()).IsNull();
     }
 }
@@ -635,9 +638,9 @@ internal sealed class RuntimeFixture
             if (BeforeRead is { } barrier) await barrier(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (ReferenceEquals(reference, AbsentReference))
-                return SecretOutcome<SecretRead>.Failure(SecretStatus.Absent);
-            if (owner.Failure is { } failure) return SecretOutcome<SecretRead>.Failure(failure);
-            if (owner.Value is null) return SecretOutcome<SecretRead>.Failure(SecretStatus.Absent);
+                return SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.Absent));
+            if (owner.Failure is { } failure) return SecretOutcome<SecretRead>.Failure(new SecretError(failure));
+            if (owner.Value is null) return SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.Absent));
             return SecretOutcome<SecretRead>.Success(new(SecretMaterial.FromText(owner.Value),
                 new(reference, null, owner.Time.Now, SecretValidity.Valid, owner.Expiry)));
         }
@@ -664,8 +667,8 @@ internal sealed class RuntimeFixture
     internal Clock Time { get; } = new();
     internal ControlledReader Reader { get; }
     internal string? Value;
-    internal SecretStatus? Failure;
-    internal SecretStatus? ValidationFailure;
+    internal SecretErrorCode? Failure;
+    internal SecretErrorCode? ValidationFailure;
     internal DateTimeOffset? Expiry;
     internal bool ValidatedWithIntendedAuthority;
     internal Func<CancellationToken, Task>? BeforeValidation;
@@ -685,7 +688,7 @@ internal sealed class RuntimeFixture
         ValidatedWithIntendedAuthority = read.Observation.Reference.BelongsTo(Reader.Authority);
         string identity = read.Material.Reveal();
         if (BeforeValidation is { } barrier) await barrier(cancellationToken);
-        if (ValidationFailure is { } failure) return SecretOutcome<IRuntimeIntegrationClient>.Failure(failure);
+        if (ValidationFailure is { } failure) return SecretOutcome<IRuntimeIntegrationClient>.Failure(new SecretError(failure));
         var client = new Client(identity);
         Clients.Add(client);
         return SecretOutcome<IRuntimeIntegrationClient>.Success(client);

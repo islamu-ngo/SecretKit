@@ -49,17 +49,16 @@ public sealed class ReviewedChangeTests
             DispatchEvidence.Applied, DispatchEvidence.Applied, DispatchEvidence.Applied,
             DispatchEvidence.Pending, DispatchEvidence.Conflict, DispatchEvidence.PossiblyDispatched
         ];
-        SecretStatus[] status =
+        SecretErrorCode?[] codes =
         [
-            SecretStatus.Success, SecretStatus.Success, SecretStatus.Success,
-            SecretStatus.Pending, SecretStatus.Conflict, SecretStatus.Unknown
+            null, null, null, null, SecretErrorCode.Conflict, SecretErrorCode.UncertainResponse
         ];
         for (int index = 0; index < results.Count; index++)
         {
             await Assert.That(results[index].Index).IsEqualTo(index);
             await Assert.That(ReferenceEquals(results[index].Receipt, held[index])).IsTrue();
             await Assert.That(results[index].Evidence).IsEqualTo(evidence[index]);
-            await Assert.That(results[index].Status).IsEqualTo(status[index]);
+            await Assert.That(results[index].ErrorCode).IsEqualTo(codes[index]);
             await Assert.That(results[index].Progress).IsEqualTo(ReviewedChangeProgress.Completed);
         }
 
@@ -75,8 +74,8 @@ public sealed class ReviewedChangeTests
         await Assert.That(conflict.Material.Reveal()).IsEqualTo("preserved");
         await Assert.That(uncertain.Material.Reveal()).IsEqualTo(material.Reveal());
         await Assert.That(uncertain.Observation.Version).IsEqualTo("1");
-        await Assert.That((await new InfisicalSecretClient(fixture.Infisical).ReadAsync(fixture.InfisicalTarget("pending-canary"))).Status)
-            .IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await new InfisicalSecretClient(fixture.Infisical).ReadAsync(fixture.InfisicalTarget("pending-canary"))).Error?.Code)
+            .IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
         foreach (object model in selected.Cast<object>().Concat(results).Append(scenario))
         {
             await Assert.That(JsonSerializer.Serialize(model).Contains("canary", StringComparison.Ordinal)).IsFalse();
@@ -88,11 +87,21 @@ public sealed class ReviewedChangeTests
     public async Task WorkerQueueBackpressureKeepsCorrelationWhenLaterItemsFinishFirst()
     {
         await using var fixture = new NativeFixture();
+        // A single Azure client serializes its writes. Use separate clients to
+        // observe the scenario's own worker limit at the transport boundary.
+        using var secondClient = fixture.CreateAzureClient();
+        using var thirdClient = fixture.CreateAzureClient();
+        using var fourthClient = fixture.CreateAzureClient();
+        AzureKeyVaultClient[] clients = [fixture.Azure, secondClient, thirdClient, fourthClient];
         using var material = SecretMaterial.FromText("material-canary");
         string[] names = ["first", "second", "third", "fourth"];
         Gate[] gates = names.Select(fixture.HoldAzure).ToArray();
-        var scenario = new ReviewedChangesScenario(names.Select(name =>
-            ReviewedChange.AzureSet(ReviewApproval.Approved, fixture.Azure, fixture.AzureTarget(name), material)), 2);
+        var scenario = new ReviewedChangesScenario(names.Select((name, index) =>
+        {
+            AzureKeyVaultClient selected = clients[index];
+            return ReviewedChange.AzureSet(ReviewApproval.Approved, selected,
+                new(selected.Authority, new AzureSecretAddress(name)), material);
+        }), 2);
 
         Task<IReadOnlyList<ReviewedChangeResult>> execution = scenario.ExecuteAsync();
         await Task.WhenAll(gates[0].Entered.Task, gates[1].Entered.Task).WaitAsync(Deadline);
@@ -142,7 +151,7 @@ public sealed class ReviewedChangeTests
         {
             await Assert.That(row.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
             await Assert.That(row.Progress).IsEqualTo(ReviewedChangeProgress.Canceled);
-            await Assert.That(row.Status).IsNull();
+            await Assert.That(row.ErrorCode).IsNull();
         }
 
         await Assert.That(fixture.AzureState.IsEmpty).IsTrue();
@@ -175,11 +184,11 @@ public sealed class ReviewedChangeTests
         await Assert.That(receipts[0].Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(scenario.Results[0].Progress).IsEqualTo(ReviewedChangeProgress.Completed);
         await Assert.That(receipts[1].Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That(scenario.Results[1].Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(scenario.Results[1].ErrorCode).IsNull();
         await Assert.That(scenario.Results[1].Progress).IsEqualTo(ReviewedChangeProgress.Canceled);
         await Assert.That(receipts[2].Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(scenario.Results[2].Progress).IsEqualTo(ReviewedChangeProgress.Canceled);
-        await Assert.That(scenario.Results[2].Status).IsNull();
+        await Assert.That(scenario.Results[2].ErrorCode).IsNull();
         ISecretReader reader = azure ? fixture.Azure : new InfisicalSecretClient(fixture.Infisical);
         SecretReference held = azure ? fixture.AzureTarget("held") : fixture.InfisicalTarget("held");
         using SecretRead read = (await reader.ReadAsync(held)).Value;
@@ -187,9 +196,8 @@ public sealed class ReviewedChangeTests
         await Assert.That(read.Observation.Version).IsEqualTo(azure ? 1.ToString("x32") : "1");
         SecretReference queued = azure ? fixture.AzureTarget("queued") : fixture.InfisicalTarget("queued");
         var queuedRead = await reader.ReadAsync(queued);
-        await Assert.That(queuedRead.Status).IsEqualTo(azure ? SecretStatus.Absent : SecretStatus.Unknown);
-        if (!azure)
-            await Assert.That(queuedRead.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+        await Assert.That(queuedRead.Error?.Code).IsEqualTo(azure
+            ? SecretErrorCode.Absent : SecretErrorCode.NotFoundOrInaccessible);
         // The consumer batch is single-run; this does not assert provider parity for unsent receipts.
         await Assert.That(async () => await scenario.ExecuteAsync()).Throws<InvalidOperationException>();
     }
@@ -239,11 +247,11 @@ public sealed class ReviewedChangeTests
 
         IReadOnlyList<ReviewedChangeResult> results = await scenario.ExecuteAsync().WaitAsync(Deadline);
 
-        await Assert.That(results[0].Status).IsEqualTo(SecretStatus.Denied);
-        await Assert.That(results[1].Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(results[0].ErrorCode).IsEqualTo(SecretErrorCode.Denied);
+        await Assert.That(results[1].ErrorCode).IsEqualTo(SecretErrorCode.Invalid);
         await Assert.That(results[1].Receipt is null).IsTrue();
-        await Assert.That(results[2].Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(results[3].Status).IsEqualTo(SecretStatus.Unsupported);
+        await Assert.That(results[2].ErrorCode).IsEqualTo(SecretErrorCode.Invalid);
+        await Assert.That(results[3].ErrorCode).IsEqualTo(SecretErrorCode.Unsupported);
         await Assert.That(results.Take(4).All(row => row.Evidence == DispatchEvidence.NotDispatched)).IsTrue();
         await Assert.That(results[4].Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(fixture.AzureState.Keys.Single()).IsEqualTo("allowed");
@@ -260,7 +268,7 @@ public sealed class ReviewedChangeTests
 
         IReadOnlyList<ReviewedChangeResult> rows = await scenario.ExecuteAsync().WaitAsync(Deadline);
 
-        await Assert.That(rows[0].Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(rows[0].ErrorCode).IsEqualTo(SecretErrorCode.Unknown);
         await Assert.That(rows[0].Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(rows[1].Evidence).IsEqualTo(DispatchEvidence.Applied);
         using SecretRead lost = (await fixture.Azure.ReadAsync(fixture.AzureTarget("lost"))).Value;
@@ -338,10 +346,11 @@ public sealed class ReviewedChangeTests
             Infisical = new InfisicalConnection(origin, new Tokens(),
                 new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
             _azureHttp = new HttpClient(new AzureHandler(this));
-            Azure = new AzureKeyVaultClient(Vault, new Credential(), new HttpClientTransport(_azureHttp));
+            Azure = CreateAzureClient();
             _accept = AcceptAsync();
         }
 
+        public AzureKeyVaultClient CreateAzureClient() => new(Vault, new Credential(), new HttpClientTransport(_azureHttp));
         public SecretReference InfisicalTarget(string name) =>
             new(Infisical.Authority, new InfisicalSecretAddress("project-canary", "env-canary", "/folder-canary", name));
         public SecretReference AzureTarget(string name) => new(Azure.Authority, new AzureSecretAddress(name));

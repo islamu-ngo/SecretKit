@@ -25,7 +25,7 @@ public sealed class OperatorPreflightTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(OperatorWorkflow.Organization, "project")));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.AutoCapitalization.IsPresent).IsEqualTo(present);
         await Assert.That(result.Value.AutoCapitalization.IsNull).IsEqualTo(nil);
         if (present && !nil)
@@ -45,7 +45,7 @@ public sealed class OperatorPreflightTests
 
         var result = await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "dev", "/"));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Entries[0].IsRotatedSecret).IsEqualTo(expected);
         await Assert.That(provider.RuntimeReads).IsEqualTo(0);
         await Assert.That(result.Value.Entries[0].Revision is not null).IsTrue();
@@ -62,13 +62,13 @@ public sealed class OperatorPreflightTests
         var inventory = await new InfisicalInventoryClient(client).InspectNativeAsync(new(client.Authority, "project", "dev", "/", includeImports: true));
         var read = await new InfisicalSecretClient(client).ReadAsync(inventory.Value.Entries[0].Reference!);
 
-        await Assert.That(inventory.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(inventory.IsSuccess).IsTrue();
         await Assert.That(inventory.Value.IsComplete).IsTrue();
         var imported = inventory.Value.Entries.Single(entry => entry.Origin == InfisicalInventoryOrigin.Imported);
         await Assert.That(imported.Reference is null).IsTrue();
         await Assert.That(imported.Revision is null).IsTrue();
         await Assert.That(imported.SourcePath).IsEqualTo("/source");
-        await Assert.That(read.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(read.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(provider.ApplyAttempts).IsEqualTo(0);
     }
 }

@@ -32,9 +32,9 @@ public sealed class TestTokenSource(TimeProvider? clock = null) : IInfisicalToke
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_material is null)
-                return ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Failure(SecretStatus.Denied));
+                return ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Failure(new(SecretErrorCode.Denied)));
             if (_clock.GetUtcNow() >= _expiresAt)
-                return ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Failure(SecretStatus.Expired));
+                return ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Failure(new(SecretErrorCode.CredentialExpired)));
             return ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Success(new(_material.Copy(), _expiresAt)));
         }
     }

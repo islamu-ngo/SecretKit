@@ -14,15 +14,15 @@ public sealed class AssessmentScenarioTests
     public async Task AdministratorVisibilityDoesNotGrantRuntimePermission()
     {
         var admin = new ControlledInventory();
-        var intended = new ControlledReader { Status = SecretStatus.Denied };
+        var intended = new ControlledReader { ErrorCode = SecretErrorCode.Denied };
         var scenario = new AssessmentScenario(admin, intended);
 
         AssessmentReport report = await scenario.CheckAsync(admin.Scope, Selection(intended, required: true));
 
         await Assert.That(report.Inventory.VisibleItems).IsEqualTo(1);
-        await Assert.That(report.Inventory.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(report.Inventory.IsSuccess).IsTrue();
         await Assert.That(report.Features[0].Keys[0].State).IsEqualTo(AssessmentState.Denied);
-        await Assert.That(report.Features[0].Keys[0].ReadStatus).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(report.Features[0].Keys[0].ReadErrorCode).IsEqualTo(SecretErrorCode.Denied);
         await Assert.That(report.CanProceed).IsFalse();
         await Assert.That(report.Features[0].CanEnable).IsFalse();
     }
@@ -33,7 +33,7 @@ public sealed class AssessmentScenarioTests
     public async Task ConsumerRequiredPolicyControlsWhetherAbsenceBlocks(bool required, bool canProceed)
     {
         var admin = new ControlledInventory();
-        var intended = new ControlledReader { Status = SecretStatus.Absent };
+        var intended = new ControlledReader { ErrorCode = SecretErrorCode.Absent };
 
         AssessmentReport report = await new AssessmentScenario(admin, intended)
             .CheckAsync(admin.Scope, Selection(intended, required));
@@ -51,7 +51,7 @@ public sealed class AssessmentScenarioTests
         {
             Read = (reference, _) => ValueTask.FromResult(
                 reference.Address is AzureSecretAddress { Name: "missing" }
-                    ? SecretOutcome<SecretRead>.Failure(SecretStatus.Absent)
+                    ? SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Absent))
                     : Success(reference))
         };
         FeatureRequirement[] requirements =
@@ -73,23 +73,23 @@ public sealed class AssessmentScenarioTests
     }
 
     [Test]
-    [Arguments(SecretStatus.Unavailable)]
-    [Arguments(SecretStatus.Unknown)]
-    [Arguments(SecretStatus.Throttled)]
-    [Arguments(SecretStatus.ContractNotEstablished)]
-    [Arguments(SecretStatus.Unsupported)]
-    [Arguments(SecretStatus.EntitlementUnavailable)]
-    [Arguments(SecretStatus.RecoveryRequired)]
-    public async Task UnverifiedOutcomesPreserveBoundedProviderStatus(SecretStatus status)
+    [Arguments(SecretErrorCode.Unavailable)]
+    [Arguments(SecretErrorCode.Unknown)]
+    [Arguments(SecretErrorCode.Throttled)]
+    [Arguments(SecretErrorCode.ContractNotEstablished)]
+    [Arguments(SecretErrorCode.Unsupported)]
+    [Arguments(SecretErrorCode.EntitlementUnavailable)]
+    [Arguments(SecretErrorCode.RecoveryRequired)]
+    public async Task UnverifiedOutcomesPreserveExactProviderError(SecretErrorCode code)
     {
         var admin = new ControlledInventory();
-        var intended = new ControlledReader { Status = status };
+        var intended = new ControlledReader { ErrorCode = code };
 
         AssessmentReport report = await new AssessmentScenario(admin, intended)
             .CheckAsync(admin.Scope, Selection(intended));
 
         await Assert.That(report.Features[0].Keys[0].State).IsEqualTo(AssessmentState.Unverified);
-        await Assert.That(report.Features[0].Keys[0].ReadStatus).IsEqualTo(status);
+        await Assert.That(report.Features[0].Keys[0].ReadErrorCode).IsEqualTo(code);
         await Assert.That(report.CanProceed).IsFalse();
     }
 
@@ -129,9 +129,10 @@ public sealed class AssessmentScenarioTests
         AssessmentReport report = await new AssessmentScenario(admin, intended).CheckAsync(admin.Scope, requirements);
 
         await Assert.That(report.Features[0].Keys[0].State).IsEqualTo(AssessmentState.Unverified);
-        await Assert.That(report.Features[0].Keys[0].ReadStatus).IsNull();
+        await Assert.That(report.Features[0].Keys[0].ReadErrorCode).IsNull();
+        await Assert.That(report.Features[0].Keys[0].ReadSucceeded).IsFalse();
         await Assert.That(report.Features[0].Keys[1].State).IsEqualTo(AssessmentState.Indirect);
-        await Assert.That(report.Features[0].Keys[1].ReadStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(report.Features[0].Keys[1].ReadSucceeded).IsTrue();
         await Assert.That(report.CanProceed).IsFalse();
     }
 
@@ -154,7 +155,7 @@ public sealed class AssessmentScenarioTests
                 address.Version == 7 && address.Resolution == resolution &&
                 address.IncludeImports == includeImports
                     ? Success(reference)
-                    : SecretOutcome<SecretRead>.Failure(SecretStatus.Invalid))
+                    : SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Invalid)))
         };
         var reference = new SecretReference(intended.Authority,
             new InfisicalSecretAddress("project", "test", "/selected", "key", 7, resolution, includeImports));
@@ -162,7 +163,7 @@ public sealed class AssessmentScenarioTests
         AssessmentReport report = await new AssessmentScenario(admin, intended).CheckAsync(admin.Scope,
             [new FeatureRequirement("feature", true, [new("key", reference, DeliveryKind.Direct)])]);
 
-        await Assert.That(report.Features[0].Keys[0].ReadStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(report.Features[0].Keys[0].ReadSucceeded).IsTrue();
         await Assert.That(report.Features[0].Keys[0].State).IsEqualTo(state);
         await Assert.That(report.CanProceed).IsEqualTo(state == AssessmentState.Ready);
     }
@@ -177,7 +178,7 @@ public sealed class AssessmentScenarioTests
             Read = (reference, _) => ValueTask.FromResult(
                 reference.Address is AzureSecretAddress { Name: "selected" } address && address.Version == version
                     ? Success(reference)
-                    : SecretOutcome<SecretRead>.Failure(SecretStatus.Absent))
+                    : SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Absent)))
         };
         var reference = new SecretReference(intended.Authority, new AzureSecretAddress("selected", version));
 
@@ -198,29 +199,29 @@ public sealed class AssessmentScenarioTests
         AssessmentReport report = await new AssessmentScenario(admin, intended).CheckAsync(admin.Scope,
             [new FeatureRequirement("feature", true, [new("key", reference, DeliveryKind.Direct)])]);
 
-        await Assert.That(report.Features[0].Keys[0].ReadStatus).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(report.Features[0].Keys[0].ReadErrorCode).IsEqualTo(SecretErrorCode.AuthorityMismatch);
         await Assert.That(report.Features[0].Keys[0].State).IsEqualTo(AssessmentState.Unusable);
         await Assert.That(report.CanProceed).IsFalse();
     }
 
     [Test]
-    [Arguments(SecretStatus.Success, false)]
-    [Arguments(SecretStatus.Denied, false)]
-    [Arguments(SecretStatus.Unavailable, false)]
-    public async Task IncompleteOrFailedInventoryDoesNotDetermineRuntimeDelivery(SecretStatus status, bool complete)
+    [Arguments(null, false)]
+    [Arguments(SecretErrorCode.Denied, false)]
+    [Arguments(SecretErrorCode.Unavailable, false)]
+    public async Task IncompleteOrFailedInventoryDoesNotDetermineRuntimeDelivery(SecretErrorCode? error, bool complete)
     {
-        var admin = new ControlledInventory { Status = status, Complete = complete, Visible = false };
+        var admin = new ControlledInventory { ErrorCode = error, Complete = complete, Visible = false };
         var intended = new ControlledReader();
 
         AssessmentReport report = await new AssessmentScenario(admin, intended)
             .CheckAsync(admin.Scope, Selection(intended));
 
-        await Assert.That(report.Inventory.Status).IsEqualTo(status);
+        await Assert.That(report.Inventory.ErrorCode).IsEqualTo(error);
         await Assert.That(report.Inventory.IsComplete).IsFalse();
         await Assert.That(report.Inventory.IsPointInTime).IsFalse();
         await Assert.That(report.Features[0].Keys[0].State).IsEqualTo(AssessmentState.Ready);
         await Assert.That(report.CanProceed).IsTrue();
-        if (status == SecretStatus.Success)
+        if (error is null)
         {
             await Assert.That(report.Inventory.VisibleItems).IsEqualTo(0);
             await Assert.That(report.Inventory.StartedAt).IsEqualTo(ObservedAt);
@@ -232,15 +233,15 @@ public sealed class AssessmentScenarioTests
     public async Task CheckAgainAndRefreshReplaceAbsenceAndLaterDenialWithFreshEvidence()
     {
         var admin = new ControlledInventory { Visible = false };
-        var intended = new ControlledReader { Status = SecretStatus.Absent };
+        var intended = new ControlledReader { ErrorCode = SecretErrorCode.Absent };
         var scenario = new AssessmentScenario(admin, intended);
         FeatureRequirement[] requirements = Selection(intended, required: false);
         AssessmentReport absent = await scenario.CheckAsync(admin.Scope, requirements);
 
         admin.Visible = true;
-        intended.Status = SecretStatus.Success;
+        intended.ErrorCode = null;
         AssessmentReport available = await scenario.CheckAsync(admin.Scope, requirements);
-        intended.Status = SecretStatus.Denied;
+        intended.ErrorCode = SecretErrorCode.Denied;
         AssessmentReport denied = await scenario.CheckAsync(admin.Scope, requirements);
 
         await Assert.That(absent.Inventory.VisibleItems).IsEqualTo(0);
@@ -306,7 +307,7 @@ public sealed class AssessmentScenarioTests
             {
                 entered.SetResult();
                 await release.Task.WaitAsync(token);
-                return SecretOutcome<SecretInventory>.Failure(SecretStatus.Unavailable);
+                return SecretOutcome<SecretInventory>.Failure(new(SecretErrorCode.Unavailable));
             }
         };
         var intended = new ControlledReader();
@@ -414,7 +415,7 @@ public sealed class AssessmentScenarioTests
     {
         public SecretAuthority Authority { get; } = new();
         public AzureInventoryScope Scope => new(Authority);
-        public SecretStatus Status { get; set; } = SecretStatus.Success;
+        public SecretErrorCode? ErrorCode { get; set; }
         public bool Complete { get; set; } = true;
         public bool Visible { get; set; } = true;
         public Func<CancellationToken, ValueTask<SecretOutcome<SecretInventory>>>? Inspect { get; init; }
@@ -425,7 +426,7 @@ public sealed class AssessmentScenarioTests
             cancellationToken.ThrowIfCancellationRequested();
             if (!scope.BelongsTo(Authority))
             {
-                return ValueTask.FromResult(SecretOutcome<SecretInventory>.Failure(SecretStatus.Invalid));
+                return ValueTask.FromResult(SecretOutcome<SecretInventory>.Failure(new(SecretErrorCode.AuthorityMismatch)));
             }
 
             if (Inspect is not null)
@@ -436,16 +437,16 @@ public sealed class AssessmentScenarioTests
             SecretObservation[] items = Visible
                 ? [new(new(Authority, new AzureSecretAddress("selected")), null, ObservedAt, SecretValidity.Unknown)]
                 : [];
-            return ValueTask.FromResult(Status == SecretStatus.Success
-                ? SecretOutcome<SecretInventory>.Success(new(items, ObservedAt, ObservedAt.AddMinutes(1), Complete))
-                : SecretOutcome<SecretInventory>.Failure(Status));
+            return ValueTask.FromResult(ErrorCode is { } code
+                ? SecretOutcome<SecretInventory>.Failure(new(code))
+                : SecretOutcome<SecretInventory>.Success(new(items, ObservedAt, ObservedAt.AddMinutes(1), Complete)));
         }
     }
 
     private sealed class ControlledReader : ISecretReader
     {
         public SecretAuthority Authority { get; } = new();
-        public SecretStatus Status { get; set; } = SecretStatus.Success;
+        public SecretErrorCode? ErrorCode { get; set; }
         public SecretValidity Validity { get; init; } = SecretValidity.Valid;
         public Func<SecretReference, CancellationToken, ValueTask<SecretOutcome<SecretRead>>>? Read { get; set; }
         public SecretMaterial? LastMaterial { get; private set; }
@@ -456,7 +457,7 @@ public sealed class AssessmentScenarioTests
             cancellationToken.ThrowIfCancellationRequested();
             if (!reference.BelongsTo(Authority))
             {
-                return ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(SecretStatus.Invalid));
+                return ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.AuthorityMismatch)));
             }
 
             if (Read is not null)
@@ -464,9 +465,9 @@ public sealed class AssessmentScenarioTests
                 return Read(reference, cancellationToken);
             }
 
-            if (Status != SecretStatus.Success)
+            if (ErrorCode is { } code)
             {
-                return ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(Status));
+                return ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(new(code)));
             }
 
             SecretOutcome<SecretRead> outcome = Success(reference, Validity);
@@ -481,10 +482,10 @@ public sealed class AssessmentScenarioTests
 
         public ValueTask<SecretOutcome<SecretInventory>> InspectAsync(SecretInventoryScope scope,
             CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(SecretOutcome<SecretInventory>.Failure(SecretStatus.Denied));
+            ValueTask.FromResult(SecretOutcome<SecretInventory>.Failure(new(SecretErrorCode.Denied)));
 
         public ValueTask<SecretOutcome<SecretRead>> ReadAsync(SecretReference reference,
             CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(SecretStatus.Denied));
+            ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Denied)));
     }
 }

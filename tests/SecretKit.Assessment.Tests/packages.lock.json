@@ -187,9 +187,9 @@
       "providerassessment": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.AzureKeyVault": "[0.1.0-preview.1, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )",
-          "SecretKit.Infisical": "[0.1.0-preview.1, )"
+          "SecretKit.AzureKeyVault": "[0.1.0-preview.2, )",
+          "SecretKit.Core": "[0.1.0-preview.2, )",
+          "SecretKit.Infisical": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.azurekeyvault": {
@@ -197,7 +197,7 @@
         "dependencies": {
           "Azure.Core": "[1.63.0, )",
           "Azure.Security.KeyVault.Secrets": "[4.11.2, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.core": {
@@ -206,7 +206,7 @@
       "secretkit.infisical": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "Azure.Core": {

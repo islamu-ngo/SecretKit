@@ -8,24 +8,23 @@ public class InMemorySecretReader : ISecretReader, IDisposable
     private readonly object _gate = new();
     private readonly Dictionary<object, (SecretAddress Address, SecretMaterial Material)> _values = [];
     private readonly TimeProvider _clock;
-    private SecretStatus? _failure;
+    private SecretError? _failure;
     private bool _disposed;
 
     public InMemorySecretReader(TimeProvider? clock = null) => _clock = clock ?? TimeProvider.System;
 
     public SecretAuthority Authority { get; } = new();
 
-    public SecretStatus? Failure
+    public SecretErrorCode? Failure
     {
-        get { lock (_gate) return _failure; }
+        get { lock (_gate) return _failure?.Code; }
         set
         {
-            if (value is { } status && (status == SecretStatus.Success || !Enum.IsDefined(status)))
-                throw new ArgumentOutOfRangeException(nameof(value));
+            SecretError? error = value is { } code ? new(code) : null;
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                _failure = value;
+                _failure = error;
             }
         }
     }
@@ -65,10 +64,10 @@ public class InMemorySecretReader : ISecretReader, IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            SecretStatus status = Find(reference, out SecretMaterial? value);
-            return ValueTask.FromResult(status == SecretStatus.Success
+            SecretError? error = Find(reference, out SecretMaterial? value);
+            return ValueTask.FromResult(error is null
                 ? SecretOutcome<SecretRead>.Success(new(value!.Copy(), Observe(reference)))
-                : SecretOutcome<SecretRead>.Failure(status));
+                : SecretOutcome<SecretRead>.Failure(error));
         }
     }
 
@@ -80,10 +79,10 @@ public class InMemorySecretReader : ISecretReader, IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            SecretStatus status = Find(reference, out _);
-            return ValueTask.FromResult(status == SecretStatus.Success
+            SecretError? error = Find(reference, out _);
+            return ValueTask.FromResult(error is null
                 ? SecretOutcome<SecretObservation>.Success(Observe(reference))
-                : SecretOutcome<SecretObservation>.Failure(status));
+                : SecretOutcome<SecretObservation>.Failure(error));
         }
     }
 
@@ -97,7 +96,7 @@ public class InMemorySecretReader : ISecretReader, IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!scope.BelongsTo(Authority))
-                return ValueTask.FromResult(SecretOutcome<SecretInventory>.Failure(SecretStatus.Invalid));
+                return ValueTask.FromResult(SecretOutcome<SecretInventory>.Failure(new(SecretErrorCode.AuthorityMismatch)));
             if (_failure is { } failure)
                 return ValueTask.FromResult(SecretOutcome<SecretInventory>.Failure(failure));
             DateTimeOffset now = _clock.GetUtcNow();
@@ -108,15 +107,15 @@ public class InMemorySecretReader : ISecretReader, IDisposable
         }
     }
 
-    private SecretStatus Find(SecretReference reference, out SecretMaterial? value)
+    private SecretError? Find(SecretReference reference, out SecretMaterial? value)
     {
         value = null;
-        if (!reference.BelongsTo(Authority) || SelectKey(reference.Address) is not { } key)
-            return SecretStatus.Invalid;
-        if (_failure is { } status) return status;
-        if (!_values.TryGetValue(key, out var entry)) return SecretStatus.Absent;
+        if (!reference.BelongsTo(Authority)) return new(SecretErrorCode.AuthorityMismatch);
+        if (SelectKey(reference.Address) is not { } key) return new(SecretErrorCode.Invalid);
+        if (_failure is { } error) return error;
+        if (!_values.TryGetValue(key, out var entry)) return new(SecretErrorCode.Absent);
         value = entry.Material;
-        return SecretStatus.Success;
+        return null;
     }
 
     private SecretObservation Observe(SecretReference reference) =>

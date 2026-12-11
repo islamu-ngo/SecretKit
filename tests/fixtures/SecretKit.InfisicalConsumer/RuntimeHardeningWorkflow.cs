@@ -68,8 +68,9 @@ internal static class IntegrationQualityWorkflow
                 };
                 int before = pipeline.Requests;
                 var failed = await clientSecrets.ReadAsync(reference, bound.Token);
-                Require(failed.Status == (status == 429 ? SecretStatus.Throttled : SecretStatus.Unavailable) &&
-                    failed.RetryAfter == TimeSpan.FromSeconds(3) && pipeline.Requests == before + 1);
+                Require(failed.Error is { } error &&
+                    error.Code == (status == 429 ? SecretErrorCode.Throttled : SecretErrorCode.Unavailable) &&
+                    error.RetryAfter == TimeSpan.FromSeconds(3) && pipeline.Requests == before + 1);
             }
             Observe(3, "429-and-503-delta-advice-with-one-dispatch");
             pipeline.Reply = (_, _) => throw new HttpRequestException("hostile-error-canary");
@@ -102,7 +103,7 @@ internal static class IntegrationQualityWorkflow
                 return Task.FromResult(Response(200, SecretBody()));
             };
             var late = await clientSecrets.ReadAsync(reference, bound.Token);
-            Require(late.Status == SecretStatus.Unavailable && late.Reason == SecretFailureReason.DeadlineExceeded);
+            Require(late.Error?.Code == SecretErrorCode.DeadlineExceeded);
             Observe(6, "pre-canceled-caller-and-late-read-deadline-publication");
 
             using var bootstrap = SecretMaterial.FromText("bootstrap-canary");
@@ -255,25 +256,25 @@ internal static class IntegrationQualityWorkflow
             new("required", reader, reader.Reference(0)),
             new("optional", reader, reader.Reference(1), SecretPresencePolicy.Optional)
         ];
-        reader.OptionalStatus = SecretStatus.Absent;
+        reader.OptionalError = SecretErrorCode.Absent;
         using (var loader = new SecretSnapshotLoader(mixed))
         {
             Require((await loader.RefreshAsync(token)).IsSuccess);
             using var generation = loader.Acquire();
             using var present = generation.Read("required");
-            Require(present.Material.Reveal() == "first" && generation.ReadOutcome("optional").Status == SecretStatus.Absent);
-            reader.OptionalStatus = SecretStatus.Denied;
-            Require((await loader.RefreshAsync(token)).Status == SecretStatus.Denied);
+            Require(present.Material.Reveal() == "first" && generation.ReadOutcome("optional").Error?.Code == SecretErrorCode.Absent);
+            reader.OptionalError = SecretErrorCode.Denied;
+            Require((await loader.RefreshAsync(token)).Error?.Code == SecretErrorCode.Denied);
             using var retained = loader.Acquire();
             Require(retained.Generation == generation.Generation);
         }
         Observe(11, "mixed-presence-accepts-only-optional-absence-and-retains-on-denial");
-        reader.OptionalStatus = SecretStatus.Success;
+        reader.OptionalError = null;
         using (var loader = new SecretSnapshotLoader([mixed[1]]))
         {
             Require((await loader.RefreshAsync(token)).IsSuccess);
             using var old = loader.Acquire();
-            reader.OptionalStatus = SecretStatus.Absent;
+            reader.OptionalError = SecretErrorCode.Absent;
             Require((await loader.RefreshAsync(token)).IsSuccess);
             using var absent = loader.Acquire();
             Require(absent.Count == 0 && absent.SelectionCount == 1 && absent.Generation > old.Generation);
@@ -297,20 +298,20 @@ internal static class IntegrationQualityWorkflow
                 // A completed value executes the loader's classification synchronously,
                 // before RefreshAsync returns. No continuation ordering is assumed.
                 return ordinal == 1
-                    ? ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(SecretStatus.Denied))
+                    ? ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Denied)))
                     : reverse ? new ValueTask<SecretOutcome<SecretRead>>(earlier.Task.WaitAsync(cancellation))
-                    : ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(SecretStatus.Unavailable));
+                    : ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Unavailable)));
             };
             using var loader = new SecretSnapshotLoader(mixed, options: new(maximumConcurrency: 2));
             Task<SecretOutcome<long>> pending = loader.RefreshAsync(token).AsTask();
             if (reverse)
             {
                 bool completedBeforeEarlier = pending.IsCompleted;
-                earlier.SetResult(SecretOutcome<SecretRead>.Failure(SecretStatus.Unavailable));
+                earlier.SetResult(SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Unavailable)));
                 Require(!completedBeforeEarlier && arrivals[0] == 1 && arrivals[1] == 1);
             }
             else Require(arrivals[0] == 1 && arrivals[1] == 0);
-            Require((await pending.WaitAsync(token)).Status == SecretStatus.Unavailable);
+            Require((await pending.WaitAsync(token)).Error?.Code == SecretErrorCode.Unavailable);
         }
         reader.Read = null;
         Observe(13, "synchronous-terminal-admission-and-later-failure-with-earlier-pending-preserve-input-order");
@@ -378,15 +379,15 @@ internal static class IntegrationQualityWorkflow
     {
         public SecretAuthority Authority { get; } = new();
         internal string Value { get; set; } = "first";
-        internal SecretStatus OptionalStatus { get; set; }
+        internal SecretErrorCode? OptionalError { get; set; }
         internal Func<SecretReference, CancellationToken, ValueTask<SecretOutcome<SecretRead>>>? Read { get; set; }
         internal SecretReference Reference(int ordinal) => new(Authority, new CollectionAddress(ordinal));
         public ValueTask<SecretOutcome<SecretRead>> ReadAsync(SecretReference reference, CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
             if (Read is { } read) return read(reference, token);
-            if (((CollectionAddress)reference.Address).Ordinal == 1 && OptionalStatus != SecretStatus.Success)
-                return ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(OptionalStatus));
+            if (((CollectionAddress)reference.Address).Ordinal == 1 && OptionalError is { } code)
+                return ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(new(code)));
             return ValueTask.FromResult(SecretOutcome<SecretRead>.Success(new(SecretMaterial.FromText(Value),
                 new(reference, null, DateTimeOffset.UtcNow, SecretValidity.Valid))));
         }
@@ -452,8 +453,8 @@ internal static class RuntimeHardeningWorkflow
         using InfisicalSecretRead initial = (await Read(200, SecretBody())).Value;
         Require(initial.Material.Reveal() == Value);
         Observe("RH01");
-        Require((await Read(403, "{}")).Status == SecretStatus.Denied);
-        Require((await Read(200, SecretBody(project: "foreign-project-canary"))).Status == SecretStatus.Invalid);
+        Require((await Read(403, "{}")).Error?.Code == SecretErrorCode.Denied);
+        Require((await Read(200, SecretBody(project: "foreign-project-canary"))).Error?.Code == SecretErrorCode.Invalid);
         Observe("RH04");
 
 #if CONFIGURATION
@@ -475,14 +476,14 @@ internal static class RuntimeHardeningWorkflow
         using (SecretRead pinned = old.Read("required")) Require(pinned.Material.Reveal() == Value);
         Require(next.Generation == 2 && configuration["Application:Value"] == "replacement-canary");
         Require((await wire.Exchange(() => loader.RefreshAsync(deadline.Token).AsTask(),
-            "GET", "/api/v4/secrets/" + Key, 403, "{}", Token)).Status == SecretStatus.Denied);
+            "GET", "/api/v4/secrets/" + Key, 403, "{}", Token)).Error?.Code == SecretErrorCode.Denied);
         using (SecretSnapshotHandle retained = loader.Acquire()) Require(retained.Generation == 2);
         Observe("RH03");
 #endif
         clock.Advance(TimeSpan.FromSeconds(20));
         Require((await wire.Exchange(() => session.RenewAsync(deadline.Token).AsTask(),
             "POST", "/api/v1/auth/token/renew", 200, TokenBody("renewed-canary"), null,
-            body => body.GetProperty("accessToken").GetString() == Token)).Status == SecretStatus.Success);
+            body => body.GetProperty("accessToken").GetString() == Token)).IsSuccess);
         Require(session.LastRenewal?.Evidence == InfisicalRenewalEvidence.Applied);
         using (InfisicalAccessToken renewed = (await session.GetTokenAsync(deadline.Token)).Value)
             Require(renewed.Material.Reveal() == "renewed-canary");
@@ -491,9 +492,9 @@ internal static class RuntimeHardeningWorkflow
         Require((await wire.Exchange(() => session.RenewAsync(deadline.Token).AsTask(),
             "POST", "/api/v1/auth/token/renew", 200, "{}", null,
             body => body.GetProperty("accessToken").GetString() == "renewed-canary",
-            loseResponse: true)).Status == SecretStatus.Unknown);
+                loseResponse: true)).Error?.Code == SecretErrorCode.DispatchTransportFailure);
         Require(session.LastRenewal?.Evidence == InfisicalRenewalEvidence.PossiblyDispatched &&
-            (await session.GetTokenAsync(deadline.Token)).Status == SecretStatus.RecoveryRequired);
+                (await session.GetTokenAsync(deadline.Token)).Error?.Code == SecretErrorCode.RecoveryRequired);
         // Recovery is a new explicit login, never replay of the uncertain renewal.
         await using InfisicalRuntimeSession recoveredRuntime = await Open("recovered-canary");
         InfisicalPeriodicTokenSession recovered = recoveredRuntime.TokenSession;
@@ -598,7 +599,7 @@ internal static class RuntimeHardeningWorkflow
             Entered.TrySetResult();
             await Complete.Task;
             token.ThrowIfCancellationRequested();
-            return SecretOutcome<InfisicalAccessToken>.Failure(SecretStatus.Unavailable);
+                return SecretOutcome<InfisicalAccessToken>.Failure(new(SecretErrorCode.Unavailable));
         }
         public void Dispose() => Release.Dispose();
     }
@@ -735,7 +736,7 @@ internal sealed class NativeRuntimeHardening
                 Require(configuration["Required:" + i.ToString(CultureInfo.InvariantCulture)] == read.Material.Reveal());
             }
             requiredReader.RefuseLocally = true;
-            Require((await loader.RefreshAsync(token)).Status == SecretStatus.Unavailable);
+            Require((await loader.RefreshAsync(token)).Error?.Code == SecretErrorCode.Unavailable);
             using (var retained = loader.Acquire()) Require(retained.Generation == 2);
             using (var retained = next.Read("required-0"))
                 Require(configuration["Required:0"] == retained.Material.Reveal());
@@ -748,14 +749,14 @@ internal sealed class NativeRuntimeHardening
 
             _current = "RH05";
             await RenewalWindow(session, token);
-            SecretStatus renewedStatus;
-            try { renewedStatus = (await session.RenewAsync(token)).Status; }
+            bool renewedSuccessfully;
+            try { renewedSuccessfully = (await session.RenewAsync(token)).IsSuccess; }
             finally
             {
                 _report = _report with { RenewalEvidence = RenewalEvidence(session.LastRenewal) };
                 await Persist();
             }
-            Require(renewedStatus == SecretStatus.Success &&
+            Require(renewedSuccessfully &&
                 session.LastRenewal?.Evidence == InfisicalRenewalEvidence.Applied);
             using InfisicalAccessToken renewed = (await session.GetTokenAsync(token)).Value;
             Require(renewed.ExpiresAt is not null);
@@ -790,11 +791,10 @@ internal sealed class NativeRuntimeHardening
                 };
                 await Persist();
             }
-            Require(lossAttempt.Status == SecretStatus.Unknown &&
-                lossAttempt.Reason == SecretFailureReason.TransportFailure &&
+            Require(lossAttempt.Error?.Code == SecretErrorCode.DispatchTransportFailure &&
                 lossSession.State == InfisicalTokenSessionState.RecoveryRequired &&
                 lossPipeline.Dropped && lossSession.LastRenewal?.Evidence == InfisicalRenewalEvidence.PossiblyDispatched &&
-                (await lossSession.GetTokenAsync(token)).Status == SecretStatus.RecoveryRequired);
+                (await lossSession.GetTokenAsync(token)).Error?.Code == SecretErrorCode.RecoveryRequired);
             _report = _report with { RecoveryRequiredObserved = true };
             await Persist();
             using InfisicalUniversalLogin recovery = await Login(auth, _input.Recovery, token, recovery: true);
@@ -957,7 +957,7 @@ internal sealed class NativeRuntimeHardening
         deadline.CancelAfter(_input.RequestTimeout);
         var outcome = await new InfisicalSecretClient(client).ReadNativeAsync(Select(client, coordinate), deadline.Token);
         if (outcome.IsSuccess) outcome.Value.Dispose();
-        Require(outcome.Status == SecretStatus.Denied);
+            Require(outcome.Error?.Category == SecretErrorCategory.Denied);
     }
     private static SecretReference Select(InfisicalConnection client, JsonElement coordinate) =>
         new(client.Authority, new InfisicalSecretAddress(coordinate.GetProperty("projectId").GetString()!,
@@ -994,7 +994,7 @@ internal sealed class NativeRuntimeReader(InfisicalConnection client, TimeSpan r
     public async ValueTask<SecretOutcome<SecretRead>> ReadAsync(SecretReference reference, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (RefuseLocally) return SecretOutcome<SecretRead>.Failure(SecretStatus.Unavailable);
+            if (RefuseLocally) return SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Unavailable));
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(requestTimeout);
         return await new InfisicalSecretClient(client).ReadAsync(reference, deadline.Token);

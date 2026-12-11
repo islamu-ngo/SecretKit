@@ -45,7 +45,7 @@ internal sealed class WebDemoRuntime
         using SecretRead read = candidate.Read("credential");
         string credential = read.Material.Reveal();
         if (credential.Length is 0 or > 16384 || credential.Any(c => c < 33 || c > 126))
-            return ValueTask.FromResult(SecretOutcome<JobClient>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<JobClient>.Failure(new(SecretErrorCode.Invalid)));
         return ValueTask.FromResult(SecretOutcome<JobClient>.Success(
             new JobClient(_downstream, credential)));
     }
@@ -169,6 +169,13 @@ internal sealed class WebDemoRuntime
             outcome,
             active = observation.Active,
             revision = observation.ObservedRevision,
-            status = observation.LastStatus.ToString().ToLowerInvariant()
+            status = observation.LastAttemptState switch
+            {
+                SecretCollectionState.Succeeded => "success",
+                SecretCollectionState.Failed when observation.LastErrorCode is { } code =>
+                    new SecretError(code).Category.ToString().ToLowerInvariant(),
+                SecretCollectionState.Canceled => "canceled",
+                _ => "unknown"
+            }
         }));
 }

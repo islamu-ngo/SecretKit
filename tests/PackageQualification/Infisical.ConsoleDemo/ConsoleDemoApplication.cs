@@ -90,7 +90,7 @@ internal sealed class ConsoleDemoApplication
         SecretOutcome<SecretRead> result = await new InfisicalSecretClient(client).ReadAsync(reference, cancellationToken);
         if (!result.IsSuccess)
         {
-            return ConsoleDemoOutcomes.WriteFailure(result.Status);
+            return ConsoleDemoOutcomes.WriteFailure(result.Error);
         }
 
         using SecretRead read = result.Value;

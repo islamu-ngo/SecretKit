@@ -362,7 +362,7 @@
         "dependencies": {
           "Azure.Core": "[1.63.0, )",
           "Azure.Security.KeyVault.Secrets": "[4.11.2, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.azurekeyvault.management": {
@@ -373,7 +373,7 @@
           "Azure.ResourceManager.Authorization": "[1.1.7, )",
           "Azure.ResourceManager.EventGrid": "[1.1.0, )",
           "Azure.ResourceManager.KeyVault": "[1.4.0, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.core": {
@@ -383,7 +383,7 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.Configuration": "[10.0.13, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.extensions.hosting": {
@@ -394,7 +394,7 @@
           "Microsoft.Extensions.Http": "[10.0.13, )",
           "Microsoft.Extensions.Http.Resilience": "[10.11.1, )",
           "Polly.Core": "[8.6.6, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.extensions.hosting.azurekeyvault": {
@@ -405,8 +405,8 @@
           "Microsoft.Extensions.Diagnostics.HealthChecks": "[10.0.12, )",
           "Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions": "[10.0.12, )",
           "Microsoft.Extensions.Options": "[10.0.13, )",
-          "SecretKit.AzureKeyVault": "[0.1.0-preview.1, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.AzureKeyVault": "[0.1.0-preview.2, )",
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.extensions.hosting.infisical": {
@@ -418,21 +418,21 @@
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.13, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.13, )",
           "Microsoft.Extensions.Options": "[10.0.13, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )",
-          "SecretKit.Extensions.Hosting": "[0.1.0-preview.1, )",
-          "SecretKit.Infisical": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )",
+          "SecretKit.Extensions.Hosting": "[0.1.0-preview.2, )",
+          "SecretKit.Infisical": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.infisical": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.infisical.management": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Infisical": "[0.1.0-preview.1, )"
+          "SecretKit.Infisical": "[0.1.0-preview.2, )"
         }
       },
       "Azure.Core": {

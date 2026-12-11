@@ -18,14 +18,14 @@ public sealed class InfisicalAmbiguityTests
         using var loader = new SecretSnapshotLoader(
             [new SecretSelection("selected", clientSecrets, reference, SecretPresencePolicy.Optional)]);
         var collected = await loader.RefreshAsync();
-        await Assert.That(collected.CorrelationId?.Reveal()).IsEqualTo("prepared-correlation");
+        await Assert.That(collected.Error?.CorrelationId?.Reveal()).IsEqualTo("prepared-correlation");
 
         var result = await PreparedSecretConfiguration.PrepareAsync(
             [new SecretSelection("selected", clientSecrets, reference, SecretPresencePolicy.Optional)]);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.PermissionDenied);
-        await Assert.That(result.CorrelationId?.Reveal()).IsEqualTo("prepared-correlation");
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.PermissionDenied);
+        await Assert.That(result.Error?.CorrelationId?.Reveal()).IsEqualTo("prepared-correlation");
     }
 
     [Test]
@@ -42,7 +42,7 @@ public sealed class InfisicalAmbiguityTests
 
         var result = await loader.RefreshAsync();
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         using var current = loader.Acquire();
         await Assert.That(current.Generation).IsEqualTo(previous.Generation);
         using var retained = current.Read("selected");

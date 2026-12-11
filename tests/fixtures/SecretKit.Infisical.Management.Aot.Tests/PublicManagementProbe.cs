@@ -40,7 +40,7 @@ internal static class PublicManagementProbe
             {"project":{"id":"{{{Project}}}","_id":"{{{Project}}}","orgId":"{{{Org}}}","name":"fixture","slug":"fixture",
              "type":"secret-manager","createdAt":"{{{Stamp}}}","updatedAt":"{{{Stamp}}}","environments":[],"deletedEnvironments":[]}}
             """);
-        Check(project.Value.NativeId.Value == Project && !project.Value.DescriptionField.IsPresent, "public-project-presence");
+        Check(project.Value.NativeId.Value == Project && !project.Value.Description.IsPresent, "public-project-presence");
 
         var template = await Execute(ProjectTemplateOperations.GetProjectTemplate(Org, Id),
             "infisical.get.v1.project.templates.by.templateId", new(Org, resourceId: Id), "/api/v1/project-templates/" + Id, $$$"""
@@ -61,7 +61,7 @@ internal static class PublicManagementProbe
                 new(Org, Project), "/api/v1/projects/" + Project + "/memberships", json);
         var membership = (await Membership(members)).Value.Items.Single();
         Check(membership.UserId == Id && membership.CreatedAt == Stamp, "public-membership");
-        Check((await Membership(members.Replace(Project, "foreign-project", StringComparison.Ordinal))).Status == SecretStatus.Invalid,
+        Check((await Membership(members.Replace(Project, "foreign-project", StringComparison.Ordinal))).Error?.Code == SecretErrorCode.Invalid,
             "public-membership-foreign");
 
         var privileges = await Execute(IdentityPrivilegeOperations.ListProjectPrivileges(Org, Project, Id),
@@ -70,7 +70,7 @@ internal static class PublicManagementProbe
             {"privileges":[{"id":"{{{Id}}}","slug":"fixture","createdAt":"{{{Stamp}}}","updatedAt":"{{{Stamp}}}"}]}
             """);
         var privilege = privileges.Value.Items.Single();
-        Check(privilege.Slug == "fixture" && !privilege.IncludesPermissions, "public-privilege-omission");
+        Check(privilege.Slug == "fixture" && privilege.Permissions is null, "public-privilege-omission");
 
         var from = DateTimeOffset.UnixEpoch;
         var until = from.AddDays(1);
@@ -82,7 +82,7 @@ internal static class PublicManagementProbe
              "actor":{"type":"identity"},"event":{"type":"get-secret","class":"data-access"}}]}
             """);
         var page = audit.Value;
-        Check(page.Items[0].Ordinal == 7 && page.Items[0].Outcome.Status == SecretStatus.Unknown &&
+        Check(page.Items[0].Ordinal == 7 && page.Items[0].Outcome.Error?.Code == SecretErrorCode.Unknown &&
             page.Items[1].Ordinal == 8 && page.Items[1].Outcome.Value.CreatedAt == Stamp && page.NextOffset == 9, "public-audit-isolation");
     }
 
@@ -98,7 +98,7 @@ internal static class PublicManagementProbe
         var value = (await Access(share, DispatchEvidence.Applied)).Value;
         Owned(value, value.Material, "synthetic-value");
         var rejected = await Access(share.Replace(Stamp, "bad-date", StringComparison.Ordinal), DispatchEvidence.PossiblyDispatched);
-        Check(rejected.Status == SecretStatus.Unknown, "public-share-rejected");
+        Check(rejected.Error?.Code == SecretErrorCode.Unknown, "public-share-rejected");
 
         var gateway = await Execute(GatewayAdministrationOperations.GenerateEnrollmentToken(Org, Id),
             "infisical.post.v3.gateways.by.gatewayId.token.auth.generate.enrollment.token", new(Org, resourceId: Id),
@@ -113,7 +113,16 @@ internal static class PublicManagementProbe
              "createdAt":"{{{Stamp}}}","updatedAt":"{{{Stamp}}}","canProxy":true,
              "credentials":[{"id":"{{{Org}}}","serviceId":"{{{Id}}}","role":"header-rewrite","placeholderValue":"synthetic-placeholder"}]}}
             """);
-        Owned(proxy.Value, proxy.Value.Credentials.Single().PlaceholderValue!, "synthetic-placeholder");
+        SecretMaterial placeholderMaterial;
+        using (var service = proxy.Value)
+        {
+            Check(service.Credentials.IsPresent && !service.Credentials.IsNull, "public-proxy-credentials");
+            var placeholder = service.Credentials.Value.Single().PlaceholderValue;
+            Check(placeholder.IsPresent && !placeholder.IsNull, "public-proxy-placeholder");
+            placeholderMaterial = placeholder.Value;
+            Check(placeholderMaterial.Use(static chars => chars.SequenceEqual("synthetic-placeholder")), "public-owned-value");
+        }
+        Disposed(placeholderMaterial);
 
         foreach (var (dialect, profile) in new[]
         {

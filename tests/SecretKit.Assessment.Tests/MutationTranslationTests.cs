@@ -34,7 +34,7 @@ public sealed class MutationTranslationTests
 
         IReadOnlyList<ReviewedChangeResult> rows = await scenario.ExecuteAsync().WaitAsync(Deadline);
 
-        SecretStatus[] statuses = [SecretStatus.Success, SecretStatus.Pending, SecretStatus.Denied, SecretStatus.Unknown];
+        SecretErrorCode?[] codes = [null, null, SecretErrorCode.Denied, SecretErrorCode.UncertainResponse];
         DispatchEvidence[] evidence =
         [
             DispatchEvidence.Applied, DispatchEvidence.Pending,
@@ -43,7 +43,7 @@ public sealed class MutationTranslationTests
         for (int index = 0; index < keys.Length; index++)
         {
             await Assert.That(ReferenceEquals(rows[index].Receipt, held[index])).IsTrue();
-            await Assert.That(rows[index].Status).IsEqualTo(statuses[index]);
+            await Assert.That(rows[index].ErrorCode).IsEqualTo(codes[index]);
             await Assert.That(rows[index].Evidence).IsEqualTo(evidence[index]);
             await Assert.That(rows[index].Progress).IsEqualTo(ReviewedChangeProgress.Completed);
         }
@@ -66,8 +66,7 @@ public sealed class MutationTranslationTests
             }
             else
             {
-                await Assert.That(read.Status).IsEqualTo(SecretStatus.Unknown);
-                await Assert.That(read.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+                await Assert.That(read.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
             }
         }
 
@@ -109,16 +108,16 @@ public sealed class MutationTranslationTests
         }
 
         await Assert.That(held[0].Evidence).IsEqualTo(DispatchEvidence.Applied);
-        await Assert.That(scenario.Results[0].Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(scenario.Results[0].ErrorCode).IsNull();
         await Assert.That(scenario.Results[0].Progress).IsEqualTo(ReviewedChangeProgress.Completed);
         await Assert.That(scenario.Results[0].InfisicalChange!.Disposition).IsEqualTo(InfisicalChangeDisposition.Applied);
         await Assert.That(scenario.Results[0].InfisicalChange!.Version).IsEqualTo("1");
         await Assert.That(held[1].Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That(scenario.Results[1].Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(scenario.Results[1].ErrorCode).IsNull();
         await Assert.That(scenario.Results[1].Progress).IsEqualTo(ReviewedChangeProgress.Canceled);
         await Assert.That(scenario.Results[1].InfisicalChange).IsNull();
         await Assert.That(held[2].Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
-        await Assert.That(scenario.Results[2].Status).IsNull();
+        await Assert.That(scenario.Results[2].ErrorCode).IsNull();
         await Assert.That(scenario.Results[2].Progress).IsEqualTo(ReviewedChangeProgress.Canceled);
         using SecretRead committed = (await new InfisicalSecretClient(fixture.Client).ReadAsync(fixture.Target("held"))).Value;
         await Assert.That(committed.Material.Reveal()).IsEqualTo(material.Reveal());
@@ -165,13 +164,13 @@ public sealed class MutationTranslationTests
         await Assert.That(invalidationStarted).IsTrue();
         await Assert.That(ReferenceEquals(held, scenario.Results[0])).IsTrue();
         await Assert.That(held.Evidence).IsEqualTo(DispatchEvidence.Applied);
-        await Assert.That(held.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(held.ErrorCode).IsNull();
         await Assert.That(held.Progress).IsEqualTo(ReviewedChangeProgress.Completed);
         await Assert.That(held.InfisicalChange!.Disposition).IsEqualTo(InfisicalChangeDisposition.Applied);
         await Assert.That(held.InfisicalChange!.Version).IsEqualTo("1");
         await Assert.That(async () => await scenario.ExecuteAsync()).Throws<InvalidOperationException>();
         SecretOutcome<InfisicalStaticChange> replay = await new InfisicalSecretClient(fixture.Client).CreateAsync(target, material, held.Receipt ?? throw new InvalidOperationException("Expected an issued receipt."));
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Code).IsEqualTo(SecretErrorCode.Invalid);
         using SecretRead read = (await new InfisicalSecretClient(fixture.Client).ReadAsync(fixture.Target("applied"))).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo(material.Reveal());
         await Assert.That(read.Observation.Version).IsEqualTo("1");

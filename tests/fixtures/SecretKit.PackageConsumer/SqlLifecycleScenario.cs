@@ -75,10 +75,10 @@ internal static class SqlLifecycleScenario
         var staleAcquire = new InfisicalDynamicMutationReceipt(stale.Target, InfisicalDynamicOperation.Acquire);
         var staleUpdate = new InfisicalDynamicMutationReceipt(stale.Target, InfisicalDynamicOperation.UpdateDefinition);
         var staleDelete = new InfisicalDynamicMutationReceipt(stale.Target, InfisicalDynamicOperation.DeleteDefinition);
-        Check((await client.AcquireDatabaseAsync(stale, staleAcquire)).Status == SecretStatus.Invalid, "stale acquire");
-        Check((await client.UpdateDefinitionAsync(stale, new(newName: "hijacked"), staleUpdate)).Status ==
-            SecretStatus.Invalid, "stale update");
-        Check((await client.DeleteDefinitionAsync(stale, staleDelete)).Status == SecretStatus.Invalid, "stale delete");
+        Check((await client.AcquireDatabaseAsync(stale, staleAcquire)).Error?.Code == SecretErrorCode.Invalid, "stale acquire");
+        Check((await client.UpdateDefinitionAsync(stale, new(newName: "hijacked"), staleUpdate)).Error?.Code ==
+            SecretErrorCode.Invalid, "stale update");
+        Check((await client.DeleteDefinitionAsync(stale, staleDelete)).Error?.Code == SecretErrorCode.Invalid, "stale delete");
         Check(tokens.Acquisitions == acquiredTokens && wire.Requests == sent &&
             staleAcquire.Evidence == DispatchEvidence.NotDispatched &&
             staleUpdate.Evidence == DispatchEvidence.NotDispatched &&

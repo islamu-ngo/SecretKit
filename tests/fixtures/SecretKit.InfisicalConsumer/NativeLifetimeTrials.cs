@@ -14,8 +14,10 @@ internal sealed record LocalTrialScope(string RunId, string RecordSha256, string
     public override string ToString() => "[LocalTrialScope]";
 }
 
-internal sealed record LocalTrialExchange(SecretStatus Status, DispatchEvidence Effect, LocalNativeTrial? Issued)
+internal sealed record LocalTrialExchange(SecretErrorCode? ErrorCode, DispatchEvidence Effect, LocalNativeTrial? Issued)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsSuccess => ErrorCode is null;
     public override string ToString() => "[LocalTrialExchange]";
 }
 
@@ -82,9 +84,9 @@ internal static class NativeLifetimeTrials
                         await At(trial.CompletedAt.AddSeconds(trial.ConfiguredMaximum + 1));
                         var local = await session.GetTokenAsync(token);
                         if (local.IsSuccess) local.Value.Dispose();
-                        passed = local.Status == SecretStatus.RecoveryRequired &&
-                            await Read(renewed.Material) == SecretStatus.Denied &&
-                            (await session.RenewAsync(token)).Status == SecretStatus.RecoveryRequired;
+                        passed = local.Error?.Code == SecretErrorCode.RecoveryRequired &&
+                            await ReadError(renewed.Material) == SecretErrorCode.Denied &&
+                            (await session.RenewAsync(token)).Error?.Code == SecretErrorCode.RecoveryRequired;
                     }
                     break;
                 case "Q02":
@@ -95,29 +97,29 @@ internal static class NativeLifetimeTrials
                     if (passed)
                     {
                         using var continued = (await session.GetTokenAsync(token)).Value;
-                        passed = await Read(continued.Material) == SecretStatus.Success;
+                        passed = await ReadError(continued.Material) is null;
                     }
                     break;
                 case "Q03":
                     await At(trial.CompletedAt.AddSeconds(trial.ExpiresIn + 1));
                     var expired = await session.GetTokenAsync(token);
                     if (expired.IsSuccess) expired.Value.Dispose();
-                    passed = await Read(original) == SecretStatus.Denied &&
-                        expired.Status == SecretStatus.RecoveryRequired && session.LastRenewal is null;
+                    passed = await ReadError(original) == SecretErrorCode.Denied &&
+                        expired.Error?.Code == SecretErrorCode.RecoveryRequired && session.LastRenewal is null;
                     break;
                 case "Q04":
                     // The first permitted exchange was acknowledged by the host producer.
                     LocalTrialExchange second = await exchange("second-bootstrap", token);
-                    NativeWorkflow.Require(second.Status is SecretStatus.Success or SecretStatus.Denied &&
+                    NativeWorkflow.Require(second.ErrorCode is null or SecretErrorCode.Denied &&
                         second.Effect != DispatchEvidence.PossiblyDispatched);
-                    passed = second.Status == SecretStatus.Denied && second.Effect == DispatchEvidence.Rejected &&
+                    passed = second.ErrorCode == SecretErrorCode.Denied && second.Effect == DispatchEvidence.Rejected &&
                         second.Issued is null;
                     break;
                 case "Q05":
                     // Exactly two selected reads. No inspection, renewal or unrelated call.
-                    SecretStatus first = await Read(original);
-                    SecretStatus next = await Read(original);
-                    passed = first == SecretStatus.Success && next == SecretStatus.Denied;
+                    SecretErrorCode? first = await ReadError(original);
+                    SecretErrorCode? next = await ReadError(original);
+                    passed = first is null && next == SecretErrorCode.Denied;
                     break;
                 case "Q06":
                     // Fresh process state has neither token nor bootstrap callback. Losing it
@@ -127,14 +129,14 @@ internal static class NativeLifetimeTrials
                     {
                         var absent = await lost.GetTokenAsync(token);
                         if (absent.IsSuccess) absent.Value.Dispose();
-                        if (absent.Status != SecretStatus.RecoveryRequired ||
-                            (await lost.RenewAsync(token)).Status != SecretStatus.RecoveryRequired ||
+                        if (absent.Error?.Code != SecretErrorCode.RecoveryRequired ||
+                            (await lost.RenewAsync(token)).Error?.Code != SecretErrorCode.RecoveryRequired ||
                             lost.LastRenewal is not null) return Failed();
                     }
                     LocalTrialExchange recovered = await exchange("explicit-recovery", token);
-                    NativeWorkflow.Require(recovered.Status is SecretStatus.Success or SecretStatus.Denied &&
+                    NativeWorkflow.Require(recovered.ErrorCode is null or SecretErrorCode.Denied &&
                         recovered.Effect != DispatchEvidence.PossiblyDispatched);
-                    if (recovered.Status != SecretStatus.Success || recovered.Effect != DispatchEvidence.Applied ||
+                    if (!recovered.IsSuccess || recovered.Effect != DispatchEvidence.Applied ||
                         recovered.Issued is not { } replacement) return Failed();
                     Validate(replacement);
                     NativeWorkflow.Require(replacement.Id == trial.Id && replacement.ActorId == trial.ActorId &&
@@ -152,9 +154,9 @@ internal static class NativeLifetimeTrials
                         await using var recoveredSession = new InfisicalPeriodicTokenSession(origin, material,
                             replacementEvidence, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5), network, time);
                         await renewalObservation(null, DispatchEvidence.PossiblyDispatched, token);
-                        SecretStatus renewed = (await recoveredSession.RenewAsync(token)).Status;
-                        NativeWorkflow.Require(renewed is SecretStatus.Success or SecretStatus.Denied);
-                        if (renewed != SecretStatus.Success)
+                        var renewed = await recoveredSession.RenewAsync(token);
+                        NativeWorkflow.Require(renewed.IsSuccess || renewed.Error.Code == SecretErrorCode.Denied);
+                        if (!renewed.IsSuccess)
                         {
                             await renewalObservation(null,
                                 recoveredSession.LastRenewal?.Evidence == InfisicalRenewalEvidence.Rejected
@@ -163,7 +165,7 @@ internal static class NativeLifetimeTrials
                         }
                         using var recoveredToken = (await recoveredSession.GetTokenAsync(token)).Value;
                         await renewalObservation(recoveredToken.Material.Reveal(), DispatchEvidence.Applied, token);
-                        passed = await Read(recoveredToken.Material) == SecretStatus.Success;
+                        passed = await ReadError(recoveredToken.Material) is null;
                     }
                     break;
                 default: return new(trial.Id, "unavailable", "trial-unavailable");
@@ -183,13 +185,13 @@ internal static class NativeLifetimeTrials
             async Task<bool> Renew()
             {
                 await renewalObservation(null, DispatchEvidence.PossiblyDispatched, token);
-                SecretStatus status = (await session.RenewAsync(token)).Status;
-                if (status != SecretStatus.Success ||
+                var renewal = await session.RenewAsync(token);
+                if (!renewal.IsSuccess ||
                     session.LastRenewal?.Evidence != InfisicalRenewalEvidence.Applied)
                 {
                     await renewalObservation(null, session.LastRenewal?.Evidence == InfisicalRenewalEvidence.Rejected ?
                         DispatchEvidence.Rejected : DispatchEvidence.PossiblyDispatched, token);
-                    NativeWorkflow.Require(status == SecretStatus.Denied);
+                    NativeWorkflow.Require(renewal.Error?.Code == SecretErrorCode.Denied);
                     return false;
                 }
                 var selected = await session.GetTokenAsync(token);
@@ -198,7 +200,7 @@ internal static class NativeLifetimeTrials
                 await renewalObservation(current.Material.Reveal(), DispatchEvidence.Applied, token);
                 return true;
             }
-            async Task<SecretStatus> Read(SecretMaterial material)
+            async Task<SecretErrorCode?> ReadError(SecretMaterial material)
             {
                 using var selected = new LocalNativeTokens(material.Reveal());
                 await using var reader = new InfisicalConnection(origin, selected, network, time);
@@ -210,8 +212,8 @@ internal static class NativeLifetimeTrials
                     using var read = result.Value;
                     NativeWorkflow.Require(read.Material.Reveal() == settings.Issuance!.ExpectedReadValue);
                 }
-                else NativeWorkflow.Require(result.Status is SecretStatus.Denied or SecretStatus.Absent);
-                return result.Status;
+                else NativeWorkflow.Require(result.Error.Code is SecretErrorCode.Denied or SecretErrorCode.Absent);
+                return result.Error?.Code;
             }
         }
         catch (OperationCanceledException) { return new(trial.Id, "unavailable", "deadline-or-cancellation"); }

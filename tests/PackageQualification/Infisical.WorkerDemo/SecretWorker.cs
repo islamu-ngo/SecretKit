@@ -121,9 +121,7 @@ internal sealed class SecretWorker(InfisicalConnection client, SecretReference r
         var outcome = await new InfisicalSecretClient(client).ReadAsync(reference, cancellationToken);
         if (!outcome.IsSuccess)
         {
-            string category = outcome.Status == SecretStatus.RecoveryRequired
-                ? "recovery-required" : outcome.Status.ToString().ToLowerInvariant();
-            return DemoOutput.Write(category, 4);
+            return DemoOutput.Write(WorkerDemoApplication.Category(outcome.Error.Category), 4);
         }
         using SecretRead read = outcome.Value;
         return DemoOutput.Write("success", 0, version: read.Observation.Version);
@@ -134,8 +132,7 @@ internal sealed class SecretWorker(InfisicalConnection client, SecretReference r
         // Establish the native start/join task before the observable awaiting barrier.
         ValueTask<SecretOutcome<InfisicalTokenRenewal>> renewal = session.RenewAsync(cancellationToken);
         DemoOutput.Write("renewal-awaiting", 0);
-        SecretStatus status = (await renewal).Status;
-        return status == SecretStatus.Success
+        return (await renewal).IsSuccess
             ? DemoOutput.Write("renewed", 0)
             : DemoOutput.Write("recovery-required", 4);
     }

@@ -143,7 +143,7 @@ public sealed class ArchitectureBoundaryTests
             .Select(item => item.GetProperty("Identity").GetString()!).Order(StringComparer.Ordinal).ToArray();
         string[] expectedPackages = fixture switch
         {
-            "SecretKit.PackageConsumer" => [.. PackageCandidate.PackageIds, "Microsoft.IdentityModel.JsonWebTokens"],
+            "SecretKit.PackageConsumer" => [.. PackageCandidate.PackageIds, "Microsoft.IdentityModel.JsonWebTokens", "Microsoft.Bcl.Cryptography"],
             "SecretKit.InfisicalConsumer" => ["SecretKit.Core", "SecretKit.Infisical"],
             "SecretKit.AzureHostingConsumer" => ["SecretKit.Extensions.Hosting.AzureKeyVault", "Microsoft.Extensions.Logging"],
             _ => []

@@ -49,12 +49,12 @@ public sealed class ConsumerGenerationTests
     {
         string? current = null;
         var reader = new Reader(reference => current is null
-            ? SecretOutcome<SecretRead>.Failure(SecretStatus.Absent) : Success(reference, current));
+            ? SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.Absent)) : Success(reference, current));
         using var loader = new SecretSnapshotLoader([
             new SecretSelection("optional-integration", reader, new SecretReference(reader.Authority, new Address()))
         ]);
         SecretOutcome<long> absent = await loader.RefreshAsync();
-        await Assert.That(absent.Status).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(absent.Error?.Code).IsEqualTo(SecretErrorCode.Absent);
         await Assert.That(() => loader.Acquire()).Throws<InvalidOperationException>();
 
         current = Material();

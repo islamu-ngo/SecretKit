@@ -122,16 +122,16 @@
       "infisical.operatorworkflow": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Infisical": "[0.1.0-preview.1, )",
-          "SecretKit.Infisical.Management": "[0.1.0-preview.1, )"
+          "SecretKit.Infisical": "[0.1.0-preview.2, )",
+          "SecretKit.Infisical.Management": "[0.1.0-preview.2, )"
         }
       },
       "runtimeconfiguration": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Core": "[0.1.0-preview.1, )",
-          "SecretKit.Extensions.Configuration": "[0.1.0-preview.1, )",
-          "SecretKit.Infisical": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )",
+          "SecretKit.Extensions.Configuration": "[0.1.0-preview.2, )",
+          "SecretKit.Infisical": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.core": {
@@ -141,28 +141,28 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.Configuration": "[10.0.13, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.infisical": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.infisical.management": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Infisical": "[0.1.0-preview.1, )"
+          "SecretKit.Infisical": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.liveprovisioner": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Core": "[0.1.0-preview.1, )",
-          "SecretKit.Infisical": "[0.1.0-preview.1, )",
-          "SecretKit.Infisical.Management": "[0.1.0-preview.1, )",
-          "SecretKit.TestHarness": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )",
+          "SecretKit.Infisical": "[0.1.0-preview.2, )",
+          "SecretKit.Infisical.Management": "[0.1.0-preview.2, )",
+          "SecretKit.TestHarness": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.release": {
@@ -174,7 +174,7 @@
       "secretkit.testharness": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Release": "[0.1.0-preview.1, )"
+          "SecretKit.Release": "[0.1.0-preview.2, )"
         }
       },
       "Microsoft.Extensions.Configuration": {
