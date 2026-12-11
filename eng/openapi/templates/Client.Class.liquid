@@ -1,3 +1,16 @@
+{% if Class == "ManagementWire" %}
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Audit;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Projects;
+using SecretKit.Infisical.Management.Internal.Rotations;
+using SecretKit.Infisical.Management.Internal.Transport;
+
+{% elsif Class == "RuntimeWire" %}
+using SecretKit.Infisical.Internal.Dynamic;
+using SecretKit.Infisical.Internal.Secrets;
+
+{% endif %}
 internal sealed class {{ Class }}(HttpClient transport)
 {
     internal Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
@@ -384,8 +397,8 @@ internal sealed class {{ model.Name }}({{ model.StatusOwner }}? result, string? 
             foreach (var row in rejected) row.Classify(selectedIdentity);
 {% endif %}
         if (identity is not null && identity != selectedIdentity)
-            throw new global::SecretKit.Infisical.Management.ManagementContractException(SecretStatus.Invalid);
-        return result ?? throw new global::SecretKit.Infisical.Management.ManagementContractException(SecretStatus.Unknown);
+            throw new global::SecretKit.Infisical.Management.Internal.Transport.ManagementContractException(SecretErrorCode.Invalid);
+        return result ?? throw new global::SecretKit.Infisical.Management.Internal.Transport.ManagementContractException(SecretErrorCode.Unknown);
     }
 
     internal sealed class Reader : JsonConverter<{{ model.Name }}>
@@ -419,10 +432,10 @@ internal sealed class {{ model.Name }}({{ model.StatusOwner }}? result, string? 
                 return new(null, null, global::SecretKit.Infisical.Management.TokenAuthToken.ReadRejectedPage(
                     ref reader, "{{ model.Envelope }}", Members, options));
 {% elsif model.CredentialMetadata %}
-                return new(null, global::SecretKit.Infisical.Management.AuthenticationJson.ReadCredentialCoordinate(
+                return new(null, global::SecretKit.Infisical.Management.Internal.Identities.AuthenticationJson.ReadCredentialCoordinate(
                     ref reader, "{{ model.Envelope }}", RootNames, "{{ model.Coordinate }}", Members));
 {% else %}
-                return new(null, global::SecretKit.Infisical.Management.CloudAuthJson.ReadCorrespondence(
+                return new(null, global::SecretKit.Infisical.Management.Internal.Identities.CloudAuthJson.ReadCorrespondence(
                     ref reader, "{{ model.Envelope }}", Members, requireDateStrings: {% if model.RequireDateStrings %}true{% else %}false{% endif %}));
 {% endif %}
             }
@@ -479,8 +492,8 @@ internal sealed class {{ model.Name }}{% if model.StatusOwner %} : IWireResponse
 {% if p.Nested %}
                     value.{{ p.Name }} = {{ p.Type }}.Reader.ReadValue(ref reader, options);
 {% elsif p.Permissions %}
-                    value.PermissionsArray = global::SecretKit.Infisical.Management.RoleLookupPermissions.BoundedArray(reader);
-                    value.{{ p.Name }} = global::SecretKit.Infisical.Management.RoleLookupPermissions.Read(ref reader, {{ p.Name }}Shape, options);
+                    value.PermissionsArray = global::SecretKit.Infisical.Management.Internal.Access.RoleLookupPermissions.BoundedArray(reader);
+                    value.{{ p.Name }} = global::SecretKit.Infisical.Management.Internal.Access.RoleLookupPermissions.Read(ref reader, {{ p.Name }}Shape, options);
                     if (value.{{ p.Name }} is null) value.Invalid = true;
 {% else %}
                     if (!WireShape.Matches(reader, {{ p.Name }}Shape, options)) value.Invalid = true;

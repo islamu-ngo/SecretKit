@@ -212,8 +212,10 @@ Microsoft.Bcl.Cryptography **10.0.16** via a private project-local CPM override.
 The [next IdentityModel release, 8.25.0](https://www.nuget.org/packages/Microsoft.IdentityModel.Tokens/8.25.0),
 still requests 10.0.2; changing the IdentityModel family would not resolve the
 advisory. The conformance lock changes only the Cryptography entry; its
-`net10.0` package group adds no dependencies. The installed consumer fixture,
-shipped package graphs, and shared runtime are unchanged.
+`net10.0` package group adds no dependencies. The nonpackable installed
+consumer fixture also privately selects 10.0.16: it restores independently
+from the conformance host and otherwise resolves 10.0.2. Neither pin changes
+shipped package dependencies or updates the host's shared runtime.
 
 The [nuget.org archive](https://www.nuget.org/packages/Microsoft.Bcl.Cryptography/10.0.16)
 declares MIT, Microsoft Corporation copyright, and `dotnet/dotnet` revision
@@ -360,7 +362,7 @@ below when distributing the corresponding components or substantial portions:
 - Microsoft.Extensions packages 10.0.12 listed above:
   Copyright (c) Microsoft Corporation. All rights reserved.
 - Microsoft.IdentityModel.JsonWebTokens, Tokens, Logging and Abstractions
-  8.23.0, and Microsoft.Bcl.Cryptography 10.0.2:
+  8.23.0, and Microsoft.Bcl.Cryptography 10.0.16:
   Copyright (c) Microsoft Corporation. All rights reserved.
 
 The following MIT text applies to each of those attributions:

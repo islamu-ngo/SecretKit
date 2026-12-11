@@ -44,6 +44,84 @@ paths. Unlisted missing inputs still fail. Retirement cannot remove current
 required inputs, existing files or foreign paths, and refresh changes only the
 source array, preserving the operation policy.
 
+## Management operation descriptors
+
+The Management build also generates `ManagementDescriptors.g.cs` under the
+project's effective `IntermediateOutputPath`. It uses the approved
+[factory matrix](../../docs/internal/providers/infisical-management-descriptors.json),
+the owned Management wire selection, and the
+[reviewed grants](infisical-management-grants.tsv). The generator verifies the
+approved matrix's byte digest, both directions of the mapping, the reviewed
+grant-key coverage, and the exact success schema roots before writing any
+descriptors. The 204 operations carry a synthetic empty-string schema marker
+from wire derivation; it is checked as an empty marker, not read as a body.
+Wire generation remains separate.
+A reviewed change to the matrix requires explicit approval of its new digest.
+
+Each named internal descriptor pairs the factory's response projection with
+its selected wire evidence type. It keeps the host grant ID separate from
+the wire ID, even when multiple factories select the same wire operation.
+Generation validates configured reader types and argument shapes, including
+the fixed acknowledgement window and SQL dialect subsets. The generated
+descriptor does not create readers; the existing SDK factory and its helpers
+own their construction and use.
+The checked runtime path/query, independently built approval target, and
+request-bound receipt remain distinct from that descriptor. There is no
+runtime operation-ID lookup or registration.
+
+Under the shared build lock, run `bash eng/openapi/verify-management-descriptors.sh`
+for deterministic output and rejected-input cases. After building Management,
+compare the compiled factory-to-grant mapping with the frozen independent
+digest. This check takes only the built Management DLL (with sibling
+dependencies), not the producer TSV, the matrix, or a historical DLL.
+
+```sh
+RestoreSources="$PWD/eng/openapi" NuGetAudit=false \
+  dotnet run --file eng/openapi/VerifyManagementGrantBindings.cs -- \
+  src/SecretKit.Infisical.Management/bin/Release/net10.0/SecretKit.Infisical.Management.dll
+```
+
+The fixture has 234 exact factory-key/grant pairs: 145 `reviewed-literal` rows
+transcribed from the approved matrix (SHA-256
+`648cefb57b258a15cc359e8ad28de0ae823b4d02e54d28d7d683a31405b4bfef`), and
+89 `compiled-request` rows observed from `ManagementRequest.OperationId` on
+the archived pre-integration assembly (SHA-256
+`8ac1da70ad1a5d38cc516726e425f185f79cd4e99db34e57aa97c9d4b06b4826`).
+The capture did not read generator output. With that archive and its sibling
+dependencies, replay under the shared lock:
+
+```sh
+RestoreSources="$PWD/eng/openapi" NuGetAudit=false \
+  dotnet run --file eng/openapi/CaptureManagementGrantBindings.cs -- \
+  docs/internal/providers/infisical-management-descriptors.json \
+  /baseline/SecretKit.Infisical.Management.dll
+```
+
+The capture only prepares and disposes synthetic public factory requests. It
+does not execute them or contact a provider. The captured TSV SHA-256 is
+`8c120efc6890b224149cafa793a72099cd78e7c54bbae6df29a36d2a64c93ec9`.
+
+The independent mapping digest is
+`40d84bd6bc8e83a09007f575751f09f0ef070113066bcf4272275139cc22f803`.
+It was frozen from the historical capture above, not from a generated
+registry. Canonical encoding is UTF-8 without a BOM: exactly 234 distinct
+keys in ordinal order, each encoded as `factoryKey<TAB>grantOperationId<LF>`.
+There is no header or provenance column. The verifier reconstructs keys from
+compiled public static factory signatures (qualified declaring type and
+method, with comma-separated CLR parameter types) and reads grant IDs from
+the compiled descriptors. To reproduce the digest from the historical capture,
+save its output to `captured-grants.tsv` and run:
+
+```sh
+tail -n +2 captured-grants.tsv | cut -f1,2 | LC_ALL=C sort -t "$(printf '\t')" -k1,1 | sha256sum
+```
+
+For a negative control, exchange the `GetTokenAuth` and `GetUniversalAuth`
+grant cells in an isolated copy of the producer TSV, regenerate and compile
+Management there, and run the same verifier on that DLL. The build should
+succeed, but the verifier must exit nonzero with an independent digest
+mismatch. The factory keys, verbs and route templates must remain unchanged.
+
 **Authority.** `DeriveWire.cs` verifies the raw SHA-256 before parsing. Runtime
 selects 163 unique operation IDs: 73 fixed operations and 90 operations for the
 closed 30-profile rotation surface. It retains the original method, path and

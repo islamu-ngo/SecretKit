@@ -1,0 +1,28 @@
+<Project>
+  <Target Name="_SelectManagementDescriptors">
+    <PropertyGroup>
+      <_DescriptorRoot>$(MSBuildThisFileDirectory)</_DescriptorRoot>
+      <_DescriptorRepo>$([MSBuild]::NormalizeDirectory('$(_DescriptorRoot)', '..', '..'))</_DescriptorRepo>
+      <_DescriptorDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'ManagementDescriptors'))</_DescriptorDir>
+      <_DescriptorOutput>$(_DescriptorDir)ManagementDescriptors.g.cs</_DescriptorOutput>
+      <_DescriptorMatrix>$(_DescriptorRepo)docs/internal/providers/infisical-management-descriptors.json</_DescriptorMatrix>
+      <_DescriptorSelection>$(_DescriptorRoot)infisical-wire-management.openapi.json</_DescriptorSelection>
+      <_DescriptorGrants>$(_DescriptorRoot)infisical-management-grants.tsv</_DescriptorGrants>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="GenerateManagementDescriptors" DependsOnTargets="_SelectManagementDescriptors"
+          Inputs="$(_DescriptorMatrix);$(_DescriptorSelection);$(_DescriptorGrants);$(_DescriptorRoot)GenerateManagementDescriptors.cs;$(_DescriptorRoot)ManagementDescriptorTemplate.cs;$(_DescriptorRoot)ManagementDescriptors.targets;$(_DescriptorRepo)global.json"
+          Outputs="$(_DescriptorOutput)">
+    <MakeDir Directories="$(_DescriptorDir)" />
+    <Exec WorkingDirectory="$(_DescriptorRepo)" EnvironmentVariables="RestoreSources=$(_DescriptorRoot).;NuGetAudit=false"
+          Command="dotnet run --file &quot;$(_DescriptorRoot)GenerateManagementDescriptors.cs&quot; --artifacts-path &quot;$(_DescriptorDir)tool&quot; -- &quot;$(_DescriptorMatrix)&quot; &quot;$(_DescriptorSelection)&quot; &quot;$(_DescriptorGrants)&quot; &quot;$(_DescriptorOutput)&quot;" />
+  </Target>
+
+  <Target Name="IncludeManagementDescriptors" BeforeTargets="CoreCompile" DependsOnTargets="GenerateManagementDescriptors">
+    <ItemGroup>
+      <Compile Include="$(_DescriptorOutput)" />
+      <FileWrites Include="$(_DescriptorOutput);$(_DescriptorDir)tool/**/*" />
+    </ItemGroup>
+  </Target>
+</Project>

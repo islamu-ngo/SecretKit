@@ -14,7 +14,7 @@
     <NuGetAuditMode>all</NuGetAuditMode>
     <NuGetAuditLevel>low</NuGetAuditLevel>
     <RestoreLockedMode Condition="'$(ContinuousIntegrationBuild)' == 'true'">true</RestoreLockedMode>
-    <Version>0.1.0-preview.1</Version>
+    <Version>0.1.0-preview.2</Version>
     <Authors>ISLAMU</Authors>
     <RepositoryUrl>https://github.com/islamu-ngo/SecretKit</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
