@@ -24,7 +24,7 @@ public sealed class AzureKeyVaultTests
             ? new Azure.RequestFailedException(0, "protected-canary", null, new HttpRequestException("private-canary"))
             : new Azure.RequestFailedException(0, "protected-canary")));
         var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire);
-        await Assert.That((await client.ReadAsync(Reference(client))).Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That((await client.ReadAsync(Reference(client))).Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
     }
 
     [Test]
@@ -46,10 +46,10 @@ public sealed class AzureKeyVaultTests
         var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire);
         var reference = new SecretReference(client.Authority, new AzureSecretAddress("name-canary"));
         var read = await client.ReadAsync(reference);
-        if (read.Status == SecretStatus.Success) read.Value.Dispose();
+        if (read.IsSuccess) read.Value.Dispose();
         var inventory = await client.InspectAsync(new AzureInventoryScope(client.Authority));
-        await Assert.That(inventory.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(read.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(inventory.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(read.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -62,7 +62,7 @@ public sealed class AzureKeyVaultTests
         var reference = new SecretReference(client.Authority,
             new AzureSecretAddress("name-canary", versioned ? Version : null));
         var outcome = await client.ReadAsync(reference);
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(outcome.IsSuccess).IsTrue();
         using SecretRead read = outcome.Value;
         await Assert.That(ReferenceEquals(read.Observation.Reference, reference)).IsTrue();
         await Assert.That(read.Observation.Version).IsEqualTo(Version);
@@ -70,14 +70,14 @@ public sealed class AzureKeyVaultTests
     }
 
     [Test]
-    [Arguments(401, SecretStatus.Denied)]
-    [Arguments(403, SecretStatus.Denied)]
-    [Arguments(404, SecretStatus.Absent)]
-    [Arguments(429, SecretStatus.Throttled)]
-    [Arguments(500, SecretStatus.Unavailable)]
-    [Arguments(400, SecretStatus.Invalid)]
-    [Arguments(409, SecretStatus.Conflict)]
-    public async Task ProviderFailuresAreBoundedAndNeverRetried(int status, SecretStatus expected)
+    [Arguments(401, SecretErrorCategory.Denied)]
+    [Arguments(403, SecretErrorCategory.Denied)]
+    [Arguments(404, SecretErrorCategory.Absent)]
+    [Arguments(429, SecretErrorCategory.Throttled)]
+    [Arguments(500, SecretErrorCategory.Unavailable)]
+    [Arguments(400, SecretErrorCategory.Invalid)]
+    [Arguments(409, SecretErrorCategory.Conflict)]
+    public async Task ProviderFailuresAreBoundedAndNeverRetried(int status, SecretErrorCategory? expected)
     {
         var wire = new WireTransport((request, _) => Task.FromResult(request.Headers.Authorization is null
             ? WireTransport.Challenge()
@@ -85,7 +85,7 @@ public sealed class AzureKeyVaultTests
                 """{"error":{"code":"payload-canary","message":"material-canary name-canary"}}""")));
         var client = new AzureKeyVaultClient(new Uri($"https://status-{status}.vault.azure.net"), new TestCredential(), wire);
         var outcome = await client.ReadAsync(Reference(client));
-        await Assert.That(outcome.Status).IsEqualTo(expected);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(expected);
         await Assert.That(wire.Authorized.SequenceEqual([false, true])).IsTrue();
         await Assert.That(JsonSerializer.Serialize(outcome).Contains("canary")).IsFalse();
         await Assert.That(outcome.ToString().Contains("canary")).IsFalse();
@@ -98,7 +98,7 @@ public sealed class AzureKeyVaultTests
         var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire, new FixedTime());
         var first = await client.ReadAsync(Reference(client));
         var second = await client.ReadAsync(Reference(client));
-        await Assert.That(first.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(first.IsSuccess).IsTrue();
         using var read = first.Value;
         using var other = second.Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
@@ -124,7 +124,7 @@ public sealed class AzureKeyVaultTests
 
         SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
     }
 
@@ -145,7 +145,7 @@ public sealed class AzureKeyVaultTests
 
         SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
     }
 
@@ -166,7 +166,7 @@ public sealed class AzureKeyVaultTests
 
         SecretOutcome<SecretRead> outcome = await client.ReadAsync(Reference(client));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
     }
 
@@ -179,7 +179,7 @@ public sealed class AzureKeyVaultTests
 
         SecretOutcome<SecretInventory> outcome = await client.InspectAsync(new AzureInventoryScope(client.Authority));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
     }
 
@@ -190,8 +190,8 @@ public sealed class AzureKeyVaultTests
         var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire);
         var read = await client.ReadAsync(new SecretReference(new SecretAuthority(), new AzureSecretAddress("same")));
         var list = await client.InspectAsync(new AzureInventoryScope(new SecretAuthority()));
-        await Assert.That(read.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(list.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(read.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(list.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Requests.Count).IsEqualTo(0);
     }
 
@@ -217,11 +217,11 @@ public sealed class AzureKeyVaultTests
     }
 
     [Test]
-    [Arguments("""{"enabled":false}""", SecretStatus.Invalid)]
-    [Arguments("""{"enabled":true,"nbf":2000000001}""", SecretStatus.Invalid)]
-    [Arguments("""{"enabled":true,"exp":2000000000}""", SecretStatus.Expired)]
-    [Arguments("""{}""", SecretStatus.Invalid)]
-    public async Task InvalidMaterialIsNeverReturned(string attributes, SecretStatus expected)
+    [Arguments("""{"enabled":false}""", SecretErrorCategory.Invalid)]
+    [Arguments("""{"enabled":true,"nbf":2000000001}""", SecretErrorCategory.Invalid)]
+    [Arguments("""{"enabled":true,"exp":2000000000}""", SecretErrorCategory.Expired)]
+    [Arguments("""{}""", SecretErrorCategory.Invalid)]
+    public async Task InvalidMaterialIsNeverReturned(string attributes, SecretErrorCategory? expected)
     {
         var json = JsonSerializer.Serialize(new
         {
@@ -232,7 +232,7 @@ public sealed class AzureKeyVaultTests
         var wire = new WireTransport((_, _) => Task.FromResult(WireTransport.Json(200, json)));
         var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire, new FixedTime());
         var outcome = await client.ReadAsync(Reference(client));
-        await Assert.That(outcome.Status).IsEqualTo(expected);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(expected);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
     }
 
@@ -249,7 +249,7 @@ public sealed class AzureKeyVaultTests
                 }))));
         var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire, new FixedTime());
         var outcome = await client.InspectAsync(new AzureInventoryScope(client.Authority));
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(outcome.IsSuccess).IsTrue();
         await Assert.That(outcome.Value.Items.Count).IsEqualTo(2);
         await Assert.That(outcome.Value.IsComplete).IsTrue();
         await Assert.That(outcome.Value.Items[0].Validity).IsEqualTo(SecretValidity.Expired);
@@ -296,7 +296,7 @@ public sealed class AzureKeyVaultTests
             }))));
         var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire);
         var outcome = await client.InspectAsync(new AzureInventoryScope(client.Authority));
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Requests.Count).IsEqualTo(1);
     }
 
@@ -312,20 +312,20 @@ public sealed class AzureKeyVaultTests
 
         SecretOutcome<SecretInventory> outcome = await client.InspectAsync(new AzureInventoryScope(client.Authority));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Requests.Count).IsEqualTo(1);
     }
 
     [Test]
-    [Arguments(403, SecretStatus.Denied)]
-    [Arguments(404, SecretStatus.Absent)]
-    public async Task InventoryFailureHasNoPayloadOrPartialSuccess(int status, SecretStatus expected)
+    [Arguments(403, SecretErrorCategory.Denied)]
+    [Arguments(404, SecretErrorCategory.Absent)]
+    public async Task InventoryFailureHasNoPayloadOrPartialSuccess(int status, SecretErrorCategory? expected)
     {
         var wire = new WireTransport((_, _) => Task.FromResult(WireTransport.Json(status,
             """{"error":{"message":"material-canary"}}""")));
         var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire);
         var outcome = await client.InspectAsync(new AzureInventoryScope(client.Authority));
-        await Assert.That(outcome.Status).IsEqualTo(expected);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(expected);
         await Assert.That(JsonSerializer.Serialize(outcome).Contains("canary")).IsFalse();
     }
 
@@ -375,8 +375,8 @@ public sealed class AzureKeyVaultTests
         var client = new AzureKeyVaultClient(Vault, new TestCredential(), wire);
         var read = await client.ReadAsync(Reference(client));
         var inventory = await client.InspectAsync(new AzureInventoryScope(client.Authority));
-        await Assert.That(read.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(inventory.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(read.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(inventory.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(JsonSerializer.Serialize(read).Contains("canary")).IsFalse();
         await Assert.That(JsonSerializer.Serialize(inventory).Contains("canary")).IsFalse();
         var challengedWire = new WireTransport((_, _) => Task.FromResult(WireTransport.Challenge()));
@@ -415,7 +415,7 @@ public sealed class AzureKeyVaultTests
             request.Headers.Authorization is null ? WireTransport.Challenge() : WireTransport.Json(200, secretJson)));
         var client = new AzureKeyVaultClient(vault, credential, wire);
         var outcome = await client.ReadAsync(Reference(client));
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(outcome.IsSuccess).IsTrue();
         using var read = outcome.Value;
         await Assert.That(credential.Scopes.Single().Single()).IsEqualTo("https://vault.azure.net/.default");
         await Assert.That(wire.Authorized.SequenceEqual(new[] { false, true })).IsTrue();

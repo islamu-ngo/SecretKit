@@ -4,7 +4,7 @@ using Azure.Security.KeyVault.Secrets;
 using SecretKit.Core;
 using SecretKit.Internal;
 
-namespace SecretKit.AzureKeyVault;
+namespace SecretKit.AzureKeyVault.Internal;
 
 internal sealed class AzureOriginTransport(Uri vault, HttpPipelineTransport inner, int maximumResponseBytes,
     MutationReceiptIssuer issuer) : HttpPipelineTransport

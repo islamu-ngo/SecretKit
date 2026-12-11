@@ -5,7 +5,7 @@ using Azure;
 using Azure.Core;
 using Azure.Core.Pipeline;
 
-namespace SecretKit.AzureKeyVault;
+namespace SecretKit.AzureKeyVault.Internal;
 
 // GetSecretAsync takes a cancellation token, not a RequestContext. Give each read
 // a distinct linked token, then transfer its binding to the SDK's own message.

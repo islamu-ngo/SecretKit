@@ -19,7 +19,8 @@ public sealed class StatusMappingTests
 
         var outcome = await client.ReadAsync(new(client.Authority, new AzureSecretAddress("selected", version)));
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.Absent);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Absent);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
     }
 
@@ -32,20 +33,26 @@ public sealed class StatusMappingTests
         var outcome = await client.ReadAsync(new(client.Authority, new AzureSecretAddress("selected")));
 
         await Assert.That(wire.Authorized.SequenceEqual([false])).IsTrue();
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.Unknown);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
     }
 
     [Test]
-    public async Task CredentialNotFoundCannotEstablishAbsence()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CredentialNotFoundCannotEstablishAbsence(bool exactNative)
     {
         var wire = new WireTransport((_, _) => Task.FromResult(WireTransport.Challenge()));
-        var client = new AzureKeyVaultClient(new Uri("https://credential-fault.vault.azure.net"), new MissingCredential(), wire);
+        using var client = new AzureKeyVaultClient(new Uri($"https://credential-fault-{exactNative}.vault.azure.net"), new MissingCredential(), wire);
 
-        var outcome = await client.ReadAsync(new(client.Authority, new AzureSecretAddress("selected")));
+        var target = new SecretReference(client.Authority, new AzureSecretAddress("selected",
+            exactNative ? "1234567890abcdef1234567890abcdef" : null));
+        var outcome = exactNative ? await client.GetSecretVersionAsync(target) : await client.ReadAsync(target);
 
         await Assert.That(wire.Authorized.SequenceEqual([false])).IsTrue();
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.Unknown);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -59,7 +66,8 @@ public sealed class StatusMappingTests
         var outcome = await client.ReadAsync(new(client.Authority, new AzureSecretAddress("selected")));
 
         await Assert.That(wire.Authorized.SequenceEqual([false, true])).IsTrue();
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(outcome.Error?.Code).IsEqualTo(SecretErrorCode.Unknown);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     private sealed class MissingCredential : TokenCredential

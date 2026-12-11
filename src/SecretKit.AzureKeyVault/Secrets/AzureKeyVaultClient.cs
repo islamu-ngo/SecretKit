@@ -1,6 +1,9 @@
 using Azure.Core;
 using Azure.Core.Pipeline;
 using Azure.Security.KeyVault.Secrets;
+using SecretKit.AzureKeyVault.Internal;
+using SecretKit.AzureKeyVault.Internal.Lifecycle;
+using SecretKit.AzureKeyVault.Internal.Secrets;
 using SecretKit.Core;
 using SecretKit.Internal;
 

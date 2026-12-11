@@ -2,7 +2,7 @@ using Azure;
 using Azure.Security.KeyVault.Secrets;
 using SecretKit.Core;
 
-namespace SecretKit.AzureKeyVault;
+namespace SecretKit.AzureKeyVault.Internal.Secrets;
 
 internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTransport _originTransport, AzureSecretCoordinates coordinates, TimeProvider _time)
 {
@@ -13,7 +13,7 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
         cancellationToken.ThrowIfCancellationRequested();
         if (!scope.BelongsTo(coordinates.Authority) || scope is not AzureInventoryScope limits)
         {
-            return SecretOutcome<SecretInventory>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<SecretInventory>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
 
         var startedAt = _time.GetUtcNow();
@@ -41,7 +41,7 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
                     !AzureOriginTransport.SameOrigin(coordinates.Vault, next) || next.AbsolutePath.TrimEnd('/') != "/secrets" ||
                     !_originTransport.MatchesInitialRevision(next)))
                 {
-                    return SecretOutcome<SecretInventory>.Failure(SecretStatus.Invalid);
+                    return SecretOutcome<SecretInventory>.Failure(new SecretError(SecretErrorCode.Invalid));
                 }
                 complete = page.ContinuationToken is null && page.Values.Count <= remaining;
                 if (page.ContinuationToken is null || pages == limits.MaximumPages ||
@@ -54,14 +54,14 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
             return SecretOutcome<SecretInventory>.Success(new SecretInventory(
                 items, startedAt, _time.GetUtcNow(), complete));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException error) when (AzureFailureClassification.CanTranslate(error))
         {
             throw new OperationCanceledException(cancellationToken);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (AzureFailureClassification.CanTranslate(exception))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return SecretOutcome<SecretInventory>.Failure(AzureOperationFailure.Status(exception));
+            return SecretOutcome<SecretInventory>.Failure(AzureOperationFailure.Error(exception));
         }
     }
 
@@ -73,11 +73,11 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
         cancellationToken.ThrowIfCancellationRequested();
         if (!coordinates.NativeTarget(target, out var address) || !scope.BelongsTo(coordinates.Authority))
         {
-            return SecretOutcome<AzureNativeInventory>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<AzureNativeInventory>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
         if (address.Version is not null)
         {
-            return SecretOutcome<AzureNativeInventory>.Failure(SecretStatus.Unsupported);
+            return SecretOutcome<AzureNativeInventory>.Failure(new SecretError(SecretErrorCode.Unsupported));
         }
         return await CollectNativeAsync(_client.GetPropertiesOfSecretVersionsAsync(address.Name, cancellationToken),
             scope, $"/secrets/{address.Name}/versions",
@@ -91,7 +91,7 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
         cancellationToken.ThrowIfCancellationRequested();
         if (!scope.BelongsTo(coordinates.Authority))
         {
-            return ValueTask.FromResult(SecretOutcome<AzureNativeInventory>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<AzureNativeInventory>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
         return CollectNativeAsync(_client.GetDeletedSecretsAsync(cancellationToken), scope, "/deletedsecrets",
             deleted => coordinates.DeletedMetadata(deleted, null), cancellationToken);
@@ -132,14 +132,14 @@ internal sealed class AzureSecretInventory(SecretClient _client, AzureOriginTran
             return SecretOutcome<AzureNativeInventory>.Success(
                 new AzureNativeInventory(items, startedAt, _time.GetUtcNow(), complete));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException error) when (AzureFailureClassification.CanTranslate(error))
         {
             throw new OperationCanceledException(cancellationToken);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (AzureFailureClassification.CanTranslate(exception))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return SecretOutcome<AzureNativeInventory>.Failure(AzureOperationFailure.Status(exception));
+            return SecretOutcome<AzureNativeInventory>.Failure(AzureOperationFailure.Error(exception));
         }
     }
 }

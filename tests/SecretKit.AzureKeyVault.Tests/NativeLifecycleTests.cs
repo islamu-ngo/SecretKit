@@ -18,7 +18,7 @@ public sealed class NativeLifecycleTests
 
         var outcome = await client.StartDeleteSecretAsync(target, receipt);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Paths.Count).IsEqualTo(0);
         await Assert.That(backend.Mutations).IsEqualTo(0);
@@ -59,7 +59,7 @@ public sealed class NativeLifecycleTests
             outcome.Value.Dispose();
         }
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(JsonSerializer.Serialize(outcome).Contains("canary")).IsFalse();
     }
 
@@ -91,7 +91,7 @@ public sealed class NativeLifecycleTests
         tags["tag-canary"] = "changed";
         var receipt = client.CreateReceipt(target);
         var result = await client.UpdatePropertiesAsync(request, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Enabled == true).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(backend.Material).IsEqualTo("material-canary");
@@ -102,7 +102,7 @@ public sealed class NativeLifecycleTests
         using var body = JsonDocument.Parse(backend.LastBody!);
         await Assert.That(body.RootElement.TryGetProperty("value", out _)).IsFalse();
         await Assert.That(body.RootElement.GetProperty("tags").GetProperty("tag-canary").GetString()).IsEqualTo("value-canary");
-        await Assert.That((await client.UpdatePropertiesAsync(request, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.UpdatePropertiesAsync(request, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(backend.Updates).IsEqualTo(1);
         await Safe(request, result.Value);
     }
@@ -119,7 +119,7 @@ public sealed class NativeLifecycleTests
         var result = recover
             ? await client.StartRecoverDeletedSecretAsync(target, receipt)
             : await client.StartDeleteSecretAsync(target, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.State).IsEqualTo(AzureLifecycleState.Pending);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(backend.StatusReads).IsEqualTo(0);
@@ -133,7 +133,7 @@ public sealed class NativeLifecycleTests
         await Assert.That(backend.StatusReads).IsEqualTo(2);
         await Safe(result.Value, applied.Value, result.Value.Operation);
         var foreign = new AzureKeyVaultClient(backend.Vault, new TestCredential(), backend.Wire);
-        await Assert.That((await foreign.CheckLifecycleStatusAsync(result.Value.Operation)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await foreign.CheckLifecycleStatusAsync(result.Value.Operation)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -163,10 +163,10 @@ public sealed class NativeLifecycleTests
         var target = Target(client, operation == "update" ? Version : null);
         var receipt = client.CreateReceipt(target);
         var status = await Mutate(client, target, receipt, operation);
-        await Assert.That(status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(status).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(backend.Mutations).IsEqualTo(1);
-        await Assert.That(await Mutate(client, target, receipt, operation)).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(await Mutate(client, target, receipt, operation)).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(backend.Mutations).IsEqualTo(1);
         await Assert.That(backend.Deleted).IsEqualTo(operation == "delete");
         if (operation == "update")
@@ -218,7 +218,7 @@ public sealed class NativeLifecycleTests
             .Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Paths.Count).IsEqualTo(0);
-        await Assert.That(await Mutate(client, target, receipt, operation)).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(await Mutate(client, target, receipt, operation)).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(backend.Paths.Count).IsEqualTo(0);
     }
 
@@ -233,7 +233,7 @@ public sealed class NativeLifecycleTests
         var client = backend.Client();
         var target = Target(client, Version);
         var receipt = client.CreateReceipt(target);
-        await Assert.That(await Mutate(client, target, receipt, operation)).IsEqualTo(SecretStatus.Unsupported);
+        await Assert.That(await Mutate(client, target, receipt, operation)).IsEqualTo(SecretErrorCategory.Unsupported);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Paths.Count).IsEqualTo(0);
     }
@@ -246,13 +246,13 @@ public sealed class NativeLifecycleTests
         var target = Target(client, Version);
         var receipt = client.CreateReceipt(target);
         await Assert.That((await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(
-            target, enabled: true, precondition: AzureSetSecretPrecondition.MatchVersion), receipt)).Status)
-            .IsEqualTo(SecretStatus.Unsupported);
+            target, enabled: true, precondition: AzureSetSecretPrecondition.MatchVersion), receipt)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Unsupported);
         var latest = Target(client);
         await Assert.That((await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(latest, enabled: true),
-            client.CreateReceipt(latest))).Status).IsEqualTo(SecretStatus.Unsupported);
-        await Assert.That((await client.GetSecretVersionAsync(latest)).Status).IsEqualTo(SecretStatus.Unsupported);
-        await Assert.That((await client.BackupSecretAsync(target)).Status).IsEqualTo(SecretStatus.Unsupported);
+            client.CreateReceipt(latest))).Error?.Category).IsEqualTo(SecretErrorCategory.Unsupported);
+        await Assert.That((await client.GetSecretVersionAsync(latest)).Error?.Category).IsEqualTo(SecretErrorCategory.Unsupported);
+        await Assert.That((await client.BackupSecretAsync(target)).Error?.Category).IsEqualTo(SecretErrorCategory.Unsupported);
         await Assert.That(backend.Paths.Count).IsEqualTo(0);
     }
 
@@ -277,7 +277,7 @@ public sealed class NativeLifecycleTests
         var target = Target(client);
         var receipt = client.CreateReceipt(target);
         var restored = await client.RestoreSecretBackupAsync(new AzureRestoreSecretRequest(target, copy), receipt);
-        await Assert.That(restored.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(restored.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(copy.Export()[0]).IsEqualTo((byte)1);
         await Assert.That(backend.Restored).IsTrue();
@@ -304,16 +304,16 @@ public sealed class NativeLifecycleTests
         var client = backend.Client();
         var target = Target(client, operation is "version" or "update" ? Version : null);
         var receipt = client.CreateReceipt(target);
-        SecretStatus status = operation switch
+        SecretErrorCategory? status = operation switch
         {
-            "version" => (await client.GetSecretVersionAsync(target)).Status,
-            "versions" => (await client.GetSecretVersionsAsync(target, new AzureInventoryScope(client.Authority))).Status,
-            "deleted" => (await client.GetDeletedSecretAsync(target)).Status,
-            "deleted-list" => (await client.GetDeletedSecretsAsync(new AzureInventoryScope(client.Authority))).Status,
+            "version" => (await client.GetSecretVersionAsync(target)).Error?.Category,
+            "versions" => (await client.GetSecretVersionsAsync(target, new AzureInventoryScope(client.Authority))).Error?.Category,
+            "deleted" => (await client.GetDeletedSecretAsync(target)).Error?.Category,
+            "deleted-list" => (await client.GetDeletedSecretsAsync(new AzureInventoryScope(client.Authority))).Error?.Category,
             _ => await Mutate(client, target, receipt, operation)
         };
         await Assert.That(status).IsEqualTo(operation is "update" or "restore" or "delete" or "recover"
-            ? SecretStatus.Unknown : SecretStatus.Invalid);
+            ? SecretErrorCategory.Unknown : SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence == DispatchEvidence.Applied).IsFalse();
     }
 
@@ -330,13 +330,13 @@ public sealed class NativeLifecycleTests
         var target = Target(client, operation == "version" ? Version : null);
         var status = operation switch
         {
-            "version" => (await client.GetSecretVersionAsync(target)).Status,
-            "versions" => (await client.GetSecretVersionsAsync(target, new AzureInventoryScope(client.Authority))).Status,
-            "deleted" => (await client.GetDeletedSecretAsync(target)).Status,
-            "deleted-list" => (await client.GetDeletedSecretsAsync(new AzureInventoryScope(client.Authority))).Status,
-            _ => (await client.BackupSecretAsync(target)).Status
+            "version" => (await client.GetSecretVersionAsync(target)).Error?.Category,
+            "versions" => (await client.GetSecretVersionsAsync(target, new AzureInventoryScope(client.Authority))).Error?.Category,
+            "deleted" => (await client.GetDeletedSecretAsync(target)).Error?.Category,
+            "deleted-list" => (await client.GetDeletedSecretsAsync(new AzureInventoryScope(client.Authority))).Error?.Category,
+            _ => (await client.BackupSecretAsync(target)).Error?.Category
         };
-        await Assert.That(status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(status).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -346,9 +346,9 @@ public sealed class NativeLifecycleTests
         var client = backend.Client();
         var target = Target(client);
         var receipt = client.CreateReceipt(target);
-        await Assert.That((await client.StartDeleteSecretAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await client.StartDeleteSecretAsync(target, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence == DispatchEvidence.Applied).IsFalse();
-        await Assert.That((await client.BackupSecretAsync(target)).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await client.BackupSecretAsync(target)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(backend.Mutations).IsEqualTo(0);
     }
 
@@ -364,7 +364,7 @@ public sealed class NativeLifecycleTests
         var client = backend.Client();
         var target = Target(client, operation == "update" ? Version : null);
         var receipt = client.CreateReceipt(target);
-        await Assert.That(await Mutate(client, target, receipt, operation)).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(await Mutate(client, target, receipt, operation)).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(backend.Mutations).IsEqualTo(1);
         await Assert.That(backend.Deleted).IsEqualTo(operation == "delete");
@@ -384,7 +384,7 @@ public sealed class NativeLifecycleTests
         await Assert.That(async () => await pending.WaitAsync(TimeSpan.FromSeconds(10))).Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Mutations).IsEqualTo(0);
-        await Assert.That((await client.StartDeleteSecretAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.StartDeleteSecretAsync(target, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -409,7 +409,7 @@ public sealed class NativeLifecycleTests
         scope = new AzureInventoryScope(client.Authority);
         var rejected = deleted ? await client.GetDeletedSecretsAsync(scope)
             : await client.GetSecretVersionsAsync(Target(client), scope);
-        await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(bad.Wire.Requests.All(uri => uri.Host == bad.Vault.Host)).IsTrue();
     }
 
@@ -433,13 +433,13 @@ public sealed class NativeLifecycleTests
         using var backup = AzureSecretBackup.FromBytes(new byte[1024]);
         var receipt = client.CreateReceipt(target);
         var restored = await client.RestoreSecretBackupAsync(new AzureRestoreSecretRequest(target, backup), receipt);
-        await Assert.That(restored.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(restored.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         target = Target(client, Version);
         receipt = client.CreateReceipt(target);
         var updated = await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(target,
             contentType: new string('x', 2000)), receipt);
-        await Assert.That(updated.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(updated.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Mutations).IsEqualTo(0);
     }
@@ -454,17 +454,17 @@ public sealed class NativeLifecycleTests
         var target = Target(client);
         var receipt = client.CreateReceipt(target);
         var result = await client.RestoreSecretBackupAsync(new AzureRestoreSecretRequest(target, backup), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         var foreign = new SecretReference(new SecretAuthority(), new AzureSecretAddress("name-canary"));
         await Assert.That(() => client.CreateReceipt(foreign)).Throws<ArgumentException>();
-        await Assert.That((await client.StartDeleteSecretAsync(foreign, new MutationReceiptIssuer().Create(foreign))).Status)
-            .IsEqualTo(SecretStatus.Invalid);
-        await Assert.That((await client.BackupSecretAsync(foreign)).Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That((await client.GetDeletedSecretsAsync(new AzureInventoryScope(new SecretAuthority()))).Status)
-            .IsEqualTo(SecretStatus.Invalid);
-        await Assert.That((await client.StartDeleteSecretAsync(target, client.CreateReceipt(Target(client)))).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.StartDeleteSecretAsync(foreign, new MutationReceiptIssuer().Create(foreign))).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.BackupSecretAsync(foreign)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.GetDeletedSecretsAsync(new AzureInventoryScope(new SecretAuthority()))).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.StartDeleteSecretAsync(target, client.CreateReceipt(Target(client)))).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(backend.Paths.Count).IsEqualTo(0);
     }
 
@@ -477,7 +477,7 @@ public sealed class NativeLifecycleTests
         var target = Target(client, Version);
         var omitted = await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(target, enabled: false),
             client.CreateReceipt(target));
-        await Assert.That(omitted.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(omitted.IsSuccess).IsTrue();
         await Assert.That(backend.Tags.Single()).IsEqualTo(KeyValuePair.Create("existing-canary", "prior-canary"));
         using (var body = JsonDocument.Parse(backend.LastBody!))
         {
@@ -488,7 +488,7 @@ public sealed class NativeLifecycleTests
         var receipt = client.CreateReceipt(target);
         var cleared = await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(target,
             tags: new Dictionary<string, string>()), receipt);
-        await Assert.That(cleared.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(cleared.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         using var clearedBody = JsonDocument.Parse(backend.LastBody!);
         await Assert.That(clearedBody.RootElement.GetProperty("tags").EnumerateObject().Count()).IsEqualTo(0);
@@ -547,7 +547,7 @@ public sealed class NativeLifecycleTests
         var receipt = client.CreateReceipt(target);
         var result = await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(target,
             tags: new Dictionary<string, string>()), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         using var body = JsonDocument.Parse(backend.LastBody!);
         await Assert.That(body.RootElement.GetProperty("tags").EnumerateObject().Count()).IsEqualTo(0);
@@ -559,7 +559,7 @@ public sealed class NativeLifecycleTests
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
         await Assert.That(backend.Updates).IsEqualTo(1);
         await Assert.That((await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(target,
-            tags: new Dictionary<string, string>()), receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+            tags: new Dictionary<string, string>()), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -576,9 +576,9 @@ public sealed class NativeLifecycleTests
         var result = await client.UpdatePropertiesAsync(request, receipt);
         await Assert.That(receipt.Evidence).IsEqualTo(lostResponse
             ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Rejected);
-        await Assert.That(result.Status == SecretStatus.Success).IsFalse();
+        await Assert.That(result.IsSuccess).IsFalse();
         await Assert.That(backend.Tags.Count).IsEqualTo(lostResponse ? 0 : 1);
-        await Assert.That((await client.UpdatePropertiesAsync(request, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.UpdatePropertiesAsync(request, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(backend.Mutations).IsEqualTo(lostResponse ? 1 : 0);
     }
 
@@ -609,10 +609,10 @@ public sealed class NativeLifecycleTests
         var target = Target(client);
         var receipt = client.CreateReceipt(target);
         var result = await client.PurgeDeletedSecretAsync(target, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
-        await Assert.That((await client.GetDeletedSecretAsync(target)).Status).IsEqualTo(SecretStatus.Absent);
-        await Assert.That((await client.PurgeDeletedSecretAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.GetDeletedSecretAsync(target)).Error?.Category).IsEqualTo(SecretErrorCategory.Absent);
+        await Assert.That((await client.PurgeDeletedSecretAsync(target, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(backend.Mutations).IsEqualTo(1);
     }
 
@@ -628,7 +628,7 @@ public sealed class NativeLifecycleTests
         await backend.Committed.Task.WaitAsync(TimeSpan.FromSeconds(10));
         backup.Dispose();
         backend.ResponseReleased.TrySetResult();
-        await Assert.That((await pending.WaitAsync(TimeSpan.FromSeconds(10))).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await pending.WaitAsync(TimeSpan.FromSeconds(10))).IsSuccess).IsTrue();
         await Assert.That(backend.Restored).IsTrue();
         using var body = JsonDocument.Parse(backend.LastBody!);
         await Assert.That(body.RootElement.GetProperty("value").GetString()).IsEqualTo("AQIDBA");
@@ -648,7 +648,7 @@ public sealed class NativeLifecycleTests
         backend.Denied = denied;
         backend.Corruption = denied ? null : "recovery";
         var status = await client.CheckLifecycleStatusAsync(started.Value.Operation);
-        await Assert.That(status.Status).IsEqualTo(denied ? SecretStatus.Denied : SecretStatus.Invalid);
+        await Assert.That(status.Error?.Category).IsEqualTo(denied ? SecretErrorCategory.Denied : SecretErrorCategory.Invalid);
         await Assert.That(backend.Mutations).IsEqualTo(1);
     }
 
@@ -671,25 +671,25 @@ public sealed class NativeLifecycleTests
     {
         var backend = new NativeBackend { UnknownLength = true, Oversized = true, Deleted = deleted, Ready = true };
         var client = backend.Client(1024);
-        var status = deleted ? (await client.GetDeletedSecretAsync(Target(client))).Status
-            : (await client.GetSecretVersionAsync(Target(client, Version))).Status;
-        await Assert.That(status).IsEqualTo(SecretStatus.Invalid);
+        var status = deleted ? (await client.GetDeletedSecretAsync(Target(client))).Error?.Category
+            : (await client.GetSecretVersionAsync(Target(client, Version))).Error?.Category;
+        await Assert.That(status).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     private static SecretReference Target(AzureKeyVaultClient client, string? version = null) =>
         new(client.Authority, new AzureSecretAddress("name-canary", version));
 
-    private static async Task<SecretStatus> Mutate(AzureKeyVaultClient client, SecretReference target,
+    private static async Task<SecretErrorCategory?> Mutate(AzureKeyVaultClient client, SecretReference target,
         MutationReceipt receipt, string operation, CancellationToken cancellationToken = default)
     {
         using var backup = AzureSecretBackup.FromBytes(new byte[] { 1, 2, 3, 4 });
         return operation switch
         {
-            "delete" => (await client.StartDeleteSecretAsync(target, receipt, cancellationToken)).Status,
-            "recover" => (await client.StartRecoverDeletedSecretAsync(target, receipt, cancellationToken)).Status,
-            "purge" => (await client.PurgeDeletedSecretAsync(target, receipt, cancellationToken)).Status,
-            "update" => (await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(target, enabled: true), receipt, cancellationToken)).Status,
-            "restore" => (await client.RestoreSecretBackupAsync(new AzureRestoreSecretRequest(target, backup), receipt, cancellationToken)).Status,
+            "delete" => (await client.StartDeleteSecretAsync(target, receipt, cancellationToken)).Error?.Category,
+            "recover" => (await client.StartRecoverDeletedSecretAsync(target, receipt, cancellationToken)).Error?.Category,
+            "purge" => (await client.PurgeDeletedSecretAsync(target, receipt, cancellationToken)).Error?.Category,
+            "update" => (await client.UpdatePropertiesAsync(new AzureUpdatePropertiesRequest(target, enabled: true), receipt, cancellationToken)).Error?.Category,
+            "restore" => (await client.RestoreSecretBackupAsync(new AzureRestoreSecretRequest(target, backup), receipt, cancellationToken)).Error?.Category,
             _ => throw new InvalidOperationException("Unknown fixture operation.")
         };
     }

@@ -1,8 +1,9 @@
 using Azure.Core;
 using Azure.Security.KeyVault.Secrets;
+using SecretKit.AzureKeyVault.Internal.Secrets;
 using SecretKit.Core;
 
-namespace SecretKit.AzureKeyVault;
+namespace SecretKit.AzureKeyVault.Internal.Lifecycle;
 
 internal sealed class AzureNativeLifecycle(SecretClient _client, AzureMutationCoordinator _mutations, AzureSecretInventory inventory, AzureSecretCoordinates coordinates)
 {
@@ -13,11 +14,11 @@ internal sealed class AzureNativeLifecycle(SecretClient _client, AzureMutationCo
         cancellationToken.ThrowIfCancellationRequested();
         if (!coordinates.NativeTarget(target, out var address))
         {
-            return SecretOutcome<AzureSecretMetadata>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<AzureSecretMetadata>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
         if (address.Version is not null)
         {
-            return SecretOutcome<AzureSecretMetadata>.Failure(SecretStatus.Unsupported);
+            return SecretOutcome<AzureSecretMetadata>.Failure(new SecretError(SecretErrorCode.Unsupported));
         }
         try
         {
@@ -27,14 +28,14 @@ internal sealed class AzureNativeLifecycle(SecretClient _client, AzureMutationCo
             cancellationToken.ThrowIfCancellationRequested();
             return SecretOutcome<AzureSecretMetadata>.Success(result);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException error) when (AzureFailureClassification.CanTranslate(error))
         {
             throw new OperationCanceledException(cancellationToken);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (AzureFailureClassification.CanTranslate(exception))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return SecretOutcome<AzureSecretMetadata>.Failure(AzureOperationFailure.Status(exception));
+            return SecretOutcome<AzureSecretMetadata>.Failure(AzureOperationFailure.Error(exception));
         }
     }
 
@@ -67,7 +68,7 @@ internal sealed class AzureNativeLifecycle(SecretClient _client, AzureMutationCo
         cancellationToken.ThrowIfCancellationRequested();
         if (!coordinates.NativeTarget(operation.Target, out var address))
         {
-            return SecretOutcome<AzureLifecycleResult>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<AzureLifecycleResult>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
         // Neither operation may observe a value-bearing bundle. A truncated list is
         // insufficient evidence of absence or of the latest recovered version.
@@ -78,10 +79,10 @@ internal sealed class AzureNativeLifecycle(SecretClient _client, AzureMutationCo
             : await inventory.CollectNativeAsync(_client.GetPropertiesOfSecretVersionsAsync(address.Name, cancellationToken),
                 scope, $"/secrets/{address.Name}/versions", item => coordinates.Metadata(item, address, true), cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!result.IsSuccess && result.Status != SecretStatus.Absent)
-            return SecretOutcome<AzureLifecycleResult>.Failure(result.Status, result.RetryAfter, result.Reason);
+        if (!result.IsSuccess && result.Error?.Code != SecretErrorCode.Absent)
+            return result.ConvertFailure<AzureLifecycleResult>();
         if (result.IsSuccess && !result.Value.IsComplete)
-            return SecretOutcome<AzureLifecycleResult>.Failure(SecretStatus.Unknown);
+            return SecretOutcome<AzureLifecycleResult>.Failure(new SecretError(SecretErrorCode.Unknown));
 
         AzureSecretMetadata? observed = result.IsSuccess
             ? result.Value.Items.Where(item => item.Reference.Address is AzureSecretAddress candidate &&

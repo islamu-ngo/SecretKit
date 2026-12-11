@@ -1,6 +1,6 @@
 using Azure.Core.Pipeline;
 
-namespace SecretKit.AzureKeyVault;
+namespace SecretKit.AzureKeyVault.Internal;
 
 // Admission and retirement share one lock. No user operation or resource disposer runs under it.
 internal sealed class AzureClientLifetime(IDisposable? owned) : IDisposable

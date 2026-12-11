@@ -4,7 +4,7 @@ using Azure.Core;
 using Azure.Core.Pipeline;
 using SecretKit.Internal;
 
-namespace SecretKit.AzureKeyVault;
+namespace SecretKit.AzureKeyVault.Internal;
 
 
 // Preserve the SDK's exact patch bytes. Insert one field only on explicit clear and

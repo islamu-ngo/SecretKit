@@ -5,7 +5,7 @@ using Azure.Core.Pipeline;
 using Azure.Security.KeyVault.Secrets;
 using SecretKit.Core;
 
-namespace SecretKit.AzureKeyVault;
+namespace SecretKit.AzureKeyVault.Internal;
 
 internal sealed class AzureMutationCoordinator : HttpPipelineSynchronousPolicy
 {
@@ -70,16 +70,16 @@ internal sealed class AzureMutationCoordinator : HttpPipelineSynchronousPolicy
         ArgumentNullException.ThrowIfNull(receipt);
         if (!coordinates.NativeTarget(target, out var address) || !this.TryAdmit(receipt, target))
         {
-            return SecretOutcome<T>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
         cancellationToken.ThrowIfCancellationRequested();
         if (!Enum.IsDefined(precondition))
         {
-            return SecretOutcome<T>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
         if (exactVersion != (address.Version is not null) || precondition != AzureSetSecretPrecondition.None)
         {
-            return SecretOutcome<T>.Failure(SecretStatus.Unsupported);
+            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Unsupported));
         }
         using var context = new AzureMutationContext(receipt, target, path(address), method, clearTags);
         try
@@ -90,11 +90,11 @@ internal sealed class AzureMutationCoordinator : HttpPipelineSynchronousPolicy
             cancellationToken.ThrowIfCancellationRequested();
             return SecretOutcome<T>.Success(result);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException error) when (AzureFailureClassification.CanTranslate(error))
         {
             throw new OperationCanceledException(cancellationToken);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (AzureFailureClassification.CanTranslate(exception))
         {
             cancellationToken.ThrowIfCancellationRequested();
 

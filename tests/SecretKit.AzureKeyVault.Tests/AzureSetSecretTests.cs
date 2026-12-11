@@ -22,7 +22,7 @@ public sealed class AzureSetSecretTests
 
         var outcome = await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Versions.Count).IsEqualTo(0);
         await Assert.That(backend.Wire.Requests.Count).IsEqualTo(0);
@@ -30,8 +30,8 @@ public sealed class AzureSetSecretTests
 
         var otherClient = new AzureKeyVaultClient(backend.Vault, credential, backend.Wire);
         var foreign = otherClient.CreateReceipt(Target(otherClient));
-        await Assert.That((await client.SetSecretAsync(new AzureSetSecretRequest(target, material), foreign)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.SetSecretAsync(new AzureSetSecretRequest(target, material), foreign)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(backend.Wire.Requests.Count).IsEqualTo(0);
         await Assert.That(credential.Scopes.Count).IsEqualTo(0);
     }
@@ -47,10 +47,10 @@ public sealed class AzureSetSecretTests
 
         var outcome = await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         using var read = (await client.ReadAsync(target)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
         await Assert.That(backend.Versions.Count).IsEqualTo(1);
@@ -70,7 +70,7 @@ public sealed class AzureSetSecretTests
         await client.ReadAsync(target);
         var outcome = await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         using var read = (await client.ReadAsync(target)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
         await Assert.That(backend.Versions.Count).IsEqualTo(1);
@@ -113,7 +113,7 @@ public sealed class AzureSetSecretTests
 
         var outcome = await client.SetSecretAsync(request, receipt);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(outcome.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(outcome.Value.Reference.BelongsTo(client.Authority)).IsTrue();
         var address = (AzureSecretAddress)outcome.Value.Reference.Address;
@@ -132,7 +132,7 @@ public sealed class AzureSetSecretTests
         }
 
         var reused = await client.SetSecretAsync(request, receipt);
-        await Assert.That(reused.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(reused.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         using var read = (await client.ReadAsync(outcome.Value.Reference)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
         await Assert.That(backend.Versions.Count).IsEqualTo(1);
@@ -155,7 +155,7 @@ public sealed class AzureSetSecretTests
 
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Wire.Requests.Count).IsEqualTo(0);
-        await Assert.That((await client.SetSecretAsync(request, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.SetSecretAsync(request, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(backend.Wire.Requests.Count).IsEqualTo(0);
     }
 
@@ -173,7 +173,7 @@ public sealed class AzureSetSecretTests
 
         var outcome = await client.SetSecretAsync(new AzureSetSecretRequest(target, material, condition), receipt);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unsupported);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unsupported);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Wire.Requests.Count).IsEqualTo(0);
     }
@@ -204,7 +204,7 @@ public sealed class AzureSetSecretTests
         await Assert.That(() => SecretMaterial.FromText("canary\ud800")).Throws<ArgumentException>();
         foreach (var outcome in new[] { foreignOutcome, wrongReceipt, tooLarge, tooManyBytes })
         {
-            await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(JsonSerializer.Serialize(outcome).Contains("canary")).IsFalse();
         }
 
@@ -238,7 +238,7 @@ public sealed class AzureSetSecretTests
 
         var outcome = await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(outcome.TryGetValue(out _)).IsFalse();
         await Assert.That(JsonSerializer.Serialize(outcome).Contains("canary")).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -264,7 +264,7 @@ public sealed class AzureSetSecretTests
 
         var outcome = await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(backend.Versions.Count).IsEqualTo(1);
         await Assert.That(JsonSerializer.Serialize(outcome).Contains("canary")).IsFalse();
@@ -288,7 +288,7 @@ public sealed class AzureSetSecretTests
         await Assert.That(async () => await pending.WaitAsync(TimeSpan.FromSeconds(10)))
             .Throws<OperationCanceledException>();
 
-        await Assert.That(duplicate.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(duplicate.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         using var read = (await client.ReadAsync(target)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
         await Assert.That(backend.Versions.Count).IsEqualTo(1);
@@ -343,7 +343,7 @@ public sealed class AzureSetSecretTests
 
         var outcome = await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         using var read = (await client.ReadAsync(target)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
@@ -386,7 +386,7 @@ public sealed class AzureSetSecretTests
 
         var outcome = await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         using var read = (await client.ReadAsync(target)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
@@ -433,7 +433,7 @@ public sealed class AzureSetSecretTests
 
         var outcome = await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt);
 
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         using var read = (await client.ReadAsync(target)).Value;
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
@@ -453,7 +453,7 @@ public sealed class AzureSetSecretTests
         {
             using var material = SecretMaterial.FromText(new string('\u0800', 10000));
             var outcome = await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt);
-            await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         }
         else
         {

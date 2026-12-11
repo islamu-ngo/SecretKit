@@ -25,7 +25,7 @@ public sealed class AzureDiagnosticsTests
         var result = await client.ReadAsync(target);
         using var value = result.Value;
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(value.Material.Use(characters => characters.Length)).IsEqualTo("protected-material-canary".Length);
     }
 
@@ -114,7 +114,7 @@ public sealed class AzureDiagnosticsTests
         using var material = SecretMaterial.FromText("protected-material-canary");
         var receipt = client.CreateReceipt(target);
         var result = await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(material.Reveal()).IsEqualTo("protected-material-canary");
         await Assert.That(probe.Reentered).IsTrue();
@@ -130,21 +130,22 @@ public sealed class AzureDiagnosticsTests
             new WireTransport((_, _) => Task.FromResult(WireTransport.Json(403,
                 """{"error":{"code":"protected-canary","message":"protected-body-canary"}}"""))));
         var target = new SecretReference(client.Authority, new AzureSecretAddress("name-canary", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
-        await Assert.That((await client.GetSecretVersionAsync(target)).Status).IsEqualTo(SecretStatus.Denied);
-        await Assert.That((await client.InspectAsync(new AzureInventoryScope(client.Authority))).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await client.GetSecretVersionAsync(target)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That((await client.InspectAsync(new AzureInventoryScope(client.Authority))).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         var unversioned = new SecretReference(client.Authority, new AzureSecretAddress("name-canary"));
         var receipt = client.CreateReceipt(unversioned);
-        await Assert.That((await client.StartDeleteSecretAsync(unversioned, receipt)).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await client.StartDeleteSecretAsync(unversioned, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(probe.Spans.Count).IsEqualTo(3);
         foreach (var span in probe.Spans) await CheckTags(span, "Denied", "Completed");
     }
 
-    private static async Task CheckTags(Activity span, string outcome, string termination)
+    private static async Task CheckTags(Activity span, string outcome, string termination, string reason = "None")
     {
         var tags = span.TagObjects.ToDictionary(p => p.Key, p => p.Value?.ToString());
         await Assert.That(tags.Keys.Order().ToArray()).IsEquivalentTo(new[] { "operation", "outcome", "reason", "dispatch", "termination" });
         await Assert.That(tags["outcome"]).IsEqualTo(outcome);
         await Assert.That(tags["termination"]).IsEqualTo(termination);
+        await Assert.That(tags["reason"]).IsEqualTo(reason);
         await Assert.That(string.Join(" ", tags.Values).Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
 

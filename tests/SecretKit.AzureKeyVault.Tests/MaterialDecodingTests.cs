@@ -6,17 +6,17 @@ namespace SecretKit.AzureKeyVault.Tests;
 public sealed class MaterialDecodingTests
 {
     [Test]
-    [Arguments(false, @"\uD800", SecretStatus.Invalid)]
-    [Arguments(true, @"\uDC00", SecretStatus.Invalid)]
-    [Arguments(false, "direct", SecretStatus.Invalid)]
-    [Arguments(true, "direct", SecretStatus.Invalid)]
-    [Arguments(false, "oversize", SecretStatus.Invalid)]
-    [Arguments(true, "oversize", SecretStatus.Invalid)]
-    [Arguments(false, @"\uD83D\uDD11", SecretStatus.Success)]
-    [Arguments(true, @"\uD83D\uDD11", SecretStatus.Success)]
-    [Arguments(false, "transport", SecretStatus.Unknown)]
-    [Arguments(true, "transport", SecretStatus.Unknown)]
-    public async Task SelectedGetClassifiesOnlyItsMaterial(bool native, string input, SecretStatus expected)
+    [Arguments(false, @"\uD800", SecretErrorCategory.Invalid)]
+    [Arguments(true, @"\uDC00", SecretErrorCategory.Invalid)]
+    [Arguments(false, "direct", SecretErrorCategory.Invalid)]
+    [Arguments(true, "direct", SecretErrorCategory.Invalid)]
+    [Arguments(false, "oversize", SecretErrorCategory.Invalid)]
+    [Arguments(true, "oversize", SecretErrorCategory.Invalid)]
+    [Arguments(false, @"\uD83D\uDD11", null)]
+    [Arguments(true, @"\uD83D\uDD11", null)]
+    [Arguments(false, "transport", SecretErrorCategory.Unknown)]
+    [Arguments(true, "transport", SecretErrorCategory.Unknown)]
+    public async Task SelectedGetClassifiesOnlyItsMaterial(bool native, string input, SecretErrorCategory? expected)
     {
         var vault = new Uri("https://decode.vault.azure.net/");
         const string version = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -39,8 +39,8 @@ public sealed class MaterialDecodingTests
         var result = native ? await client.GetSecretVersionAsync(target) : await client.ReadAsync(target);
 
         using var read = result.TryGetValue(out var returned) ? returned : null;
-        await Assert.That(result.Status).IsEqualTo(expected);
-        await Assert.That(read?.Material.Reveal()).IsEqualTo(expected == SecretStatus.Success ? "canary🔑" : null);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
+        await Assert.That(read?.Material.Reveal()).IsEqualTo(expected == null ? "canary🔑" : null);
         await Assert.That(JsonSerializer.Serialize(result).Contains("canary")).IsFalse();
     }
 }

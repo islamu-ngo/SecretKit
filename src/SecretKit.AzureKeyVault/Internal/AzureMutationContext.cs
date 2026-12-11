@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using Azure.Core;
 using SecretKit.Core;
 
-namespace SecretKit.AzureKeyVault;
+namespace SecretKit.AzureKeyVault.Internal;
 
 internal sealed class AzureMutationContext(MutationReceipt receipt, SecretReference target, string path, RequestMethod method, bool clearTags) : IDisposable
 {

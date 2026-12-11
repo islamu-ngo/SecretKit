@@ -1,7 +1,7 @@
 using Azure.Security.KeyVault.Secrets;
 using SecretKit.Core;
 
-namespace SecretKit.AzureKeyVault;
+namespace SecretKit.AzureKeyVault.Internal;
 
 internal sealed class AzureSecretCoordinates(Uri vault, SecretAuthority authority)
 {

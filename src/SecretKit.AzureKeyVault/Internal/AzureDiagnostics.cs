@@ -1,18 +1,14 @@
 using System.Diagnostics;
+using SecretKit.Core;
+using SecretKit.Internal;
 using SecretKit.Telemetry.Internal;
 
-namespace SecretKit.AzureKeyVault;
+namespace SecretKit.AzureKeyVault.Internal;
 
 internal enum AzureDiagnosticOperation
 {
     Read, Inventory, SetSecret, NativeRead, NativeInventory, NativeMutation, LifecycleCheck, Backup
 }
-internal enum AzureDiagnosticTermination
-{
-    Completed, CallerCanceled, ShutdownCanceled, DeadlineExceeded, DependencyCanceled, Faulted
-}
-internal readonly record struct AzureDiagnosticCompletion(SecretKit.Core.SecretStatus Status,
-    SecretKit.Core.SecretFailureReason Reason, SecretKit.Core.DispatchEvidence Dispatch, AzureDiagnosticTermination Termination);
 internal readonly record struct AzureDiagnosticInterval(DateTime StartUtc, TimeSpan Duration, ActivityContext Parent);
 
 
@@ -21,13 +17,14 @@ internal static class AzureDiagnostics
     private static readonly SecretKitTelemetry Telemetry = new("SecretKit.AzureKeyVault",
         "azure.operation", "azure.operations", "azure.duration");
 
-    internal static void Emit(string operation, AzureDiagnosticCompletion completion,
+    internal static void Emit(string operation, OperationCompletion completion,
         AzureDiagnosticInterval interval)
     {
         TagList tags = new()
         {
-            { "operation", operation }, { "outcome", completion.Status.ToString() },
-            { "reason", completion.Reason.ToString() }, { "dispatch", completion.Dispatch.ToString() },
+            { "operation", operation }, { "outcome", completion.OutcomeTag },
+            { "reason", completion.Termination == OperationTermination.DeadlineExceeded
+                ? "DeadlineExceeded" : completion.ReasonTag }, { "dispatch", completion.Dispatch.ToString() },
             { "termination", completion.Termination.ToString() }
         };
         Telemetry.Emit(tags, interval.StartUtc, interval.Duration, interval.Parent);
@@ -43,9 +40,9 @@ internal static class AzureDiagnostics
         private readonly ActivityContext _parent;
         private readonly bool _timed;
         private readonly SecretKit.Core.MutationReceipt? _receipt;
-        private SecretKit.Core.SecretStatus _status = SecretKit.Core.SecretStatus.Unknown;
-        private SecretKit.Core.SecretFailureReason _reason;
-        private AzureDiagnosticTermination _termination;
+        private SecretErrorCode? _failureCode = SecretErrorCode.Unknown;
+        private bool _detailOverflow;
+        private OperationTermination _termination;
         private bool _settled;
 
         internal Observation(AzureDiagnosticOperation operation, TimeProvider time, CancellationToken caller, SecretKit.Core.MutationReceipt? receipt = null)
@@ -67,24 +64,16 @@ internal static class AzureDiagnostics
 
         internal SecretKit.Core.SecretOutcome<T> Record<T>(SecretKit.Core.SecretOutcome<T> result) where T : notnull
         {
-            _status = result.Status;
-            _reason = result.Reason;
+            _failureCode = result.Error?.Code;
+            _detailOverflow = result.Error?.ResponseDetailLimitExceeded == true;
             _settled = true;
             return result;
-        }
-        internal SecretKit.Core.SecretStatus Record(SecretKit.Core.SecretStatus status)
-        {
-            _status = status;
-            _settled = true;
-            return status;
         }
 
         internal void Cancel(bool deadline = false)
         {
-            _termination = _caller.IsCancellationRequested ? AzureDiagnosticTermination.CallerCanceled :
-                deadline ? AzureDiagnosticTermination.DeadlineExceeded : AzureDiagnosticTermination.DependencyCanceled;
-            if (_termination == AzureDiagnosticTermination.DeadlineExceeded)
-                _reason = SecretKit.Core.SecretFailureReason.DeadlineExceeded;
+            _termination = _caller.IsCancellationRequested ? OperationTermination.CallerCanceled :
+                deadline ? OperationTermination.DeadlineExceeded : OperationTermination.DependencyCanceled;
         }
         public void Dispose()
         {
@@ -95,11 +84,11 @@ internal static class AzureDiagnostics
             // Activity's zero/subtick interval is one tick (100 ns). Freeze this
             // same floor for both the completed span and histogram, before listeners.
             if (duration < TimeSpan.FromTicks(1)) duration = TimeSpan.FromTicks(1);
-            var termination = !_settled && _termination == AzureDiagnosticTermination.Completed
-                ? _caller.IsCancellationRequested ? AzureDiagnosticTermination.CallerCanceled : AzureDiagnosticTermination.Faulted
+            var termination = !_settled && _termination == OperationTermination.Completed
+                ? _caller.IsCancellationRequested ? OperationTermination.CallerCanceled : OperationTermination.Faulted
                 : _termination;
             AzureDiagnostics.Emit(_operation.ToString(),
-                new(_status, _reason, _receipt?.Evidence ?? SecretKit.Core.DispatchEvidence.NotDispatched, termination),
+                new(_failureCode, _receipt?.Evidence ?? DispatchEvidence.NotDispatched, termination, _detailOverflow),
                 new(_utc, duration, _parent));
         }
     }

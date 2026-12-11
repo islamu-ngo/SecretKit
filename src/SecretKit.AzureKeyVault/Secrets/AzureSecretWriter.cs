@@ -2,7 +2,7 @@ using Azure.Core;
 using Azure.Security.KeyVault.Secrets;
 using SecretKit.Core;
 
-namespace SecretKit.AzureKeyVault;
+namespace SecretKit.AzureKeyVault.Internal.Secrets;
 
 internal sealed class AzureSecretWriter(AzureMutationCoordinator _mutations, MutationReceiptIssuer _receipts, AzureSecretCoordinates coordinates)
 {
@@ -16,18 +16,18 @@ internal sealed class AzureSecretWriter(AzureMutationCoordinator _mutations, Mut
         if (!request.Target.BelongsTo(coordinates.Authority) ||
             request.Target.Address is not AzureSecretAddress address || !_mutations.TryAdmit(receipt, request.Target))
         {
-            return SecretOutcome<AzureSetSecretResult>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<AzureSetSecretResult>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
         if (!Enum.IsDefined(request.Precondition))
         {
-            return SecretOutcome<AzureSetSecretResult>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<AzureSetSecretResult>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
 
         if (address.Version is not null || request.Precondition != AzureSetSecretPrecondition.None)
         {
-            return SecretOutcome<AzureSetSecretResult>.Failure(SecretStatus.Unsupported);
+            return SecretOutcome<AzureSetSecretResult>.Failure(new SecretError(SecretErrorCode.Unsupported));
         }
 
         using var context = new AzureMutationContext(receipt, request.Target, $"/secrets/{address.Name}", RequestMethod.Put, false);
@@ -36,7 +36,7 @@ internal sealed class AzureSecretWriter(AzureMutationCoordinator _mutations, Mut
             // Budget and UTF-16 validity are checked on owned material; rejected values are never revealed.
             if (!WithinValueBudget(request.Material))
             {
-                return SecretOutcome<AzureSetSecretResult>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<AzureSetSecretResult>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
 
             using var turn = await _mutations.EnterAsync(context, cancellationToken).ConfigureAwait(false);
@@ -50,7 +50,7 @@ internal sealed class AzureSecretWriter(AzureMutationCoordinator _mutations, Mut
                 properties.Id.Query.Length != 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return SecretOutcome<AzureSetSecretResult>.Failure(SecretStatus.Unknown);
+                return SecretOutcome<AzureSetSecretResult>.Failure(new SecretError(SecretErrorCode.Unknown));
             }
 
             var result = new AzureSetSecretResult(
@@ -59,11 +59,11 @@ internal sealed class AzureSecretWriter(AzureMutationCoordinator _mutations, Mut
             cancellationToken.ThrowIfCancellationRequested();
             return SecretOutcome<AzureSetSecretResult>.Success(result);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException error) when (AzureFailureClassification.CanTranslate(error))
         {
             throw new OperationCanceledException(cancellationToken);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (AzureFailureClassification.CanTranslate(exception))
         {
             cancellationToken.ThrowIfCancellationRequested();
             return SecretOutcome<AzureSetSecretResult>.Failure(AzureOperationFailure.MutationFailure(receipt, context, exception));
@@ -76,7 +76,7 @@ internal sealed class AzureSecretWriter(AzureMutationCoordinator _mutations, Mut
         {
             return material.GetUtf8ByteCount() <= MaximumSecretValueBytes;
         }
-        catch (ArgumentException)
+        catch (ArgumentException error) when (AzureFailureClassification.CanTranslate(error))
         {
             return false;
         }

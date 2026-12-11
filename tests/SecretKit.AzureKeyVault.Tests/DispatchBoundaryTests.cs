@@ -30,16 +30,16 @@ public sealed class DispatchBoundaryTests
         var client = new AzureKeyVaultClient(vault, new TestCredential(), wire, maximumResponseBytes: 1024);
         var target = new SecretReference(client.Authority, new AzureSecretAddress("one"));
         var receipt = client.CreateReceipt(target);
-        SecretStatus outcome;
+        SecretErrorCategory? outcome;
         if (native)
-            outcome = (await client.PurgeDeletedSecretAsync(target, receipt)).Status;
+            outcome = (await client.PurgeDeletedSecretAsync(target, receipt)).Error?.Category;
         else
         {
             using var material = SecretMaterial.FromText("owned");
-            outcome = (await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt)).Status;
+            outcome = (await client.SetSecretAsync(new AzureSetSecretRequest(target, material), receipt)).Error?.Category;
         }
 
-        await Assert.That(outcome).IsEqualTo(status == 403 ? SecretStatus.Denied : SecretStatus.Conflict);
+        await Assert.That(outcome).IsEqualTo(status == 403 ? SecretErrorCategory.Denied : SecretErrorCategory.Conflict);
         await Assert.That(receipt.Evidence).IsEqualTo(status == 403 ? DispatchEvidence.Rejected : DispatchEvidence.Conflict);
         await Assert.That(authenticated).IsEqualTo(1);
     }
@@ -65,7 +65,7 @@ public sealed class DispatchBoundaryTests
 
         var result = await client.InspectAsync(new AzureInventoryScope(client.Authority, maximumPages: 1));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(reads).IsEqualTo(1);
     }
 
@@ -87,8 +87,8 @@ public sealed class DispatchBoundaryTests
         var client = new AzureKeyVaultClient(vault, new TestCredential(), wire);
         var scope = new AzureInventoryScope(client.Authority, maximumPages: 1);
         var status = versions ? (await client.GetSecretVersionsAsync(new SecretReference(client.Authority,
-            new AzureSecretAddress("bound")), scope)).Status : (await client.InspectAsync(scope)).Status;
-        await Assert.That(status).IsEqualTo(SecretStatus.Invalid);
+            new AzureSecretAddress("bound")), scope)).Error?.Category : (await client.InspectAsync(scope)).Error?.Category;
+        await Assert.That(status).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Requests.Count).IsEqualTo(1);
     }
 
@@ -146,8 +146,9 @@ public sealed class DispatchBoundaryTests
             await entered.Task.WaitAsync(Guard);
             clock.Expire();
             var result = await write.WaitAsync(Guard);
-            await Assert.That((result.Status, result.Reason, receipt.Evidence)).IsEqualTo((
-                afterDispatch ? SecretStatus.Unknown : SecretStatus.Unavailable, SecretFailureReason.DeadlineExceeded,
+            await Assert.That(result.Error?.Code).IsEqualTo(afterDispatch ? SecretErrorCode.DispatchDeadlineExceeded : SecretErrorCode.DeadlineExceeded);
+            await Assert.That((result.Error?.Category, receipt.Evidence)).IsEqualTo((
+                afterDispatch ? SecretErrorCategory.Unknown : SecretErrorCategory.Unavailable,
                 afterDispatch ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.NotDispatched));
         }
         finally { released.TrySetResult(); }
@@ -206,11 +207,11 @@ public sealed class DispatchBoundaryTests
     }
 
     [Test]
-    [Arguments(400, SecretStatus.Invalid, DispatchEvidence.Rejected)]
-    [Arguments(403, SecretStatus.Denied, DispatchEvidence.Rejected)]
-    [Arguments(404, SecretStatus.Absent, DispatchEvidence.Rejected)]
-    [Arguments(409, SecretStatus.Conflict, DispatchEvidence.Conflict)]
-    public async Task ServiceRejectionIsNotAnUncertainWrite(int status, SecretStatus expected, DispatchEvidence evidence)
+    [Arguments(400, SecretErrorCategory.Invalid, DispatchEvidence.Rejected)]
+    [Arguments(403, SecretErrorCategory.Denied, DispatchEvidence.Rejected)]
+    [Arguments(404, SecretErrorCategory.Absent, DispatchEvidence.Rejected)]
+    [Arguments(409, SecretErrorCategory.Conflict, DispatchEvidence.Conflict)]
+    public async Task ServiceRejectionIsNotAnUncertainWrite(int status, SecretErrorCategory? expected, DispatchEvidence evidence)
     {
         var wire = new WireTransport((req, _) => Task.FromResult(req.Headers.Authorization is null ? WireTransport.Challenge() : WireTransport.Json(status, "{}")));
         var client = new AzureKeyVaultClient(Vault(), new TestCredential(), wire);
@@ -218,7 +219,7 @@ public sealed class DispatchBoundaryTests
         using var material = SecretMaterial.FromText("synthetic");
         var receipt = client.CreateReceipt(target);
         var result = await client.SetSecretAsync(new(target, material), receipt);
-        await Assert.That((result.Status, receipt.Evidence)).IsEqualTo((expected, evidence));
+        await Assert.That((result.Error?.Category, receipt.Evidence)).IsEqualTo((expected, evidence));
     }
 
     [Test]
@@ -236,7 +237,7 @@ public sealed class DispatchBoundaryTests
         using var material = SecretMaterial.FromText(new string('\n', 600));
         var receipt = client.CreateReceipt(target);
         var result = await client.SetSecretAsync(new(target, material), receipt);
-        await Assert.That((result.Status, receipt.Evidence, sends)).IsEqualTo((SecretStatus.Invalid, DispatchEvidence.NotDispatched, 0));
+        await Assert.That((result.Error?.Category, receipt.Evidence, sends)).IsEqualTo((SecretErrorCategory.Invalid, DispatchEvidence.NotDispatched, 0));
     }
 
     [Test]
@@ -247,7 +248,7 @@ public sealed class DispatchBoundaryTests
         var wire = new WireTransport((_, _) => Task.FromResult(WireTransport.Json(200, JsonSerializer.Serialize(new { value = rows }))));
         var client = new AzureKeyVaultClient(vault, new TestCredential(), wire);
         var result = await client.InspectAsync(new AzureInventoryScope(client.Authority, maximumItems: 1));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -294,11 +295,11 @@ public sealed class DispatchBoundaryTests
             if (cancelSecond) cancellation.Cancel();
             allowSecond.TrySetResult();
             if (cancelSecond) await Assert.That(async () => await writeB.WaitAsync(Guard)).Throws<OperationCanceledException>();
-            else await Assert.That((await writeB.WaitAsync(Guard)).Status).IsEqualTo(SecretStatus.Denied);
+            else await Assert.That((await writeB.WaitAsync(Guard)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(a.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         }
         finally { allowFirst.TrySetResult(); allowSecond.TrySetResult(); }
-        await Assert.That((await writeA.WaitAsync(Guard)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await writeA.WaitAsync(Guard)).IsSuccess).IsTrue();
         await Assert.That((a.Evidence, b.Evidence)).IsEqualTo((DispatchEvidence.Applied, cancelSecond ? DispatchEvidence.NotDispatched : DispatchEvidence.Rejected));
         await Assert.That(committed.ToArray()).IsEquivalentTo(new[] { KeyValuePair.Create("one", "first") });
     }
@@ -314,9 +315,12 @@ public sealed class DispatchBoundaryTests
         int purges = 0;
         var bundle = JsonSerializer.Serialize(new
         {
-            id = $"{vault}secrets/one/{new string('b', 32)}", value = "synthetic",
-            attributes = new { enabled = true }, recoveryId = $"{vault}deletedsecrets/one",
-            deletedDate = 1_999_999_990, scheduledPurgeDate = 2_001_000_000
+            id = $"{vault}secrets/one/{new string('b', 32)}",
+            value = "synthetic",
+            attributes = new { enabled = true },
+            recoveryId = $"{vault}deletedsecrets/one",
+            deletedDate = 1_999_999_990,
+            scheduledPurgeDate = 2_001_000_000
         });
         var wire = new WireTransport(async (request, token) =>
         {
@@ -365,9 +369,9 @@ public sealed class DispatchBoundaryTests
             }
         }
         finally { release.TrySetResult(); }
-        await Assert.That((await first.WaitAsync(Guard)).Status).IsEqualTo(SecretStatus.Success);
-        if (!cancelQueued) await Assert.That((await second.WaitAsync(Guard)).Status).IsEqualTo(SecretStatus.Success);
-        await Assert.That((await client.PurgeDeletedSecretAsync(target, queued)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await first.WaitAsync(Guard)).IsSuccess).IsTrue();
+        if (!cancelQueued) await Assert.That((await second.WaitAsync(Guard)).IsSuccess).IsTrue();
+        await Assert.That((await client.PurgeDeletedSecretAsync(target, queued)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That((active.Evidence, queued.Evidence, purges)).IsEqualTo((DispatchEvidence.Applied,
             cancelQueued ? DispatchEvidence.NotDispatched : DispatchEvidence.Applied, cancelQueued ? 0 : 1));
     }

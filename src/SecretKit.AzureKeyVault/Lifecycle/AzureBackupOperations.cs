@@ -4,7 +4,7 @@ using Azure.Security.KeyVault.Secrets;
 using SecretKit.Core;
 using SecretKit.Internal;
 
-namespace SecretKit.AzureKeyVault;
+namespace SecretKit.AzureKeyVault.Internal.Lifecycle;
 
 internal sealed class AzureBackupOperations(SecretClient _client, AzureMutationCoordinator _mutations, AzureSecretCoordinates coordinates, int _maximumResponseBytes)
 {
@@ -15,11 +15,11 @@ internal sealed class AzureBackupOperations(SecretClient _client, AzureMutationC
         cancellationToken.ThrowIfCancellationRequested();
         if (!coordinates.NativeTarget(target, out var address))
         {
-            return SecretOutcome<AzureSecretBackup>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<AzureSecretBackup>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
         if (address.Version is not null)
         {
-            return SecretOutcome<AzureSecretBackup>.Failure(SecretStatus.Unsupported);
+            return SecretOutcome<AzureSecretBackup>.Failure(new SecretError(SecretErrorCode.Unsupported));
         }
         byte[]? bytes = null;
         try
@@ -28,18 +28,18 @@ internal sealed class AzureBackupOperations(SecretClient _client, AzureMutationC
             cancellationToken.ThrowIfCancellationRequested();
             if (bytes is null || bytes.Length == 0 || bytes.Length > _maximumResponseBytes)
             {
-                return SecretOutcome<AzureSecretBackup>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<AzureSecretBackup>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             return SecretOutcome<AzureSecretBackup>.Success(AzureSecretBackup.FromBytes(bytes));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException error) when (AzureFailureClassification.CanTranslate(error))
         {
             throw new OperationCanceledException(cancellationToken);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (AzureFailureClassification.CanTranslate(exception))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return SecretOutcome<AzureSecretBackup>.Failure(AzureOperationFailure.Status(exception));
+            return SecretOutcome<AzureSecretBackup>.Failure(AzureOperationFailure.Error(exception));
         }
         finally
         {
