@@ -29,9 +29,9 @@ public sealed class TestingFakesTests
         reader.Remove(address);
         await Assert.That(first.Material.Reveal()).IsEqualTo("fixture-value");
         await Assert.That(ReferenceEquals(first.Observation.Reference, reference)).IsTrue();
-        await Assert.That((await reader.ReadAsync(reference)).Status).IsEqualTo(SecretStatus.Absent);
-        await Assert.That((await reader.ReadAsync(new SecretReference(new SecretAuthority(), address))).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await reader.ReadAsync(reference)).Error?.Code).IsEqualTo(SecretErrorCode.Absent);
+        await Assert.That((await reader.ReadAsync(new SecretReference(new SecretAuthority(), address))).Error?.Code)
+            .IsEqualTo(SecretErrorCode.AuthorityMismatch);
     }
 
     [Test]
@@ -55,10 +55,10 @@ public sealed class TestingFakesTests
     {
         using var reader = new InMemorySecretReader();
         var reference = new SecretReference(reader.Authority, new Address());
-        foreach (SecretStatus status in new[] { SecretStatus.Absent, SecretStatus.Denied, SecretStatus.Unavailable })
+        foreach (SecretErrorCode code in new[] { SecretErrorCode.Absent, SecretErrorCode.Denied, SecretErrorCode.Unavailable })
         {
-            reader.Failure = status;
-            await Assert.That((await reader.ReadAsync(reference)).Status).IsEqualTo(status);
+            reader.Failure = code;
+            await Assert.That((await reader.ReadAsync(reference)).Error?.Code).IsEqualTo(code);
         }
         await Assert.That(async () => await reader.ReadAsync(reference, new CancellationToken(true)))
             .Throws<OperationCanceledException>();

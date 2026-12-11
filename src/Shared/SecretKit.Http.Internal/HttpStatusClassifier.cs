@@ -17,25 +17,26 @@ internal enum HttpFailureProfile
 // advice and whether a dispatched mutation has definitive evidence.
 internal static class HttpStatusClassifier
 {
-    internal static SecretStatus Classify(HttpStatusCode code, HttpFailureProfile profile) =>
-        Classify((int)code, profile);
+    internal static SecretErrorCode ClassifyCode(HttpStatusCode code, HttpFailureProfile profile) =>
+        ClassifyCode((int)code, profile);
 
-    internal static SecretStatus Classify(int code, HttpFailureProfile profile) => code switch
+    internal static SecretErrorCode ClassifyCode(int code, HttpFailureProfile profile) => code switch
     {
-        400 => SecretStatus.Invalid,
-        401 or 403 => SecretStatus.Denied,
-        404 when profile == HttpFailureProfile.Azure => SecretStatus.Absent,
-        404 => SecretStatus.Unknown,
-        409 when profile != HttpFailureProfile.InfisicalAuthentication => SecretStatus.Conflict,
-        412 when profile == HttpFailureProfile.InfisicalManagement => SecretStatus.Conflict,
-        422 when profile != HttpFailureProfile.Azure => SecretStatus.Invalid,
-        429 => SecretStatus.Throttled,
-        503 => SecretStatus.Unavailable,
+        400 => SecretErrorCode.Invalid,
+        401 or 403 => SecretErrorCode.Denied,
+        404 when profile == HttpFailureProfile.Azure => SecretErrorCode.Absent,
+        404 when profile == HttpFailureProfile.InfisicalAuthentication => SecretErrorCode.Unknown,
+        404 => SecretErrorCode.NotFoundOrInaccessible,
+        409 when profile != HttpFailureProfile.InfisicalAuthentication => SecretErrorCode.Conflict,
+        412 when profile == HttpFailureProfile.InfisicalManagement => SecretErrorCode.Conflict,
+        422 when profile != HttpFailureProfile.Azure => SecretErrorCode.Invalid,
+        429 => SecretErrorCode.Throttled,
+        503 => SecretErrorCode.Unavailable,
         >= 500 when profile is not (HttpFailureProfile.InfisicalAuthentication or HttpFailureProfile.InfisicalManagement) =>
-            SecretStatus.Unavailable,
-        0 when profile == HttpFailureProfile.Azure => SecretStatus.Unavailable,
-        >= 300 and < 400 when profile == HttpFailureProfile.InfisicalResource => SecretStatus.Invalid,
-        _ when profile == HttpFailureProfile.InfisicalDynamic => SecretStatus.Invalid,
-        _ => SecretStatus.Unknown
+            SecretErrorCode.Unavailable,
+        0 when profile == HttpFailureProfile.Azure => SecretErrorCode.Unavailable,
+        >= 300 and < 400 when profile == HttpFailureProfile.InfisicalResource => SecretErrorCode.Invalid,
+        _ when profile == HttpFailureProfile.InfisicalDynamic => SecretErrorCode.Invalid,
+        _ => SecretErrorCode.Unknown
     };
 }

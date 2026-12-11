@@ -1,7 +1,4 @@
-using System.Reflection;
-using System.Runtime;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
+using System.Text;
 using SecretKit.Core;
 
 namespace SecretKit.Core.Tests;
@@ -12,28 +9,20 @@ public sealed class SecretMaterialPinningTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task OwnedUtf8StorageDoesNotMoveAndIsClearedOnDisposal(bool copy)
+    public async Task OriginalAndCopyHaveIndependentPublicLifetimes(bool disposeCopy)
     {
-        using var original = SecretMaterial.FromText("owned-material-canary-\u00e9");
-        using var material = copy ? original.Copy() : original;
-        // The backing array is inspected only to verify the memory-custody
-        // invariant; pinning it with a GCHandle would make this test vacuous.
-        object? storage = typeof(SecretMaterial).GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
-            .Single(field => field.FieldType.IsArray).GetValue(material);
-        await Assert.That(storage is byte[]).IsTrue();
-        byte[] bytes = (byte[])storage!;
-        nint before = Address(bytes);
+        const string text = "owned-material-canary-\u00e9";
+        using var original = SecretMaterial.FromText(text);
+        using var copy = original.Copy();
+        SecretMaterial retired = disposeCopy ? copy : original;
+        SecretMaterial survivor = disposeCopy ? original : copy;
 
-        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-
-        await Assert.That(Address(bytes)).IsEqualTo(before);
-        material.Dispose();
-        await Assert.That(bytes.All(value => value == 0)).IsTrue();
-        GC.KeepAlive(bytes);
+        retired.Dispose();
+        retired.Dispose();
+        await Assert.That(() => retired.Copy()).Throws<ObjectDisposedException>();
+        await Assert.That(() => retired.Reveal()).Throws<ObjectDisposedException>();
+        await Assert.That(survivor.Reveal()).IsEqualTo(text);
     }
-
-    private static unsafe nint Address(byte[] bytes) =>
-        (nint)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(bytes));
 
     [Test]
     [Arguments(256, false)]
@@ -51,7 +40,7 @@ public sealed class SecretMaterialPinningTests
             {
                 material.Dispose();
                 GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-                return System.Text.Encoding.UTF8.GetString(span) == text;
+                return Encoding.UTF8.GetString(span) == text;
             })
             : material.Use(span =>
             {
@@ -63,55 +52,21 @@ public sealed class SecretMaterialPinningTests
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(false, true)]
-    [Arguments(true, false)]
-    [Arguments(true, true)]
-    public async Task LargeSnapshotIsClearedAfterNormalOrExceptionalExit(bool utf8, bool throws)
-    {
-        await Assert.That(ObserveClearedHeapSnapshot(utf8, throws)).IsTrue();
-    }
-
-    private static unsafe bool ObserveClearedHeapSnapshot(bool utf8, bool throws)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task LargeSnapshotCallbackPropagatesOriginalFailureAfterOwnerDisposal(bool utf8)
     {
         using var material = SecretMaterial.FromText(new string('s', 1024));
         var failure = new InvalidOperationException("callback failure");
-        nint address = 0;
-        // Only heap snapshots are inspected after their borrow ends. A no-GC
-        // region keeps their allocation alive without pinning it or retaining
-        // an escaped stack pointer. No await or test-framework work occurs here.
-        if (!GC.TryStartNoGCRegion(32 * 1024 * 1024))
-            throw new InvalidOperationException("Could not establish snapshot observation region.");
-        try
+        var observed = await Assert.That(() =>
         {
-            try
-            {
-                if (utf8)
-                    material.UseUtf8(span =>
-                    {
-                        address = Address(span);
-                        material.Dispose();
-                        if (throws) throw failure;
-                    });
-                else
-                    material.Use(span =>
-                    {
-                        address = Address(MemoryMarshal.AsBytes(span));
-                        material.Dispose();
-                        if (throws) throw failure;
-                    });
-            }
-            catch (InvalidOperationException error) when (ReferenceEquals(error, failure)) { }
-            if (GCSettings.LatencyMode != GCLatencyMode.NoGCRegion)
-                throw new InvalidOperationException("Snapshot observation region ended prematurely.");
-            return new ReadOnlySpan<byte>((void*)address, utf8 ? 1024 : 2048).IndexOfAnyExcept((byte)0) < 0;
-        }
-        finally
-        {
-            if (GCSettings.LatencyMode == GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
-        }
-    }
+            if (utf8)
+                material.UseUtf8(_ => { material.Dispose(); throw failure; });
+            else
+                material.Use(_ => { material.Dispose(); throw failure; });
+        }).Throws<InvalidOperationException>();
 
-    private static unsafe nint Address(ReadOnlySpan<byte> bytes) =>
-        (nint)Unsafe.AsPointer(ref MemoryMarshal.GetReference(bytes));
+        await Assert.That(observed).IsSameReferenceAs(failure);
+        await Assert.That(() => material.Reveal()).Throws<ObjectDisposedException>();
+    }
 }

@@ -12,26 +12,24 @@ public sealed class SecretOutcomeErgonomicsTests
         await Assert.That(outcome.TryGetValue(out var value)).IsTrue();
         await Assert.That(ReferenceEquals(value, material)).IsTrue();
         await Assert.That(ReferenceEquals(outcome.GetValueOrThrow(), material)).IsTrue();
-        await Assert.That(outcome.Match(value => ReferenceEquals(value, material), (_, _, _) => false)).IsTrue();
+        await Assert.That(outcome.Match(value => ReferenceEquals(value, material), _ => false)).IsTrue();
     }
 
     [Test]
-    public async Task FailureProjectionsPreserveEveryBoundedStatusAndAdvice()
+    public async Task FailureProjectionsPreserveEveryDefinedError()
     {
-        foreach (SecretStatus status in Enum.GetValues<SecretStatus>().Where(status => status != SecretStatus.Success))
+        foreach (SecretErrorCode code in Enum.GetValues<SecretErrorCode>())
         {
-            TimeSpan? advice = status is SecretStatus.Unavailable or SecretStatus.Throttled ? TimeSpan.FromSeconds(3) : null;
-            var outcome = SecretOutcome<string>.Failure(status, advice, SecretFailureReason.TransportFailure);
+            var failure = new SecretError(code);
+            var outcome = SecretOutcome<string>.Failure(failure);
+            await Assert.That(outcome.IsSuccess).IsFalse();
             await Assert.That(outcome.TryGetValue(out var value)).IsFalse();
             await Assert.That(value is null).IsTrue();
-            await Assert.That(outcome.Match(_ => false, (actual, reason, retryAfter) =>
-                actual == status && reason == SecretFailureReason.TransportFailure && retryAfter == advice)).IsTrue();
+            await Assert.That(outcome.Match<SecretError?>(_ => null, actual => actual)).IsSameReferenceAs(failure);
             SecretUnavailableException? error = null;
             try { outcome.GetValueOrThrow(); }
             catch (SecretUnavailableException caught) { error = caught; }
-            await Assert.That(error?.Status).IsEqualTo(status);
-            await Assert.That(error?.FailureReason).IsEqualTo(SecretFailureReason.TransportFailure);
-            await Assert.That(error?.RetryAfter).IsEqualTo(advice);
+            await Assert.That(error?.Error).IsSameReferenceAs(failure);
             await Assert.That(error?.InnerException is null).IsTrue();
         }
     }
@@ -44,13 +42,13 @@ public sealed class SecretOutcomeErgonomicsTests
         using SecretRead read = await reader.GetSecretAsync(reference);
         await Assert.That(ReferenceEquals(read.Observation.Reference, reference)).IsTrue();
         await Assert.That(read.Material.Reveal()).IsEqualTo("material-canary");
-        foreach (SecretStatus status in new[] { SecretStatus.Absent, SecretStatus.Denied, SecretStatus.Unavailable })
+        foreach (SecretErrorCode code in new[] { SecretErrorCode.Absent, SecretErrorCode.NotFoundOrInaccessible, SecretErrorCode.Denied, SecretErrorCode.Unavailable })
         {
-            reader.Status = status;
+            reader.Failure = new SecretError(code);
             SecretUnavailableException? error = null;
             try { using var ignored = await reader.GetSecretAsync(reference); }
             catch (SecretUnavailableException caught) { error = caught; }
-            await Assert.That(error?.Status).IsEqualTo(status);
+            await Assert.That(error?.Error).IsSameReferenceAs(reader.Failure);
             foreach (string canary in new[] { "canary-project-id", "canary-env", "canary-key", "material-canary" })
                 await Assert.That(error!.ToString().Contains(canary, StringComparison.Ordinal)).IsFalse();
         }
@@ -60,17 +58,9 @@ public sealed class SecretOutcomeErgonomicsTests
     }
 
     [Test]
-    public async Task ClassificationDoesNotTreatDenialAsPermissionToRefreshOrReplay()
+    public async Task BoundedExceptionRejectsMissingFailureEvidence()
     {
-        await Assert.That(SecretStatus.Success.IsSuccess()).IsTrue();
-        await Assert.That(SecretStatus.Unavailable.IsTransientFailure()).IsTrue();
-        await Assert.That(SecretStatus.Throttled.IsTransientFailure()).IsTrue();
-        await Assert.That(SecretStatus.Denied.IsTransientFailure()).IsFalse();
-        await Assert.That(SecretStatus.Expired.RequiresReauthentication()).IsTrue();
-        await Assert.That(SecretStatus.Denied.RequiresReauthentication()).IsFalse();
-        await Assert.That(() => new SecretUnavailableException(SecretStatus.Success)).Throws<ArgumentException>();
-        await Assert.That(() => new SecretUnavailableException((SecretStatus)int.MaxValue)).Throws<ArgumentException>();
-        await Assert.That(() => new SecretUnavailableException(SecretStatus.Denied, (SecretFailureReason)int.MaxValue)).Throws<ArgumentException>();
+        await Assert.That(() => new SecretUnavailableException(null!)).Throws<ArgumentNullException>();
     }
 
     private sealed class CanaryAddress : SecretAddress
@@ -83,14 +73,14 @@ public sealed class SecretOutcomeErgonomicsTests
     private sealed class TestReader : ISecretReader
     {
         public SecretAuthority Authority { get; } = new();
-        public SecretStatus Status { get; set; } = SecretStatus.Success;
+        public SecretError? Failure { get; set; }
         public ValueTask<SecretOutcome<SecretRead>> ReadAsync(SecretReference reference, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.FromResult(Status == SecretStatus.Success
-                ? SecretOutcome<SecretRead>.Success(new(SecretMaterial.FromText("material-canary"),
-                    new(reference, null, DateTimeOffset.UnixEpoch, SecretValidity.Valid)))
-                : SecretOutcome<SecretRead>.Failure(Status));
+            return ValueTask.FromResult(Failure is { } error
+                ? SecretOutcome<SecretRead>.Failure(error)
+                : SecretOutcome<SecretRead>.Success(new(SecretMaterial.FromText("material-canary"),
+                    new(reference, null, DateTimeOffset.UnixEpoch, SecretValidity.Valid))));
         }
     }
 }

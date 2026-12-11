@@ -1,7 +1,35 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using SecretKit.Core;
 
 namespace SecretKit.Telemetry.Internal;
+
+// Keep the telemetry vocabulary stable without carrying a protected error into an observation.
+internal static class OperationFailureTags
+{
+    internal static string Outcome(SecretErrorCode? code) =>
+        code is { } failure ? new SecretError(failure).Category.ToString() : "Success";
+
+    internal static string Reason(SecretErrorCode? code, bool responseDetailLimitExceeded = false) =>
+        responseDetailLimitExceeded ? "ResponseTooLarge" : code switch
+        {
+            SecretErrorCode.DeadlineExceeded or SecretErrorCode.DispatchDeadlineExceeded => "DeadlineExceeded",
+            SecretErrorCode.TransportFailure or SecretErrorCode.DispatchTransportFailure => "TransportFailure",
+            SecretErrorCode.ResponseTooLarge or SecretErrorCode.UncertainResponseTooLarge => "ResponseTooLarge",
+            SecretErrorCode.InvalidResponse or SecretErrorCode.UncertainResponse => "InvalidResponse",
+            SecretErrorCode.CredentialUnavailable or SecretErrorCode.CredentialExpired => "CredentialUnavailable",
+            SecretErrorCode.CollectionLimitExceeded or SecretErrorCode.CollectionResultUnknown or
+                SecretErrorCode.CollectionCapacityUnavailable => "CollectionLimitExceeded",
+            SecretErrorCode.AuthorityMismatch => "AuthorityMismatch",
+            SecretErrorCode.RequestTooLarge => "RequestTooLarge",
+            SecretErrorCode.NotFoundOrInaccessible => "NotFoundOrInaccessible",
+            SecretErrorCode.ValidationFailed => "ValidationFailed",
+            SecretErrorCode.AuthenticationRejected => "AuthenticationRejected",
+            SecretErrorCode.PermissionDenied => "PermissionDenied",
+            SecretErrorCode.UnsupportedContract => "UnsupportedContract",
+            _ => "None"
+        };
+}
 
 internal static class FatalException
 {

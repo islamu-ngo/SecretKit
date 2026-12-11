@@ -80,16 +80,16 @@ internal static class BoundedJson
         {
             using (var writer = new Utf8JsonWriter(buffer)) write(writer);
             return buffer.WrittenSpan.IsEmpty
-                ? SecretOutcome<byte[]>.Failure(SecretStatus.Invalid)
+                ? SecretOutcome<byte[]>.Failure(new SecretError(SecretErrorCode.Invalid))
                 : SecretOutcome<byte[]>.Success(buffer.ToArray());
         }
         catch (RequestBodyBudgetExceededException)
         {
-            return SecretOutcome<byte[]>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
+            return SecretOutcome<byte[]>.Failure(new SecretError(SecretErrorCode.RequestTooLarge));
         }
         catch (Exception error) when (error is NotSupportedException or JsonException)
         {
-            return SecretOutcome<byte[]>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<byte[]>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
     }
 }

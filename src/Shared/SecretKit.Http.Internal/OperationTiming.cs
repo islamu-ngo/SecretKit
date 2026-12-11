@@ -9,8 +9,12 @@ internal enum OperationTermination
     Completed, CallerCanceled, ShutdownCanceled, DeadlineExceeded, DependencyCanceled, Faulted
 }
 
-internal readonly record struct OperationCompletion(SecretStatus Status, SecretFailureReason Reason,
-    DispatchEvidence Dispatch, OperationTermination Termination);
+internal readonly record struct OperationCompletion(SecretErrorCode? FailureCode,
+    DispatchEvidence Dispatch, OperationTermination Termination, bool ResponseDetailLimitExceeded = false)
+{
+    internal string OutcomeTag => OperationFailureTags.Outcome(FailureCode);
+    internal string ReasonTag => OperationFailureTags.Reason(FailureCode, ResponseDetailLimitExceeded);
+}
 
 internal sealed class OperationObservation
 {

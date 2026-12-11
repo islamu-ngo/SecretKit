@@ -31,11 +31,11 @@ public sealed class AuthorityIsolationTests
     [Test]
     public async Task FailureCannotCarrySuccessfulMaterial()
     {
-        SecretOutcome<SecretMaterial> outcome = SecretOutcome<SecretMaterial>.Failure(SecretStatus.Denied);
+        SecretOutcome<SecretMaterial> outcome = SecretOutcome<SecretMaterial>.Failure(new(SecretErrorCode.Denied));
 
         await Assert.That(() => outcome.Value).Throws<InvalidOperationException>();
-        await Assert.That(() => SecretOutcome<SecretMaterial>.Failure(SecretStatus.Success))
-            .Throws<ArgumentException>();
+        await Assert.That(outcome.TryGetValue(out var value)).IsFalse();
+        await Assert.That(value).IsNull();
     }
 
     private sealed class TestAddress : SecretAddress

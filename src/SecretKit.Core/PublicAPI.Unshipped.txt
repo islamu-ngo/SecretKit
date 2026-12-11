@@ -1,4 +1,61 @@
 #nullable enable
+SecretKit.Core.SecretError
+SecretKit.Core.SecretError.Category.get -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretError.Code.get -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretError.CorrelationId.get -> SecretKit.Core.SecretCorrelationId?
+SecretKit.Core.SecretError.IsRetryable.get -> bool
+SecretKit.Core.SecretError.ResponseDetailLimitExceeded.get -> bool
+SecretKit.Core.SecretError.RetryAfter.get -> System.TimeSpan?
+SecretKit.Core.SecretError.SecretError(SecretKit.Core.SecretErrorCode code, System.TimeSpan? retryAfter = null, SecretKit.Core.SecretCorrelationId? correlationId = null) -> void
+SecretKit.Core.SecretError.WithResponseDetailLimitExceeded() -> SecretKit.Core.SecretError!
+SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.Absent = 1 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.Conflict = 6 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.ContractNotEstablished = 10 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.Denied = 2 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.EntitlementUnavailable = 11 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.Expired = 13 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.Invalid = 4 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.Pending = 7 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.RecoveryRequired = 12 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.Throttled = 5 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.Unavailable = 3 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.Unknown = 8 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCategory.Unsupported = 9 -> SecretKit.Core.SecretErrorCategory
+SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.Absent = 1 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.AuthenticationRejected = 25 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.AuthorityMismatch = 21 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.CollectionCapacityUnavailable = 31 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.CollectionLimitExceeded = 29 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.CollectionResultUnknown = 30 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.Conflict = 9 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.ContractNotEstablished = 12 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.CredentialExpired = 28 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.CredentialUnavailable = 27 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.DeadlineExceeded = 3 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.DispatchDeadlineExceeded = 4 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.Denied = 6 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.DispatchTransportFailure = 16 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.Expired = 14 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.EntitlementUnavailable = 33 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.Invalid = 7 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.InvalidResponse = 19 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.NotFoundOrInaccessible = 23 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.Pending = 10 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.PermissionDenied = 26 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.RecoveryRequired = 13 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.RequestTooLarge = 22 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.ResponseTooLarge = 17 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.Throttled = 2 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.TransportFailure = 15 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.Unavailable = 5 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.UncertainResponse = 20 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.UncertainResponseTooLarge = 18 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.Unknown = 8 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.Unsupported = 11 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.UnsupportedContract = 32 -> SecretKit.Core.SecretErrorCode
+SecretKit.Core.SecretErrorCode.ValidationFailed = 24 -> SecretKit.Core.SecretErrorCode
 override sealed SecretKit.Core.SecretAddress.ToString() -> string!
 override sealed SecretKit.Core.SecretInventoryScope.ToString() -> string!
 override SecretKit.Core.MutationReceipt.ToString() -> string!
@@ -72,21 +129,6 @@ SecretKit.Core.SecretEffect.CredentialIssuing = 2 -> SecretKit.Core.SecretEffect
 SecretKit.Core.SecretEffect.Destructive = 4 -> SecretKit.Core.SecretEffect
 SecretKit.Core.SecretEffect.ReadOnly = 0 -> SecretKit.Core.SecretEffect
 SecretKit.Core.SecretEffect.VersionCreating = 1 -> SecretKit.Core.SecretEffect
-SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.AuthenticationRejected = 12 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.AuthorityMismatch = 5 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.CollectionLimitExceeded = 9 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.CredentialUnavailable = 6 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.DeadlineExceeded = 1 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.InvalidResponse = 4 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.None = 0 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.NotFoundOrInaccessible = 10 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.PermissionDenied = 13 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.RequestTooLarge = 8 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.ResponseTooLarge = 3 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.TransportFailure = 2 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.UnsupportedContract = 7 -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretFailureReason.ValidationFailed = 11 -> SecretKit.Core.SecretFailureReason
 SecretKit.Core.SecretInventory
 SecretKit.Core.SecretInventory.CompletedAt.get -> System.DateTimeOffset
 SecretKit.Core.SecretInventory.IsComplete.get -> bool
@@ -96,6 +138,9 @@ SecretKit.Core.SecretInventory.StartedAt.get -> System.DateTimeOffset
 SecretKit.Core.SecretInventoryScope
 SecretKit.Core.SecretInventoryScope.BelongsTo(SecretKit.Core.SecretAuthority! authority) -> bool
 SecretKit.Core.SecretInventoryScope.SecretInventoryScope(SecretKit.Core.SecretAuthority! authority) -> void
+SecretKit.Core.SecretKitException
+SecretKit.Core.SecretKitException.CorrelationId.get -> SecretKit.Core.SecretCorrelationId?
+SecretKit.Core.SecretKitException.Error.get -> SecretKit.Core.SecretError!
 SecretKit.Core.SecretOperationSemantics
 SecretKit.Core.SecretOperationSemantics.MayMutate = 0 -> SecretKit.Core.SecretOperationSemantics
 SecretKit.Core.SecretOperationSemantics.ReadOnly = 1 -> SecretKit.Core.SecretOperationSemantics
@@ -123,13 +168,10 @@ SecretKit.Core.SecretObservation.Validity.get -> SecretKit.Core.SecretValidity
 SecretKit.Core.SecretObservation.Version.get -> string?
 SecretKit.Core.SecretOutcome<T>
 SecretKit.Core.SecretOutcome<T>.ConvertFailure<TResult>() -> SecretKit.Core.SecretOutcome<TResult>!
-SecretKit.Core.SecretOutcome<T>.CorrelationId.get -> SecretKit.Core.SecretCorrelationId?
+SecretKit.Core.SecretOutcome<T>.Error.get -> SecretKit.Core.SecretError?
 SecretKit.Core.SecretOutcome<T>.GetValueOrThrow() -> T
 SecretKit.Core.SecretOutcome<T>.IsSuccess.get -> bool
-SecretKit.Core.SecretOutcome<T>.Match<TResult>(System.Func<T, TResult>! onSuccess, System.Func<SecretKit.Core.SecretStatus, SecretKit.Core.SecretFailureReason, System.TimeSpan?, TResult>! onFailure) -> TResult
-SecretKit.Core.SecretOutcome<T>.Reason.get -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretOutcome<T>.RetryAfter.get -> System.TimeSpan?
-SecretKit.Core.SecretOutcome<T>.Status.get -> SecretKit.Core.SecretStatus
+SecretKit.Core.SecretOutcome<T>.Match<TResult>(System.Func<T, TResult>! onSuccess, System.Func<SecretKit.Core.SecretError!, TResult>! onFailure) -> TResult
 SecretKit.Core.SecretOutcome<T>.TryGetValue(out T value) -> bool
 SecretKit.Core.SecretOutcome<T>.Value.get -> T
 SecretKit.Core.SecretRead
@@ -146,27 +188,8 @@ SecretKit.Core.SecretSpanAction
 SecretKit.Core.SecretSpanAction<TState>
 SecretKit.Core.SecretSpanFunc<TResult>
 SecretKit.Core.SecretSpanFunc<TState, TResult>
-SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.Absent = 1 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.Conflict = 6 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.ContractNotEstablished = 10 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.Denied = 2 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.EntitlementUnavailable = 11 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.Expired = 13 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.Invalid = 4 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.Pending = 7 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.RecoveryRequired = 12 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.Success = 0 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.Throttled = 5 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.Unavailable = 3 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.Unknown = 8 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatus.Unsupported = 9 -> SecretKit.Core.SecretStatus
-SecretKit.Core.SecretStatusExtensions
 SecretKit.Core.SecretUnavailableException
-SecretKit.Core.SecretUnavailableException.FailureReason.get -> SecretKit.Core.SecretFailureReason
-SecretKit.Core.SecretUnavailableException.RetryAfter.get -> System.TimeSpan?
-SecretKit.Core.SecretUnavailableException.SecretUnavailableException(SecretKit.Core.SecretStatus status, SecretKit.Core.SecretFailureReason failureReason = SecretKit.Core.SecretFailureReason.None, System.TimeSpan? retryAfter = null) -> void
-SecretKit.Core.SecretUnavailableException.Status.get -> SecretKit.Core.SecretStatus
+SecretKit.Core.SecretUnavailableException.SecretUnavailableException(SecretKit.Core.SecretError! error) -> void
 SecretKit.Core.SecretUtf8SpanAction
 SecretKit.Core.SecretUtf8SpanAction<TState>
 SecretKit.Core.SecretUtf8SpanFunc<TResult>
@@ -182,12 +205,9 @@ static SecretKit.Core.SecretCapabilityEvidence.operator ==(SecretKit.Core.Secret
 static SecretKit.Core.SecretCorrelationId.TryCreate(string? value, out SecretKit.Core.SecretCorrelationId? correlation) -> bool
 static SecretKit.Core.SecretMaterial.FromText(System.ReadOnlySpan<char> text) -> SecretKit.Core.SecretMaterial!
 static SecretKit.Core.SecretMaterial.FromUtf8(System.ReadOnlySpan<byte> utf8) -> SecretKit.Core.SecretMaterial!
-static SecretKit.Core.SecretOutcome<T>.Failure(SecretKit.Core.SecretStatus status, System.TimeSpan? retryAfter = null, SecretKit.Core.SecretFailureReason reason = SecretKit.Core.SecretFailureReason.None, SecretKit.Core.SecretCorrelationId? correlationId = null) -> SecretKit.Core.SecretOutcome<T>!
+static SecretKit.Core.SecretOutcome<T>.Failure(SecretKit.Core.SecretError! error) -> SecretKit.Core.SecretOutcome<T>!
 static SecretKit.Core.SecretOutcome<T>.Success(T value) -> SecretKit.Core.SecretOutcome<T>!
 static SecretKit.Core.SecretReaderExtensions.GetSecretAsync(this SecretKit.Core.ISecretReader! reader, SecretKit.Core.SecretReference! reference, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretRead!>
-static SecretKit.Core.SecretStatusExtensions.IsSuccess(this SecretKit.Core.SecretStatus status) -> bool
-static SecretKit.Core.SecretStatusExtensions.IsTransientFailure(this SecretKit.Core.SecretStatus status) -> bool
-static SecretKit.Core.SecretStatusExtensions.RequiresReauthentication(this SecretKit.Core.SecretStatus status) -> bool
 virtual SecretKit.Core.SecretSpanAction.Invoke(System.ReadOnlySpan<char> span) -> void
 virtual SecretKit.Core.SecretSpanAction<TState>.Invoke(System.ReadOnlySpan<char> span, TState state) -> void
 virtual SecretKit.Core.SecretSpanFunc<TResult>.Invoke(System.ReadOnlySpan<char> span) -> TResult

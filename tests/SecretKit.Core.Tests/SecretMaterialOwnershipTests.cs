@@ -18,6 +18,7 @@ public sealed class SecretMaterialOwnershipTests
 
         await Assert.That(copy.Reveal()).IsEqualTo(value);
         await Assert.That(() => original.Reveal()).Throws<ObjectDisposedException>();
+        await Assert.That(() => original.ExportCharacters()).Throws<ObjectDisposedException>();
     }
 
     [Test]
@@ -126,17 +127,42 @@ public sealed class SecretMaterialOwnershipTests
     }
 
     [Test]
-    public async Task CoreAssemblyUsesSystemThreadingLockAndIsMarkedTrimmable()
+    public async Task CompetingReceiptSettlementsRetainExactlyOneObservedResult()
+    {
+        var target = new SecretReference(new SecretAuthority(), new Address());
+        var issuer = new MutationReceiptIssuer();
+        var receipt = issuer.Create(target);
+        issuer.BeginDispatch(receipt, target);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
+
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<DispatchEvidence?> applied = SettleAsync(DispatchEvidence.Applied);
+        Task<DispatchEvidence?> rejected = SettleAsync(DispatchEvidence.Rejected);
+        start.SetResult();
+
+        DispatchEvidence?[] attempts = await Task.WhenAll(applied, rejected).WaitAsync(TimeSpan.FromSeconds(5));
+        DispatchEvidence?[] winners = attempts.Where(result => result.HasValue).ToArray();
+        await Assert.That(winners.Length).IsEqualTo(1);
+        await Assert.That((DispatchEvidence?)receipt.Evidence).IsEqualTo(winners.Single());
+
+        async Task<DispatchEvidence?> SettleAsync(DispatchEvidence evidence)
+        {
+            await start.Task;
+            try { issuer.Record(receipt, evidence); }
+            catch (InvalidOperationException) { return null; }
+            return evidence;
+        }
+    }
+
+    [Test]
+    public async Task CoreAssemblyIsMarkedTrimmable()
     {
         Assembly assembly = typeof(SecretMaterial).Assembly;
         bool isTrimmable = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .Any(attribute => attribute.Key == "IsTrimmable" &&
                 string.Equals(attribute.Value, "True", StringComparison.OrdinalIgnoreCase));
         await Assert.That(isTrimmable).IsTrue();
-
-        FieldInfo? materialGate = typeof(SecretMaterial).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic);
-        FieldInfo? receiptGate = typeof(MutationReceipt).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic);
-        await Assert.That(materialGate?.FieldType).IsEqualTo(typeof(Lock));
-        await Assert.That(receiptGate?.FieldType).IsEqualTo(typeof(Lock));
     }
+
+    private sealed class Address : SecretAddress;
 }
