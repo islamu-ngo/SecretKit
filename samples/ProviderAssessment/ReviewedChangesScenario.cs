@@ -85,7 +85,7 @@ public sealed class ReviewedChange
         catch (ArgumentException) { return null; }
     }
 
-    internal async ValueTask<(SecretStatus Status, InfisicalStaticChange? InfisicalChange)> DispatchAsync(SecretMaterial material,
+    internal async ValueTask<(SecretErrorCode? ErrorCode, InfisicalStaticChange? InfisicalChange)> DispatchAsync(SecretMaterial material,
         MutationReceipt receipt, CancellationToken cancellationToken)
     {
         switch (Operation)
@@ -95,10 +95,10 @@ public sealed class ReviewedChange
                 SecretOutcome<InfisicalStaticChange> outcome = Operation == ReviewedChangeOperation.InfisicalCreate
                     ? await new InfisicalSecretClient(_infisical!).CreateAsync(Target, material, receipt, cancellationToken)
                     : await new InfisicalSecretClient(_infisical!).UpdateValueAsync(Target, material, receipt, cancellationToken);
-                return (outcome.Status, outcome.IsSuccess ? outcome.Value : null);
+                return (outcome.Error?.Code, outcome.IsSuccess ? outcome.Value : null);
             case ReviewedChangeOperation.AzureSet:
                 return ((await _azure!.SetSecretAsync(new AzureSetSecretRequest(Target, material),
-                    receipt, cancellationToken)).Status, null);
+                    receipt, cancellationToken)).Error?.Code, null);
             default:
                 throw new InvalidOperationException("Unknown reviewed operation.");
         }
@@ -118,7 +118,7 @@ public enum ReviewedChangeProgress
 public sealed class ReviewedChangeResult
 {
     private readonly object _gate = new();
-    private SecretStatus? _status;
+    private SecretErrorCode? _errorCode;
     private InfisicalStaticChange? _infisicalChange;
     private ReviewedChangeProgress _progress;
 
@@ -133,15 +133,15 @@ public sealed class ReviewedChangeResult
     [JsonIgnore]
     public MutationReceipt? Receipt { get; }
     public DispatchEvidence Evidence => Receipt?.Evidence ?? DispatchEvidence.NotDispatched;
-    public SecretStatus? Status { get { lock (_gate) { return _status; } } }
+    public SecretErrorCode? ErrorCode { get { lock (_gate) { return _errorCode; } } }
     public InfisicalStaticChange? InfisicalChange { get { lock (_gate) { return _infisicalChange; } } }
     public ReviewedChangeProgress Progress { get { lock (_gate) { return _progress; } } }
 
-    internal void Complete(SecretStatus status, InfisicalStaticChange? infisicalChange = null)
+    internal void Complete(SecretErrorCode? errorCode, InfisicalStaticChange? infisicalChange = null)
     {
         lock (_gate)
         {
-            _status = Evidence == DispatchEvidence.Pending ? SecretStatus.Pending : status;
+            _errorCode = errorCode;
             _infisicalChange = infisicalChange;
             _progress = ReviewedChangeProgress.Completed;
         }
@@ -156,15 +156,7 @@ public sealed class ReviewedChangeResult
                 return;
             }
 
-            _status = Evidence switch
-            {
-                DispatchEvidence.Applied => SecretStatus.Success,
-                DispatchEvidence.Pending => SecretStatus.Pending,
-                DispatchEvidence.Conflict => SecretStatus.Conflict,
-                DispatchEvidence.Rejected => SecretStatus.Denied,
-                DispatchEvidence.PossiblyDispatched => SecretStatus.Unknown,
-                _ => null
-            };
+            // Cancellation has no returned failure code. The receipt still preserves the effect.
             _progress = ReviewedChangeProgress.Canceled;
         }
     }
@@ -225,13 +217,13 @@ public sealed class ReviewedChangesScenario
             {
                 if (_items[index].Approval != ReviewApproval.Approved)
                 {
-                    Results[index].Complete(SecretStatus.Denied);
+                    Results[index].Complete(SecretErrorCode.Denied);
                     continue;
                 }
 
                 if (Results[index].Receipt is null)
                 {
-                    Results[index].Complete(SecretStatus.Invalid);
+                    Results[index].Complete(SecretErrorCode.Invalid);
                     continue;
                 }
 
@@ -241,7 +233,7 @@ public sealed class ReviewedChangesScenario
                 }
                 catch (ObjectDisposedException)
                 {
-                    Results[index].Complete(SecretStatus.Invalid);
+                    Results[index].Complete(SecretErrorCode.Invalid);
                 }
             }
 
@@ -277,7 +269,7 @@ public sealed class ReviewedChangesScenario
                         cancellationToken.ThrowIfCancellationRequested();
                         var outcome = await _items[index].DispatchAsync(
                             owned, receipt, cancellationToken);
-                        Results[index].Complete(outcome.Status, outcome.InfisicalChange);
+                        Results[index].Complete(outcome.ErrorCode, outcome.InfisicalChange);
                     }
                     catch (OperationCanceledException)
                     {
@@ -288,7 +280,7 @@ public sealed class ReviewedChangesScenario
                     {
                         // Keep host/transport exception payloads out of reports; retain dispatch uncertainty.
                         Results[index].Complete(Results[index].Evidence == DispatchEvidence.NotDispatched
-                            ? SecretStatus.Unavailable : SecretStatus.Unknown);
+                            ? SecretErrorCode.Unavailable : SecretErrorCode.Unknown);
                     }
                     finally
                     {

@@ -24,7 +24,7 @@ internal static class LiveInfisical
         var projectResult = await administration.ExecuteAsync(create, authority,
             authority.IssueGrant(create.OperationId, ProjectOperations.ProjectCreateTarget(organization, "SDK live verification", slug)),
             projectReceipt, deadline.Token);
-        Require(projectResult.Status, "project-create", projectReceipt.Evidence);
+        Require(projectResult.Error, "project-create", projectReceipt.Evidence);
         string project = projectResult.Value.Id;
 
         // This first slice measures the explicitly injected provisioning identity, not a runtime-only actor.
@@ -35,9 +35,9 @@ internal static class LiveInfisical
         using var material = SecretMaterial.FromText(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         var writeReceipt = client.CreateReceipt(target);
         var written = await clientSecrets.CreateAsync(target, material, writeReceipt, deadline.Token);
-        Require(written.Status, "secret-create", writeReceipt.Evidence);
+        Require(written.Error, "secret-create", writeReceipt.Evidence);
         var observed = await clientSecrets.ReadAsync(target, deadline.Token);
-        Require(observed.Status, "fresh-read", DispatchEvidence.NotDispatched);
+        Require(observed.Error, "fresh-read", DispatchEvidence.NotDispatched);
         using SecretRead read = observed.Value;
         if (read.Material.Reveal() != material.Reveal())
             throw new InvalidOperationException("Fresh native value did not match the owned fixture.");
@@ -49,10 +49,10 @@ internal static class LiveInfisical
         Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
             ? value : throw new InvalidOperationException("Missing explicit live verification injection.");
 
-    private static void Require(SecretStatus status, string step, DispatchEvidence evidence)
+    private static void Require(SecretError? error, string step, DispatchEvidence evidence)
     {
-        if (status != SecretStatus.Success)
-            throw new InvalidOperationException($"Live verification {step}: {status}; evidence: {evidence}.");
+        if (error is not null)
+            throw new InvalidOperationException($"Live verification {step}: {error.Category}; evidence: {evidence}.");
     }
 
     private sealed class SelectedToken(string selected) : IInfisicalTokenSource

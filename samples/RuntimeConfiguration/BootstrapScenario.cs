@@ -49,7 +49,7 @@ public static class BootstrapScenario
                 maximumMaterialBytes: 1024, collectionTimeout: TimeSpan.FromSeconds(10)));
         await using var optional = CreateOptional(reader);
         SecretGenerationObservation absent = await optional.CheckAgainAsync();
-        if (absent.LastStatus != SecretStatus.Absent || !applicationOwnedConsumer())
+        if (absent.LastErrorCode != SecretErrorCode.Absent || !applicationOwnedConsumer())
             throw new InvalidOperationException("Optional absence affected required startup.");
         reader.OptionalAvailable = true;
         SecretGenerationObservation checkedAgain = await optional.CheckAgainAsync();
@@ -99,7 +99,7 @@ public static class BootstrapScenario
         cancellationToken.ThrowIfCancellationRequested();
         if (required.Count == 0)
         {
-            return SecretOutcome<BootstrapCandidate>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<BootstrapCandidate>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
 
         // Freeze mappings and validate the whole authority boundary before any I/O.
@@ -108,7 +108,7 @@ public static class BootstrapScenario
             !binding.Value.BelongsTo(selected.Authority)) ||
             bindings.Select(binding => binding.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() != bindings.Length)
         {
-            return SecretOutcome<BootstrapCandidate>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<BootstrapCandidate>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
 
         SecretOutcome<PreparedSecretConfiguration> collection =
@@ -118,7 +118,7 @@ public static class BootstrapScenario
         return collection.IsSuccess
             ? SecretOutcome<BootstrapCandidate>.Success(
                 new BootstrapCandidate(collection.Value, bindings.Select(binding => binding.Key).ToArray()))
-            : SecretOutcome<BootstrapCandidate>.Failure(collection.Status, collection.RetryAfter, collection.Reason);
+            : collection.ConvertFailure<BootstrapCandidate>();
     }
 
     private sealed class CompositionAddress(bool optional) : SecretAddress
@@ -140,7 +140,7 @@ public static class BootstrapScenario
             Reads++;
             var address = (CompositionAddress)reference.Address;
             return ValueTask.FromResult(address.Optional && !OptionalAvailable
-                ? SecretOutcome<SecretRead>.Failure(SecretStatus.Absent)
+                ? SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.Absent))
                 : SecretOutcome<SecretRead>.Success(new(
                     SecretMaterial.FromText(address.Optional ? "offline-optional" : RequiredValue),
                     new(reference, null, DateTimeOffset.UtcNow, SecretValidity.Valid))));

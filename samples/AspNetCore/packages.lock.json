@@ -83,21 +83,21 @@
         "dependencies": {
           "Microsoft.Extensions.Http.Resilience": "[10.11.1, )",
           "Polly.Core": "[8.6.6, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.extensions.hosting.infisical": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Core": "[0.1.0-preview.1, )",
-          "SecretKit.Extensions.Hosting": "[0.1.0-preview.1, )",
-          "SecretKit.Infisical": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )",
+          "SecretKit.Extensions.Hosting": "[0.1.0-preview.2, )",
+          "SecretKit.Infisical": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.infisical": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "Microsoft.Extensions.Http.Resilience": {

@@ -29,7 +29,7 @@ internal sealed class KitPath(string name, ISecretReader reader, ISecretInventor
         ]);
         SecretOutcome<long> outcome = await loader.RefreshAsync(token);
         if (!outcome.IsSuccess)
-            return new(false, outcome.Status.ToString(), 0);
+            return new(false, outcome.Error.Category.ToString(), 0, outcome.Error.Code);
         using SecretSnapshotHandle generation = loader.Acquire();
         using SecretRead first = generation.Read("first");
         using SecretRead second = generation.Read("second");
@@ -67,13 +67,13 @@ internal sealed class KitPath(string name, ISecretReader reader, ISecretInventor
             return new(false, "Unverified", 2);
         SecretOutcome<SecretRead> outcome = await reader.ReadAsync(bind("second"), token);
         if (!outcome.IsSuccess)
-            return new(false, outcome.Status switch
+            return new(false, outcome.Error.Category switch
             {
-                SecretStatus.Absent => "Absent",
-                SecretStatus.Denied => "Denied",
-                SecretStatus.Invalid or SecretStatus.Expired => "Unusable",
+                SecretErrorCategory.Absent => "Absent",
+                SecretErrorCategory.Denied => "Denied",
+                SecretErrorCategory.Invalid or SecretErrorCategory.Expired => "Unusable",
                 _ => "Unverified"
-            }, 2);
+            }, 2, outcome.Error.Code);
         using SecretRead delivered = outcome.Value;
         string state = delivered.Observation.Validity switch
         {
@@ -122,17 +122,17 @@ internal sealed class DirectAzurePath : IConsumerPath
             if (id is null || id.Scheme != Fixture.Vault.Scheme || id.Host != Fixture.Vault.Host ||
                 id.Port != Fixture.Vault.Port ||
                 !string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
-                return SecretOutcome<SecretRead>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.InvalidResponse));
             if (delivered.Value is null)
-                return SecretOutcome<SecretRead>.Failure(SecretStatus.Unknown);
+                return SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.UncertainResponse));
             DateTimeOffset now = DateTimeOffset.UtcNow;
             SecretValidity validity = p.Enabled == false ? SecretValidity.Disabled :
                 p.NotBefore > now ? SecretValidity.NotYetValid :
                 p.ExpiresOn <= now ? SecretValidity.Expired :
                 p.Enabled is null ? SecretValidity.Unknown : SecretValidity.Valid;
             if (validity != SecretValidity.Valid)
-                return SecretOutcome<SecretRead>.Failure(
-                    validity == SecretValidity.Expired ? SecretStatus.Expired : SecretStatus.Invalid);
+                return SecretOutcome<SecretRead>.Failure(new(
+                    validity == SecretValidity.Expired ? SecretErrorCode.Expired : SecretErrorCode.Invalid));
             return SecretOutcome<SecretRead>.Success(new SecretRead(
                 SecretMaterial.FromText(delivered.Value),
                 new SecretObservation(new SecretReference(_authority,
@@ -143,16 +143,16 @@ internal sealed class DirectAzurePath : IConsumerPath
         catch (RequestFailedException failure)
         {
             token.ThrowIfCancellationRequested();
-            return SecretOutcome<SecretRead>.Failure(failure.Status switch
+            return SecretOutcome<SecretRead>.Failure(new(failure.Status switch
             {
-                401 or 403 => SecretStatus.Denied,
-                404 => SecretStatus.Absent,
-                429 => SecretStatus.Throttled,
-                400 => SecretStatus.Invalid,
-                409 => SecretStatus.Conflict,
-                >= 500 => SecretStatus.Unavailable,
-                _ => SecretStatus.Unknown
-            });
+                401 or 403 => SecretErrorCode.Denied,
+                404 => SecretErrorCode.Absent,
+                429 => SecretErrorCode.Throttled,
+                400 => SecretErrorCode.Invalid,
+                409 => SecretErrorCode.Conflict,
+                >= 500 => SecretErrorCode.Unavailable,
+                _ => SecretErrorCode.Unknown
+            }));
         }
     }
 
@@ -165,7 +165,7 @@ internal sealed class DirectAzurePath : IConsumerPath
             {
                 SecretOutcome<SecretRead> outcome = await ReadAsync(name, token);
                 if (!outcome.IsSuccess)
-                    return new(false, outcome.Status.ToString(), 0);
+                    return new(false, outcome.Error.Category.ToString(), 0, outcome.Error.Code);
                 collected.Add(outcome.Value);
             }
             token.ThrowIfCancellationRequested();
@@ -210,13 +210,13 @@ internal sealed class DirectAzurePath : IConsumerPath
             return new(false, "Unverified", visible);
         SecretOutcome<SecretRead> outcome = await ReadAsync("second", token);
         if (!outcome.IsSuccess)
-            return new(false, outcome.Status switch
+            return new(false, outcome.Error.Category switch
             {
-                SecretStatus.Absent => "Absent",
-                SecretStatus.Denied => "Denied",
-                SecretStatus.Invalid or SecretStatus.Expired => "Unusable",
+                SecretErrorCategory.Absent => "Absent",
+                SecretErrorCategory.Denied => "Denied",
+                SecretErrorCategory.Invalid or SecretErrorCategory.Expired => "Unusable",
                 _ => "Unverified"
-            }, visible);
+            }, visible, outcome.Error.Code);
         using SecretRead read = outcome.Value;
         string state = scenario == "indirect" ? "Indirect" : "Ready";
         return new(state == "Ready", state, visible);

@@ -104,7 +104,8 @@ internal sealed class FixtureReconciler(HttpClient? pipeline = null)
                 var membership = Single(parentMemberships[project].Where(member => member.IdentityId == identity.Id));
                 if (membership is not null && (Roles[actor].ProjectRoles[project] is not { } role ||
                     membership.Roles.Count != 1 || membership.Roles[0].Role != role ||
-                    membership.Roles[0].CustomRoleId is not null || membership.Roles[0].IsTemporary != false))
+                    membership.Roles[0].CustomRoleId is { IsPresent: true, IsNull: false } ||
+                    membership.Roles[0].IsTemporary != false))
                     throw new ProvisioningException("An enrolled fixture identity has unexpected project privileges.");
             }
         }

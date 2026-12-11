@@ -109,7 +109,7 @@
         "dependencies": {
           "Azure.Core": "[1.63.0, )",
           "Azure.Security.KeyVault.Secrets": "[4.11.2, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.core": {
@@ -119,19 +119,19 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.Configuration": "[10.0.13, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.infisical": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.infisical.management": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Infisical": "[0.1.0-preview.1, )"
+          "SecretKit.Infisical": "[0.1.0-preview.2, )"
         }
       },
       "Microsoft.Extensions.Configuration": {

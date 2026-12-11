@@ -44,7 +44,7 @@ required collection cannot publish a partial generation. The sample coordinator
 uses an explicit fail-closed or bounded-last-known policy and never extends a
 stale generation's original deadline.
 
-Inspect `LastStatus`, `Freshness` and `UsableUntil` after every explicit attempt.
+Inspect `LastAttemptState`, `LastErrorCode`, `Freshness` and `UsableUntil` after every explicit attempt.
 FailClosed stops new acquisitions after denial or failed application validation.
 BoundedLastKnown keeps only the previously accepted client until its original
 deadline or earlier known expiry. Neither policy silently accepts the failed

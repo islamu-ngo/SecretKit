@@ -67,9 +67,10 @@ internal sealed class ProvisioningSession : IDisposable
     {
         if (outcome.IsSuccess)
             return outcome.Value;
-        string restriction = outcome.Status is SecretStatus.Invalid or SecretStatus.Denied
+        SecretError error = outcome.Error;
+        string restriction = error.Category is SecretErrorCategory.Invalid or SecretErrorCategory.Denied
             ? " Check the selected identity permissions, request contract, and organization plan/edition." : "";
-        throw new ProvisioningException($"{step}: {outcome.Status} ({outcome.Reason}); dispatch: {evidence?.ToString() ?? "read"}.{restriction}");
+        throw new ProvisioningException($"{step}: {error.Category} ({error.Code}); dispatch: {evidence?.ToString() ?? "read"}.{restriction}");
     }
 
     public void Dispose()

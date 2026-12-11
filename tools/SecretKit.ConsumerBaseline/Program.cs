@@ -38,6 +38,7 @@ var infisicalPath = new KitPath("secretkit-infisical", new InfisicalSecretClient
 setup.Stop();
 IConsumerPath[] paths = [azurePath, directPath, infisicalPath];
 var measurements = new List<Measurement>();
+bool matchedOutputs = true;
 
 foreach (string scenario in new[] { "ready", "absent", "denied", "unavailable", "indirect", "not-checked" })
 {
@@ -54,15 +55,19 @@ foreach (string scenario in new[] { "ready", "absent", "denied", "unavailable", 
                 SafeResult result = workflow == "bootstrap"
                     ? await path.BootstrapAsync(fixture.Value, deadline.Token)
                     : await path.AssessAsync(scenario, deadline.Token);
-                Require(result == Expected(workflow, scenario));
+                if (result != Expected(path, workflow, scenario))
+                    throw new InvalidOperationException($"Offline baseline contract failed: {path.Name}/{workflow}/{scenario}: {result.State} ({result.ErrorCode}).");
                 return result;
             }
 
             long first = Stopwatch.GetTimestamp();
             SafeResult output = await Operation();
             first = Stopwatch.GetTimestamp() - first;
-            Require(matched is null || matched == output);
-            matched = output;
+            bool matches = matched is null || matched == output;
+            // Infisical's 404 cannot distinguish absence from concealed access.
+            Require(matches || (scenario == "absent" && ReferenceEquals(path, infisicalPath)));
+            matchedOutputs &= matches;
+            matched ??= output;
             for (int i = 0; i < warmups; i++)
                 await Operation();
             var ticks = new long[samples];
@@ -113,7 +118,8 @@ Console.WriteLine(JsonSerializer.Serialize(new
     Measurements = measurements,
     AzureWireRequests = fixture.AzureRequests,
     InfisicalWireRequests = wire.Requests,
-    MatchedOutputs = true,
+    MatchedOutputs = matchedOutputs,
+    MatchedEquivalentOutputs = true,
     FreshChecks = true,
     PreDispatchCancellation = true,
     LiveAdopterGate = "OPEN",
@@ -123,22 +129,35 @@ Console.WriteLine(JsonSerializer.Serialize(new
     ExternalMaintainerAdoption = "UNKNOWN"
 }, new JsonSerializerOptions { WriteIndented = true }));
 
-static SafeResult Expected(string workflow, string scenario) => workflow == "bootstrap"
+SafeResult Expected(IConsumerPath path, string workflow, string scenario)
+{
+    bool concealed = scenario == "absent" && ReferenceEquals(path, infisicalPath);
+    SecretErrorCode? error = scenario switch
+    {
+        "absent" => concealed ? SecretErrorCode.NotFoundOrInaccessible : SecretErrorCode.Absent,
+        "denied" => SecretErrorCode.Denied,
+        "unavailable" => SecretErrorCode.Unavailable,
+        _ => null
+    };
+    return workflow == "bootstrap"
     ? new(scenario == "ready", scenario switch
     {
         "ready" => "Success",
+        "absent" when concealed => "Unknown",
         "absent" => "Absent",
         "denied" => "Denied",
         _ => "Unavailable"
-    }, 0)
+    }, 0, error)
     : new(scenario == "ready", scenario switch
     {
         "ready" => "Ready",
+        "absent" when concealed => "Unverified",
         "absent" => "Absent",
         "denied" => "Denied",
         "indirect" => "Indirect",
         _ => "Unverified"
-    }, 2);
+    }, 2, error);
+}
 
 static void Require(bool condition)
 {
@@ -148,7 +167,7 @@ static void Require(bool condition)
 
 namespace SecretKit.ConsumerBaseline
 {
-    internal sealed record SafeResult(bool Ready, string State, int AdminVisible);
+    internal sealed record SafeResult(bool Ready, string State, int AdminVisible, SecretErrorCode? ErrorCode = null);
     internal sealed record Measurement(string Path, string Workflow, string Scenario,
         SafeResult Output, long FirstInvocationTicks, long[] WarmSampleTicks);
 }

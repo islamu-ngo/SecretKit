@@ -54,12 +54,12 @@ internal sealed class DemonstrationReader : ISecretReader
         cancellationToken.ThrowIfCancellationRequested();
         if (!reference.BelongsTo(Authority))
         {
-            return ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Invalid)));
         }
 
         return ValueTask.FromResult(Available
             ? SecretOutcome<SecretRead>.Success(new(SecretMaterial.FromText(Guid.NewGuid().ToString("N")),
                 new(reference, null, DateTimeOffset.UtcNow, SecretValidity.Valid)))
-            : SecretOutcome<SecretRead>.Failure(SecretStatus.Absent));
+            : SecretOutcome<SecretRead>.Failure(new(SecretErrorCode.Absent)));
     }
 }

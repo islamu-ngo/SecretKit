@@ -48,6 +48,16 @@ internal sealed class AzureFixtureHandler(Fixture fixture) : HttpMessageHandler
             !uri.Query.Contains("api-version=2025-07-01", StringComparison.Ordinal))
             throw new InvalidOperationException("Unexpected offline Azure request.");
         fixture.AzureRequests++;
+        if (request.Headers.Authorization is null)
+        {
+            var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json")
+            };
+            challenge.Headers.TryAddWithoutValidation("WWW-Authenticate",
+                "Bearer authorization=\"https://login.microsoftonline.com/test-tenant\", resource=\"https://vault.azure.net\"");
+            return Task.FromResult(challenge);
+        }
         string key = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Last();
         bool inventory = uri.AbsolutePath.TrimEnd('/') == "/secrets";
         if (!inventory && key is not ("first" or "second"))
@@ -138,12 +148,27 @@ internal sealed class InfisicalFixtureWire : IAsyncDisposable
                     inventory ? new
                     {
                         secrets = new[] {
-                            new { secretKey = "first", version = 1 },
-                            new { secretKey = "second", version = 1 }
+                            new { secretKey = "first", workspace = "fixture-project", environment = "fixture", secretPath = "/", type = "shared", version = 1 },
+                            new { secretKey = "second", workspace = "fixture-project", environment = "fixture", secretPath = "/", type = "shared", version = 1 }
                         }
                     } : new
                     {
-                        secret = new { secretKey = key, secretValue = fixture.Value, secretValueHidden = false, version = 1 }
+                        secret = new
+                        {
+                            id = $"fixture-{key}",
+                            _id = $"fixture-{key}",
+                            workspace = "fixture-project",
+                            environment = "fixture",
+                            secretPath = "/",
+                            type = "shared",
+                            secretKey = key,
+                            secretValue = fixture.Value,
+                            secretValueHidden = false,
+                            secretComment = "",
+                            version = 1,
+                            createdAt = "2026-11-01T00:00:00Z",
+                            updatedAt = "2026-11-01T00:00:00Z"
+                        }
                     };
                 byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(body);
                 byte[] headers = Encoding.ASCII.GetBytes(

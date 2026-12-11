@@ -36,14 +36,14 @@ public static class AuthenticationScenario
                 throw new InvalidOperationException("The selected login was not handed off.");
 
             // Renewal is explicitly invoked here; construction and token reads start no worker.
-            if ((await session.RenewAsync(deadline.Token)).Status != SecretStatus.Success)
+            if (!(await session.RenewAsync(deadline.Token)).IsSuccess)
                 throw new InvalidOperationException("The explicit renewal failed.");
             using var renewed = (await session.GetTokenAsync(deadline.Token)).Value;
             if (renewed.Material.Reveal() != "offline-renewed")
                 throw new InvalidOperationException("The renewed generation was not published.");
 
             // An observed 503 remains Unavailable; its uncertain effect still requires recovery.
-            if ((await session.RenewAsync(deadline.Token)).Status != SecretStatus.Unavailable ||
+            if ((await session.RenewAsync(deadline.Token)).Error?.Category != SecretErrorCategory.Unavailable ||
                 session.State != InfisicalTokenSessionState.RecoveryRequired ||
                 session.LastRenewal?.Evidence != InfisicalRenewalEvidence.PossiblyDispatched)
                 throw new InvalidOperationException("Uncertain renewal did not require recovery.");
@@ -92,7 +92,7 @@ public static class AuthenticationScenario
             Network = network
         }, authorizedBootstrap, attempt, cancellationToken);
         if (!outcome.IsSuccess)
-            throw new InvalidOperationException($"Explicit startup requires a host decision: {outcome.Status}/{attempt.LoginReceipt?.Evidence}.");
+            throw new InvalidOperationException($"Explicit startup requires a host decision: {outcome.Error!.Code}/{attempt.LoginReceipt?.Evidence}.");
         return outcome.Value;
     }
 

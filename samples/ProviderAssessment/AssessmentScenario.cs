@@ -80,7 +80,10 @@ public sealed class FeatureRequirement
 
 // Indices correlate with the caller's ordered input without exporting protected key names.
 public sealed record KeyAssessment(int KeyIndex, AssessmentState State,
-    SecretStatus? ReadStatus, SecretValidity? Validity);
+    SecretErrorCode? ReadErrorCode, SecretValidity? Validity)
+{
+    public bool ReadSucceeded => Validity is not null;
+}
 
 public sealed record FeatureAssessment(int FeatureIndex, bool Required,
     IReadOnlyList<KeyAssessment> Keys)
@@ -88,9 +91,10 @@ public sealed record FeatureAssessment(int FeatureIndex, bool Required,
     public bool CanEnable => Keys.All(key => key.State == AssessmentState.Ready);
 }
 
-public sealed record InventoryAssessment(SecretStatus Status, int? VisibleItems,
+public sealed record InventoryAssessment(SecretErrorCode? ErrorCode, int? VisibleItems,
     DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt, bool IsComplete)
 {
+    public bool IsSuccess => ErrorCode is null;
     public bool IsPointInTime => false;
 }
 
@@ -137,9 +141,9 @@ public sealed class AssessmentScenario
         SecretOutcome<SecretInventory> inventory = await _adminInventory.InspectAsync(adminScope, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         InventoryAssessment inspection = inventory.IsSuccess
-            ? new(inventory.Status, inventory.Value.Items.Count, inventory.Value.StartedAt,
+            ? new(null, inventory.Value.Items.Count, inventory.Value.StartedAt,
                 inventory.Value.CompletedAt, inventory.Value.IsComplete)
-            : new(inventory.Status, null, null, null, false);
+            : new(inventory.Error.Code, null, null, null, false);
 
         var features = new List<FeatureAssessment>();
         for (int featureIndex = 0; featureIndex < selected.Length; featureIndex++)
@@ -159,7 +163,7 @@ public sealed class AssessmentScenario
                 // Admin references must never be rebound or substituted for runtime references.
                 if (!key.Reference.BelongsTo(_intendedReader.Authority))
                 {
-                    keys.Add(new(keyIndex, AssessmentState.Unusable, SecretStatus.Invalid, null));
+                    keys.Add(new(keyIndex, AssessmentState.Unusable, SecretErrorCode.AuthorityMismatch, null));
                     continue;
                 }
 
@@ -167,14 +171,14 @@ public sealed class AssessmentScenario
                 if (!outcome.IsSuccess)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    AssessmentState state = outcome.Status switch
+                    AssessmentState state = outcome.Error.Category switch
                     {
-                        SecretStatus.Absent => AssessmentState.Absent,
-                        SecretStatus.Denied => AssessmentState.Denied,
-                        SecretStatus.Invalid or SecretStatus.Expired => AssessmentState.Unusable,
+                        SecretErrorCategory.Absent => AssessmentState.Absent,
+                        SecretErrorCategory.Denied => AssessmentState.Denied,
+                        SecretErrorCategory.Invalid or SecretErrorCategory.Expired => AssessmentState.Unusable,
                         _ => AssessmentState.Unverified
                     };
-                    keys.Add(new(keyIndex, state, outcome.Status, null));
+                    keys.Add(new(keyIndex, state, outcome.Error.Code, null));
                     continue;
                 }
 
@@ -193,7 +197,7 @@ public sealed class AssessmentScenario
                     SecretValidity.Valid => AssessmentState.Ready,
                     _ => AssessmentState.Unusable
                 };
-                keys.Add(new(keyIndex, successfulState, outcome.Status, read.Observation.Validity));
+                keys.Add(new(keyIndex, successfulState, null, read.Observation.Validity));
             }
 
             features.Add(new(featureIndex, feature.Required, keys.AsReadOnly()));

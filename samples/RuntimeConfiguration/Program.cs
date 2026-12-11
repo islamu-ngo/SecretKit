@@ -15,7 +15,7 @@ var required = new Dictionary<string, SecretReference>
 SecretOutcome<BootstrapCandidate> prepared = await BootstrapScenario.PrepareAsync(selected, required);
 if (!prepared.IsSuccess)
 {
-    Console.WriteLine($"BOOTSTRAP_{prepared.Status}");
+    Console.WriteLine($"BOOTSTRAP_{prepared.Error!.Code}");
     return 1;
 }
 

@@ -34,7 +34,7 @@ namespace SecretKit.Samples.OperatorWorkflow
             var acquired = await authentication.LoginAsync("offline-client", bootstrap, attempt, cancellationToken: token);
             if (!acquired.IsSuccess)
             {
-                await output.WriteLineAsync($"LOGIN_{acquired.Status}_{attempt.Evidence}");
+                await output.WriteLineAsync($"LOGIN_{acquired.Error.Category}_{attempt.Evidence}");
                 return 1;
             }
             using var login = acquired.Value;
@@ -90,7 +90,7 @@ namespace SecretKit.Samples.OperatorWorkflow
                 var selection = new InfisicalInventorySelection(client.Authority, "project", "dev", "/",
                     includeImports: true, maximumItems: 10, maximumRequests: 4, timeout: TimeSpan.FromSeconds(5));
                 var observed = await clientInventory.InspectNativeAsync(selection, token);
-                if (!observed.IsSuccess) return await StopAsync($"INVENTORY_{observed.Status}");
+                if (!observed.IsSuccess) return await StopAsync($"INVENTORY_{observed.Error.Category}");
                 if (!observed.Value.IsComplete) return await StopAsync("INVENTORY_INCOMPLETE");
                 var entries = observed.Value.Entries;
                 if (entries.Count != 2 || entries.Any(entry => entry.Origin != InfisicalInventoryOrigin.Direct ||
@@ -104,7 +104,7 @@ namespace SecretKit.Samples.OperatorWorkflow
                 foreach (var entry in entries)
                 {
                     var readiness = await clientSecrets.ReadAsync(entry.Reference!, token);
-                    if (!readiness.IsSuccess) return await StopAsync($"READINESS_{readiness.Status}");
+                    if (!readiness.IsSuccess) return await StopAsync($"READINESS_{readiness.Error.Category}");
                     readiness.Value.Dispose();
                 }
                 await output.WriteLineAsync("REVIEWED_TWO_UPDATES");
@@ -131,7 +131,7 @@ namespace SecretKit.Samples.OperatorWorkflow
                 foreach (var entry in entries)
                 {
                     var delivered = await clientSecrets.ReadAsync(entry.Reference!, token);
-                    if (!delivered.IsSuccess) return await StopAsync($"READINESS_{delivered.Status}");
+                    if (!delivered.IsSuccess) return await StopAsync($"READINESS_{delivered.Error.Category}");
                     delivered.Value.Dispose();
                 }
                 await output.WriteLineAsync("READY");

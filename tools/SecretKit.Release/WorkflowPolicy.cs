@@ -763,7 +763,7 @@ public static class WorkflowPolicy
             },
             ["offline"] = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                ["SECRETKIT_CANDIDATE_VERSION"] = "0.1.0-preview.1",
+                ["SECRETKIT_CANDIDATE_VERSION"] = "0.1.0-preview.2",
                 ["SECRETKIT_CANDIDATE_DIRECTORY"] = "${{ github.workspace }}/artifacts/packages",
                 ["SECRETKIT_TEST_HOSTS"] = "SecretKit.Core.Tests SecretKit.Infisical.Tests SecretKit.AzureKeyVault.Tests SecretKit.Consumer.Tests SecretKit.Assessment.Tests SecretKit.Configuration.Tests SecretKit.Hosting.Tests SecretKit.Infisical.Management.Tests SecretKit.AzureKeyVault.Management.Tests SecretKit.Release.Tests SecretKit.ProviderContract.Tests SecretKit.Architecture.Tests",
             },
