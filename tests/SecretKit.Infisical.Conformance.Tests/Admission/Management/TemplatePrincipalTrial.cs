@@ -161,7 +161,7 @@ internal sealed class TemplatePrincipalTrial : IAsyncDisposable
         TemplatePrincipalContract.Require(receipt.IntentHash == intent && receipt.Cancelled == (presend || lost) &&
             receipt.Evidence == (presend ? DispatchEvidence.NotDispatched : lost ? DispatchEvidence.PossiblyDispatched :
                 denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied) &&
-            receipt.Status == (presend || lost ? null : denied ? SecretStatus.Denied : SecretStatus.Success) &&
+            receipt.Status == (presend || lost ? null : denied ? SecretErrorCategory.Denied : null) &&
             ingress.Length == (presend ? 0 : 1) &&
             ingress.All(i => i.Actor == Root.Authorities.Actor(Root.Boundary) &&
                 i.Method == (Root.Operation == TemplatePrincipalContract.Create ? "POST" : "PATCH") &&

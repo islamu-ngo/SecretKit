@@ -240,7 +240,7 @@ public sealed class InfisicalNonSqlInputEffectTests
             var created = await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromSeconds(60)),
                 new(TimeSpan.FromSeconds(300)), receipt, cancellationToken: token);
             // Then independent state, not a submitted-body echo, proves no commit.
-            await Assert.That(created.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(created.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
             var fence = await source.CompleteAsync(arm, receipt.Evidence, token);
             await Assert.That(fence.MatchedRequests).IsEqualTo(1);
@@ -914,7 +914,7 @@ public sealed class InfisicalNonSqlInputEffectTests
             await using var foreign = new InfisicalDynamicClient(foreignConnection, scope);
             var foreignReceipt = new InfisicalDynamicMutationReceipt(foreign.Definition(name), InfisicalDynamicOperation.DeleteDefinition);
             var rejected = await foreign.DeleteDefinitionAsync(updated.Value, foreignReceipt, cancellationToken: token);
-            await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(foreignReceipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         }
         finally

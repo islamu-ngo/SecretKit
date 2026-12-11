@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
 using SecretKit.TestFixtures;
+using static SecretKit.Infisical.Conformance.Tests.ControlledStaticFixture;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
@@ -13,7 +14,6 @@ public sealed class InfisicalStaticFamilyTests
 {
     private const string CreateMember = "SecretKit.Infisical.InfisicalSecretClient.CreateAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)";
     private const string ReadMember = "SecretKit.Infisical.InfisicalSecretClient.ReadAsync(SecretKit.Core.SecretReference,System.Threading.CancellationToken)";
-    private const string EnvironmentId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 
     [Test]
     public async Task MissingInputFailsEveryRegisteredAdmissionCase()
@@ -31,7 +31,7 @@ public sealed class InfisicalStaticFamilyTests
                 o.GetProperty("requiredCases").EnumerateArray().Select(c => new NativeCaseDefinition(
                     new("Infisical", o.GetProperty("id").GetString()!, v.GetString()!, "local", c.GetString()!),
                     o.GetProperty("member").GetString()!)))).ToArray();
-        using NativeEnvironment env = Environment(new Uri("http://127.0.0.1:1"), new { });
+        using NativeEnvironment env = Environment(new Uri("http://127.0.0.1:1"), new JsonObject());
         var registry = new NativeCaseRegistry();
         InfisicalStaticFamilies.Register(registry, env, expected);
         IReadOnlyList<NativeCaseResult> results = await NativeCaseRunner.RunAsync(registry, expected, CancellationToken.None);
@@ -53,7 +53,7 @@ public sealed class InfisicalStaticFamilyTests
     public async Task StaticFolderCleanupRequiresVerifiedIdentityAndConfirmedDescendantAbsence(string mode)
     {
         await using var backend = new OfflineBackend(mode);
-        using NativeEnvironment env = Environment(backend.Origin, new { });
+        using NativeEnvironment env = Environment(backend.Origin, new JsonObject());
         var probe = new NativeCaseProbe();
         var key = new NativeCaseKey("Infisical", "folder-cleanup", "exact", "local", "independent-effect");
         string? failure = null;
@@ -108,11 +108,11 @@ public sealed class InfisicalStaticFamilyTests
             "shared.raw.unversioned.Applied", "local", caseName), CreateMember);
         var input = new InfisicalStaticChangesEffects.StaticChangeInput(
             Fixture(), "TARGET", "new",
-            mode == "denied" ? SecretStatus.Denied : SecretStatus.Success,
+            mode == "denied" ? SecretErrorCategory.Denied : null,
             mode == "denied" ? DispatchEvidence.Rejected : mode is "lost" or "cancel" ?
                 DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied,
             InfisicalChangeDisposition.Applied,
-            [new("TARGET", mode is "denied" or "cancel" ? SecretStatus.Absent : SecretStatus.Success,
+            [new("TARGET", mode is "denied" or "cancel" ? SecretErrorCategory.Absent : null,
                 mode is "denied" or "cancel" ? null : "new", mode is "denied" or "cancel" ? null : 1)]);
         using NativeEnvironment env = Environment(backend.Origin,
             Family("C08-IR-InfisicalStaticChanges", definition, input));
@@ -142,11 +142,11 @@ public sealed class InfisicalStaticFamilyTests
             "SecretKit.Infisical.InfisicalMutationOperation.ExecuteAsync(System.Threading.CancellationToken)");
         var input = new InfisicalStaticChangesEffects.StaticChangeInput(
             update ? Fixture(new StaticSeed("TARGET", "old")) : Fixture(), "TARGET", "new",
-            denied ? SecretStatus.Denied : SecretStatus.Success,
+            denied ? SecretErrorCategory.Denied : null,
             denied ? DispatchEvidence.Rejected : mode is "cancel" or "lost" ?
                 DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied,
             InfisicalChangeDisposition.Applied,
-            [new("TARGET", absent ? SecretStatus.Absent : SecretStatus.Success, absent ? null : "new",
+            [new("TARGET", absent ? SecretErrorCategory.Absent : null, absent ? null : "new",
                 absent ? null : update ? 2 : 1)]);
         using var env = Environment(backend.Origin, Family("C08-IR-InfisicalStaticChanges", definition, input));
 
@@ -177,8 +177,8 @@ public sealed class InfisicalStaticFamilyTests
         string requested = mode == "no-op-same" ? "old" : "new";
         var input = new InfisicalStaticChangesEffects.StaticChangeInput(
             Fixture(new StaticSeed("TARGET", "old")), "TARGET", requested,
-            SecretStatus.Success, DispatchEvidence.Applied, InfisicalChangeDisposition.Applied,
-            [new("TARGET", SecretStatus.Success, requested, 2)]);
+            null, DispatchEvidence.Applied, InfisicalChangeDisposition.Applied,
+            [new("TARGET", null, requested, 2)]);
         using var env = Environment(backend.Origin, Family("C08-IR-InfisicalStaticChanges", definition, input));
 
         NativeCaseResult row = await RunAsync(env, definition);
@@ -228,8 +228,8 @@ public sealed class InfisicalStaticFamilyTests
                 $"SecretKit.Infisical.InfisicalSecretScope.{method}(System.String,System.Threading.CancellationToken)");
         var input = new InfisicalClientEffects.StaticReadInput(
             absent ? Fixture() : Fixture(new StaticSeed("TARGET", "seed")),
-            "TARGET", null, null, [], denied ? SecretStatus.Denied : absent ? SecretStatus.Unknown : SecretStatus.Success,
-            absent ? [new("TARGET", SecretStatus.Absent, null, null)] : [new("TARGET", SecretStatus.Success, "seed", 1)]);
+            "TARGET", null, null, [], denied ? SecretErrorCategory.Denied : absent ? SecretErrorCategory.Unknown : null,
+            absent ? [new("TARGET", SecretErrorCategory.Absent, null, null)] : [new("TARGET", null, "seed", 1)]);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-InfisicalClient", definition, input));
         NativeCaseResult row = await RunAsync(env, definition);
         await Assert.That(row.ReasonCode).IsEqualTo("observed");
@@ -280,8 +280,8 @@ public sealed class InfisicalStaticFamilyTests
         var definition = new NativeCaseDefinition(new("Infisical", "i.runtime.InfisicalClient.ReadAsync",
             "latest.Raw.imports", "local", "independent-effect"), ReadMember);
         var input = new InfisicalClientEffects.StaticReadInput(Fixture(), "TARGET", null, null,
-            [new("TARGET", "source-only")], SecretStatus.Success,
-            [new("TARGET", SecretStatus.Success, "source-only", 1)]);
+            [new("TARGET", "source-only")], null,
+            [new("TARGET", null, "source-only", 1)]);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-InfisicalClient", definition, input));
 
         NativeCaseResult result = await RunAsync(env, definition);
@@ -316,7 +316,7 @@ public sealed class InfisicalStaticFamilyTests
         await using var backend = new OfflineBackend("good");
         var definition = new NativeCaseDefinition(new("Infisical", "i.runtime.InfisicalClient.ReadAsync",
             "latest.Raw.direct", "local", "selected-contract"), ReadMember + ".wrong");
-        using NativeEnvironment env = Environment(backend.Origin, new { });
+        using NativeEnvironment env = Environment(backend.Origin, new JsonObject());
         NativeCaseResult row = await RunAsync(env, definition);
         await Assert.That(row.ReasonCode).IsEqualTo("contract-mismatch");
         await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
@@ -334,9 +334,9 @@ public sealed class InfisicalStaticFamilyTests
         var input = new NativeBulkEffects.BulkInput(Fixture(),
             [new("TARGET", "new", null, null, null, null, false, null, null, null, false, false, null,
                 InfisicalSecretType.Shared)], InfisicalBulkUpdateMode.FailOnNotFound,
-            denied ? SecretStatus.Denied : SecretStatus.Success,
+            denied ? SecretErrorCategory.Denied : null,
             denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, true, false,
-            [DispatchEvidence.Applied], [new("TARGET", denied ? SecretStatus.Absent : SecretStatus.Success,
+            [DispatchEvidence.Applied], [new("TARGET", denied ? SecretErrorCategory.Absent : null,
                 denied ? null : "new", denied ? null : 1)], []);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-NativeBulk", definition, input));
         NativeCaseResult row = await RunAsync(env, definition);
@@ -373,9 +373,9 @@ public sealed class InfisicalStaticFamilyTests
         var input = new NativeBulkEffects.BulkInput(Fixture(),
             [new(key, "new", null, null, null, null, false, null, null, null, false, false, null,
                 personalItem ? InfisicalSecretType.Personal : InfisicalSecretType.Shared)],
-            InfisicalBulkUpdateMode.FailOnNotFound, personalVariant ? SecretStatus.Invalid : SecretStatus.Success,
+            InfisicalBulkUpdateMode.FailOnNotFound, personalVariant ? SecretErrorCategory.Invalid : null,
             personalVariant ? DispatchEvidence.NotDispatched : DispatchEvidence.PossiblyDispatched,
-            false, false, [], [new(key, applied ? SecretStatus.Success : SecretStatus.Absent,
+            false, false, [], [new(key, applied ? null : SecretErrorCategory.Absent,
                 applied ? "new" : null, applied ? 1 : null)], []);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-NativeBulk", definition, input));
 
@@ -408,8 +408,8 @@ public sealed class InfisicalStaticFamilyTests
             Fixture(new StaticSeed("TARGET", "old")),
             [new("TARGET", delete ? null : "new", null, null, null, null, false, null, null, null,
                 false, false, null, InfisicalSecretType.Shared)], InfisicalBulkUpdateMode.FailOnNotFound,
-            SecretStatus.Success, DispatchEvidence.Applied, true, false, [DispatchEvidence.Applied],
-            [new("TARGET", delete ? SecretStatus.Absent : SecretStatus.Success, delete ? null : "new",
+            null, DispatchEvidence.Applied, true, false, [DispatchEvidence.Applied],
+            [new("TARGET", delete ? SecretErrorCategory.Absent : null, delete ? null : "new",
                 delete ? null : 2)], []);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-NativeBulk", definition, input));
         NativeCaseResult row = await RunAsync(env, definition);
@@ -430,8 +430,8 @@ public sealed class InfisicalStaticFamilyTests
             Fixture(new StaticSeed("TARGET", "delete-me"), new StaticSeed("NEIGHBOR", "keep-me")),
             [new("TARGET", null, null, null, null, null, false, null, null, null,
                 false, false, null, InfisicalSecretType.Shared)], InfisicalBulkUpdateMode.FailOnNotFound,
-            SecretStatus.Success, DispatchEvidence.Applied, true, false, [DispatchEvidence.Applied],
-            [new("TARGET", SecretStatus.Absent, null, null)], []);
+            null, DispatchEvidence.Applied, true, false, [DispatchEvidence.Applied],
+            [new("TARGET", SecretErrorCategory.Absent, null, null)], []);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-NativeBulk", definition, input));
 
         NativeCaseResult row = await RunAsync(env, definition);
@@ -453,9 +453,9 @@ public sealed class InfisicalStaticFamilyTests
         NativeBulkEffects.BulkMetadataInput[] metadata = [new("annotation", "protected", true)];
         var input = new NativeBulkEffects.BulkInput(Fixture(),
             [new("TARGET", "new", null, null, metadata, null, false, null, null, null, false, false, null,
-                InfisicalSecretType.Shared)], InfisicalBulkUpdateMode.FailOnNotFound, SecretStatus.Success,
+                InfisicalSecretType.Shared)], InfisicalBulkUpdateMode.FailOnNotFound, null,
             DispatchEvidence.Applied, true, false, [DispatchEvidence.Applied],
-            [new("TARGET", SecretStatus.Success, "new", 1)],
+            [new("TARGET", null, "new", 1)],
             [new("TARGET", null, metadata, [], [], null, null, null)]);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-NativeBulk", definition, input));
         NativeCaseResult row = await RunAsync(env, definition);
@@ -473,8 +473,8 @@ public sealed class InfisicalStaticFamilyTests
             "SecretKit.Infisical.InfisicalSecretClient.UpdateValueAsync(SecretKit.Core.SecretReference,SecretKit.Core.SecretMaterial,SecretKit.Core.MutationReceipt,System.Threading.CancellationToken)");
         var input = new InfisicalStaticChangesEffects.StaticChangeInput(
             Fixture(new StaticSeed("TARGET", "old")),
-            "TARGET", "new", SecretStatus.Success, DispatchEvidence.Applied, InfisicalChangeDisposition.Applied,
-            [new("TARGET", SecretStatus.Success, "new", 2)]);
+            "TARGET", "new", null, DispatchEvidence.Applied, InfisicalChangeDisposition.Applied,
+            [new("TARGET", null, "new", 2)]);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-InfisicalStaticChanges", definition, input));
         await Assert.That((await RunAsync(env, definition)).ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
@@ -488,8 +488,8 @@ public sealed class InfisicalStaticFamilyTests
             "shared.raw.unversioned.SubmittedForApproval", "local", "independent-effect"), CreateMember);
         var input = new InfisicalStaticChangesEffects.StaticChangeInput(
             Fixture(), "TARGET", "new",
-            SecretStatus.Success, DispatchEvidence.Pending, InfisicalChangeDisposition.SubmittedForApproval,
-            [new("TARGET", SecretStatus.Absent, null, null)]);
+            null, DispatchEvidence.Pending, InfisicalChangeDisposition.SubmittedForApproval,
+            [new("TARGET", SecretErrorCategory.Absent, null, null)]);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-InfisicalStaticChanges", definition, input));
         await Assert.That((await RunAsync(env, definition)).ReasonCode).IsEqualTo("observer-unavailable");
         await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
@@ -507,8 +507,8 @@ public sealed class InfisicalStaticFamilyTests
             "SecretKit.Infisical.InfisicalInventoryClient.InspectAsync(SecretKit.Core.SecretInventoryScope,System.Threading.CancellationToken)");
         var input = new InfisicalClientEffects.StaticInventoryInput(
             Fixture(new("FIRST", "one"), new("SECOND", "two")),
-            budget ? 1 : 2, SecretStatus.Success, !budget, budget ? ["FIRST"] : ["FIRST", "SECOND"],
-            [new("FIRST", SecretStatus.Success, "one", 1), new("SECOND", SecretStatus.Success, "two", 1)]);
+            budget ? 1 : 2, null, !budget, budget ? ["FIRST"] : ["FIRST", "SECOND"],
+            [new("FIRST", null, "one", 1), new("SECOND", null, "two", 1)]);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-InfisicalClient", definition, input));
         await Assert.That((await RunAsync(env, definition)).ReasonCode).IsEqualTo("observed");
         await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
@@ -525,8 +525,8 @@ public sealed class InfisicalStaticFamilyTests
             "direct-folder.metadata.complete", "local", "independent-effect"),
             "SecretKit.Infisical.InfisicalInventoryClient.InspectAsync(SecretKit.Core.SecretInventoryScope,System.Threading.CancellationToken)");
         var input = new InfisicalClientEffects.StaticInventoryInput(
-            Fixture(new StaticSeed("TARGET", "seed")), 1, SecretStatus.Success, true, ["TARGET"],
-            [new("TARGET", SecretStatus.Success, "seed", 1)]);
+            Fixture(new StaticSeed("TARGET", "seed")), 1, null, true, ["TARGET"],
+            [new("TARGET", null, "seed", 1)]);
         using NativeEnvironment env = Environment(backend.Origin, Family("C08-IR-InfisicalClient", definition, input));
 
         NativeCaseResult row = await RunAsync(env, definition);
@@ -652,49 +652,12 @@ public sealed class InfisicalStaticFamilyTests
         await Assert.That(backend.OwnedFolderCount).IsEqualTo(0);
     }
 
-    private static StaticFixtureInput Fixture(params StaticSeed[] seeds) =>
-        new("project", "env", EnvironmentId, "/owned", seeds, StaticApiRevision.SecretsV4FoldersV2);
-
     private static async Task<NativeCaseResult> RunAsync(NativeEnvironment env, NativeCaseDefinition definition)
     {
         var registry = new NativeCaseRegistry();
         InfisicalStaticFamilies.Register(registry, env, [definition]);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         return (await NativeCaseRunner.RunAsync(registry, [definition], deadline.Token)).Single();
-    }
-
-    private static object Family<T>(string name, NativeCaseDefinition definition, T input) =>
-        new Dictionary<string, object>
-        {
-            [name] = new
-            {
-                scopes = new Dictionary<string, object>
-                {
-                    [definition.Key.Scope] = new Dictionary<string, object>
-                    {
-                        [definition.Key.Operation] = new Dictionary<string, object>
-                        {
-                            [definition.Key.Variant] = new Dictionary<string, T> { [definition.Key.Case] = input }
-                        }
-                    }
-                }
-            }
-        };
-
-    private static NativeEnvironment Environment(Uri origin, object families)
-    {
-        JsonElement settings = JsonSerializer.SerializeToElement(new
-        {
-            origin = origin.AbsoluteUri,
-            allowLoopbackDevelopmentHttp = true,
-            setup = "setup",
-            runtime = "runtime",
-            denied = "denied",
-            administrative = "administrative",
-            observer = "observer",
-            families
-        }, new JsonSerializerOptions(InfisicalStaticFamilies.Options) { IgnoreReadOnlyProperties = false });
-        return NativeEnvironment.Create(settings);
     }
 
     // A stateful local wire fixture, never conformance evidence. Real public SDK clients

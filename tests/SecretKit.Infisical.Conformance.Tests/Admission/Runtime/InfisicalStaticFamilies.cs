@@ -47,8 +47,8 @@ internal static class InfisicalStaticFamilies
 
     internal static bool Unchanged(StaticExpectedSecret[] expected, StaticSeed[] seeds) =>
         expected.All(s => seeds.SingleOrDefault(seed => seed.Key == s.Key) is { } seed ?
-            s.Status == SecretStatus.Success && s.Value == seed.Value :
-            s.Status == SecretStatus.Absent && s.Value is null);
+            s.Status == null && s.Value == seed.Value :
+            s.Status == SecretErrorCategory.Absent && s.Value is null);
 
     internal static async ValueTask BoundedAsync(NativeCaseProbe probe, CancellationToken token,
         Func<CancellationToken, ValueTask> execute)
@@ -117,7 +117,7 @@ internal sealed record StaticSeed(string Key, string Value)
     public override string ToString() => "[StaticSeed]";
 }
 
-internal sealed record StaticExpectedSecret(string Key, SecretStatus Status, string? Value, int? Version)
+internal sealed record StaticExpectedSecret(string Key, SecretErrorCategory? Status, string? Value, int? Version)
 {
     public override string ToString() => "[StaticExpectedSecret]";
 }
@@ -225,7 +225,7 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
             probe.Contract(read is not null && read.Material.Use(value, static (span, expected) => span.SequenceEqual(expected)),
                 NativeFailure.ObserverUnavailable);
         }
-        else await ObserveAsync([new(key, SecretStatus.Success, value, null)], token, folder, recordEffect: false);
+        else await ObserveAsync([new(key, null, value, null)], token, folder, recordEffect: false);
     }
 
     internal async ValueTask ObserveAsync(IReadOnlyList<StaticExpectedSecret> expected,
@@ -237,8 +237,8 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
             probe.Contract(false, NativeFailure.MissingInput);
         foreach (StaticExpectedSecret state in expected)
         {
-            if (state.Status is not (SecretStatus.Success or SecretStatus.Absent) ||
-                state.Status == SecretStatus.Success && state.Value is null)
+            if (state.Status is not (null or SecretErrorCategory.Absent) ||
+                state.Status == null && state.Value is null)
                 probe.Contract(false, NativeFailure.MissingInput);
             SecretOutcome<SecretRead> observation = await new InfisicalSecretClient(Observer).ReadAsync(
                 Secret(Observer, state.Key, folder, version, resolution, imports), token);
@@ -248,13 +248,13 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
                 Observation(Matches(read, state)
                     ? NativeObservation.Matched : NativeObservation.Mismatched, recordEffect);
             }
-            else if (state.Status == SecretStatus.Absent && AbsenceWitness.Concealed(observation))
+            else if (state.Status == SecretErrorCategory.Absent && AbsenceWitness.Concealed(observation))
                 // A concealed read alone is not absence; the observer's complete folder inventory must omit the key.
                 Observation(await AbsenceWitness.SecretAbsentAsync(Observer, observation, new InfisicalSecretAddress(
                     Input.ProjectId, Input.Environment, folder ?? Folder, state.Key, version, resolution, imports), token)
                     ? NativeObservation.Matched : NativeObservation.Mismatched, recordEffect);
             else
-                Observation(observation.Status is SecretStatus.Denied or SecretStatus.Unavailable or SecretStatus.Unknown
+                Observation(observation.Error?.Category is SecretErrorCategory.Denied or SecretErrorCategory.Unavailable or SecretErrorCategory.Unknown
                     ? NativeObservation.Unavailable : NativeObservation.Mismatched, recordEffect);
 
             InfisicalConnection reader = denied ? Denied : Runtime;
@@ -268,13 +268,13 @@ internal sealed class StaticOwnedFixture : IAsyncDisposable
             }
             else
                 // Absence was proven by the observer above; the delivering principal must see it concealed.
-                Observation((denied ? delivered.Status == SecretStatus.Denied :
-                    state.Status == SecretStatus.Absent && AbsenceWitness.Concealed(delivered))
+                Observation((denied ? delivered.Error?.Category == SecretErrorCategory.Denied :
+                    state.Status == SecretErrorCategory.Absent && AbsenceWitness.Concealed(delivered))
                     ? NativeObservation.Matched : NativeObservation.Mismatched, recordEffect);
         }
 
         static bool Matches(SecretRead read, StaticExpectedSecret state) =>
-            state.Status == SecretStatus.Success && state.Value is { } value &&
+            state.Status == null && state.Value is { } value &&
             (state.Version is null || read.Observation.Version == state.Version.Value.ToString(CultureInfo.InvariantCulture)) &&
             read.Material.Use(value, static (span, expectedValue) => span.SequenceEqual(expectedValue));
     }

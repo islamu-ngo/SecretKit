@@ -92,7 +92,7 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
             arm.Stamp.RegistrationId != Binding.Stamp.RegistrationId);
         Arm = arm;
     }
-    internal RotationMutationReceipt Snapshot(SecretStatus status) =>
+    internal RotationMutationReceipt Snapshot(SecretErrorCategory? status) =>
         returned = RotationMutationReceipt.Capture(Root, live ?? throw new NativeCaseFailureException("contract-mismatch"), status);
 
     internal async ValueTask<RotationMaterialInput> SettleAsync(RotationMutationReceipt receipt, CancellationToken token)
@@ -118,7 +118,7 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
             s.OriginalBackendDeliveries == 0);
         // Unknown is a dispatch classification, not a non-occurrence oracle.
         // Partial is a terminal source outcome, never silently promoted to Applied.
-        Require(receipt.Status != SecretStatus.Success || s.Outcome == RotationMutationOutcome.Applied &&
+        Require(receipt.Status != null || s.Outcome == RotationMutationOutcome.Applied &&
             s.OriginalRequests == 1 && s.OriginalCommits == 1, "effect-mismatch");
         Require(s.Outcome != RotationMutationOutcome.NonApplied || s.OriginalCommits == 0 &&
             s.OriginalBackendDeliveries == 0, "effect-mismatch");
@@ -220,7 +220,7 @@ internal sealed class RotationMutationTrial : IAsyncDisposable
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             RotationMutationReceipt? Current() => live is null ? null :
-                RotationMutationReceipt.Capture(Root, live, returned?.Status ?? SecretStatus.Unknown);
+                RotationMutationReceipt.Capture(Root, live, returned is null ? SecretErrorCategory.Unknown : returned.Status);
             var local = Current();
             Require(returned is null || returned == local, "cleanup-incomplete");
             var recovery = await source.RecoverAsync(Root, deadline.Token);

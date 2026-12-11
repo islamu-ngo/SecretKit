@@ -125,12 +125,12 @@ internal sealed record MemberPermissionPacket(MemberPermissionSigned<MemberPermi
     MemberPermissionSigned<MemberPermissionJoin[]> Membership,
     MemberPermissionSigned<MemberPermissionAccess[]> Access,
     MemberPermissionSigned<MemberPermissionSeal>[] Seals);
-internal sealed record MemberPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record MemberPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[MemberPermissionReceipt]";
 }
-internal sealed record MemberPermissionAttempt(MemberPermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record MemberPermissionAttempt(MemberPermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     DispatchEvidence? Evidence, MemberPermissionState[] Values, bool Complete);
 internal interface IMemberPermissionSource
 {

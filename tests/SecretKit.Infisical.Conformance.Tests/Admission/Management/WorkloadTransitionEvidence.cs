@@ -149,7 +149,7 @@ internal sealed record WorkloadTransitionObservation(
     [property: JsonRequired] WorkloadTransitionToken[] Tokens,
     [property: JsonRequired] WorkloadTransitionAccess[] Access,
     [property: JsonRequired] WorkloadTransitionBorrowed[] Borrowed);
-internal sealed record WorkloadTransitionReceipt(DispatchEvidence Evidence, SecretStatus? Status, bool Cancelled,
+internal sealed record WorkloadTransitionReceipt(DispatchEvidence Evidence, SecretErrorCategory? Status, bool Cancelled,
     string? IntentHash = null);
 internal sealed record WorkloadTransitionFence(
     [property: JsonRequired] WorkloadTransitionStamp Stamp,

@@ -1053,8 +1053,8 @@ public sealed class LocalNativeProofTests
             new InfisicalSecretAddress(input.Settings.ProjectId, input.Settings.Environment,
                 input.Settings.Folder, input.Settings.ApprovalKey!));
         var before = await witnessSecrets.ReadNativeAsync(approvalReference, CancellationToken.None);
-        await Assert.That(before.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(before.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+        await Assert.That(before.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(before.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
         proof.BeginChild();
         var report = NativeWorkflow.EmptyReport(input);
         await NativeWorkflow.ExecuteAsync(input, report, CancellationToken.None, () => Task.CompletedTask,
@@ -1069,8 +1069,8 @@ public sealed class LocalNativeProofTests
         if (after.IsSuccess) after.Value.Dispose();
         else
         {
-            await Assert.That(after.Status).IsEqualTo(SecretStatus.Unknown);
-            await Assert.That(after.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+            await Assert.That(after.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+            await Assert.That(after.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
         }
         await LocalProfileConformance.ReconcileCleanupAsync(report, () => proof.RemoveSecretAsync(input.Settings.ProjectId,
             input.Settings.Environment, input.Settings.Folder, input.Settings.WriteKey, CancellationToken.None),

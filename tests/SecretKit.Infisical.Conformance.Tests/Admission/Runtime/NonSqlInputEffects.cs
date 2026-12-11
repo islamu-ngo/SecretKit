@@ -129,7 +129,7 @@ internal static class NonSqlInputEffects
                     _ => InfisicalDynamicOperation.UpdateDefinition
                 });
                 if (receipt is not null) trial.AttachAttemptReceipt(receipt);
-                SecretStatus status = SecretStatus.Unknown;
+                SecretErrorCategory? status = SecretErrorCategory.Unknown;
                 Guid? acknowledgedCreateId = null;
                 try
                 {
@@ -140,7 +140,7 @@ internal static class NonSqlInputEffects
                                 new(TimeSpan.FromSeconds(input.DefaultSeconds)),
                                 variant == "maximumTtl.omitted" ? null : new(TimeSpan.FromSeconds(input.MaximumSeconds)),
                                 receipt!, options, cancellation.Token);
-                            status = selectedCreate.Status;
+                            status = selectedCreate.Error?.Category;
                             if (selectedCreate.IsSuccess) acknowledgedCreateId = selectedCreate.Value.Id;
                             break;
                         case "UpdateDefinitionAsync":
@@ -150,23 +150,23 @@ internal static class NonSqlInputEffects
                                 clearMaximumTtl: variant == "maximumTtl.null",
                                 inputs: variant == "inputs.omitted" ? null : changed, newName: renamed,
                                 options: options, clearUsernameTemplate: variant == "usernameTemplate.null"),
-                                receipt!, cancellation.Token)).Status;
+                                receipt!, cancellation.Token)).Error?.Category;
                             break;
                         case "UpdateDefinitionPolicyAsync":
                             status = (await client.UpdateDefinitionPolicyAsync(control,
                                 new(TimeSpan.FromSeconds(input.DefaultSeconds + 1)),
                                 variant == "maximumTtl.null" ? null : new(TimeSpan.FromSeconds(input.MaximumSeconds)),
-                                receipt!, cancellation.Token)).Status;
+                                receipt!, cancellation.Token)).Error?.Category;
                             break;
                         case "InspectDefinitionAsync":
                             var inspected = await client.InspectDefinitionAsync(target, cancellation.Token);
-                            status = inspected.Status;
+                            status = inspected.Error?.Category;
                             if (inspected.IsSuccess)
                                 probe.Contract(inspected.Value.Id == control.Id, NativeFailure.ContractMismatch);
                             break;
                         case "ListDefinitionsAsync":
                             var list = await client.ListDefinitionsAsync(cancellation.Token);
-                            status = list.Status;
+                            status = list.Error?.Category;
                             if (list.IsSuccess)
                                 probe.Contract(list.Value.IsComplete && list.Value.Items.Count == 1 &&
                                     list.Value.Items[0].Id == control.Id, NativeFailure.ContractMismatch);
@@ -174,7 +174,7 @@ internal static class NonSqlInputEffects
                         case "DeleteDefinitionAsync":
                             var deleted = await client.DeleteDefinitionAsync(control, receipt!,
                                 variant == "forceRecordRemoval.true", cancellation.Token);
-                            status = deleted.Status;
+                            status = deleted.Error?.Category;
                             if (deleted.IsSuccess)
                                 probe.Contract(deleted.Value.ForcedRecordRemoval == (variant == "forceRecordRemoval.true"), NativeFailure.ContractMismatch);
                             break;
@@ -184,10 +184,10 @@ internal static class NonSqlInputEffects
                     }
                 }
                 catch (OperationCanceledException) when (cancel && boundary.IsCompletedSuccessfully && !token.IsCancellationRequested)
-                { status = SecretStatus.Unknown; }
+                { status = SecretErrorCategory.Unknown; }
                 if (cancelling is not null) await cancelling.WaitAsync(token);
-                probe.Contract(status == (cancel || lost ? SecretStatus.Unknown :
-                    denied ? SecretStatus.Denied : SecretStatus.Success), NativeFailure.ContractMismatch);
+                probe.Contract(status == (cancel || lost ? SecretErrorCategory.Unknown :
+                    denied ? SecretErrorCategory.Denied : null), NativeFailure.ContractMismatch);
                 if (cancel || lost) probe.Contract(boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
                 var disposition = cancel || lost ? DispatchEvidence.PossiblyDispatched :
                     denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied;

@@ -7,12 +7,12 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using SecretKit.Core;
 using SecretKit.TestFixtures;
+using static SecretKit.Infisical.Conformance.Tests.ControlledStaticFixture;
 
 namespace SecretKit.Infisical.Conformance.Tests;
 
 public sealed class InfisicalImportPolicyFamilyTests
 {
-    private const string EnvironmentId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     private const string ReplacementEnvironmentId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     private const string OrganizationId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
     private static readonly string[] OrganizationMethods = ["CreateEnvironmentAsync", "CreateFolderAsync",
@@ -421,7 +421,7 @@ public sealed class InfisicalImportPolicyFamilyTests
         await Assert.That(held.Reveal()).IsEqualTo("source-value");
         await Assert.That(() => InfisicalImportPolicyFamilies.Result(
             new StaticDispatch<InfisicalImportedSecrets>(result, false), null,
-            SecretStatus.Denied, default, probe)).Throws<NativeCaseFailureException>();
+            SecretErrorCategory.Denied, default, probe)).Throws<NativeCaseFailureException>();
         await Assert.That(() => held.Reveal()).Throws<ObjectDisposedException>();
     }
 
@@ -626,7 +626,7 @@ public sealed class InfisicalImportPolicyFamilyTests
             IsActive = variant != "isActive.false"
         };
         if (variant is "valueConstraints.null" or "isActive.false")
-            input = input with { After = input.After.Select(t => t with { ExpectedStatus = SecretStatus.Success }).ToArray() };
+            input = input with { After = input.After.Select(t => t with { ExpectedStatus = null }).ToArray() };
         using NativeEnvironment env = Environment(backend.Origin,
             Family("C08-IR-ValidationPolicies", d, input with { Change = change }));
         await Assert.That((await RunAsync(env, d)).ReasonCode).IsEqualTo("observed");
@@ -863,8 +863,6 @@ public sealed class InfisicalImportPolicyFamilyTests
         await Assert.That(prerequisites.Where(p => p.Confirmed).Select(p => p.Prerequisite).ToArray()).IsEmpty();
     }
 
-    private static StaticFixtureInput Fixture(params StaticSeed[] seeds) =>
-        new("project", "env", EnvironmentId, "/owned", seeds, StaticApiRevision.SecretsV4FoldersV2);
     private static OrganizationEffects.OrganizationInput OrganizationInput(bool applied) =>
         new(Fixture(), null, false, null, null, false, false, false, false, null, 1000, applied, false,
             OrganizationId: OrganizationId);
@@ -879,44 +877,16 @@ public sealed class InfisicalImportPolicyFamilyTests
         bool absent = create && !applied || method == "DeleteValidationRuleAsync" && applied;
         string allowed = method == "UpdateValidationRuleAsync" && applied ? "new-value" : "good-value";
         ValidationPoliciesEffects.Trial[] before = create ? [] :
-            [new("BEFORE_OK", "baseline", "good-value", false, SecretStatus.Success),
-                new("BEFORE_BAD", "baseline", "bad", false, SecretStatus.Invalid)];
+            [new("BEFORE_OK", "baseline", "good-value", false, null),
+                new("BEFORE_BAD", "baseline", "bad", false, SecretErrorCategory.Invalid)];
         return new(Fixture(), InfisicalValidationKind.StaticSecrets, seed, change, before,
-            [new("AFTER_OK", "baseline", allowed, false, SecretStatus.Success),
-                new("AFTER_BAD", "baseline", "bad", false, absent ? SecretStatus.Success : SecretStatus.Invalid)],
+            [new("AFTER_OK", "baseline", allowed, false, null),
+                new("AFTER_BAD", "baseline", "bad", false, absent ? null : SecretErrorCategory.Invalid)],
             1000, false, applied, true);
     }
     private static ValidationPoliciesEffects.RuleInput Rule(string regex) =>
         new(null, null, true, null, new(null, null, regex, null, null, null, null), null, null,
             true, true, false, false, false, false);
-    private static JsonNode Node<T>(T input) => JsonSerializer.SerializeToNode(input,
-        new JsonSerializerOptions(InfisicalStaticFamilies.Options) { IgnoreReadOnlyProperties = false })!;
-    private static JsonObject Family<T>(string name, NativeCaseDefinition d, T input) =>
-        new()
-        {
-            [name] = new JsonObject
-            {
-                ["scopes"] = new JsonObject
-                {
-                    [d.Key.Scope] = new JsonObject
-                    {
-                        [d.Key.Operation] = new JsonObject { [d.Key.Variant] = new JsonObject { [d.Key.Case] = Node(input) } }
-                    }
-                }
-            }
-        };
-    private static NativeEnvironment Environment(Uri origin, JsonObject families) =>
-        NativeEnvironment.Create(JsonSerializer.SerializeToElement(new
-        {
-            origin = origin.AbsoluteUri,
-            allowLoopbackDevelopmentHttp = true,
-            setup = "setup",
-            runtime = "runtime",
-            denied = "denied",
-            administrative = "administrative",
-            observer = "observer",
-            families
-        }));
     private static async Task<NativeCaseResult> RunAsync(NativeEnvironment env, NativeCaseDefinition d)
     {
         var registry = new NativeCaseRegistry();

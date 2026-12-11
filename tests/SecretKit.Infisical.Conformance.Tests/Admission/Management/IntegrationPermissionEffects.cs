@@ -54,7 +54,7 @@ internal static class IntegrationPermissionEffects
         using var request = ProjectConnectionOperations.ListIntegrations(root.Organization, issued.Id(row.Project));
         var authority = new ManagementAuthority(client.Authority, tokens, root.Organization, issued.Id(row.Project));
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), cancellationToken: token);
-        return new(row, tokens.Hash, result.Status, !result.IsSuccess || result.Value.IsComplete,
+        return new(row, tokens.Hash, result.Error?.Category, !result.IsSuccess || result.Value.IsComplete,
             result.IsSuccess ? result.Value.Items.Select(IntegrationPermissionMetadata.From).ToArray() : []);
     }
     internal static string OriginalPath(IntegrationPermissionRoot root, IntegrationPermissionPlan plan, IntegrationPermissionIssued issued) =>
@@ -107,7 +107,7 @@ internal static class IntegrationPermissionEffects
                 try { result = await execution; }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested) { cancelled = true; }
                 IntegrationPermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-                return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
             }
             finally
             {

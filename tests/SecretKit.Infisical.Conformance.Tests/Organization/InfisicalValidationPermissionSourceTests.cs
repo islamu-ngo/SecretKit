@@ -216,7 +216,7 @@ public sealed class InfisicalValidationPermissionSourceTests
             if (!beforeDispatch)
             {
                 var replay = await clientSecrets.CreateAsync(target, value, receipt, deadline.Token);
-                await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+                await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             }
         }
         finally { cancellation.Cancel(); barrier?.Release(); await retained!.DisposeAsync(); }

@@ -99,7 +99,7 @@ internal sealed record TemplatePrincipalPacket(TemplatePrincipalSigned<TemplateP
     TemplatePrincipalSigned<TemplatePrincipalIssuer[]> Issuers,
     TemplatePrincipalSigned<TemplatePrincipalMembership[]> Memberships,
     TemplatePrincipalSigned<TemplatePrincipalAccess[]> Access);
-internal sealed record TemplatePrincipalReceipt(DispatchEvidence Evidence, SecretStatus? Status, bool Cancelled,
+internal sealed record TemplatePrincipalReceipt(DispatchEvidence Evidence, SecretErrorCategory? Status, bool Cancelled,
     string IntentHash);
 internal sealed record TemplatePrincipalAttempt(string Principal, string Credential, string Hash, string Project,
     string Environment, bool Allowed, string? ValueHash);

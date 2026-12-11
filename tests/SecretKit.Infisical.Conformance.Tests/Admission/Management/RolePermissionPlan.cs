@@ -82,7 +82,7 @@ internal sealed class RolePermissionPlan
     internal bool InitiallyPresent(RolePermissionRow row) => row.Action != RolePermissionAction.Create;
     internal RolePermissionState Snapshot(RolePermissionRow row, RolePermissionIssued issued, RoleSummary value, int version)
     {
-        RolePermissionContract.Require(value.IncludesPermissions && value.Permissions is { Count: 0 } && value.Description is not null, "effect-mismatch");
+        RolePermissionContract.Require(value.Permissions is { Count: 0 } && value.Description is not null, "effect-mismatch");
         return new(row.Key, value.Id, issued.Id(row.Organization), issued.Id(row.Project), value.Name, value.Slug, value.Description!, "[]", version);
     }
 }

@@ -151,12 +151,12 @@ internal sealed class AuthTemplatePermissionRelease
     public override string ToString() => "[AuthTemplatePermissionRelease]";
 }
 
-internal sealed record AuthTemplatePermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record AuthTemplatePermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
 }
 internal sealed record AuthTemplatePermissionRow(string Control, int Actor, AuthTemplatePermissionAction Action);
-internal sealed record AuthTemplatePermissionAttempt(AuthTemplatePermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record AuthTemplatePermissionAttempt(AuthTemplatePermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     ManagementReceipt? Receipt, DispatchEvidence Evidence, string IntentHash, IdentityTemplateSummary[] Values, bool Complete);
 internal interface IAuthTemplatePermissionSource
 {

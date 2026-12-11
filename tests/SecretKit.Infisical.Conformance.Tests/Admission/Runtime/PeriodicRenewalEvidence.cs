@@ -106,7 +106,7 @@ internal sealed record PeriodicRenewalArrival(
 
 internal sealed record PeriodicRenewalReceipt(
     [property: JsonRequired] InfisicalRenewalEvidence? Evidence,
-    [property: JsonRequired] SecretStatus Status)
+    [property: JsonRequired] SecretErrorCategory? Status)
 {
     public override string ToString() => "[PeriodicRenewalReceipt]";
 }
@@ -266,7 +266,7 @@ internal sealed class PeriodicRenewalRelease
             r.OriginalRequests == (sent ? 1 : 0) &&
             (!applied || r.OriginalCommits == 1) &&
             (!rejected || r.OriginalCommits == 0) &&
-            (local?.Status != SecretStatus.Success || !sent || r.OriginalCommits == 1),
+            (local?.Status != null || !sent || r.OriginalCommits == 1),
             "cleanup-incomplete");
         if (r.OriginalCommits == 0)
         {

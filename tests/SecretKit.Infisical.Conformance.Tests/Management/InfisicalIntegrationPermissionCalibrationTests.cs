@@ -112,7 +112,7 @@ public sealed class InfisicalIntegrationPermissionCalibrationTests
                 var authority = new ManagementAuthority(client.Authority, tokens, root.Organization, issued.Id(projectKey));
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), cancellationToken: deadline.Token);
                 bool allowed = after && applied && selected;
-                await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied);
+                await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
                 if (!allowed) continue;
                 await Assert.That(result.Value.IsComplete && result.Value.Items.Count == 2).IsTrue();
                 for (int i = 0; i < 2; i++)
@@ -154,7 +154,7 @@ public sealed class InfisicalIntegrationPermissionCalibrationTests
                     if (entered is not null) { await entered.WaitAsync(deadline.Token); cancel.Cancel(); barrier!.Release(); }
                     try { result = await execution; } catch (OperationCanceledException) when (cancel.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {

@@ -125,7 +125,7 @@ public sealed class InfisicalValidationPermissionCalibrationTests
                     _ => await clientPolicy.DeleteValidationRuleAsync(target, auth, receipt, deadline.Token)
                 };
                 bool allowed = row.Control == "selected" && (after && applied ? row.Action == action : !create && (int)row.Action == ((int)action + 1) % 4);
-                await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied);
+                await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
                 if (row.Action != ValidationPermissionAction.Read) await Assert.That(receipt.Evidence).IsEqualTo(allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected);
                 var post = await Writes(row, true); actions.Add((row, pre, post, allowed, result.IsSuccess ? result.Value : null));
             }
@@ -182,7 +182,7 @@ public sealed class InfisicalValidationPermissionCalibrationTests
                 var read = await new InfisicalSecretClient(observer).ReadAsync(new(observer.Authority, address), deadline.Token); string? actual = null, version = null;
                 if (read.IsSuccess) { using var material = read.Value; actual = ValidationPermissionContract.Hash(material.Material.Reveal()); version = material.Observation.Version; }
                 bool absent = await AbsenceWitness.SecretAbsentAsync(observer, read, address, deadline.Token);
-                result.Add(new(p, hash, write.Status, receipt, receipt.Evidence, write.IsSuccess ? write.Value.Version : null, read.Status, actual, version, absent));
+                result.Add(new(p, hash, write.Error?.Category, receipt, receipt.Evidence, write.IsSuccess ? write.Value.Version : null, read.Error?.Category, actual, version, absent));
             }
             return result.ToArray();
         }
@@ -200,7 +200,7 @@ public sealed class InfisicalValidationPermissionCalibrationTests
                 {
                     if (entered is not null) { await entered.WaitAsync(deadline.Token); cancel.Cancel(); barrier!.Release(); }
                     try { result = await execution; } catch (OperationCanceledException) when (cancel.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
-                    await Assert.That(loss is null || loss.Reached).IsTrue(); return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    await Assert.That(loss is null || loss.Reached).IsTrue(); return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally { cancel.Cancel(); barrier?.Release(); try { result ??= await execution; } catch (OperationCanceledException) { } if (result is { IsSuccess: true } r && r.Value is IDisposable d) d.Dispose(); }
             }

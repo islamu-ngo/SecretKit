@@ -70,7 +70,10 @@ internal static class TemporalPrivilegeEffects
                 c.OrganizationId, c.ProjectId, principal), NativeIdentityRole.Observer, ct);
             return selected.IsSuccess && selected.Value.Id == membership.Id && selected.Value.IdentityId == principal &&
                 selected.Value.Roles.Count == 1 && selected.Value.Roles.All(r => r.Role == "no-access" &&
-                    r.IsTemporary == false && r.Mode is null && r.Range is null && r.StartsAt is null && r.EndsAt is null);
+                    r.IsTemporary == false && TemporalMembershipEffects.ProjectedText(r.Mode) is null &&
+                    TemporalMembershipEffects.ProjectedText(r.Range) is null &&
+                    TemporalMembershipEffects.ProjectedText(r.StartsAt) is null &&
+                    TemporalMembershipEffects.ProjectedText(r.EndsAt) is null);
         }
         c.Probe.Contract(await Baseline(token), NativeFailure.MissingPrerequisite);
         var witness = await PermissionWitness.CreateAsync(c, token);

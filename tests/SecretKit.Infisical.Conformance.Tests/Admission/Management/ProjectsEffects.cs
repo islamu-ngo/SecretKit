@@ -47,7 +47,8 @@ internal static class ProjectsEffects
         var ownership = c.OwnProjectCreate(slug, NativeIdentityRole.Administrative);
         Func<ManagementRequest<ProjectSummary>> request = () => ProjectOperations.CreateProject(c.OrganizationId,
             slug, slug, description, protection, defaults, template, kms);
-        bool Match(ProjectSummary p) => p.Slug == slug && p.Name == slug && p.Description == description &&
+        bool Match(ProjectSummary p) => p.Slug == slug && p.Name == slug &&
+            (p.Description is { IsPresent: true, IsNull: false } text ? text.Value : null) == description &&
             Field(p.HasDeleteProtection, protection) && (kms is null || Field(p.KmsSecretManagerKeyId, kms));
         await c.CaseAsync(request, p => Match(p) && ownership.Acknowledge(p), async (applied, ct) =>
         {
@@ -160,7 +161,7 @@ internal static class ProjectsEffects
         bool Match(ProjectSummary p, bool changed) => p.Id == before.Id &&
             p.Name == (changed ? name ?? before.Name : before.Name) &&
             p.Slug == (changed ? slug ?? before.Slug : before.Slug) &&
-            p.Description == (changed ? description ?? before.Description : before.Description) &&
+            (changed && description is not null ? Field(p.Description, description) : p.Description.Equals(before.Description)) &&
             Matches(p.HasDeleteProtection, before.HasDeleteProtection, changed ? protection : null) &&
             Matches(p.AuditLogsRetentionDays, before.AuditLogsRetentionDays, changed ? retention : null) &&
             Matches(p.SecretSharing, before.SecretSharing, changed ? sharing : null) &&
@@ -225,7 +226,8 @@ internal static class ProjectsEffects
             return creating && !applied ? AbsenceWitness.Concealed(observed) &&
                 state.Environments.Value.All(e => e.Slug != selectedSlug) &&
                 state.DeletedEnvironments.Value.All(e => e.Slug != selectedSlug) :
-                observed.IsSuccess && Match(observed.Value, applied) && observed.Value.SoftDeletedAt is null &&
+                observed.IsSuccess && Match(observed.Value, applied) &&
+                (!observed.Value.SoftDeletedAt.IsPresent || observed.Value.SoftDeletedAt.IsNull) &&
                 state.Environments.Value.Any(e => e.Id == observed.Value.Id && e.Slug == selectedSlug);
         }, token);
     }
@@ -239,7 +241,8 @@ internal static class ProjectsEffects
         string id = before?.Id ?? "", next = ProjectFamilyContext.FreshName();
         bool Match(ProjectTag tag, bool applied) => (creating || tag.Id == id) &&
             tag.Slug == (applied && c.Operation == "UpdateTag" ? next : slug) &&
-            tag.Color == (applied && c.Operation == "UpdateTag" ? "#654321" : "#123456");
+            tag.Color is { IsPresent: true, IsNull: false } color &&
+            color.Value == (applied && c.Operation == "UpdateTag" ? "#654321" : "#123456");
         if (c.Operation == "ListTags")
         {
             await c.CaseAsync(() => ProjectOperations.ListTags(org, project),
@@ -288,7 +291,7 @@ internal static class ProjectsEffects
             await outside.ReadAsync(NativeIdentityRole.Runtime, false, token), NativeFailure.MissingPrerequisite);
         bool Match(RoleSummary r) => r.Id == seeded.Id && r.Name == slug && r.Slug == slug &&
             (c.Operation == "ListProjectRoles" || r.Permissions is { Count: > 0 } &&
-                r.Permissions.Any(p => p.HasConditions));
+                r.Permissions.Any(p => p.Conditions.IsPresent));
         async ValueTask<bool> Observe(bool applied, CancellationToken ct)
         {
             SecretOutcome<RoleSummary> observed = await c.ExecuteAsync(
@@ -381,7 +384,7 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
     {
         var reference = new SecretReference(reader.Authority, new InfisicalSecretAddress(project, environment, "/", key));
         SecretOutcome<SecretRead> result = await new InfisicalSecretClient(reader).ReadAsync(reference, token);
-        if (!result.IsSuccess) return !allowed && result.Status == SecretStatus.Denied;
+        if (!result.IsSuccess) return !allowed && result.Error?.Category == SecretErrorCategory.Denied;
         using SecretRead read = result.Value;
         if (!allowed) return false;
         char[] expected = material.ExportCharacters(), actual = read.Material.ExportCharacters();
@@ -397,7 +400,7 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
         await using InfisicalConnection reader = context.Environment.CreateClient(role);
         SecretOutcome<SecretInventory> result = await new InfisicalInventoryClient(reader).InspectAsync(
             new InfisicalInventoryScope(reader.Authority, project, environment, "/"), token);
-        if (!result.IsSuccess) return !allowed && result.Status == SecretStatus.Denied;
+        if (!result.IsSuccess) return !allowed && result.Error?.Category == SecretErrorCategory.Denied;
         return allowed && result.Value.IsComplete && result.Value.Items.Any(i =>
             i.Reference.Address is InfisicalSecretAddress address && address.ProjectId == project &&
             address.Environment == environment && address.Key == key);
@@ -421,7 +424,7 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
                 items, authority, receipt, token);
             matched = allowed ? outcome.IsSuccess && outcome.Value.AllApplied && outcome.Value.Items.Count == 1 &&
                 receipt.Evidence == DispatchEvidence.Applied :
-                outcome.Status == SecretStatus.Denied && receipt.Evidence == DispatchEvidence.Rejected;
+                outcome.Error?.Category == SecretErrorCategory.Denied && receipt.Evidence == DispatchEvidence.Rejected;
         }
         else
         {
@@ -432,7 +435,7 @@ internal sealed class ProjectCanary(ProjectFamilyContext context, string project
                 await runtimeSecrets.UpdateValueAsync(reference, changed, receipt, token);
             matched = allowed ? outcome.IsSuccess && outcome.Value.Disposition == InfisicalChangeDisposition.Applied &&
                 receipt.Evidence == DispatchEvidence.Applied :
-                outcome.Status == SecretStatus.Denied && receipt.Evidence == DispatchEvidence.Rejected;
+                outcome.Error?.Category == SecretErrorCategory.Denied && receipt.Evidence == DispatchEvidence.Rejected;
         }
         await using InfisicalConnection observer = context.Environment.CreateObserverClient();
         SecretOutcome<SecretRead> observed = await new InfisicalSecretClient(observer).ReadAsync(new(observer.Authority,

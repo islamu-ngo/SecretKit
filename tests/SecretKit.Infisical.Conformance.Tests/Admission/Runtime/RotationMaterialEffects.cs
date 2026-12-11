@@ -93,20 +93,20 @@ internal static class RotationMaterialEffects
                 CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default) : null;
             trial.MarkReadAttempted();
             transport.Arm();
-            SecretStatus status = SecretStatus.Unknown;
+            SecretErrorCategory? status = SecretErrorCategory.Unknown;
             try
             {
                 if (row.Key.Operation == Prefix + "GetAsync")
                 {
                     var result = await client.GetAsync(new(authority, address), cancellation.Token);
-                    status = result.Status;
+                    status = result.Error?.Category;
                     if (result.IsSuccess) Validate(result.Value);
                 }
                 else
                 {
                     var result = await client.ListAsync(new(authority, new InfisicalRotationScope(input.ProjectId)),
                         input.MaximumItems, cancellation.Token);
-                    status = result.Status;
+                    status = result.Error?.Category;
                     if (result.IsSuccess)
                     {
                         probe.Contract(result.Value.Items.Count is > 0 &&
@@ -128,7 +128,7 @@ internal static class RotationMaterialEffects
                     await cancellationTask.WaitAsync(token);
             }
             trial.RecordObservedStatus(status);
-            probe.Contract(status == (cancel ? SecretStatus.Unknown : denied ? SecretStatus.Denied : SecretStatus.Success) &&
+            probe.Contract(status == (cancel ? SecretErrorCategory.Unknown : denied ? SecretErrorCategory.Denied : null) &&
                 (!cancel || transport.Reached.Task.IsCompletedSuccessfully), NativeFailure.ContractMismatch);
             await using var consumer = consumerFactory is null ? env.CreateRuntimeClient() :
                 consumerFactory(NativeIdentityRole.Runtime);

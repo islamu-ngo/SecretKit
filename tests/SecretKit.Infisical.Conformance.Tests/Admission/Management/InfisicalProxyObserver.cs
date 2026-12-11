@@ -47,9 +47,9 @@ internal sealed class InfisicalProxyObserver(InfisicalLifecycleObservers channel
             writer.WriteNumber("surface", (int)surface);
             writer.WriteString("selectedToken", selected.Material.Reveal());
         }, token);
-        if (facts.ServiceId != serviceId || facts.Challenge != challenge || !Enum.IsDefined(facts.Status) ||
+        if (facts.ServiceId != serviceId || facts.Challenge != challenge || (facts.Status is { } category && !Enum.IsDefined(category)) ||
             facts.BackendRequests < 0 ||
-            facts.Status == SecretStatus.Success && (facts.SubstitutedValue is null ||
+            facts.Status == null && (facts.SubstitutedValue is null ||
                 facts.ObservedRole != role || facts.ObservedSurface != surface))
             throw new NativeCaseFailureException("observer-unavailable");
         return new(facts.ServiceId, facts.Challenge, facts.Status, facts.BackendRequests,
@@ -57,7 +57,7 @@ internal sealed class InfisicalProxyObserver(InfisicalLifecycleObservers channel
             facts.ObservedRole, facts.ObservedSurface, facts.HeaderName);
     }
 
-    public async ValueTask<SecretStatus> RemoveFixtureAsync(string projectId, string ownedName,
+    public async ValueTask<SecretErrorCategory?> RemoveFixtureAsync(string projectId, string ownedName,
         IInfisicalTokenSource setup, CancellationToken token)
     {
         using var selected = await SelectedToken(setup, token);
@@ -68,7 +68,7 @@ internal sealed class InfisicalProxyObserver(InfisicalLifecycleObservers channel
             writer.WriteString("setupToken", selected.Material.Reveal());
         }, token);
         if (facts.ProjectId != projectId || facts.OwnedName != ownedName || facts.RemainingResources != 0 ||
-            facts.Status is not (SecretStatus.Success or SecretStatus.Absent))
+            facts.Status is not (null or SecretErrorCategory.Absent))
             throw new NativeCaseFailureException("cleanup-incomplete");
         return facts.Status;
     }
@@ -85,13 +85,13 @@ internal sealed class InfisicalProxyObserver(InfisicalLifecycleObservers channel
     {
         public override string ToString() => "[ProxyFixtureFacts]";
     }
-    private sealed record BackendFacts(string ServiceId, string Challenge, SecretStatus Status,
+    private sealed record BackendFacts(string ServiceId, string Challenge, SecretErrorCategory? Status,
         int BackendRequests, string? SubstitutedValue, ProxiedServiceCredentialRole? ObservedRole,
         ProxiedServiceSubstitutionSurface? ObservedSurface, string? HeaderName)
     {
         public override string ToString() => "[ProxyBackendFacts]";
     }
-    private sealed record CleanupFacts(string ProjectId, string OwnedName, SecretStatus Status, int RemainingResources)
+    private sealed record CleanupFacts(string ProjectId, string OwnedName, SecretErrorCategory? Status, int RemainingResources)
     {
         public override string ToString() => "[ProxyCleanupFacts]";
     }

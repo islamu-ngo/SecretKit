@@ -115,7 +115,7 @@ internal static class AuthTemplatePermissionEffects
             {
                 var receipt = mutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, token);
-                return new(row, tokens.Hash, result.Status, receipt, receipt?.Evidence ?? DispatchEvidence.NotDispatched,
+                return new(row, tokens.Hash, result.Error?.Category, receipt, receipt?.Evidence ?? DispatchEvidence.NotDispatched,
                     mutation ? request.Target.SecondaryId ?? "" : "", result.IsSuccess ? values(result.Value) : [], !result.IsSuccess || complete(result.Value));
             }
         }
@@ -156,9 +156,10 @@ internal static class AuthTemplatePermissionEffects
         var c = value.Configuration; var s = state.Configuration;
         AuthTemplatePermissionContract.Require(value.Id == state.Id && value.OrganizationId == state.Organization && value.Name == state.Name &&
             value.AuthMethod == IdentityTemplateAuthMethod.Kubernetes && value.CreatedAt == state.CreatedAt && value.UpdatedAt == state.UpdatedAt &&
-            value.HasStoredCredential == s.HasCredential && c.TokenReviewMode == s.Mode && c.HasKubernetesHost && c.KubernetesHost == s.Host &&
+            value.HasStoredCredential == s.HasCredential && c.TokenReviewMode == s.Mode && c.KubernetesHost.IsPresent &&
+            (c.KubernetesHost.IsNull ? null : c.KubernetesHost.Value) == s.Host &&
             c.CaCertificate == s.Ca && c.VerifyTlsCertificate == s.VerifyTls && c.AllowedAudience == s.Audience &&
-            !c.HasGatewayId && !c.HasGatewayPoolId && s.Gateway is null && s.GatewayPool is null, "effect-mismatch");
+            !c.GatewayId.IsPresent && !c.GatewayPoolId.IsPresent && s.Gateway is null && s.GatewayPool is null, "effect-mismatch");
     }
     internal static async ValueTask<AuthTemplatePermissionReceipt> SendAsync<T>(NativeEnvironment env, AuthTemplatePermissionRoot root,
         ManagementRequest<T> request, CancellationToken token, bool setup = false,
@@ -182,7 +183,7 @@ internal static class AuthTemplatePermissionEffects
                 try { result = await execution; }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested) { cancelled = true; }
                 AuthTemplatePermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-                return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
             }
             finally
             {

@@ -130,14 +130,16 @@ internal sealed class TemplateFields(IdentityTemplateFields fields, Dictionary<s
             "ldapCa" => settings.LdapCaCertificate,
             "stored" => value.HasStoredCredential,
             "mode" => settings.TokenReviewMode,
-            "host" => settings.KubernetesHost,
-            "gateway" => settings.GatewayId,
-            "pool" => settings.GatewayPoolId,
+            "host" => ProjectedText(settings.KubernetesHost),
+            "gateway" => ProjectedText(settings.GatewayId),
+            "pool" => ProjectedText(settings.GatewayPoolId),
             "audience" => settings.AllowedAudience,
             "tls" => settings.VerifyTlsCertificate,
             _ => throw new InvalidOperationException("contract-mismatch")
         }));
     }
+    internal static string? ProjectedText(ProjectField<string> field) =>
+        field is { IsPresent: true, IsNull: false } ? field.Value : null;
     public void Dispose() { if (Fields is IDisposable owned) owned.Dispose(); }
     public override string ToString() => "[TemplateFields]";
 }

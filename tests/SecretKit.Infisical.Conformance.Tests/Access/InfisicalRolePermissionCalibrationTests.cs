@@ -147,7 +147,7 @@ public sealed class InfisicalRolePermissionCalibrationTests
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
                     if (setup) await Assert.That(result is { IsSuccess: true }).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {
@@ -194,7 +194,7 @@ public sealed class InfisicalRolePermissionCalibrationTests
                 var authority = new ManagementAuthority(client.Authority, tokens, organization, request.Target.ProjectId);
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
-                await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied);
+                await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
                 await Assert.That(tokens.Hash).IsEqualTo(actor.CredentialHash);
                 if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected);
                 if (allowed) returned.Add(row.Key, result.Value);
@@ -224,7 +224,7 @@ public sealed class InfisicalRolePermissionCalibrationTests
                     var full = Initial(row) with { Name = version == 2 ? row.Name + "-edited" : row.Name, Slug = version == 2 ? row.Slug + "-v2" : row.Slug, Description = "closed-v" + version, Version = version };
                     await Assert.That(value.Id).IsEqualTo(full.Target); await Assert.That(value.Name).IsEqualTo(full.Name);
                     await Assert.That(value.Slug).IsEqualTo(full.Slug); await Assert.That(value.Description).IsEqualTo(full.Description);
-                    await Assert.That(value.IncludesPermissions && value.Permissions is { Count: 0 }).IsTrue();
+                    await Assert.That(value.Permissions is { Count: 0 }).IsTrue();
                     await Assert.That(value.Id != issued.Id(plan.PolicyKey) && value.Id != issued.Id(RolePermissionPlan.CopiedRole)).IsTrue();
                     next = row.Action == RolePermissionAction.Delete ? null : full;
                 }
@@ -239,21 +239,21 @@ public sealed class InfisicalRolePermissionCalibrationTests
                 var authority = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Observer), root.Organization, list.Target.ProjectId);
                 var result = await client.ExecuteAsync(list, authority, authority.IssueGrant(list.OperationId, list.Target), cancellationToken: deadline.Token);
                 var persisted = expected.Values.Where(s => s.Organization == root.Organization && s.Project == project).ToArray();
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+                await Assert.That(result.IsSuccess).IsTrue();
                 await Assert.That(result.Value.IsComplete).IsTrue();
                 await Assert.That(result.Value.Items.Select(r => r.Id).Order().SequenceEqual(persisted.Select(s => s.Target).Order())).IsTrue();
                 foreach (var role in result.Value.Items)
                 {
                     var state = persisted.Single(s => s.Target == role.Id);
                     await Assert.That(role.Name).IsEqualTo(state.Name); await Assert.That(role.Slug).IsEqualTo(state.Slug); await Assert.That(role.Description).IsEqualTo(state.Description);
-                    await Assert.That(!role.IncludesPermissions && role.Permissions is null).IsTrue();
+                    await Assert.That(role.Permissions is null).IsTrue();
                     using var get = org ? ScopedAccessOperations.GetOrganizationRoleBySlug(root.Organization, state.Slug) :
                         ProjectOperations.GetProjectRoleBySlug(root.Organization, project, state.Slug);
                     var fetched = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, get.Target), cancellationToken: deadline.Token);
                     await Assert.That(fetched.IsSuccess).IsTrue();
                     await Assert.That(fetched.Value.Id).IsEqualTo(state.Target); await Assert.That(fetched.Value.Name).IsEqualTo(state.Name);
                     await Assert.That(fetched.Value.Slug).IsEqualTo(state.Slug); await Assert.That(fetched.Value.Description).IsEqualTo(state.Description);
-                    await Assert.That(fetched.Value.IncludesPermissions && fetched.Value.Permissions is { Count: 0 }).IsTrue();
+                    await Assert.That(fetched.Value.Permissions is { Count: 0 }).IsTrue();
                 }
             }
         }

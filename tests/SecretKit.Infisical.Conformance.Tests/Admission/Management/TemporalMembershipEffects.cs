@@ -220,8 +220,9 @@ internal static class TemporalMembershipEffects
                 before!.Id, roles), page => page.IsComplete && page.Items.Count == 2 &&
                 before is not null && page.Items.All(r => r.MembershipId == before.Id) &&
                 page.Items.Count(r => r.Role == "no-access" && r.IsTemporary == false) == 1 &&
-                page.Items.Count(r => r.Role == "viewer" && r.IsTemporary == true && r.Mode == "relative" &&
-                    r.Range == "1m" && Time(r.StartsAt, arm.StartsAt) && Time(r.EndsAt, arm.EndsAt)) == 1,
+                page.Items.Count(r => r.Role == "viewer" && r.IsTemporary == true && ProjectedText(r.Mode) == "relative" &&
+                    ProjectedText(r.Range) == "1m" && Time(ProjectedText(r.StartsAt), arm.StartsAt) &&
+                    Time(ProjectedText(r.EndsAt), arm.EndsAt)) == 1,
                 Observe, token);
         else
         {
@@ -242,15 +243,20 @@ internal static class TemporalMembershipEffects
     }
 
     private static bool NoAccess(ProjectMembershipRole r) => r.Role == "no-access" && r.IsTemporary == false &&
-        r.Mode is null && r.Range is null && r.StartsAt is null && r.EndsAt is null;
+        ProjectedText(r.Mode) is null && ProjectedText(r.Range) is null &&
+        ProjectedText(r.StartsAt) is null && ProjectedText(r.EndsAt) is null;
     private static bool Permanent(IReadOnlyList<ProjectMembershipRole> roles) => roles.Count == 1 && NoAccess(roles[0]);
     private static bool Temporary(ProjectMembershipRole r, MembershipExpiryArm arm, string id) =>
-        r.Id == id && r.Role == "viewer" && r.IsTemporary == true && r.Mode == "relative" &&
-        r.Range == "1m" && Time(r.StartsAt, arm.StartsAt) && Time(r.EndsAt, arm.EndsAt);
+        r.Id == id && r.Role == "viewer" && r.IsTemporary == true && ProjectedText(r.Mode) == "relative" &&
+        ProjectedText(r.Range) == "1m" && Time(ProjectedText(r.StartsAt), arm.StartsAt) &&
+        Time(ProjectedText(r.EndsAt), arm.EndsAt);
     private static bool SameRoles(IReadOnlyList<ProjectMembershipRole> a, IReadOnlyList<ProjectMembershipRole> b) =>
         a.Count == b.Count && a.All(x => b.Count(y => x.Id == y.Id && x.Role == y.Role &&
-            x.IsTemporary == y.IsTemporary && x.Mode == y.Mode && x.Range == y.Range &&
-            x.StartsAt == y.StartsAt && x.EndsAt == y.EndsAt) == 1);
+            x.IsTemporary == y.IsTemporary && ProjectedText(x.Mode) == ProjectedText(y.Mode) &&
+            ProjectedText(x.Range) == ProjectedText(y.Range) && ProjectedText(x.StartsAt) == ProjectedText(y.StartsAt) &&
+            ProjectedText(x.EndsAt) == ProjectedText(y.EndsAt)) == 1);
+    internal static string? ProjectedText(ProjectField<string> field) =>
+        field is { IsPresent: true, IsNull: false } ? field.Value : null;
     private static bool Time(string? value, DateTimeOffset expected) =>
         DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) && parsed == expected;
     private static bool Text(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 512 && !value.Any(char.IsControl);

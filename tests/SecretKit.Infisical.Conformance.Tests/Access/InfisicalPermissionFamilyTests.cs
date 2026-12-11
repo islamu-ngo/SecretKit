@@ -31,7 +31,7 @@ public sealed partial class InfisicalPermissionFamilyTests
             Definition("ScopedAccessOperations.AddGroupUser", "input.organizationId-groupId-username"), new());
         var result = await context.ExecuteAsync(() => OrganizationMembershipOperations.ListOrganizationMemberships(Org),
             NativeIdentityRole.Observer, CancellationToken.None);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items.Count).IsEqualTo(3);
         await Assert.That(result.Value.Items.Count(m => m.User?.Id == Runtime &&
             m.User.Username == "fixture-runtime" && m.IsActive == true && m.Status == "accepted")).IsEqualTo(1);

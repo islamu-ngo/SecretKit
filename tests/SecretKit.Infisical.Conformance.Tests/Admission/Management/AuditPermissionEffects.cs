@@ -114,7 +114,7 @@ internal static class AuditPermissionEffects
                 try { result = await execution; }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested) { cancelled = true; }
                 AuditPermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-                return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
             }
             finally
             {

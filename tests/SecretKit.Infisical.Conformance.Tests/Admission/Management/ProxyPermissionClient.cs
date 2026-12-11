@@ -50,10 +50,11 @@ internal static class ProxyPermissionClient
             if (row.Action == ProxyPermissionAction.Delete)
                 ProxyPermissionContract.Require(summary.Id == issued.Id(row.Target) && summary.Name == row.Name &&
                     summary.HostPattern == ProxyPermissionPlan.Host(1) && summary.FolderId == issued.Id(row.Folder) &&
-                    summary.IsEnabled == true && !summary.HasCredentials, "effect-mismatch");
+                    summary.IsEnabled is { IsPresent: true, IsNull: false, Value: true } &&
+                    !summary.Credentials.IsPresent, "effect-mismatch");
             else value = plan.Snapshot(row, issued, summary, row.Action == ProxyPermissionAction.Edit ? 2 : 1);
         }
-        return new(row, tokens.Hash, result.Status, receipt?.Evidence, value, true,
+        return new(row, tokens.Hash, result.Error?.Category, receipt?.Evidence, value, true,
             row.Action is ProxyPermissionAction.Create or ProxyPermissionAction.Edit ? request.Target.SecondaryId! : ProxyPermissionContract.RawHash([]));
     }
     internal static async ValueTask InventoryAsync(NativeEnvironment env, ProxyPermissionRoot root, ProxyPermissionPlan plan,

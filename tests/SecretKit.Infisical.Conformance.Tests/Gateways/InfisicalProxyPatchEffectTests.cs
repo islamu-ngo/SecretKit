@@ -251,7 +251,7 @@ public sealed class InfisicalProxyPatchEffectTests
                 var result = await Execute(request, boundary == "denied-authority" ? NativeIdentityRole.Denied :
                     NativeIdentityRole.Administrative, receipt, token);
                 if (result.IsSuccess) result.Value.Dispose();
-                if (revoke && result.Status != SecretStatus.Denied) throw new NativeCaseFailureException("effect-mismatch");
+                if (revoke && result.Error?.Category != SecretErrorCategory.Denied) throw new NativeCaseFailureException("effect-mismatch");
             }
             var fence = await observer.CompleteAsync(arm, receipt.Evidence, token);
             await Deliver(serviceId);

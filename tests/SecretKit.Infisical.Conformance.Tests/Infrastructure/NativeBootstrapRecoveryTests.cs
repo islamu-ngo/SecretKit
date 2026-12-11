@@ -20,7 +20,7 @@ public sealed class NativeBootstrapRecoveryTests
         var configuration = await management.ExecuteAsync(get, authority,
             authority.IssueGrant(get.OperationId, new(organization, resourceId: identity)),
             cancellationToken: cancellationToken);
-        Require(configuration.Status);
+        Require(configuration.Error?.Category);
         string clientId = configuration.Value.ClientId!;
         string? consumedId = null;
         for (int generation = 0; generation < 2; generation++)
@@ -34,7 +34,7 @@ public sealed class NativeBootstrapRecoveryTests
                 authority.IssueGrant(create.OperationId,
                     IdentityAuthenticationOperations.ClientSecretCreateTarget(organization, identity,
                         ttl: 600, numUsesLimit: 1)), receipt, cancellationToken);
-            Require(created.Status);
+            Require(created.Error?.Category);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             using var secret = created.Value;
             record("client-secret", secret.Metadata.Id);
@@ -57,7 +57,7 @@ public sealed class NativeBootstrapRecoveryTests
                 authority.IssueGrant(inspect.OperationId,
                     new(organization, resourceId: identity, secondaryId: secret.Metadata.Id)),
                 cancellationToken: cancellationToken);
-            Require(metadata.Status);
+            Require(metadata.Error?.Category);
             await Assert.That(metadata.Value.ClientSecretNumUses?.GetInt64()).IsEqualTo(1L);
             await Assert.That(metadata.Value.ClientSecretNumUsesLimit?.GetInt64()).IsEqualTo(1L);
             consumedId = secret.Metadata.Id;
@@ -82,9 +82,9 @@ public sealed class NativeBootstrapRecoveryTests
         }
     }
 
-    private static void Require(SecretStatus status)
+    private static void Require(SecretErrorCategory? status)
     {
-        if (status != SecretStatus.Success)
+        if (status != null)
             throw new InvalidOperationException($"Owned bootstrap recovery: {status}.");
     }
 }
@@ -103,7 +103,7 @@ public sealed class BootstrapRecoveryChildTests
         var receipt = authentication.CreateReceipt();
         var login = await authentication.LoginAsync(Required("SECRETKIT_RECOVERY_CLIENT_ID"), bootstrap,
             receipt, cancellationToken: deadline.Token);
-        await Assert.That(login.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(login.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         using var issued = login.Value;
         await using var session = new InfisicalPeriodicTokenSession(origin, issued.Token.Material,
@@ -113,7 +113,7 @@ public sealed class BootstrapRecoveryChildTests
         var result = await new InfisicalSecretClient(reader).ReadAsync(new SecretReference(reader.Authority,
             new InfisicalSecretAddress(Required("SECRETKIT_RECOVERY_PROJECT"), "dev", "/",
                 Required("SECRETKIT_RECOVERY_KEY"))), deadline.Token);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         using var value = result.Value;
         await Assert.That(value.Material.Reveal() == Required("SECRETKIT_RECOVERY_EXPECTED")).IsTrue();
         // Bypass the test runner's successful-test Console capture. This fixed
@@ -130,9 +130,9 @@ public sealed class BootstrapRecoveryChildTests
             TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10),
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
         await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
-        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Status)
-            .IsEqualTo(SecretStatus.RecoveryRequired);
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.RecoveryRequired);
+        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.RecoveryRequired);
+        await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
         await Assert.That(session.LastRenewal).IsNull();
         await Console.OpenStandardOutput().WriteAsync("OWNED_CHILD_RECOVERY_REQUIRED\n"u8.ToArray());
     }

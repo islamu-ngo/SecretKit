@@ -55,13 +55,13 @@ internal static class InfisicalImportPolicyFamilies
     }
 
     internal static void Result<T>(StaticDispatch<T> dispatch, MutationReceipt? receipt,
-        SecretStatus status, DispatchEvidence evidence, NativeCaseProbe probe) where T : notnull
+        SecretErrorCategory? status, DispatchEvidence evidence, NativeCaseProbe probe) where T : notnull
     {
         // A failed denial assertion must not strand material returned by an
         // unexpectedly successful read. Successful callers retain normal ownership.
-        if (status != SecretStatus.Success && dispatch.Outcome is { IsSuccess: true } unexpected &&
+        if (status != null && dispatch.Outcome is { IsSuccess: true } unexpected &&
             unexpected.Value is IDisposable owned) owned.Dispose();
-        probe.Contract(dispatch.Cancelled || dispatch.Outcome!.Status == status, NativeFailure.ContractMismatch);
+        probe.Contract(dispatch.Cancelled || dispatch.Outcome!.Error?.Category == status, NativeFailure.ContractMismatch);
         if (receipt is not null) probe.Contract(receipt.Evidence == evidence, NativeFailure.ContractMismatch);
     }
 

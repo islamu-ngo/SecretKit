@@ -235,7 +235,7 @@ internal sealed class RotationMaterialPacket : IDisposable
                 if (denied)
                 {
                     if (result.IsSuccess) result.Value.Dispose();
-                    RotationMaterialTrial.Require(result.Status == SecretStatus.Denied, "effect-mismatch");
+                    RotationMaterialTrial.Require(result.Error?.Category == SecretErrorCategory.Denied, "effect-mismatch");
                     continue;
                 }
                 RotationMaterialTrial.Require(result.IsSuccess, "observer-unavailable");
@@ -309,7 +309,7 @@ internal sealed record RotationMaterialAuthentication(
 internal sealed record RotationMaterialWindow(
     [property: JsonRequired] RotationMaterialStamp Stamp,
     [property: JsonRequired] RotationMaterialArm Arm,
-    [property: JsonRequired] SecretStatus Status,
+    [property: JsonRequired] SecretErrorCategory? Status,
     [property: JsonRequired] int OriginalReads,
     [property: JsonRequired] bool OriginalSettled,
     [property: JsonRequired] bool ExcludesLateWork,
@@ -377,7 +377,7 @@ internal sealed class RotationMaterialRelease
         RotationMaterialRoot root,
         RotationMaterialRecovery recovery,
         bool readAttempted = false,
-        SecretStatus? observedStatus = null,
+        SecretErrorCategory? observedStatus = null,
         RotationMaterialWindow? acceptedWindow = null,
         long priorSequence = -1,
         DateTimeOffset priorAt = default,
@@ -395,7 +395,7 @@ internal sealed class RotationMaterialRelease
 
         if (!readAttempted)
             RotationMaterialTrial.Require(recovery!.OriginalReads == 0, "cleanup-incomplete");
-        else if (observedStatus is SecretStatus.Success or SecretStatus.Denied)
+        else if (observedStatus is null or SecretErrorCategory.Denied)
             RotationMaterialTrial.Require(recovery!.OriginalReads == 1, "cleanup-incomplete");
         else
             RotationMaterialTrial.Require(recovery!.OriginalReads is >= 0 and <= 1, "cleanup-incomplete");
@@ -436,7 +436,7 @@ internal interface IInfisicalRotationMaterialSource
     ValueTask<RotationMaterialArm> ArmAsync(RotationMaterialBinding binding, CancellationToken token);
     ValueTask<RotationMaterialAuthentication> AuthenticateAsync(RotationMaterialArm arm,
         RotationMaterialPacket actual, RotationMaterialPacket wrong, CancellationToken token);
-    ValueTask<RotationMaterialWindow> CompleteAsync(RotationMaterialArm arm, SecretStatus status, CancellationToken token);
+    ValueTask<RotationMaterialWindow> CompleteAsync(RotationMaterialArm arm, SecretErrorCategory? status, CancellationToken token);
     ValueTask<RotationMaterialRecovery> RecoverAsync(RotationMaterialRoot root, CancellationToken token);
     ValueTask<RotationMaterialCleanup> ReleaseAsync(RotationMaterialRoot root, RotationMaterialRelease release,
         CancellationToken token);

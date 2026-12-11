@@ -433,7 +433,7 @@ public sealed class InfisicalAuthenticationIssuanceTests
             {
                 var result = await call.WaitAsync(token);
                 if (result.IsSuccess && result.Value is IDisposable owned) owned.Dispose();
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { cancelled = true; }
             await Assert.That(cancelled).IsEqualTo(root.Boundary == "cancellation-boundary");

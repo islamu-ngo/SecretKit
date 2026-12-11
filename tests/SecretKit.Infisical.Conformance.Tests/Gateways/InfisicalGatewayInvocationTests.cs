@@ -184,7 +184,7 @@ public sealed class InfisicalGatewayInvocationTests
             lock (gate)
             {
                 if (gateway is null || gateway["name"]!.GetValue<string>() != name)
-                    return SecretOutcome<GatewaySummary>.Failure(SecretStatus.Absent);
+                    return SecretOutcome<GatewaySummary>.Failure(new SecretError(SecretErrorCode.Absent));
                 if (mode == "replacement-id")
                 {
                     gateway["id"] = ReplacementGateway;
@@ -228,17 +228,17 @@ public sealed class InfisicalGatewayInvocationTests
         public ValueTask<GatewayEnrollmentFacts> ObserveEnrollmentAsync(string gatewayId, CancellationToken token) =>
             ValueTask.FromResult(new GatewayEnrollmentFacts(gatewayId, issued, enrolled));
 
-        public ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
+        public ValueTask<SecretErrorCategory?> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
             IInfisicalTokenSource setup, CancellationToken token)
         {
             lock (gate)
             {
-                if (gateway is null) return ValueTask.FromResult(SecretStatus.Absent);
+                if (gateway is null) return ValueTask.FromResult<SecretErrorCategory?>(SecretErrorCategory.Absent);
                 if (gateway["id"]!.GetValue<string>() != expectedGatewayId ||
-                    gateway["name"]!.GetValue<string>() != name) return ValueTask.FromResult(SecretStatus.Conflict);
+                    gateway["name"]!.GetValue<string>() != name) return ValueTask.FromResult<SecretErrorCategory?>(SecretErrorCategory.Conflict);
                 gateway = null;
             }
-            return ValueTask.FromResult(SecretStatus.Success);
+            return ValueTask.FromResult<SecretErrorCategory?>(null);
         }
 
         public async ValueTask DisposeAsync()

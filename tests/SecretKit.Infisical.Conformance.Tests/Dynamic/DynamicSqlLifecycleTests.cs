@@ -18,7 +18,7 @@ public sealed class DynamicSqlLifecycleTests
         await using var native = new InfisicalConnection(origin, administrator, network);
         var environment = await new InfisicalInventoryClient(native).GetEnvironmentAsync(new SecretReference(native.Authority,
             new InfisicalEnvironmentAddress(project, "dev", InfisicalOrganizationSelector.Slug)), cancellationToken);
-        Require(environment.Status, "environment", DispatchEvidence.NotDispatched);
+        Require(environment.Error?.Category, "environment", DispatchEvidence.NotDispatched);
         const string folderName = "sdk-sql-effects";
         var folderTarget = new SecretReference(native.Authority,
             new InfisicalFolderAddress(project, "dev", environment.Value.Id, "/", name: folderName));
@@ -26,7 +26,7 @@ public sealed class DynamicSqlLifecycleTests
         var folder = await new InfisicalPolicyClient(native).CreateFolderAsync(folderTarget,
             new InfisicalNativeAuthority(native.Authority, administrator, project), folderReceipt,
             cancellationToken: cancellationToken);
-        Require(folder.Status, "folder", folderReceipt.Evidence);
+        Require(folder.Error?.Category, "folder", folderReceipt.Evidence);
         record("folder", folder.Value.Id);
         await using var lifecycleConnection = new InfisicalConnection(origin, administrator, network);
         await using var lifecycle = new InfisicalDynamicClient(lifecycleConnection, new InfisicalDynamicScope(projectSlug, "dev", "/" + folderName, Guid.Parse(folder.Value.Id)));
@@ -40,17 +40,17 @@ public sealed class DynamicSqlLifecycleTests
         var createReceipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.CreateDefinition);
         var created = await lifecycle.CreateDefinitionAsync(target, profile,
             new(TimeSpan.FromSeconds(60)), new(TimeSpan.FromSeconds(300)), createReceipt, cancellationToken: cancellationToken);
-        Require(created.Status, "definition-create", createReceipt.Evidence);
+        Require(created.Error?.Category, "definition-create", createReceipt.Evidence);
         record("dynamic-definition", created.Value.Id.ToString("D"));
         var inspection = await lifecycle.InspectDefinitionAsync(target, cancellationToken);
-        Require(inspection.Status, "definition-inspection", DispatchEvidence.NotDispatched);
+        Require(inspection.Error?.Category, "definition-inspection", DispatchEvidence.NotDispatched);
         var before = await lifecycle.ListLeasesAsync(created.Value, cancellationToken);
-        Require(before.Status, "empty-lease-list", DispatchEvidence.NotDispatched);
+        Require(before.Error?.Category, "empty-lease-list", DispatchEvidence.NotDispatched);
         await Assert.That(before.Value.Items.Count).IsEqualTo(0);
         var acquireReceipt = new InfisicalDynamicMutationReceipt(target, InfisicalDynamicOperation.Acquire);
         var acquired = await lifecycle.AcquireDatabaseAsync(created.Value, acquireReceipt,
             cancellationToken: cancellationToken);
-        Require(acquired.Status, "acquire", acquireReceipt.Evidence);
+        Require(acquired.Error?.Category, "acquire", acquireReceipt.Evidence);
         await Assert.That(acquireReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         using var lease = acquired.Value;
         record("dynamic-lease", lease.Reference.Id.ToString("D"));
@@ -65,7 +65,7 @@ public sealed class DynamicSqlLifecycleTests
         DateTimeOffset previous = lease.Observation.ExpiresAt;
         var renewReceipt = new InfisicalDynamicMutationReceipt(lease.Reference, InfisicalDynamicOperation.Renew);
         var renewed = await lifecycle.RenewAsync(lease, renewReceipt, new(TimeSpan.FromSeconds(120)), cancellationToken);
-        Require(renewed.Status, "renew", renewReceipt.Evidence);
+        Require(renewed.Error?.Category, "renew", renewReceipt.Evidence);
         await Assert.That(renewReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(renewed.Value.ExpiresAt > previous).IsTrue();
         var roleExpiry = await backend.QueryAsync(username, password,
@@ -76,14 +76,14 @@ public sealed class DynamicSqlLifecycleTests
         await Assert.That(Math.Abs((nativeExpiry - renewed.Value.ExpiresAt).TotalSeconds) < 1).IsTrue();
         var revokeReceipt = new InfisicalDynamicMutationReceipt(lease.Reference, InfisicalDynamicOperation.Revoke);
         var revoked = await lifecycle.RevokeAsync(lease, revokeReceipt, cancellationToken: cancellationToken);
-        Require(revoked.Status, "revoke", revokeReceipt.Evidence);
+        Require(revoked.Error?.Category, "revoke", revokeReceipt.Evidence);
         await Assert.That(revokeReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         // Ordinary strings are deliberate test-only exports retained solely for
         // a fresh backend denial after the local lease handle becomes unusable.
         var denied = await backend.QueryAsync(username, password, "SELECT value FROM sdk_probe;", cancellationToken);
         await Assert.That(denied.ExitCode != 0).IsTrue();
         var after = await lifecycle.ListLeasesAsync(created.Value, cancellationToken);
-        Require(after.Status, "post-revoke-lease-list", DispatchEvidence.NotDispatched);
+        Require(after.Error?.Category, "post-revoke-lease-list", DispatchEvidence.NotDispatched);
         await Assert.That(after.Value.Items.Count).IsEqualTo(0);
         foreach (bool cancelAfterCommit in new[] { false, true })
         {
@@ -96,7 +96,7 @@ public sealed class DynamicSqlLifecycleTests
             await using var uncertain = new InfisicalDynamicClient(uncertainConnection, lifecycle.Scope);
             var faultTarget = uncertain.Definition("sdk-sql");
             var observedDefinition = await uncertain.InspectDefinitionAsync(faultTarget, cancellationToken);
-            Require(observedDefinition.Status, "fault-definition-inspection", DispatchEvidence.NotDispatched);
+            Require(observedDefinition.Error?.Category, "fault-definition-inspection", DispatchEvidence.NotDispatched);
             var receipt = new InfisicalDynamicMutationReceipt(faultTarget, InfisicalDynamicOperation.Acquire);
             using var preCancelled = new CancellationTokenSource();
             preCancelled.Cancel();
@@ -115,12 +115,12 @@ public sealed class DynamicSqlLifecycleTests
                 cancel.Cancel();
                 await Assert.That(async () => await pending).Throws<OperationCanceledException>();
             }
-            else await Assert.That((await pending).Status).IsEqualTo(SecretStatus.Unknown);
+            else await Assert.That((await pending).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
             await Assert.That((await uncertain.AcquireDatabaseAsync(observedDefinition.Value, receipt,
-                cancellationToken: cancellationToken)).Status).IsEqualTo(SecretStatus.Invalid);
+                cancellationToken: cancellationToken)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             var actual = await lifecycle.ListLeasesAsync(created.Value, cancellationToken);
-            Require(actual.Status, "uncertain-fresh-lease-inspection", DispatchEvidence.NotDispatched);
+            Require(actual.Error?.Category, "uncertain-fresh-lease-inspection", DispatchEvidence.NotDispatched);
             await Assert.That(actual.Value.Items.Count).IsEqualTo(1);
             var orphan = actual.Value.Items.Single();
             record("uncertain-dynamic-lease", orphan.Reference.Id.ToString("D"));
@@ -129,16 +129,16 @@ public sealed class DynamicSqlLifecycleTests
             var cleanupReceipt = new InfisicalDynamicMutationReceipt(orphan.Reference, InfisicalDynamicOperation.Revoke);
             var cleanup = await lifecycle.RevokeLeaseAsync(orphan.Reference, cleanupReceipt,
                 cancellationToken: cancellationToken);
-            Require(cleanup.Status, "observed-orphan-cleanup", cleanupReceipt.Evidence);
+            Require(cleanup.Error?.Category, "observed-orphan-cleanup", cleanupReceipt.Evidence);
             await Assert.That(cleanupReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         }
         Console.WriteLine("OWNED_SQL_ACQUIRE_USE_RENEW_REVOKE_EFFECTS_PASSED");
     }
 
-    private static void Require(SecretStatus status, string step, DispatchEvidence evidence)
+    private static void Require(SecretErrorCategory? status, string step, DispatchEvidence evidence)
     {
-        if (status != SecretStatus.Success)
+        if (status != null)
             throw new InvalidOperationException($"Owned SQL {step}: {status}; evidence: {evidence}.");
     }
 

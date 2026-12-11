@@ -96,12 +96,12 @@ internal sealed record IntegrationPermissionPacket(IntegrationPermissionSigned[]
     internal T[] Values<T>(IntegrationPermissionJournal journal, string kind) => Journals.Single(j => j.Content.Journal == journal)
         .Content.Events.Where(e => e.Kind == kind).Select(e => e.Value.Deserialize<T>(IntegrationPermissionContract.Options)!).ToArray();
 }
-internal sealed record IntegrationPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record IntegrationPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
 }
 internal sealed record IntegrationPermissionRow(string Control, string Project, int Actor);
-internal sealed record IntegrationPermissionAttempt(IntegrationPermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record IntegrationPermissionAttempt(IntegrationPermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     bool Complete, IntegrationPermissionMetadata[] Rows);
 internal interface IIntegrationPermissionSource
 {

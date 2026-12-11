@@ -89,7 +89,7 @@ internal static class EnvironmentPermissionEffects
                 try { result = await execution; }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested) { cancelled = true; }
                 EnvironmentPermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-                return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
             }
             finally
             {
@@ -140,7 +140,7 @@ internal static class EnvironmentPermissionClient
         var authority = new ManagementAuthority(client.Authority, tokens, issued.Id(row.Organization), request.Target.ProjectId);
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, token);
-        return new(row, tokens.Hash, result.Status, receipt?.Evidence,
+        return new(row, tokens.Hash, result.Error?.Category, receipt?.Evidence,
             result.IsSuccess ? plan.Snapshot(row, issued, result.Value, row.Action == EnvironmentPermissionAction.Edit ? 2 : 1) : null, true);
     }
     internal static async ValueTask InventoryAsync(NativeEnvironment env, EnvironmentPermissionRoot root, EnvironmentPermissionIssued issued,
@@ -170,8 +170,8 @@ internal static class EnvironmentPermissionClient
                 using var get = ProjectOperations.GetEnvironmentBySlug(root.Organization, project, state.Slug);
                 var fetched = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, get.Target), cancellationToken: token);
                 EnvironmentPermissionContract.Require(fetched.IsSuccess && fetched.Value.Id == state.Target && fetched.Value.Name == state.Name && fetched.Value.Slug == state.Slug &&
-                    fetched.Value.Position == state.Position && fetched.Value.SoftDeletedAtField.IsPresent && fetched.Value.SoftDeletedAtField.IsNull &&
-                    fetched.Value.DeleteAfterField.IsPresent && fetched.Value.DeleteAfterField.IsNull && fetched.Value.DeletedByUserId.IsPresent && fetched.Value.DeletedByUserId.IsNull &&
+                    fetched.Value.Position == state.Position && fetched.Value.SoftDeletedAt.IsPresent && fetched.Value.SoftDeletedAt.IsNull &&
+                    fetched.Value.DeleteAfter.IsPresent && fetched.Value.DeleteAfter.IsNull && fetched.Value.DeletedByUserId.IsPresent && fetched.Value.DeletedByUserId.IsNull &&
                     fetched.Value.DeletedByIdentityId.IsPresent && fetched.Value.DeletedByIdentityId.IsNull, "effect-mismatch");
             }
         }

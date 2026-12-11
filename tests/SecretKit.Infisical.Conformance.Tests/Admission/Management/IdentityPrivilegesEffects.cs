@@ -24,8 +24,8 @@ internal static class IdentityPrivilegesEffects
             await c.CaseAsync(() => IdentityPrivilegeOperations.ListProjectPrivileges(
                 c.OrganizationId, c.ProjectId, scenario.Selection.IdentityId),
                 page => page.IsComplete && page.Items.Select(p => p.Id).Distinct().Count() == page.Items.Count &&
-                    page.Items.Count(p => p.Id == scenario.Id && p.Slug == scenario.Slug && !p.IncludesPermissions) == 1 &&
-                    page.Items.Count(p => p.Id == peer.Id && p.Slug == slug && !p.IncludesPermissions) == 1,
+                    page.Items.Count(p => p.Id == scenario.Id && p.Slug == scenario.Slug && p.Permissions is null) == 1 &&
+                    page.Items.Count(p => p.Id == peer.Id && p.Slug == slug && p.Permissions is null) == 1,
                 (_, ct) => scenario.ObserveAsync(true, true, ct), token);
         }
         else if (c.Operation == "GetProjectPrivilege")

@@ -124,8 +124,8 @@ internal sealed class ProjectTypeTrial(IProjectTypeSource source, ProjectTypeRoo
     internal bool OriginalPage(ManagementPage<ProjectSummary> page) =>
         baseline is not null && Page(page, baseline, root.Query);
     private static bool Match(ProjectSummary p, ProjectTypeState e, bool roles) =>
-        p.Id == e.Id && p.Name == e.Name && p.Slug == e.Slug && p.Type == e.Type && p.Description == e.Description &&
-        Field(p.DescriptionField, e.Description) && Field(p.CreatedAt, e.CreatedAt) && Field(p.UpdatedAt, e.UpdatedAt) &&
+        p.Id == e.Id && p.Name == e.Name && p.Slug == e.Slug && p.Type == e.Type &&
+        Field(p.Description, e.Description) && Field(p.CreatedAt, e.CreatedAt) && Field(p.UpdatedAt, e.UpdatedAt) &&
         Field(p.NativeId, e.NativeId) && Field(p.DefaultProduct, e.DefaultProduct) &&
         Field(p.Version, e.Version) && Field(p.HasDeleteProtection, e.DeleteProtection) &&
         NullableString(p.UpgradeStatus, e.Metadata.UpgradeStatus) &&
@@ -147,7 +147,7 @@ internal sealed class ProjectTypeTrial(IProjectTypeSource source, ProjectTypeRoo
             p.Roles.Value.Select(r => r.Id).Distinct().Count() == e.Roles.Length &&
             p.Roles.Value.All(r => e.Roles.Any(s => r.Id == s.Id && r.Name == s.Name && r.Slug == s.Slug &&
                 r.CreatedAt == s.CreatedAt && r.UpdatedAt == s.UpdatedAt && Field(r.Description, s.Description) &&
-                Field(r.Version, s.Version) && r.HasPermissions && !r.PermissionsIsNull)));
+                Field(r.Version, s.Version) && r.PermissionsPresence == PermissionMetadataPresence.Present)));
     private static bool Field<T>(ProjectField<T> field, T value) where T : notnull =>
         field.IsPresent && !field.IsNull && EqualityComparer<T>.Default.Equals(field.Value, value);
     private static bool NullableString(ProjectField<string> field, string? value) =>
@@ -186,7 +186,7 @@ internal sealed class ProjectTypeTrial(IProjectTypeSource source, ProjectTypeRoo
                     r.Actor == root.Authorities.Actor(root.Case) && r.OrganizationId == root.OrganizationId &&
                     r.Method == "GET" && r.Path == "/api/v1/projects" && r.Query == root.Query) &&
                 read.Cancelled == presend && (presend ? read.Status is null :
-                    read.Status == (root.Case == "denied-authority" ? SecretStatus.Denied : SecretStatus.Success)),
+                    read.Status == (root.Case == "denied-authority" ? SecretErrorCategory.Denied : null)),
                 "effect-mismatch");
             failed = false;
         }

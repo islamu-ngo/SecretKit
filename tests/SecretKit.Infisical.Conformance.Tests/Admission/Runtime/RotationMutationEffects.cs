@@ -94,11 +94,11 @@ internal static class RotationMutationEffects
         // pre-send no-occurrence claim. Subscribe before the public SDK call.
         Task? cancelTask = cancel ? transport.Reached.Task.ContinueWith(_ => cancellation.Cancel(),
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default) : null;
-        SecretStatus status = SecretStatus.Unknown;
+        SecretErrorCategory? status = SecretErrorCategory.Unknown;
         try
         {
-            status = manual ? (await client.RotateSecretsAsync(target, receipt, precondition, cancellation.Token)).Status :
-                (await client.SetAutomaticRotationAsync(target, enabled, receipt, precondition, cancellation.Token)).Status;
+            status = manual ? (await client.RotateSecretsAsync(target, receipt, precondition, cancellation.Token)).Error?.Category :
+                (await client.SetAutomaticRotationAsync(target, enabled, receipt, precondition, cancellation.Token)).Error?.Category;
         }
         catch (OperationCanceledException) when (cancel && transport.Reached.Task.IsCompletedSuccessfully &&
             !token.IsCancellationRequested)
@@ -110,8 +110,8 @@ internal static class RotationMutationEffects
         }
         var original = trial.Snapshot(status);
         bool rejected = precondition != InfisicalRotationPrecondition.None;
-        probe.Contract(status == (rejected ? SecretStatus.Unsupported : cancel || lost ? SecretStatus.Unknown :
-            denied ? SecretStatus.Denied : SecretStatus.Success), NativeFailure.ContractMismatch);
+        probe.Contract(status == (rejected ? SecretErrorCategory.Unsupported : cancel || lost ? SecretErrorCategory.Unknown :
+            denied ? SecretErrorCategory.Denied : null), NativeFailure.ContractMismatch);
         probe.Contract(!(cancel || lost) || transport.Reached.Task.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
         probe.Contract(original.Dispatch == (rejected ? InfisicalRotationDispatch.NotDispatched :
             cancel || lost ? InfisicalRotationDispatch.ResponseUnknown : denied ? InfisicalRotationDispatch.Rejected :

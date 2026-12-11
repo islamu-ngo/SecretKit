@@ -76,7 +76,7 @@ public sealed class InfisicalAuthenticationIssuanceCalibrationTests
                 var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
                     new InfisicalSecretAddress("project", "dev", "/", name)), deadline.Token);
                 using SecretRead? value = result.IsSuccess ? result.Value : null;
-                await Assert.That(result.Status).IsEqualTo(name == "ALLOWED" ? SecretStatus.Success : SecretStatus.Denied);
+                await Assert.That(result.Error?.Category).IsEqualTo(name == "ALLOWED" ? null : SecretErrorCategory.Denied);
             }
             var access = await Step(AuthenticationIssuanceStep.Access);
             await Assert.That(access.Access.Select(a => a.Content.Allowed).SequenceEqual(new[] { true, false })).IsTrue();

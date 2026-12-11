@@ -155,7 +155,7 @@ internal static class TemplatePrincipalEffects
                 TemplatePrincipalContract.Require(result.Value.Name == issued.TemplateName &&
                     result.Value.Id == issued.TemplateId,
                     "effect-mismatch");
-            return new(receipt.Evidence, result?.Status, cancelled, request.Target.SecondaryId!);
+            return new(receipt.Evidence, result?.Error?.Category, cancelled, request.Target.SecondaryId!);
         }
         finally
         {
@@ -227,7 +227,7 @@ internal static class TemplatePrincipalEffects
                 finally { Array.Clear(chars); CryptographicOperations.ZeroMemory(bytes); }
             }
             TemplatePrincipalContract.Require(allowed ? result.IsSuccess && valueHash == i.ValueHash :
-                result.Status == SecretStatus.Denied, "effect-mismatch");
+                result.Error?.Category == SecretErrorCategory.Denied, "effect-mismatch");
             attempts.Add(new(principal, credential, hash, project, environment, allowed, valueHash));
         }
     }

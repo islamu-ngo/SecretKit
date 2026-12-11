@@ -150,20 +150,21 @@ internal sealed class InfisicalLdapLoginObserver : ILdapLoginObserver
     }
 
     public async ValueTask<LdapLoginFence> CompleteAsync(LdapLoginArm arm, DispatchEvidence receipt,
-        SecretStatus status, CancellationToken token)
+        SecretErrorCategory? status, CancellationToken token)
     {
         Session session = Acquire(arm?.Attempt?.Directory);
         try
         {
             if (arm is null || !ReferenceEquals(arm, session.LoginArm) ||
-                !Receipt(receipt) || !Enum.IsDefined(status) ||
-                status == SecretStatus.Success && receipt != DispatchEvidence.Applied ||
-                status != SecretStatus.Success && receipt == DispatchEvidence.Applied) throw Unavailable();
+                !Receipt(receipt) || (status is { } category && !Enum.IsDefined(category)) ||
+                status == null && receipt != DispatchEvidence.Applied ||
+                status != null && receipt == DispatchEvidence.Applied) throw Unavailable();
             var facts = await Post<LdapLoginFence>(session, "complete", writer =>
             {
                 Write(writer, "arm", arm);
                 Write(writer, "receipt", receipt);
-                Write(writer, "status", status);
+                if (status is { } failureCategory) Write(writer, "status", failureCategory);
+                else writer.WriteNull("status");
             }, token);
             if (facts.Arm != arm || !Utc(facts.Arm.ArmedAt) ||
                 !Bound(facts.Arm.Attempt?.Directory, arm.Attempt.Directory) ||
@@ -294,13 +295,13 @@ internal sealed class InfisicalLdapLoginObserver : ILdapLoginObserver
         uri.Scheme is "ldap" or "ldaps" && uri.Host.Length != 0 && uri.UserInfo.Length == 0 &&
         uri.Query.Length == 0 && uri.Fragment.Length == 0 && attempt.Source == source;
 
-    private static bool ValidLogin(LdapLoginFence facts, DispatchEvidence receipt, SecretStatus status,
+    private static bool ValidLogin(LdapLoginFence facts, DispatchEvidence receipt, SecretErrorCategory? status,
         Session session)
     {
         if (facts.MatchedRequests != (receipt == DispatchEvidence.NotDispatched ? 0 : 1) ||
             facts.MatchedRequests == 0 && facts.ProviderRequestId != "" ||
             facts.MatchedRequests == 1 && !Text(facts.ProviderRequestId)) return false;
-        if (status == SecretStatus.Success)
+        if (status == null)
             return facts.ServiceBindAccepted && facts.UserBindAttempted && facts.UserBindAccepted &&
                 !facts.Arm.Attempt.WrongUser && facts.TokenIssued && facts.MatchedIssuances == 1 &&
                 Id(facts.TokenMetadataId) && facts.LastLoginAt is { } time && Utc(time) &&

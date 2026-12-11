@@ -123,16 +123,16 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
         }
     }
 
-    public async ValueTask<SecretStatus> RemoveFixtureAsync(string projectId, string ownedName,
+    public async ValueTask<SecretErrorCategory?> RemoveFixtureAsync(string projectId, string ownedName,
         IInfisicalTokenSource setup, CancellationToken token)
     {
         using var identity = (await setup.GetTokenAsync(token)).Value;
-        if (identity.Material.Reveal() != "setup-token") return SecretStatus.Denied;
+        if (identity.Material.Reveal() != "setup-token") return SecretErrorCategory.Denied;
         lock (Gate)
         {
-            if (!ownedReferences.Remove(ownedName, out var names)) return SecretStatus.Absent;
+            if (!ownedReferences.Remove(ownedName, out var names)) return SecretErrorCategory.Absent;
             foreach (string name in names) references.Remove(name);
-            return SecretStatus.Success;
+            return null;
         }
     }
 
@@ -159,7 +159,7 @@ internal sealed class InfisicalProxyPatchEffectFixture : IAsyncDisposable, IProx
             if (actual is not null) actual = (Text(row, "headerPrefix") ?? "") + actual;
             if (Mode == "wrong-actual-substitution" && updated && actual is not null) actual = "wrong-private-value";
             int count = actual is null ? 0 : 1;
-            var status = actual is not null ? SecretStatus.Success : exists ? SecretStatus.Denied : SecretStatus.Absent;
+            var status = actual is not null ? (SecretErrorCategory?)null : exists ? SecretErrorCategory.Denied : SecretErrorCategory.Absent;
             string actualRole = Text(row, "role") ?? "header-rewrite";
             string actualSurface = row?["substitutionSurfaces"]?[0]?.GetValue<string>() ?? "header";
             SecretMaterial? material = actual is null ? null : SecretMaterial.FromText(actual);

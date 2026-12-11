@@ -174,7 +174,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
                     "PATCH" => await clientSecrets.UpdateSecretsAsync(target, items, authority, receipt, input.Bulk.Mode, cancel.Token),
                     _ => await clientSecrets.DeleteSecretsAsync(target, items, authority, receipt, cancel.Token)
                 };
-                await Assert.That(result.Status == input.Bulk.ExpectedStatus).IsTrue();
+                await Assert.That(result.Error?.Category == input.Bulk.ExpectedStatus).IsTrue();
                 if (result.IsSuccess)
                     await Assert.That(result.Value.AllApplied == input.Bulk.ExpectedAllApplied &&
                         result.Value.Items.Select(i => i.Evidence).SequenceEqual(input.Bulk.ExpectedItems)).IsTrue();
@@ -220,7 +220,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             var rejected = await new InfisicalSecretClient(denied).ReadAsync(new(denied.Authority,
                 new InfisicalSecretAddress(root.ProjectId, root.Environment, root.Folder, key)));
             if (rejected.IsSuccess) rejected.Value.Dispose();
-            await Assert.That(rejected.Status == SecretStatus.Denied).IsTrue();
+            await Assert.That(rejected.Error?.Category == SecretErrorCategory.Denied).IsTrue();
         }
     }
 
@@ -273,7 +273,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
         bool denied = boundary == "denied-authority";
         bool interrupted = boundary is "cancellation-boundary" or "lost-response-no-replay";
         bool missingFailure = variant == "mode.FailOnNotFound";
-        var status = denied ? SecretStatus.Denied : missingFailure ? SecretStatus.Unknown : SecretStatus.Success;
+        var status = denied ? SecretErrorCategory.Denied : missingFailure ? SecretErrorCategory.Unknown : (SecretErrorCategory?)null;
         var receipt = interrupted ? DispatchEvidence.PossiblyDispatched : denied || missingFailure ?
             DispatchEvidence.Rejected : variant == "mode.Ignore" ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied;
         var expectedItems = items.Select((_, n) => variant == "mode.Ignore" && n == 1 ?
@@ -285,7 +285,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             variant == "result.approval-pending", expectedItems, [], []);
         if (variant == "result.unobserved-items") bulk = bulk with { ExpectedItems = [DispatchEvidence.PossiblyDispatched, DispatchEvidence.PossiblyDispatched] };
         if (variant == "type.Personal" && create)
-            bulk = bulk with { ExpectedStatus = SecretStatus.Invalid, ExpectedReceipt = DispatchEvidence.NotDispatched };
+            bulk = bulk with { ExpectedStatus = SecretErrorCategory.Invalid, ExpectedReceipt = DispatchEvidence.NotDispatched };
         var input = new BulkAuxiliaryInput(bulk, baseline.ToArray(), [], "controlled-v4",
             "controlled-deployment", "controlled-fixture", Guid.NewGuid().ToString("N"), 15);
         using var expected = new BulkAuxiliaryExpectedRows(input,
@@ -295,7 +295,7 @@ public sealed class InfisicalBulkAuxiliaryCalibrationTests
             Expected = expected.Rows.Select(BulkAuxiliaryExpectedRows.Copy).ToArray(),
             Bulk = bulk with
             {
-                ExpectedState = expected.Rows.Select(r => new StaticExpectedSecret(r.Key, SecretStatus.Success,
+                ExpectedState = expected.Rows.Select(r => new StaticExpectedSecret(r.Key, null,
                     System.Text.Encoding.UTF8.GetString(r.Material), r.Version)).ToArray()
             }
         };

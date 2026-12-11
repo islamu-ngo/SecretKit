@@ -143,7 +143,7 @@ internal static class OrganizationUserEffects
                     cancellationToken: ct);
                 c.Probe.Contract(allowed ? result.IsSuccess && result.Value.Id == trial.Issued.CanaryId &&
                     result.Value.Name == trial.Issued.CanaryName && result.Value.OrganizationId == c.OrganizationId :
-                    result.Status == SecretStatus.Denied, NativeFailure.EffectMismatch);
+                    result.Error?.Category == SecretErrorCategory.Denied, NativeFailure.EffectMismatch);
                 access.Add(new("", principalId, credentialId, hash, trial.Issued.CanaryId, allowed));
             }
         }
@@ -184,9 +184,9 @@ internal static class OrganizationUserEffects
             c.Probe.Contract(cancelled == (presend || lost) && (!lost || boundary!.Reached),
                 NativeFailure.ContractMismatch);
             if (!cancelled)
-                c.Probe.Contract(role == NativeIdentityRole.Denied ? result?.Status == SecretStatus.Denied :
+                c.Probe.Contract(role == NativeIdentityRole.Denied ? result?.Error?.Category == SecretErrorCategory.Denied :
                     result is { IsSuccess: true } success && matches(success.Value), NativeFailure.ContractMismatch);
-            return new(receipt?.Evidence ?? DispatchEvidence.NotDispatched, result?.Status, cancelled);
+            return new(receipt?.Evidence ?? DispatchEvidence.NotDispatched, result?.Error?.Category, cancelled);
         }
         finally
         {

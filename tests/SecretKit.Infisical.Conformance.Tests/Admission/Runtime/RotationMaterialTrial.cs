@@ -18,7 +18,7 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
     private DateTimeOffset at;
     private bool armed;
     private bool readAttempted;
-    private SecretStatus? observedStatus;
+    private SecretErrorCategory? observedStatus;
     private bool authenticated;
     private bool completed;
     private RotationMaterialWindow? acceptedWindow;
@@ -101,7 +101,7 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
         }
     }
 
-    internal void RecordObservedStatus(SecretStatus status)
+    internal void RecordObservedStatus(SecretErrorCategory? status)
     {
         lock (gate)
         {
@@ -132,7 +132,7 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
             facts.DeniedActions is not null && facts.DeniedActions.SequenceEqual(input.DeniedActions), "effect-mismatch");
     }
 
-    internal async ValueTask CompleteAsync(SecretStatus status, CancellationToken token)
+    internal async ValueTask CompleteAsync(SecretErrorCategory? status, CancellationToken token)
     {
         lock (gate)
         {
@@ -146,7 +146,7 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
         Stamp(facts.Stamp);
         Require(facts.Arm == Arm && facts.Status == status && facts.OriginalSettled && facts.ExcludesLateWork &&
             facts.IndependentReadWindow && facts.NoReplay &&
-            (status == SecretStatus.Unknown ? facts.OriginalReads is >= 0 and <= 1 : facts.OriginalReads == 1) &&
+            (status == SecretErrorCategory.Unknown ? facts.OriginalReads is >= 0 and <= 1 : facts.OriginalReads == 1) &&
             facts.PendingDeliveries == 0 && facts.PendingWork == 0);
         Require(facts.ConfigurationUnchanged && facts.MappingUnchanged && facts.MaterialUnchanged &&
             facts.BackendInventoryUnchanged, "effect-mismatch");
@@ -156,7 +156,7 @@ internal sealed class RotationMaterialTrial : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         bool currentReadAttempted;
-        SecretStatus? currentObservedStatus;
+        SecretErrorCategory? currentObservedStatus;
         RotationMaterialWindow? currentWindow;
         long currentSequence;
         DateTimeOffset currentAt;

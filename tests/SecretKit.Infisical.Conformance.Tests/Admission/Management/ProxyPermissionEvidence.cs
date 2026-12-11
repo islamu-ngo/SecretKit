@@ -106,12 +106,12 @@ internal sealed record ProxyPermissionPacket(ProxyPermissionSigned<ProxyPermissi
     ProxyPermissionSigned<ProxyPermissionStorage> Storage, ProxyPermissionSigned<ProxyPermissionIssuance> Issuer,
     ProxyPermissionSigned<ProxyPermissionJoin[]> Membership, ProxyPermissionSigned<ProxyPermissionAccess[]> Access,
     ProxyPermissionSigned<ProxyPermissionCollections> Collection, ProxyPermissionSigned<MemberPermissionSeal>[] Seals);
-internal sealed record ProxyPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record ProxyPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[ProxyPermissionReceipt]";
 }
-internal sealed record ProxyPermissionAttempt(ProxyPermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record ProxyPermissionAttempt(ProxyPermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     DispatchEvidence? Evidence, ProxyPermissionState? Value, bool Complete, string InputHash);
 internal interface IProxyPermissionSource
 {

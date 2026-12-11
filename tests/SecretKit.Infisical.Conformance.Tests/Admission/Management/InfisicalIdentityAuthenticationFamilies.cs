@@ -369,8 +369,9 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
             NativeFailure.MissingPrerequisite);
         IdentitySummary observed = await NeedAsync(() => IdentityOperations.GetOrganizationIdentity(
             OrganizationId, created.Id), NativeIdentityRole.Observer, token);
-        Probe.Contract(observed.Id == created.Id && observed.Name == IdentityName && observed.ProjectId is null &&
-            observed.OrganizationIdField is { IsPresent: true, IsNull: false } org && org.Value == OrganizationId &&
+        Probe.Contract(observed.Id == created.Id && observed.Name == IdentityName &&
+            IdentitiesEffects.MatchesProject(observed.ProjectId, null) &&
+            observed.OrganizationId is { IsPresent: true, IsNull: false } org && org.Value == OrganizationId &&
             observed.HasDeleteProtection is { IsPresent: true, Value: false } &&
             observed.AuthMethods is { IsPresent: true, IsNull: false } methods && methods.Value.Count == 0,
             NativeFailure.MissingPrerequisite);
@@ -455,7 +456,7 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
         role.Permissions is [var permission] &&
         permission.Subject is { IsScalar: true, Values: ["secrets"] } &&
         permission.Action.Values is ["read"] &&
-        permission.Inverted != true && !permission.IncludesConditionValues;
+        permission.Inverted != true && (!permission.Conditions.IsPresent || permission.Conditions.IsNull);
 
     public async ValueTask<bool> UseTokenAsync(SecretMaterial material, bool enabled, CancellationToken token)
     {
@@ -471,7 +472,7 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
     {
         SecretOutcome<SecretRead> result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
             new InfisicalSecretAddress(project, "witness", "/", key)), token);
-        if (!result.IsSuccess) return !allowed && result.Status == SecretStatus.Denied;
+        if (!result.IsSuccess) return !allowed && result.Error?.Category == SecretErrorCategory.Denied;
         using SecretRead read = result.Value;
         return allowed && read.Material.Reveal() == canary!.Reveal();
     }
@@ -536,7 +537,7 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
             bool allowed = exchange.Allowed;
             if (!allowed)
             {
-                if (result.Status != SecretStatus.Denied || receipt.Evidence != DispatchEvidence.Rejected) return false;
+                if (result.Error?.Category != SecretErrorCategory.Denied || receipt.Evidence != DispatchEvidence.Rejected) return false;
             }
             else if (!result.IsSuccess || receipt.Evidence != DispatchEvidence.Applied ||
                 !await UseTokenAsync(login!.Token.Material, true, token)) return false;
@@ -563,7 +564,7 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
         using InfisicalLoginProof proof = Proof(strategy, IdentityId, true);
         SecretOutcome<InfisicalProofLogin> outcome = await authentication.LoginAsync(proof, authentication.CreateReceipt(), token);
         if (outcome.IsSuccess) outcome.Value.Dispose();
-        Probe.Contract(outcome.Status == SecretStatus.Denied, NativeFailure.MissingPrerequisite);
+        Probe.Contract(outcome.Error?.Category == SecretErrorCategory.Denied, NativeFailure.MissingPrerequisite);
         IdentitySummary observed = await NeedAsync(() => IdentityOperations.GetOrganizationIdentity(OrganizationId, IdentityId),
             NativeIdentityRole.Observer, token);
         Probe.Contract(observed.ActiveLockoutAuthMethods.IsPresent &&
@@ -798,7 +799,7 @@ internal sealed class IdentityAuthContext : IAsyncDisposable
                 {
                     Probe.Contract(applied ? result.IsSuccess && match(result.Value) &&
                         (receipt is null || receipt.Evidence == DispatchEvidence.Applied) :
-                        result.Status == SecretStatus.Denied && (receipt is null || receipt.Evidence == DispatchEvidence.Rejected),
+                        result.Error?.Category == SecretErrorCategory.Denied && (receipt is null || receipt.Evidence == DispatchEvidence.Rejected),
                         NativeFailure.ContractMismatch);
                 }
                 finally { if (result.IsSuccess && result.Value is IDisposable owned) owned.Dispose(); }

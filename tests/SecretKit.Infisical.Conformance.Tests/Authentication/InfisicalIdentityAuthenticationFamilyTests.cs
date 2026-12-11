@@ -175,11 +175,11 @@ public sealed class InfisicalIdentityAuthenticationFamilyTests
         ManagementAuthority authority = environment.CreateManagementAuthority(client, NativeIdentityRole.Setup, Org);
         SecretOutcome<IdentitySummary> result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, request.Target), client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         using var remove = IdentityOperations.DeleteOrganizationIdentity(Org, result.Value.Id);
         SecretOutcome<IdentitySummary> deleted = await client.ExecuteAsync(remove, authority,
             authority.IssueGrant(remove.OperationId, remove.Target), client.CreateReceipt(remove));
-        await Assert.That(deleted.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(deleted.IsSuccess).IsTrue();
         ManagementClient observer = environment.CreateManagementClient();
         ManagementAuthority observerAuthority = environment.CreateManagementAuthority(observer, NativeIdentityRole.Observer, Org);
         using var read = IdentityOperations.GetOrganizationIdentity(Org, result.Value.Id);

@@ -19,8 +19,8 @@ internal sealed record ValidationPermissionBackendChange(string Request, string 
     ValidationPermissionSecret? Before, ValidationPermissionSecret? After);
 internal sealed record ValidationPermissionBackendHistory(ValidationPermissionSecret[] Seeds, ValidationPermissionBackendChange[] Changes,
     ValidationPermissionSecret[] Inventory, MemberPermissionBorrowed[] Borrowed, bool Fenced, int Pending);
-internal sealed record ValidationPermissionWriteAttempt(ValidationPermissionProbe Probe, string InputHash, SecretStatus Status, MutationReceipt Receipt,
-    DispatchEvidence Evidence, string? Version, SecretStatus ReadStatus, string? ReadHash, string? ReadVersion, bool ReadAbsent);
+internal sealed record ValidationPermissionWriteAttempt(ValidationPermissionProbe Probe, string InputHash, SecretErrorCategory? Status, MutationReceipt Receipt,
+    DispatchEvidence Evidence, string? Version, SecretErrorCategory? ReadStatus, string? ReadHash, string? ReadVersion, bool ReadAbsent);
 
 // A verifier joins independently authored decisions, never recomputes provider regex.
 // Expected outcomes are fixed canaries for a bounded profile, not SDK enforcement.
@@ -98,10 +98,10 @@ internal sealed class ValidationPermissionCausality
             ValidationPermissionContract.Require(change.Request == decision.Request && change.EnforcementHash == ValidationPermissionContract.Hash(decision) &&
                 change.InputHash == a.InputHash && change.Before == before && change.After == next &&
                 (applied ? Guid.TryParse(change.Commit, out _) && !commits.Any(c => c.Commit == change.Commit) : change.Commit.Length == 0) &&
-                a.Status == (!authorized ? SecretStatus.Denied : applied ? SecretStatus.Success : SecretStatus.Invalid) &&
+                a.Status == (!authorized ? SecretErrorCategory.Denied : applied ? null : SecretErrorCategory.Invalid) &&
                 a.Evidence == (applied ? DispatchEvidence.Applied : DispatchEvidence.Rejected) && a.Receipt.Evidence == a.Evidence &&
                 a.Version == (applied ? next!.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) : null) &&
-                (next is null ? a.ReadAbsent : a.ReadStatus == SecretStatus.Success) && a.ReadHash == next?.ValueHash &&
+                (next is null ? a.ReadAbsent : a.ReadStatus == null) && a.ReadHash == next?.ValueHash &&
                 a.ReadVersion == next?.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), "effect-mismatch");
             if (next is not null) states[p.Key] = next;
             if (applied && before is null)

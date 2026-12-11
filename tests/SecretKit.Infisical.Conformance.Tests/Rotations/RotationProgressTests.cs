@@ -28,7 +28,7 @@ public sealed class RotationProgressTests
         // The verified owner and separately selected administrator above own this resource.
         string connectionId;
         var tokenResult = await administrator.GetTokenAsync(cancellationToken);
-        Require(tokenResult.Status, "fixture-authentication", DispatchEvidence.NotDispatched);
+        Require(tokenResult.Error?.Category, "fixture-authentication", DispatchEvidence.NotDispatched);
         using (var token = tokenResult.Value)
         using (var http = new HttpClient(new SocketsHttpHandler
         {
@@ -102,7 +102,7 @@ public sealed class RotationProgressTests
             authority.IssueGrant(inspect.OperationId,
                 PostgresSecretRotationOperations.SelectionTarget(organization, address)),
             cancellationToken: cancellationToken);
-        Require(result.Status, "rotation-inspection", DispatchEvidence.NotDispatched);
+        Require(result.Error?.Category, "rotation-inspection", DispatchEvidence.NotDispatched);
         using var observed = result.Value;
         await Assert.That(observed.Id == rotation.Id).IsTrue();
         await Assert.That(observed.IsAutoRotationEnabled == false).IsTrue();
@@ -115,15 +115,15 @@ public sealed class RotationProgressTests
             var receipt = management.CreateReceipt(request);
             var result = await management.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, target), receipt, cancellationToken);
-            Require(result.Status, step, receipt.Evidence);
+            Require(result.Error?.Category, step, receipt.Evidence);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             return result.Value;
         }
     }
 
-    private static void Require(SecretStatus status, string step, DispatchEvidence evidence)
+    private static void Require(SecretErrorCategory? status, string step, DispatchEvidence evidence)
     {
-        if (status != SecretStatus.Success)
+        if (status != null)
             throw new InvalidOperationException($"Owned rotation {step}: {status}; evidence: {evidence}.");
     }
 }

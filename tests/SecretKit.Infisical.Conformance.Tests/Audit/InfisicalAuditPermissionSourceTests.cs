@@ -40,7 +40,7 @@ public sealed class InfisicalAuditPermissionSourceTests
             var receipt = client.CreateReceipt(request);
             var authority = environment.CreateManagementAuthority(client, NativeIdentityRole.Setup, root.Organization, request.Target.ProjectId);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
             await Assert.That(provider.Generated).IsEqualTo(generated);
             await Assert.That(provider.HistoricalRows).IsEqualTo(historical);
@@ -242,7 +242,7 @@ public sealed class InfisicalAuditPermissionSourceTests
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), cancellationToken: deadline.Token);
             await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items.Count).IsEqualTo(2);
-            await Assert.That(result.Value.Items[0].Outcome.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(result.Value.Items[0].Outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(result.Value.Items[1].Outcome.IsSuccess).IsTrue();
             await Assert.That(result.Value.IsComplete).IsFalse();
             await Assert.That(result.Value.NextOffset).IsEqualTo(2);

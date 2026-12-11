@@ -56,7 +56,7 @@ public sealed class InfisicalShareObserverTests
                 case "find":
                     await Assert.That(body["ownedName"]!.GetValue<string>()).IsEqualTo("owned");
                     await Assert.That(body["observerToken"]!.GetValue<string>()).IsEqualTo("observer");
-                    facts = new { organizationId = Organization, ownedName = "owned", status = SecretStatus.Success, shareId = "share" };
+                    facts = new { organizationId = Organization, ownedName = "owned", status = (SecretErrorCategory?)null, shareId = "share" };
                     break;
                 case "views":
                     facts = new { shareId = "share", consumedViews = 2 };
@@ -76,7 +76,7 @@ public sealed class InfisicalShareObserverTests
         var denied = new Source("denied");
         var metadata = await observer.FindOwnedAsync(Organization, "owned", measured, CancellationToken.None);
         await Assert.That(sdk.Path).IsEqualTo("/api/v1/shared-secrets/share");
-        await Assert.That(metadata.IsSuccess).IsTrue().Because(metadata.Status.ToString());
+        await Assert.That(metadata.IsSuccess).IsTrue().Because(metadata.Error?.Category.ToString() ?? "Success");
         await Assert.That(metadata.Value.Id).IsEqualTo("share");
         await Assert.That((await observer.ObserveViewsAsync("share", measured, CancellationToken.None)).ConsumedViews).IsEqualTo(2);
         using var proof = SecretMaterial.FromText("owned-proof");
@@ -84,12 +84,12 @@ public sealed class InfisicalShareObserverTests
         await Assert.That(delivered.Material!.Reveal()).IsEqualTo("owned-offline-material");
         await Assert.That(delivered.ViewsAfter).IsEqualTo(delivered.ViewsBefore + 1);
         await Assert.That(delivered.ExpiredObservationTime).IsEqualTo(Expiry);
-        await Assert.That(delivered.ExpiredStatus).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(delivered.ExpiredStatus).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(delivered.ViewLimit).IsNotNull();
         await Assert.That(delivered.ViewLimit!.MaximumViews).IsEqualTo(4);
         await Assert.That(delivered.ViewLimit.ViewsBeforeExhaustedAccess).IsEqualTo(4);
         await Assert.That(delivered.ViewLimit.ViewsAfterExhaustedAccess).IsEqualTo(4);
-        await Assert.That(delivered.ViewLimit.ExhaustedStatus).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(delivered.ViewLimit.ExhaustedStatus).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(delivered.ViewLimit.MaterialReturned).IsFalse();
         delivered.Dispose();
         await Assert.That(() => delivered.Material!.Reveal()).Throws<ObjectDisposedException>();
@@ -114,7 +114,7 @@ public sealed class InfisicalShareObserverTests
             {
                 organizationId = fault == "foreign-organization" ? "other" : Organization,
                 ownedName = fault == "different-name" ? "other" : "owned",
-                status = fault == "present-without-id" ? SecretStatus.Success : SecretStatus.Absent,
+                status = fault == "present-without-id" ? (SecretErrorCategory?)null : SecretErrorCategory.Absent,
                 shareId = fault == "absent-with-id" ? "candidate" : null
             });
         });
@@ -134,7 +134,7 @@ public sealed class InfisicalShareObserverTests
         using var handler = new Handler(async (request, token) =>
         {
             JsonObject body = JsonNode.Parse(await request.Content!.ReadAsByteArrayAsync(token))!.AsObject();
-            return Reply(body, new { organizationId = Organization, ownedName = "owned", status = SecretStatus.Success, shareId = "candidate" });
+            return Reply(body, new { organizationId = Organization, ownedName = "owned", status = (SecretErrorCategory?)null, shareId = "candidate" });
         });
         using var sdk = new Handler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
         using var transport = new ManagementTransport(new("https://infisical.invalid/"),
@@ -143,8 +143,8 @@ public sealed class InfisicalShareObserverTests
 
         var result = await observer.FindOwnedAsync(Organization, "owned", new Source("observer"), CancellationToken.None);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
     }
 
     [Test]
@@ -168,11 +168,11 @@ public sealed class InfisicalShareObserverTests
             {
                 case "organization": facts["organizationId"] = "other"; break;
                 case "share": facts["shareId"] = "other"; break;
-                case "recipient": facts["recipientStatus"] = (int)SecretStatus.Denied; break;
-                case "denied": facts["deniedStatus"] = (int)SecretStatus.Success; break;
+                case "recipient": facts["recipientStatus"] = (int)SecretErrorCategory.Denied; break;
+                case "denied": facts["deniedStatus"] = (int?)null; break;
                 case "views": facts["viewsAfter"] = 2; break;
                 case "expiry": facts["expiredObservationTime"] = Expiry.AddSeconds(-1); break;
-                case "expired-status": facts["expiredStatus"] = (int)SecretStatus.Success; break;
+                case "expired-status": facts["expiredStatus"] = (int?)null; break;
                 case "material": facts["material"] = null; break;
                 default: facts.Remove("viewsAfter"); break;
             }
@@ -254,8 +254,8 @@ public sealed class InfisicalShareObserverTests
                     case "after": exhausted["viewsAfterExhaustedAccess"] = 5; break;
                     case "negative-before": exhausted["viewsBeforeExhaustedAccess"] = -1; break;
                     case "negative-after": exhausted["viewsAfterExhaustedAccess"] = -1; break;
-                    case "success": exhausted["exhaustedStatus"] = (int)SecretStatus.Success; break;
-                    case "unknown": exhausted["exhaustedStatus"] = (int)SecretStatus.Unknown; break;
+                    case "success": exhausted["exhaustedStatus"] = (int?)null; break;
+                    case "unknown": exhausted["exhaustedStatus"] = (int)SecretErrorCategory.Unknown; break;
                     case "undefined-status": exhausted["exhaustedStatus"] = int.MaxValue; break;
                     case "material": exhausted["materialReturned"] = true; break;
                     case "default-time": exhausted["exhaustedObservationTime"] = default(DateTimeOffset); break;
@@ -276,12 +276,12 @@ public sealed class InfisicalShareObserverTests
     }
 
     [Test]
-    [Arguments(1, SecretStatus.Denied, false)]
-    [Arguments(4, SecretStatus.Absent, false)]
-    [Arguments(int.MaxValue, SecretStatus.Denied, false)]
-    [Arguments(null, SecretStatus.Denied, false)]
-    [Arguments(null, SecretStatus.Denied, true)]
-    public async Task ShareDeliveryPreservesExplicitFiniteOrUnlimitedMeasurements(int? maximumViews, SecretStatus status,
+    [Arguments(1, SecretErrorCategory.Denied, false)]
+    [Arguments(4, SecretErrorCategory.Absent, false)]
+    [Arguments(int.MaxValue, SecretErrorCategory.Denied, false)]
+    [Arguments(null, SecretErrorCategory.Denied, false)]
+    [Arguments(null, SecretErrorCategory.Denied, true)]
+    public async Task ShareDeliveryPreservesExplicitFiniteOrUnlimitedMeasurements(int? maximumViews, SecretErrorCategory? status,
         bool nullViewLimit)
     {
         using var transport = new ManagementTransport(new("https://infisical.invalid/"));
@@ -306,7 +306,7 @@ public sealed class InfisicalShareObserverTests
                 exhausted["maximumViews"] = maximumViews;
                 exhausted["viewsBeforeExhaustedAccess"] = maximumViews;
                 exhausted["viewsAfterExhaustedAccess"] = maximumViews;
-                exhausted["exhaustedStatus"] = (int)status;
+                exhausted["exhaustedStatus"] = (int?)status;
             }
             return Reply(body, facts);
         });
@@ -332,13 +332,13 @@ public sealed class InfisicalShareObserverTests
     {
         organizationId = Organization,
         shareId = "share",
-        recipientStatus = SecretStatus.Success,
-        deniedStatus = SecretStatus.Denied,
+        recipientStatus = (SecretErrorCategory?)null,
+        deniedStatus = SecretErrorCategory.Denied,
         viewsBefore = 2,
         viewsAfter = 3,
         expiresAt = Expiry,
         expiredObservationTime = Expiry,
-        expiredStatus = SecretStatus.Denied,
+        expiredStatus = SecretErrorCategory.Denied,
         material = "owned-offline-material",
         audience = ShareAudience.Organization,
         maximumViews = (int?)4,
@@ -349,7 +349,7 @@ public sealed class InfisicalShareObserverTests
             maximumViews = 4,
             viewsBeforeExhaustedAccess = 4,
             viewsAfterExhaustedAccess = 4,
-            exhaustedStatus = SecretStatus.Denied,
+            exhaustedStatus = SecretErrorCategory.Denied,
             materialReturned = false,
             exhaustedObservationTime = Expiry.AddSeconds(-1)
         }

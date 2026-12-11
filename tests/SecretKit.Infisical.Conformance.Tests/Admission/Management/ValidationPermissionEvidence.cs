@@ -104,12 +104,12 @@ internal sealed record ValidationPermissionPacket(ValidationPermissionSigned<Val
     ValidationPermissionSigned<ValidationPermissionJoin[]> Membership, ValidationPermissionSigned<ValidationPermissionAccesses> Access,
     ValidationPermissionSigned<ValidationPermissionEnforcementHistory> Enforcement, ValidationPermissionSigned<ValidationPermissionBackendHistory> Backend,
     ValidationPermissionSigned<MemberPermissionSeal>[] Seals);
-internal sealed record ValidationPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record ValidationPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[ValidationPermissionReceipt]";
 }
-internal sealed record ValidationPermissionAttempt(ValidationPermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record ValidationPermissionAttempt(ValidationPermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     DispatchEvidence? Evidence, ValidationPermissionState? Value, bool Complete, string InputHash, ValidationPermissionWriteAttempt[] Before, ValidationPermissionWriteAttempt[] After);
 internal interface IValidationPermissionSource
 {

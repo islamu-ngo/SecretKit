@@ -99,7 +99,7 @@ internal sealed record MetadataPermissionPacket(MetadataPermissionSigned<Metadat
     MetadataPermissionSigned<MetadataPermissionDecision>[] Decisions,
     MetadataPermissionSigned<MetadataPermissionLease>[] Leases,
     MetadataPermissionSigned<MetadataPermissionSeal>[] Seals);
-internal sealed record MetadataPermissionReceipt(DispatchEvidence Evidence, SecretStatus? Status,
+internal sealed record MetadataPermissionReceipt(DispatchEvidence Evidence, SecretErrorCategory? Status,
     bool Cancelled, string IntentHash);
 internal sealed record MetadataPermissionAttempt(string Actor, string TokenHash, MetadataPermissionRow Row,
     bool Allowed, Guid? Lease, string? MaterialHash);

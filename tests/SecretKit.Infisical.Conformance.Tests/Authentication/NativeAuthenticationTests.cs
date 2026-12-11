@@ -52,27 +52,27 @@ public sealed class NativeAuthenticationTests
             var denied = await readerSecrets.ReadAsync(new SecretReference(reader.Authority,
                 new InfisicalSecretAddress(otherProject, "dev", "/", key)), cancellationToken);
             if (denied.IsSuccess) denied.Value.Dispose();
-            await Assert.That(denied.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             var writeTarget = new SecretReference(reader.Authority,
                 new InfisicalSecretAddress(project, "dev", "/", "SDK_NATIVE_TOKEN_DENIED"));
             var writeReceipt = reader.CreateReceipt(writeTarget);
             var write = await readerSecrets.CreateAsync(writeTarget, expected, writeReceipt, cancellationToken);
-            await Assert.That(write.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(write.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(writeReceipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
 
             if (generic)
             {
-                await Assert.That((await session.RenewAsync(cancellationToken)).Status).IsEqualTo(SecretStatus.Success);
+                await Assert.That((await session.RenewAsync(cancellationToken)).IsSuccess).IsTrue();
                 await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.Applied);
                 await VerifyRead();
                 using var current = (await session.GetTokenAsync(cancellationToken)).Value;
                 using var proof = new InfisicalProofAuthentication(origin, network);
                 var receipt = proof.CreateRevocationReceipt();
-                await Assert.That((await proof.RevokeTokenAsync(current.Material, receipt, cancellationToken)).Status)
-                    .IsEqualTo(SecretStatus.Success);
+                await Assert.That((await proof.RevokeTokenAsync(current.Material, receipt, cancellationToken)).Error?.Category)
+                    .IsNull();
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
-                await Assert.That((await proof.RevokeTokenAsync(current.Material, receipt, cancellationToken)).Status)
-                    .IsEqualTo(SecretStatus.Invalid);
+                await Assert.That((await proof.RevokeTokenAsync(current.Material, receipt, cancellationToken)).Error?.Category)
+                    .IsEqualTo(SecretErrorCategory.Invalid);
             }
             else
             {
@@ -85,19 +85,19 @@ public sealed class NativeAuthenticationTests
                 var metadata = await management.ExecuteAsync(inspect, authority,
                     authority.IssueGrant(inspect.OperationId, new(organization, resourceId: issued.Metadata.Id)),
                     cancellationToken: cancellationToken);
-                Require(metadata.Status, "revoked-token-inspection", DispatchEvidence.NotDispatched);
+                Require(metadata.Error?.Category, "revoked-token-inspection", DispatchEvidence.NotDispatched);
                 await Assert.That(metadata.Value.IsAccessTokenRevoked == true).IsTrue();
             }
             // Generic revocation addresses the renewed credential, not an asserted
             // token-management row state. Both routes must deny an actual fresh read.
             var revoked = await readerSecrets.ReadAsync(selected, cancellationToken);
             if (revoked.IsSuccess) revoked.Value.Dispose();
-            await Assert.That(revoked.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(revoked.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
 
             async Task VerifyRead()
             {
                 var result = await readerSecrets.ReadAsync(selected, cancellationToken);
-                Require(result.Status, "token-runtime-read", DispatchEvidence.NotDispatched);
+                Require(result.Error?.Category, "token-runtime-read", DispatchEvidence.NotDispatched);
                 using var observed = result.Value;
                 await Assert.That(observed.Material.Reveal() == expected.Reveal()).IsTrue();
             }
@@ -109,15 +109,15 @@ public sealed class NativeAuthenticationTests
             var receipt = management.CreateReceipt(request);
             var result = await management.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, target), receipt, cancellationToken);
-            Require(result.Status, step, receipt.Evidence);
+            Require(result.Error?.Category, step, receipt.Evidence);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             return result.Value;
         }
     }
 
-    private static void Require(SecretStatus status, string step, DispatchEvidence evidence)
+    private static void Require(SecretErrorCategory? status, string step, DispatchEvidence evidence)
     {
-        if (status != SecretStatus.Success)
+        if (status != null)
             throw new InvalidOperationException($"Owned native authentication {step}: {status}; evidence: {evidence}.");
     }
 }

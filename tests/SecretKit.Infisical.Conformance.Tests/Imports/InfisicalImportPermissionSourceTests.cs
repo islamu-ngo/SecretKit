@@ -10,11 +10,11 @@ public sealed class InfisicalImportPermissionSourceTests
     [Arguments(1)]
     public async Task OnlySelectedTokenIsUsedAndDenialCannotRetry(int deny)
     {
-        var selected = new Tokens("selected", deny == 0 ? SecretStatus.Success : SecretStatus.Denied);
+        var selected = new Tokens("selected", deny == 0 ? null : SecretErrorCategory.Denied);
         var source = new ImportPermissionTokens(selected);
         var result = await source.GetTokenAsync(CancellationToken.None);
         if (result.IsSuccess) result.Value.Dispose();
-        await Assert.That(result.Status).IsEqualTo(deny == 0 ? SecretStatus.Success : SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(deny == 0 ? null : SecretErrorCategory.Denied);
         await Rejected(() => source.GetTokenAsync(CancellationToken.None).AsTask());
         await Assert.That(selected.Calls).IsEqualTo(1);
     }
@@ -75,26 +75,26 @@ public sealed class InfisicalImportPermissionSourceTests
         var target = new SecretReference(first.Authority, new InfisicalImportAddress(row.Project,
             row.Environment, row.Path, row.FolderId.ToString()));
         var foreign = await new InfisicalImportClient(second).ListImportsAsync(target);
-        await Assert.That(foreign.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(foreign.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(selected.Calls).IsEqualTo(0);
         var receipt = first.CreateReceipt(target);
         var result = await new InfisicalImportClient(first).CreateImportAsync(target, new("source-b", ImportPermissionContract.SourcePath(row, true), row.Project),
             false, new(first.Authority, selected, row.Project, row.Environment, row.Path), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
         await Assert.That(selected.Calls).IsEqualTo(1);
         await Assert.That(fixture.Originals).IsEqualTo(0);
         await InfisicalImportPermissionEffectTests.Clean(fixture);
     }
-    private sealed class Tokens(string value, SecretStatus status = SecretStatus.Success) : IInfisicalTokenSource
+    private sealed class Tokens(string value, SecretErrorCategory? status = null) : IInfisicalTokenSource
     {
         internal int Calls;
         public ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken token)
         {
             token.ThrowIfCancellationRequested(); Calls++;
-            return ValueTask.FromResult(status == SecretStatus.Success ?
+            return ValueTask.FromResult(status == null ?
                 SecretOutcome<InfisicalAccessToken>.Success(new(SecretMaterial.FromText(value))) :
-                SecretOutcome<InfisicalAccessToken>.Failure(status));
+                SecretOutcome<InfisicalAccessToken>.Failure(new SecretError(SecretErrorCode.Denied)));
         }
     }
     private sealed class HeldTokens(TaskCompletionSource entered, TaskCompletionSource release) : IInfisicalTokenSource

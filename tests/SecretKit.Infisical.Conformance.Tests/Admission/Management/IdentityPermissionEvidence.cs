@@ -142,12 +142,12 @@ internal sealed record IdentityPermissionPacket(IdentityPermissionSigned<Identit
     IdentityPermissionSigned<IdentityPermissionJoin[]> Membership, IdentityPermissionSigned<IdentityPermissionAccessJournal> Access,
     IdentityPermissionSigned<IdentityPermissionCapture[]> Capture, IdentityPermissionSigned<IdentityPermissionTokenJournal> TokenState,
     IdentityPermissionSigned<MemberPermissionSeal>[] Seals);
-internal sealed record IdentityPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record IdentityPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[IdentityPermissionReceipt]";
 }
-internal sealed record IdentityPermissionAttempt(IdentityPermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record IdentityPermissionAttempt(IdentityPermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     DispatchEvidence? Evidence, string Identity, string Membership, string Name, string Value, bool Complete, string IntentHash);
 internal interface IIdentityPermissionSource
 {

@@ -184,7 +184,7 @@ public sealed class InfisicalManagementTlsTests
             var receipt = authentication.CreateReceipt();
             SecretOutcome<InfisicalProofLogin> outcome = await authentication.LoginAsync(proof, receipt).AsTask().WaitAsync(Deadline);
             using InfisicalProofLogin? login = outcome.IsSuccess ? outcome.Value : null;
-            await Assert.That(outcome.Status).IsEqualTo(denied ? SecretStatus.Denied : SecretStatus.Success);
+            await Assert.That(outcome.Error?.Category).IsEqualTo(denied ? SecretErrorCategory.Denied : null);
             await Assert.That(receipt.Evidence).IsEqualTo(denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied);
         }
         using var patch = new TlsCertAuthConfigurationInput(allowedCommonNames: WorkloadAuthNullableText.Null(),
@@ -298,7 +298,7 @@ public sealed class InfisicalManagementTlsTests
         SecretOutcome<TlsCertAuthConfiguration> outcome = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, request.Target),
             request.IsMutation ? client.CreateReceipt(request) : null);
-        if (!outcome.IsSuccess) throw new InvalidOperationException("SDK calibration: " + outcome.Status);
+        if (!outcome.IsSuccess) throw new InvalidOperationException("SDK calibration: " + outcome.Error?.Category);
         return outcome.Value;
     }
 }

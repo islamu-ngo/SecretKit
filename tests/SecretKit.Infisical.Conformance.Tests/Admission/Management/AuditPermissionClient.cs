@@ -26,7 +26,7 @@ internal static class AuditPermissionClient
         if (result.IsSuccess) attempt.AcknowledgedId = result.Value.Id;
         AuditPermissionContract.Require(result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied &&
             result.Value.Name == seed.Name && result.Value.Slug == seed.Slug && result.Value.Description == "closed-seed" &&
-            result.Value.IncludesPermissions && result.Value.Permissions is { Count: 0 }, "effect-mismatch");
+            result.Value.Permissions is { Count: 0 }, "effect-mismatch");
     }
     internal static AuditSelectors Selectors(AuditPermissionRoot root, AuditPermissionPlan plan) => new(actor: root.Authorities.Setup,
         actorType: "identity", eventClass: AuditEventFilter.Classes([AuditEventClass.Management]), eventType: AuditEventFilter.Types([plan.EventType]));
@@ -50,14 +50,14 @@ internal static class AuditPermissionClient
             AuditPermissionContract.Require(tokens.Hash == actor.CredentialHash, "effect-mismatch");
             if (!result.IsSuccess)
             {
-                pages.Add(new(offset, PageSize, request.Target.SecondaryId!, result.Status, [], true));
+                pages.Add(new(offset, PageSize, request.Target.SecondaryId!, result.Error?.Category, [], true));
                 return new(row, tokens.Hash, pages.ToArray());
             }
             var page = result.Value;
             AuditPermissionContract.Require(page.Items.Select(r => r.Ordinal).SequenceEqual(Enumerable.Range(offset, page.Items.Count)) &&
                 page.Items.All(r => r.Outcome.IsSuccess), "effect-mismatch");
             var values = page.Items.Select(r => View(r.Outcome.Value)).ToArray();
-            pages.Add(new(offset, PageSize, request.Target.SecondaryId!, result.Status, values, page.IsComplete));
+            pages.Add(new(offset, PageSize, request.Target.SecondaryId!, result.Error?.Category, values, page.IsComplete));
             if (page.IsComplete)
             {
                 AuditPermissionContract.Require(page.NextOffset is null && values.Length < PageSize, "effect-mismatch");

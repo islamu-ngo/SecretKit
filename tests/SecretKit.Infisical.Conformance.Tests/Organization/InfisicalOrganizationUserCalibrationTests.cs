@@ -209,7 +209,7 @@ public sealed class InfisicalOrganizationUserCalibrationTests
             var read = await fresh.ExecuteAsync(request, auth, auth.IssueGrant(request.OperationId,
                 new(root.OrganizationId, resourceId: issued.CanaryId)));
             await Assert.That(allowed ? read.IsSuccess && read.Value.Id == issued.CanaryId &&
-                read.Value.Name == issued.CanaryName : read.Status == SecretStatus.Denied).IsTrue();
+                read.Value.Name == issued.CanaryName : read.Error?.Category == SecretErrorCategory.Denied).IsTrue();
             accesses.Add(new("", user, credential, hash, issued.CanaryId, allowed));
         }
     }
@@ -244,9 +244,9 @@ public sealed class InfisicalOrganizationUserCalibrationTests
         await Assert.That(cancelled).IsEqualTo(interrupted);
         if (lost is not null) await Assert.That(lost.Reached).IsTrue();
         if (!interrupted)
-            await Assert.That(d.Key.Case == "denied-authority" ? outcome?.Status == SecretStatus.Denied :
+            await Assert.That(d.Key.Case == "denied-authority" ? outcome?.Error?.Category == SecretErrorCategory.Denied :
                 outcome is { IsSuccess: true } ok && matches(ok.Value)).IsTrue();
-        return new(receipt?.Evidence ?? DispatchEvidence.NotDispatched, outcome?.Status, cancelled);
+        return new(receipt?.Evidence ?? DispatchEvidence.NotDispatched, outcome?.Error?.Category, cancelled);
     }
 
     private sealed class Tokens(SecretMaterial material) : IInfisicalTokenSource

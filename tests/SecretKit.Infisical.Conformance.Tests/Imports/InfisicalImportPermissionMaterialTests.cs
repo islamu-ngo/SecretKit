@@ -34,7 +34,7 @@ public sealed class InfisicalImportPermissionMaterialTests
             var target = new SecretReference(setup.Authority, new InfisicalImportAddress(row.Project,
                 row.Environment, row.Path, row.FolderId.ToString()));
             var result = await new InfisicalImportClient(setup).ReadImportedSecretsAsync(target, cancellationToken: deadline.Token);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             owned = result.Value;
             var links = trial.Issued.Rows.Where(r => r.Project == row.Project && r.Environment == row.Environment &&
                 r.Path == row.Path && r.Action != ImportPermissionAction.Create).ToArray();
@@ -114,8 +114,8 @@ public sealed class InfisicalImportPermissionMaterialTests
                 var direct = new SecretReference(reader.Authority, new InfisicalSecretAddress(row.Project, row.Environment, row.Path, "IMPORTED"));
                 var missing = await reader.ReadAsync(direct);
                 using var unexpected = missing.IsSuccess ? missing.Value : null;
-                await Assert.That(missing.Status).IsEqualTo(SecretStatus.Unknown);
-                await Assert.That(missing.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+                await Assert.That(missing.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+                await Assert.That(missing.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
             }
             var inventory = await new InfisicalInventoryClient(observer).InspectAsync(
                 new InfisicalInventoryScope(observer.Authority, row.Project, row.Environment, row.Path));
@@ -138,7 +138,7 @@ public sealed class InfisicalImportPermissionMaterialTests
                 new InfisicalImportAddress(row.Project, row.Environment, row.Path, row.FolderId.ToString(), row.Id.ToString())),
                 clientSecrets, imported);
             await Assert.That(observation.IsSuccess && observation.Value.FreshIntendedReadSucceeded).IsTrue();
-            await Assert.That(observation.Value.VisibilityStatus).IsEqualTo(SecretStatus.Success);
+            await Assert.That(observation.Value.VisibilityError?.Category).IsNull();
             await Assert.That(observation.Value.DeliveredAt.HasValue).IsTrue();
             await Assert.That(observation.Value.Import!.SourceProjectId).IsNull();
             var changedRow = trial.Issued.Rows.First(r => r.Window == "before" && r.Principal == root.Authorities.Setup &&
@@ -186,7 +186,7 @@ public sealed class InfisicalImportPermissionMaterialTests
             await using var client = new InfisicalConnection(fixture.Origin, env.Tokens((SecretKit.TestFixtures.NativeIdentityRole)role), new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true });
             var result = await new InfisicalImportClient(client).ReadImportedSecretsAsync(new(client.Authority,
                 new InfisicalImportAddress(row.Project, row.Environment, row.Path, row.FolderId.ToString())));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }
         await InfisicalImportPermissionEffectTests.Clean(fixture);

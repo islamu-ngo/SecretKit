@@ -146,19 +146,19 @@ public sealed class InfisicalIdentityFamilyTests
             Definition("IdentityOperations.CreateOrganizationIdentity", "metadata.omitted", "selected-contract"), new());
         var created = await c.ExecuteAsync(() => IdentityOperations.CreateOrganizationIdentity(Org, "fixture", "member"),
             NativeIdentityRole.Setup, CancellationToken.None);
-        await Assert.That(created.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(created.IsSuccess).IsTrue();
         var listed = await c.ExecuteAsync(() => IdentityOperations.ListOrganizationIdentities(Org),
             NativeIdentityRole.Observer, CancellationToken.None);
-        await Assert.That(listed.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(listed.IsSuccess).IsTrue();
         var read = await c.ExecuteAsync(() => IdentityOperations.GetOrganizationIdentity(Org, created.Value.Id),
             NativeIdentityRole.Observer, CancellationToken.None);
-        await Assert.That(read.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(read.IsSuccess).IsTrue();
         var clear = await c.ExecuteAsync(() => IdentityOperations.UpdateOrganizationIdentity(Org, created.Value.Id,
             deleteProtection: false), NativeIdentityRole.Setup, CancellationToken.None);
-        await Assert.That(clear.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(clear.IsSuccess).IsTrue();
         var deleted = await c.ExecuteAsync(() => IdentityOperations.DeleteOrganizationIdentity(Org, created.Value.Id),
             NativeIdentityRole.Setup, CancellationToken.None);
-        await Assert.That(deleted.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(deleted.IsSuccess).IsTrue();
         await Assert.That(backend.OwnedCount).IsEqualTo(0);
     }
 
@@ -173,18 +173,18 @@ public sealed class InfisicalIdentityFamilyTests
         await c.EnsureProjectAsync(token);
         var created = await c.ExecuteAsync(() => IdentityOperations.CreateProjectIdentity(Org, c.ProjectId, "fixture"),
             NativeIdentityRole.Setup, token);
-        await Assert.That(created.Status).IsEqualTo(SecretStatus.Success).Because("create");
+        await Assert.That(created.IsSuccess).IsTrue().Because("create");
         string id = created.Value.Id;
         var listed = await c.ExecuteAsync(() => IdentityOperations.ListProjectIdentities(Org, c.ProjectId, search: "fixture"),
             NativeIdentityRole.Observer, token);
-        await Assert.That(listed.Status).IsEqualTo(SecretStatus.Success).Because("list after create");
+        await Assert.That(listed.IsSuccess).IsTrue().Because("list after create");
         await Assert.That(listed.Value.IsComplete && listed.Value.Items.Single().Id == id).IsTrue();
         var clear = await c.ExecuteAsync(() => IdentityOperations.UpdateProjectIdentity(Org, c.ProjectId, id, deleteProtection: false),
             NativeIdentityRole.Setup, token);
-        await Assert.That(clear.Status).IsEqualTo(SecretStatus.Success).Because("clear protection");
+        await Assert.That(clear.IsSuccess).IsTrue().Because("clear protection");
         var deleted = await c.ExecuteAsync(() => IdentityOperations.DeleteProjectIdentity(Org, c.ProjectId, id),
             NativeIdentityRole.Setup, token);
-        await Assert.That(deleted.Status).IsEqualTo(SecretStatus.Success).Because("delete");
+        await Assert.That(deleted.IsSuccess).IsTrue().Because("delete");
         var read = await c.ExecuteAsync(() => IdentityOperations.GetProjectIdentity(Org, c.ProjectId, id),
             NativeIdentityRole.Observer, token);
         var remaining = await c.ExecuteAsync(() => IdentityOperations.ListProjectIdentities(Org, c.ProjectId, search: "fixture"),

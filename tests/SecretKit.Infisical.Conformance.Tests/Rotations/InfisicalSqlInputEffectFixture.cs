@@ -370,14 +370,14 @@ internal sealed class InfisicalSqlInputEffectFixture : IAsyncDisposable, IInfisi
         (gateway == "" || gateway == Baseline.GatewayId || gateway == Selected.GatewayId) &&
         (pool == "" || pool == Baseline.GatewayPoolId || pool == Selected.GatewayPoolId);
 
-    internal ValueTask<SecretStatus> QueryAsync(DynamicBackendCoordinate coordinate, SecretMaterial username,
+    internal ValueTask<SecretErrorCategory?> QueryAsync(DynamicBackendCoordinate coordinate, SecretMaterial username,
         SecretMaterial password, string action, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         lock (folders)
         {
             bool authenticated = MatchPrincipalLocked(username, password, coordinate, out _);
-            return ValueTask.FromResult(authenticated && action == "select" ? SecretStatus.Success : SecretStatus.Denied);
+            return ValueTask.FromResult<SecretErrorCategory?>(authenticated && action == "select" ? null : SecretErrorCategory.Denied);
         }
     }
 

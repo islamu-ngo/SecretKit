@@ -163,7 +163,7 @@ internal sealed class InfisicalRotationMaterialFixtureSource : HttpMessageHandle
     private RotationMaterialWindow CompleteLocked(JsonElement body)
     {
         var selected = body.GetProperty("arm").Deserialize<RotationMaterialArm>(InfisicalRotationMaterialFixture.Json)!;
-        var status = body.GetProperty("status").Deserialize<SecretStatus>(InfisicalRotationMaterialFixture.Json);
+        var status = body.GetProperty("status").Deserialize<SecretErrorCategory?>(InfisicalRotationMaterialFixture.Json);
         RotationMaterialTrial.Require(selected == arm);
         fenced = fixture.Mode != "late-work";
         return new(StampLocked(), selected, status, fixture.MetadataReads - baselineReads, true, fenced,

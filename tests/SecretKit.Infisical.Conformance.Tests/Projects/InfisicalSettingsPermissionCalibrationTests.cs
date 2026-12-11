@@ -116,12 +116,13 @@ public sealed class InfisicalSettingsPermissionCalibrationTests
                 var authority = new ManagementAuthority(client.Authority, tokens, root.Organization, issued.Id(projectKey));
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
                 bool allowed = after && applied && selected;
-                await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied);
+                await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
                 await Assert.That(receipt.Evidence).IsEqualTo(allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected);
                 if (allowed)
                 {
                     await Assert.That(result.Value.Name == "changed-" + root.Nonce && result.Value.Slug == "changed-" + root.Nonce &&
-                        result.Value.Description == "changed description " + root.Nonce && result.Value.Type == "secret-manager").IsTrue();
+                        result.Value.Description is { IsPresent: true, IsNull: false } description &&
+                        description.Value == "changed description " + root.Nonce && result.Value.Type == "secret-manager").IsTrue();
                 }
                 using var readback = ProjectOperations.GetProject(root.Organization, issued.Id(projectKey));
                 var observer = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Observer), root.Organization, issued.Id(projectKey));
@@ -129,7 +130,9 @@ public sealed class InfisicalSettingsPermissionCalibrationTests
                 bool changed = after && applied && projectKey == selectedProject;
                 string baseline = projectKey == SettingsPermissionPlan.CopyProject ? plan.CopySlug : projectKey == SettingsPermissionPlan.Project ? plan.ProjectSlug : "other-" + plan.ProjectSlug;
                 await Assert.That(stored.IsSuccess && stored.Value.Name == (changed ? "changed-" + root.Nonce : baseline) &&
-                    stored.Value.Slug == (changed ? "changed-" + root.Nonce : baseline) && stored.Value.Description == (changed ? "changed description " + root.Nonce : "baseline " + root.Nonce) &&
+                    stored.Value.Slug == (changed ? "changed-" + root.Nonce : baseline) &&
+                    stored.Value.Description is { IsPresent: true, IsNull: false } storedDescription &&
+                    storedDescription.Value == (changed ? "changed description " + root.Nonce : "baseline " + root.Nonce) &&
                     !stored.Value.HasDeleteProtection.Value && !stored.Value.SecretSharing.Value && stored.Value.Version.Value == 3).IsTrue();
             }
         }
@@ -151,7 +154,7 @@ public sealed class InfisicalSettingsPermissionCalibrationTests
                     if (entered is not null) { await entered.WaitAsync(deadline.Token); cancel.Cancel(); barrier!.Release(); }
                     try { result = await execution; } catch (OperationCanceledException) when (cancel.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {

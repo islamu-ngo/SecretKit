@@ -101,17 +101,17 @@ public sealed class InfisicalIdentitySearchEffectTests
         var c = new ProjectFamilyContext(environment, "IdentitySearch", definition, new());
         var project = await c.ExecuteAsync(() => ProjectOperations.CreateProject(Org, "fixture", "fixture",
             createDefaultEnvironments: false), NativeIdentityRole.Setup, CancellationToken.None);
-        await Assert.That(project.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(project.IsSuccess).IsTrue();
         var member = await c.ExecuteAsync(() => MembershipOperations.AddProjectIdentityWithRoleSelection(Org, project.Value.Id,
             c.Required("observerIdentityId"), new MembershipRoleSelection(roles: [new("viewer")])),
             NativeIdentityRole.Setup, CancellationToken.None);
-        await Assert.That(member.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(member.IsSuccess).IsTrue();
         var identity = await c.ExecuteAsync(() => IdentityOperations.CreateOrganizationIdentity(Org, "identity", "member"),
             NativeIdentityRole.Setup, CancellationToken.None);
-        await Assert.That(identity.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(identity.IsSuccess).IsTrue();
         var read = await c.ExecuteAsync(() => IdentityOperations.GetOrganizationIdentity(Org, identity.Value.Id),
             NativeIdentityRole.Observer, CancellationToken.None);
-        await Assert.That(read.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(read.IsSuccess).IsTrue();
     }
 
     [Test]

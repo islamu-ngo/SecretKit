@@ -99,14 +99,14 @@ internal static class DynamicPermissionClient
             bound = bootstrap.Value;
         }
         tokens.Seal();
-        SecretStatus status;
+        SecretErrorCategory? status;
         InfisicalDynamicMutationReceipt? receipt = null;
         Guid? leaseId = null; string? material = null;
         switch (row.Action)
         {
             case DynamicPermissionAction.Read:
                 var read = await client.InspectDefinitionAsync(target, token);
-                status = read.Status;
+                status = read.Error?.Category;
                 DynamicPermissionContract.Require(!read.IsSuccess || read.Value.Id == row.Definition, "effect-mismatch");
                 break;
             case DynamicPermissionAction.Create:
@@ -115,7 +115,7 @@ internal static class DynamicPermissionClient
                     receipt = new(target, InfisicalDynamicOperation.CreateDefinition);
                     var create = await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromSeconds(300)),
                         new(TimeSpan.FromSeconds(600)), receipt, cancellationToken: token);
-                    status = create.Status;
+                    status = create.Error?.Category;
                     DynamicPermissionContract.Require(!create.IsSuccess || create.Value.Id == row.Definition, "effect-mismatch");
                 }
                 break;
@@ -123,18 +123,18 @@ internal static class DynamicPermissionClient
                 receipt = new(target, InfisicalDynamicOperation.UpdateDefinition);
                 var edit = await client.UpdateDefinitionAsync(bound!, new NativeDynamicDefinitionPatch(
                     defaultTtl: new(TimeSpan.FromSeconds(240))), receipt, token);
-                status = edit.Status;
+                status = edit.Error?.Category;
                 DynamicPermissionContract.Require(!edit.IsSuccess || edit.Value.Id == row.Definition &&
                     edit.Value.DefaultTtl.Duration == TimeSpan.FromSeconds(240), "effect-mismatch");
                 break;
             case DynamicPermissionAction.Delete:
                 receipt = new(target, InfisicalDynamicOperation.DeleteDefinition);
-                status = (await client.DeleteDefinitionAsync(bound!, receipt, cancellationToken: token)).Status;
+                status = (await client.DeleteDefinitionAsync(bound!, receipt, cancellationToken: token)).Error?.Category;
                 break;
             case DynamicPermissionAction.Lease:
                 receipt = new(target, InfisicalDynamicOperation.Acquire);
                 var acquired = await client.AcquireDatabaseAsync(bound!, receipt, cancellationToken: token);
-                status = acquired.Status;
+                status = acquired.Error?.Category;
                 using (var lease = acquired.IsSuccess ? acquired.Value : null)
                 {
                     if (lease is not null)

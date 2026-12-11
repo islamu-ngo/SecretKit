@@ -66,7 +66,7 @@ public sealed class InfisicalSpiffeRefreshSourceTests
             using var baseline = await InfisicalSpiffeRefreshCalibrationTests.GetAsync(env, CancellationToken.None);
             arm = await source.ArmAsync(binding, CancellationToken.None);
             before = await source.SettleAsync(arm,
-                new(DispatchEvidence.NotDispatched, SecretStatus.Unknown, true), CancellationToken.None);
+                new(DispatchEvidence.NotDispatched, SecretErrorCategory.Unknown, true), CancellationToken.None);
             await Assert.That(before.Requests).IsEqualTo(0);
             var client = env.CreateManagementClient();
             using var late = ExternalIdentityAuthenticationOperations.RefreshSpiffeBundle(root.OrganizationId, root.IdentityId);
@@ -74,7 +74,7 @@ public sealed class InfisicalSpiffeRefreshSourceTests
             var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Administrative,
                 root.OrganizationId);
             var result = await client.ExecuteAsync(late, authority, authority.IssueGrant(late.OperationId, late.Target), receipt);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
             await Assert.That(fixture.Requests.Count).IsEqualTo(0);
             await Assert.That(fixture.Cache.Count).IsEqualTo(1);

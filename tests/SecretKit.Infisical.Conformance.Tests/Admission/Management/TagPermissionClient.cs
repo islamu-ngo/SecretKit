@@ -48,11 +48,11 @@ internal static class TagPermissionClient
         var mutationTokens = new TagPermissionTokens(env.Tokens(role));
         var authority = new InfisicalNativeAuthority(client.Authority, mutationTokens, row.Project);
         MutationReceipt? receipt = row.Action == TagPermissionAction.Read ? null : client.CreateReceipt(target);
-        SecretStatus status; TagPermissionResponse[] values = []; bool complete = true;
+        SecretErrorCategory? status; TagPermissionResponse[] values = []; bool complete = true;
         if (row.List)
         {
             var result = await clientInventory.ListTagsAsync(target, maximumItems: 1000, cancellationToken: token);
-            status = result.Status;
+            status = result.Error?.Category;
             if (result.IsSuccess) { values = result.Value.Items.Select(TagPermissionResponse.From).ToArray(); complete = result.Value.IsComplete; }
         }
         else
@@ -65,7 +65,7 @@ internal static class TagPermissionClient
                 TagPermissionAction.Delete => await clientPolicy.DeleteTagAsync(target, authority, receipt!, cancellationToken: token),
                 _ => throw new NativeCaseFailureException("contract-mismatch")
             };
-            status = result.Status;
+            status = result.Error?.Category;
             if (result.IsSuccess) values = [TagPermissionResponse.From(result.Value)];
         }
         return new(row, row.Action == TagPermissionAction.Read ? tokens.Hash : mutationTokens.Hash, null,

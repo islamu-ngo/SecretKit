@@ -48,11 +48,11 @@ internal static class FolderPermissionClient
         var mutationTokens = new FolderPermissionTokens(env.Tokens(role));
         var authority = new InfisicalNativeAuthority(client.Authority, mutationTokens, row.Project, row.Environment, row.Path);
         MutationReceipt? receipt = row.Action == FolderPermissionAction.Read ? null : client.CreateReceipt(target);
-        SecretStatus status; FolderPermissionResponse[] values = []; bool complete = true;
+        SecretErrorCategory? status; FolderPermissionResponse[] values = []; bool complete = true;
         if (row.List)
         {
             var result = await clientInventory.ListFoldersAsync(target, maximumItems: 1000, cancellationToken: token);
-            status = result.Status;
+            status = result.Error?.Category;
             if (result.IsSuccess) { values = result.Value.Items.Select(FolderPermissionResponse.From).ToArray(); complete = result.Value.IsComplete; }
         }
         else
@@ -65,7 +65,7 @@ internal static class FolderPermissionClient
                 FolderPermissionAction.Delete => await clientPolicy.DeleteFolderAsync(target, authority, receipt!, cancellationToken: token),
                 _ => throw new NativeCaseFailureException("contract-mismatch")
             };
-            status = result.Status;
+            status = result.Error?.Category;
             if (result.IsSuccess) values = [FolderPermissionResponse.From(result.Value)];
         }
         return new(row, row.Action == FolderPermissionAction.Read ? tokens.Hash : mutationTokens.Hash, null,

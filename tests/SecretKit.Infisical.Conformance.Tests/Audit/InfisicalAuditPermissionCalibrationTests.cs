@@ -161,7 +161,7 @@ public sealed class InfisicalAuditPermissionCalibrationTests
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
                     if (setup) await Assert.That(result is { IsSuccess: true }).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {
@@ -240,7 +240,7 @@ public sealed class InfisicalAuditPermissionCalibrationTests
                     var authority = new ManagementAuthority(client.Authority, tokens, issued.Id(row.Organization), request.Target.ProjectId);
                     var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), cancellationToken: deadline.Token);
                     await Assert.That(tokens.Hash).IsEqualTo(actor.CredentialHash);
-                    await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied);
+                    await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
                     if (!allowed) { complete = true; break; }
                     await Assert.That(result.Value.Items.Select(r => r.Ordinal).SequenceEqual(Enumerable.Range(offset, result.Value.Items.Count))).IsTrue();
                     foreach (var item in result.Value.Items)

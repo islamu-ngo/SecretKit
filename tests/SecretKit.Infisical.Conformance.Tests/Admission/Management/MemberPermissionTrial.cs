@@ -147,7 +147,7 @@ internal sealed class MemberPermissionTrial : IAsyncDisposable
         Require(receipt.Evidence == (cancel ? DispatchEvidence.NotDispatched : denied ? DispatchEvidence.Rejected :
             lost ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied) &&
             receipt.Cancelled == (cancel || lost) && (receipt.Cancelled ? receipt.Status is null :
-                receipt.Status == (denied ? SecretStatus.Denied : SecretStatus.Success)), "effect-mismatch");
+                receipt.Status == (denied ? SecretErrorCategory.Denied : null)), "effect-mismatch");
         foreach (var entry in ingress)
             Require(requestIds.Add(entry.Request) && entry.Phase == "original" &&
                 entry.ActorId == (denied ? root.Authorities.Denied : root.Authorities.Administrative) &&
@@ -175,7 +175,7 @@ internal sealed class MemberPermissionTrial : IAsyncDisposable
     internal void Activated(MemberPermissionReceipt receipt)
     {
         Require(stage == 6 && !failed && activation is null && receipt.Evidence == DispatchEvidence.Applied &&
-            receipt.Native.Evidence == receipt.Evidence && receipt.Status == SecretStatus.Success && !receipt.Cancelled, "effect-mismatch");
+            receipt.Native.Evidence == receipt.Evidence && receipt.Status == null && !receipt.Cancelled, "effect-mismatch");
         activation = receipt;
     }
     internal async ValueTask ObserveAsync(bool after, MemberPermissionAttempt[] attempts, CancellationToken token)
@@ -213,7 +213,7 @@ internal sealed class MemberPermissionTrial : IAsyncDisposable
             var actor = Issued.Principals[row.Actor];
             bool allowed = MemberPermissionContract.Allowed(root, row, after, Outcome);
             bool read = row.Action == MemberPermissionAction.Read;
-            Require(attempt.Status == (allowed ? SecretStatus.Success : SecretStatus.Denied) &&
+            Require(attempt.Status == (allowed ? null : SecretErrorCategory.Denied) &&
                 attempt.Evidence == (read ? null : allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected) &&
                 attempt.CredentialHash == actor.CredentialHash && attempt.Complete, "effect-mismatch");
             Require(actionRequests.Remove(decision.Request, out var request) && request.ActorId == actor.Id &&

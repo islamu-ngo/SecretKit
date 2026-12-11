@@ -861,8 +861,8 @@ public sealed class InfisicalGovernanceFamilyTests
         const string protectedValue = "protected-observer-coordinate";
         using var proxy = new ProxyCredentialFixture(protectedValue, protectedValue, protectedValue,
             protectedValue, SecretMaterial.FromText(protectedValue));
-        using var delivery = new ShareDeliveryFacts(protectedValue, SecretStatus.Success, SecretStatus.Denied,
-            0, 1, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, SecretStatus.Absent,
+        using var delivery = new ShareDeliveryFacts(protectedValue, null, SecretErrorCategory.Denied,
+            0, 1, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, SecretErrorCategory.Absent,
             SecretMaterial.FromText(protectedValue), ShareAudience.Organization, 3, false, [protectedValue]);
         foreach (object value in new object[]
         {
@@ -1571,7 +1571,7 @@ public sealed class InfisicalGovernanceFamilyTests
                     gateways.Remove(CreatedGatewayId!);
                 }
             }
-            if (id is null) return SecretOutcome<GatewaySummary>.Failure(SecretStatus.Absent);
+            if (id is null) return SecretOutcome<GatewaySummary>.Failure(new SecretError(SecretErrorCode.Absent));
             return await ReadAsync(() => GatewayAdministrationOperations.Get(organizationId, id), organizationId, observer, token);
         }
 
@@ -1606,7 +1606,7 @@ public sealed class InfisicalGovernanceFamilyTests
             lock (gate) return ValueTask.FromResult(new GatewayEnrollmentFacts(gatewayId, issued[gatewayId], enrolled[gatewayId]));
         }
 
-        public ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId, IInfisicalTokenSource setup,
+        public ValueTask<SecretErrorCategory?> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId, IInfisicalTokenSource setup,
             CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
@@ -1614,21 +1614,21 @@ public sealed class InfisicalGovernanceFamilyTests
             {
                 GatewayRemovals.Add((expectedGatewayId, name));
                 string? id = gateways.Keys.SingleOrDefault(k => Text(gateways[k], "name") == name);
-                if (id is null) return ValueTask.FromResult(SecretStatus.Absent);
-                if (mode == "cleanup") return ValueTask.FromResult(SecretStatus.Denied);
+                if (id is null) return ValueTask.FromResult<SecretErrorCategory?>(SecretErrorCategory.Absent);
+                if (mode == "cleanup") return ValueTask.FromResult<SecretErrorCategory?>(SecretErrorCategory.Denied);
                 if (mode == "gateway-removal-race")
                 {
                     string replacement = AddGatewayReplacement(gateways[id], name);
                     gateways.Remove(id);
                     id = replacement;
                 }
-                if (id != expectedGatewayId) return ValueTask.FromResult(SecretStatus.Conflict);
+                if (id != expectedGatewayId) return ValueTask.FromResult<SecretErrorCategory?>(SecretErrorCategory.Conflict);
                 if (mode == "gateway-renamed-after-removal")
                 {
                     gateways[id]["name"] = "externally-renamed";
-                    return ValueTask.FromResult(SecretStatus.Success);
+                    return ValueTask.FromResult<SecretErrorCategory?>(null);
                 }
-                gateways.Remove(id); return ValueTask.FromResult(SecretStatus.Success);
+                gateways.Remove(id); return ValueTask.FromResult<SecretErrorCategory?>(null);
             }
         }
 
@@ -1647,9 +1647,9 @@ public sealed class InfisicalGovernanceFamilyTests
             ShareLookups++;
             SecretOutcome<ManagementPage<SharedSecretMetadata>> page = await ReadAsync(
                 () => SharingOperations.ListShares(organizationId), organizationId, observer, token);
-            if (!page.IsSuccess) return SecretOutcome<SharedSecretMetadata>.Failure(page.Status);
+            if (!page.IsSuccess) return page.ConvertFailure<SharedSecretMetadata>();
             SharedSecretMetadata? found = page.Value.Items.SingleOrDefault(m => m.Name == name);
-            return found is null ? SecretOutcome<SharedSecretMetadata>.Failure(SecretStatus.Absent) :
+            return found is null ? SecretOutcome<SharedSecretMetadata>.Failure(new SecretError(SecretErrorCode.Absent)) :
                 SecretOutcome<SharedSecretMetadata>.Success(found);
         }
 
@@ -1772,7 +1772,7 @@ public sealed class InfisicalGovernanceFamilyTests
                     int remaining;
                     lock (gate) remaining = views[shareId];
                     limit = new(maximum, atLimit, remaining, DateTimeOffset.Parse(Date, CultureInfo.InvariantCulture),
-                        exhausted.Status, returned);
+                        exhausted.Error?.Category, returned);
                 }
                 // Expiry is isolated by the unlimited variants. An exhausted share's
                 // later denial cannot independently establish expiry enforcement.
@@ -1793,7 +1793,7 @@ public sealed class InfisicalGovernanceFamilyTests
                     after = mode == "share-reported-above-cap" ? 2 : 1;
                     before = after - 1;
                     limit = mode == "share-reported-missing-exhaustion" ? null :
-                        new(1, 1, 1, expiry.AddSeconds(-1), SecretStatus.Denied, false);
+                        new(1, 1, 1, expiry.AddSeconds(-1), SecretErrorCategory.Denied, false);
                 }
                 if (mode is "share-delivery-stale-count" or "share-delivery-advanced-count" or "share-negative-baseline")
                 {
@@ -1801,8 +1801,8 @@ public sealed class InfisicalGovernanceFamilyTests
                     before += shift;
                     after += shift;
                 }
-                var facts = new ShareDeliveryFacts(shareId, received.Status, refused.Status, before, after,
-                    expiry, expiry, expired.Status, material, audience, maximumViews, external, emails, limit);
+                var facts = new ShareDeliveryFacts(shareId, received.Error?.Category, refused.Error?.Category, before, after,
+                    expiry, expiry, expired.Error?.Category, material, audience, maximumViews, external, emails, limit);
                 material = null;
                 if (mode == "share-renamed")
                 {
@@ -1921,11 +1921,11 @@ public sealed class InfisicalGovernanceFamilyTests
             using HttpResponseMessage response = await http.SendAsync(request, token);
             if (response.StatusCode != HttpStatusCode.OK)
                 return new(serviceId, challenge, response.StatusCode == HttpStatusCode.Forbidden ?
-                    SecretStatus.Denied : SecretStatus.Absent, 0, null);
+                    SecretErrorCategory.Denied : SecretErrorCategory.Absent, 0, null);
             using JsonDocument json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
             JsonElement measured = json.RootElement;
             return new(measured.GetProperty("serviceId").GetString()!, measured.GetProperty("challenge").GetString()!,
-                SecretStatus.Success, measured.GetProperty("backendRequests").GetInt32(),
+                null, measured.GetProperty("backendRequests").GetInt32(),
                 SecretMaterial.FromText(measured.GetProperty("value").GetString()!),
                 measured.GetProperty("role").GetString() == "header-rewrite" ?
                     ProxiedServiceCredentialRole.HeaderRewrite : ProxiedServiceCredentialRole.CredentialSubstitution,
@@ -1938,7 +1938,7 @@ public sealed class InfisicalGovernanceFamilyTests
                 }, measured.GetProperty("headerName").GetString());
         }
 
-        public ValueTask<SecretStatus> RemoveFixtureAsync(string projectId, string ownedName, IInfisicalTokenSource setup,
+        public ValueTask<SecretErrorCategory?> RemoveFixtureAsync(string projectId, string ownedName, IInfisicalTokenSource setup,
             CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
@@ -1946,9 +1946,9 @@ public sealed class InfisicalGovernanceFamilyTests
             {
                 ProxyFixtureRemovals.Add((projectId, ownedName, proxyValues.ContainsKey(ownedName), services.Count));
                 if (mode is "proxy-remove-fails" or "proxy-prepare-and-remove-fail")
-                    return ValueTask.FromResult(SecretStatus.Unavailable);
+                    return ValueTask.FromResult<SecretErrorCategory?>(SecretErrorCategory.Unavailable);
                 proxyValues.Remove(ownedName);
-                return ValueTask.FromResult(SecretStatus.Absent);
+                return ValueTask.FromResult<SecretErrorCategory?>(SecretErrorCategory.Absent);
             }
         }
 

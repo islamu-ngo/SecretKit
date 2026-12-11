@@ -13,7 +13,7 @@ internal interface IProxyBackendObserver
     ValueTask<ProxyBackendFacts> SendThroughAsync(string serviceId, string challenge,
         ProxiedServiceCredentialRole role, ProxiedServiceSubstitutionSurface surface,
         IInfisicalTokenSource selectedIdentity, CancellationToken token);
-    ValueTask<SecretStatus> RemoveFixtureAsync(string projectId, string ownedName,
+    ValueTask<SecretErrorCategory?> RemoveFixtureAsync(string projectId, string ownedName,
         IInfisicalTokenSource setup, CancellationToken token);
 }
 
@@ -29,13 +29,13 @@ internal sealed class ProxyCredentialFixture(string secretKey, string dynamicSec
     public override string ToString() => "[ProxyCredentialFixture]";
 }
 
-internal sealed class ProxyBackendFacts(string serviceId, string challenge, SecretStatus status,
+internal sealed class ProxyBackendFacts(string serviceId, string challenge, SecretErrorCategory? status,
     int backendRequests, SecretMaterial? substitutedValue, ProxiedServiceCredentialRole? observedRole = null,
     ProxiedServiceSubstitutionSurface? observedSurface = null, string? headerName = null) : IDisposable
 {
     [JsonIgnore] public string ServiceId { get; } = serviceId;
     [JsonIgnore] public string Challenge { get; } = challenge;
-    public SecretStatus Status { get; } = status;
+    public SecretErrorCategory? Status { get; } = status;
     public int BackendRequests { get; } = backendRequests;
     [JsonIgnore] public SecretMaterial? SubstitutedValue { get; } = substitutedValue;
     public ProxiedServiceCredentialRole? ObservedRole { get; } = observedRole;
@@ -66,7 +66,7 @@ internal static class ProxiedServiceAdministrationEffects
         {
             if (!serviceClear) return false;
             fixtureClear = await observer.RemoveFixtureAsync(c.ProjectId, name,
-                c.Environment.Tokens(NativeIdentityRole.Setup), ct) is SecretStatus.Success or SecretStatus.Absent;
+                c.Environment.Tokens(NativeIdentityRole.Setup), ct) is null or SecretErrorCategory.Absent;
             return fixtureClear;
         });
         using ProxyCredentialFixture fixture = await observer.PrepareAsync(c.OrganizationId, c.ProjectId,
@@ -152,22 +152,26 @@ internal static class ProxiedServiceAdministrationEffects
             if (service.Name != name || service.HostPattern != fixture.HostPattern ||
                 id is not null && service.Id != id) return false;
             if (c.Operation == "Delete") return true;
-            if (enabled is not null && service.IsEnabled != enabled || service.Credentials.Count != 1) return false;
-            ProxiedServiceCredentialSummary actual = service.Credentials[0];
+            if (enabled is not null && (service.IsEnabled is not { IsPresent: true, IsNull: false } ||
+                service.IsEnabled.Value != enabled) || service.Credentials is not { IsPresent: true, IsNull: false } ||
+                service.Credentials.Value.Count != 1) return false;
+            ProxiedServiceCredentialSummary actual = service.Credentials.Value[0];
+            static string? Text(ProjectField<string> field) =>
+                field is { IsPresent: true, IsNull: false } ? field.Value : null;
             return actual.Role == (role == ProxiedServiceCredentialRole.HeaderRewrite ? "header-rewrite" : "credential-substitution") &&
-                (headerName is null || actual.HeaderName == headerName) && (prefix is null || actual.HeaderPrefix == prefix) &&
-                (Omitted("headerPurpose") || actual.HeaderPurpose ==
+                (headerName is null || Text(actual.HeaderName) == headerName) && (prefix is null || Text(actual.HeaderPrefix) == prefix) &&
+                (Omitted("headerPurpose") || Text(actual.HeaderPurpose) ==
                     (v == "ProxiedServiceCredentialInput.headerPurpose.Username" ? "username" : "password")) &&
-                (key is null || actual.SecretKey == key) &&
-                (placeholder is null || actual.PlaceholderValue is not null &&
-                    SameMaterial(actual.PlaceholderValue, placeholder)) &&
+                (key is null || Text(actual.SecretKey) == key) &&
+                (placeholder is null || actual.PlaceholderValue is { IsPresent: true, IsNull: false } &&
+                    SameMaterial(actual.PlaceholderValue.Value, placeholder)) &&
                 (role != ProxiedServiceCredentialRole.CredentialSubstitution || Omitted("placeholderKey") ||
-                    actual.PlaceholderKey == "SK_PLACEHOLDER") &&
-                (!dynamic || Omitted("dynamicSecretName") || actual.DynamicSecretName == fixture.DynamicSecretName) &&
-                (!dynamic || Omitted("dynamicSecretField") || actual.DynamicSecretField == fixture.DynamicSecretField) &&
+                    Text(actual.PlaceholderKey) == "SK_PLACEHOLDER") &&
+                (!dynamic || Omitted("dynamicSecretName") || Text(actual.DynamicSecretName) == fixture.DynamicSecretName) &&
+                (!dynamic || Omitted("dynamicSecretField") || Text(actual.DynamicSecretField) == fixture.DynamicSecretField) &&
                 (role != ProxiedServiceCredentialRole.CredentialSubstitution || Omitted("substitutionSurfaces") ||
-                    actual.SubstitutionSurfaces is not null &&
-                    actual.SubstitutionSurfaces.SequenceEqual([surface.ToString().ToLowerInvariant()]));
+                    actual.SubstitutionSurfaces is { IsPresent: true, IsNull: false } &&
+                    actual.SubstitutionSurfaces.Value.SequenceEqual([surface.ToString().ToLowerInvariant()]));
         }
         bool Acknowledge(ProxiedServiceSummary service)
         {
@@ -210,13 +214,13 @@ internal static class ProxiedServiceAdministrationEffects
                 c.Environment.Tokens(NativeIdentityRole.Runtime), ct);
             using ProxyBackendFacts denied = await observer.SendThroughAsync(serviceId, challenge, role, surface,
                 c.Environment.Tokens(NativeIdentityRole.Denied), ct);
-            if (denied.ServiceId != serviceId || denied.Challenge != challenge || denied.Status != SecretStatus.Denied ||
+            if (denied.ServiceId != serviceId || denied.Challenge != challenge || denied.Status != SecretErrorCategory.Denied ||
                 denied.BackendRequests != 0 || denied.SubstitutedValue is not null) return false;
             if (allowed.ServiceId != serviceId || allowed.Challenge != challenge) return false;
             if (enabled == false)
-                return allowed.Status is SecretStatus.Denied or SecretStatus.Absent &&
+                return allowed.Status is SecretErrorCategory.Denied or SecretErrorCategory.Absent &&
                     allowed.BackendRequests == 0 && allowed.SubstitutedValue is null;
-            bool matched = allowed.Status == SecretStatus.Success && allowed.BackendRequests == 1 &&
+            bool matched = allowed.Status == null && allowed.BackendRequests == 1 &&
                 allowed.ObservedRole == role && allowed.ObservedSurface == surface &&
                 (surface != ProxiedServiceSubstitutionSurface.Header || headerName is null || allowed.HeaderName == headerName) &&
                 allowed.SubstitutedValue is not null && SameMaterial(allowed.SubstitutedValue, fixture.ExpectedValue, prefix);

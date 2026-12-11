@@ -83,12 +83,12 @@ internal sealed record RolePermissionPacket(RolePermissionSigned<RolePermissionO
     RolePermissionSigned<RolePermissionStorage> Storage, RolePermissionSigned<RolePermissionIssuance> Issuer,
     RolePermissionSigned<RolePermissionJoin[]> Membership, RolePermissionSigned<RolePermissionAccess[]> Access,
     RolePermissionSigned<MemberPermissionSeal>[] Seals);
-internal sealed record RolePermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record RolePermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[RolePermissionReceipt]";
 }
-internal sealed record RolePermissionAttempt(RolePermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record RolePermissionAttempt(RolePermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     DispatchEvidence? Evidence, RolePermissionState? Value, bool Complete);
 internal interface IRolePermissionSource
 {

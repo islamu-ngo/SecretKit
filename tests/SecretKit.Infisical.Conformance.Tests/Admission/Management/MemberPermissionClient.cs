@@ -68,7 +68,7 @@ internal static class MemberPermissionClient
             {
                 using var request = OrganizationMembershipOperations.ListOrganizationMemberships(row.Organization);
                 var result = await Send(request);
-                return new(row, tokens.Hash, result.Outcome.Status, null,
+                return new(row, tokens.Hash, result.Outcome.Error?.Category, null,
                     result.Outcome.IsSuccess ? result.Outcome.Value.Items.Select(v => new MemberPermissionState(v.Id,
                         v.UserId ?? v.User!.Id, row.Organization, "", v.User!.Username, v.Role, v.IsActive ?? false, 0)).ToArray() : [],
                     !result.Outcome.IsSuccess || result.Outcome.Value.IsComplete);
@@ -83,7 +83,7 @@ internal static class MemberPermissionClient
                 _ => throw new NativeCaseFailureException("observer-unavailable")
             };
             var changed = await Send(mutation);
-            return new(row, tokens.Hash, changed.Outcome.Status, changed.Receipt?.Evidence,
+            return new(row, tokens.Hash, changed.Outcome.Error?.Category, changed.Receipt?.Evidence,
                 changed.Outcome.IsSuccess ? [new(changed.Outcome.Value.Id, changed.Outcome.Value.UserId ?? "",
                     changed.Outcome.Value.OrganizationId, "", "", changed.Outcome.Value.Role, changed.Outcome.Value.IsActive ?? false, 0)] : [], true);
         }
@@ -91,7 +91,7 @@ internal static class MemberPermissionClient
         {
             using var request = ProjectMembershipOperations.InspectProjectMembershipByUsername(row.Organization, row.Project, row.User.Username);
             var result = await Send(request);
-            return new(row, tokens.Hash, result.Outcome.Status, null, result.Outcome.IsSuccess ?
+            return new(row, tokens.Hash, result.Outcome.Error?.Category, null, result.Outcome.IsSuccess ?
                 [new(result.Outcome.Value.Id, result.Outcome.Value.UserId, row.Organization, row.Project,
                     result.Outcome.Value.User.Username, result.Outcome.Value.Roles.Single().Role, true, 0)] : [], true);
         }
@@ -103,7 +103,7 @@ internal static class MemberPermissionClient
             MemberPermissionContract.Require(!result.Outcome.IsSuccess || result.Outcome.Value.IsComplete &&
                 result.Outcome.Value.Items.Count == 1 && result.Outcome.Value.Items[0].Role == issued.AssignedRole, "effect-mismatch");
             // This response attests roles, not user identity: independent membership/storage journals bind the user.
-            return new(row, tokens.Hash, result.Outcome.Status, result.Receipt?.Evidence, result.Outcome.IsSuccess ?
+            return new(row, tokens.Hash, result.Outcome.Error?.Category, result.Receipt?.Evidence, result.Outcome.IsSuccess ?
                 [new(row.Membership, row.User.Id, row.Organization, row.Project, "", issued.AssignedRole, true, 0)] : [], true);
         }
         using var batch = row.Action switch
@@ -115,7 +115,7 @@ internal static class MemberPermissionClient
             _ => throw new NativeCaseFailureException("observer-unavailable")
         };
         var members = await Send(batch);
-        return new(row, tokens.Hash, members.Outcome.Status, members.Receipt?.Evidence, members.Outcome.IsSuccess ?
+        return new(row, tokens.Hash, members.Outcome.Error?.Category, members.Receipt?.Evidence, members.Outcome.IsSuccess ?
             members.Outcome.Value.Items.Select(v => new MemberPermissionState(v.Id, v.UserId, row.Organization, v.ProjectId,
                 "", "", true, 0)).ToArray() : [], !members.Outcome.IsSuccess || members.Outcome.Value.IsComplete);
 

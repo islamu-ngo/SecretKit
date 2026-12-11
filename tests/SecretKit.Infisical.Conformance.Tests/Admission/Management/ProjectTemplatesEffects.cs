@@ -167,7 +167,7 @@ internal static class ProjectTemplatesEffects
             (v != "projectManagedIdentities.null" || (applied ? summary.ProjectManagedIdentities is null : summary.ProjectManagedIdentities is { Count: 0 })) &&
             (omittedRoles || summary.Roles.Any(r => r.Slug == role &&
                 r.Permissions.Any(p => p.Action.IsScalar == (v != "permissions.action.array") &&
-                    p.HasConditions && p.Action.Values.Contains(action switch
+                    p.Conditions.IsPresent && p.Action.Values.Contains(action switch
                     {
                         ProjectRoleAction.DescribeSecret => "describeSecret",
                         ProjectRoleAction.ReadValue => "readValue",
@@ -212,7 +212,7 @@ internal static class ProjectTemplatesEffects
                     return false;
                 }
                 if (!rejectionOwnership.DefinitivelyNotCreated ||
-                    !(AbsenceWitness.Concealed(rejected) || rejected.Status == SecretStatus.Invalid))
+                    !(AbsenceWitness.Concealed(rejected) || rejected.Error?.Category == SecretErrorCategory.Invalid))
                     return false;
                 SecretOutcome<ProjectSummary> absent = await c.ExecuteAsync(
                     () => ProjectOperations.GetProjectBySlug(c.OrganizationId, rejectedSlug), NativeIdentityRole.Observer, ct);

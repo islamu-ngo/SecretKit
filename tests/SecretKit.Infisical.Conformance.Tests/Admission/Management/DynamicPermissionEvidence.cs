@@ -89,14 +89,14 @@ internal sealed record DynamicPermissionPacket(DynamicPermissionSigned<DynamicPe
     DynamicPermissionSigned<DynamicPermissionState[]> Inventory,
     DynamicPermissionSigned<DynamicPermissionSqlInventory> Backend,
     DynamicPermissionSigned<DynamicPermissionSeal>[] Seals);
-internal sealed record DynamicPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled,
+internal sealed record DynamicPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled,
     string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[DynamicPermissionReceipt]";
 }
 internal sealed record DynamicPermissionAttempt(DynamicPermissionRow Row, string TokenHash, string? SetupHash,
-    SecretStatus Status, DispatchEvidence? Evidence, Guid? Lease, string? MaterialHash);
+    SecretErrorCategory? Status, DispatchEvidence? Evidence, Guid? Lease, string? MaterialHash);
 internal interface IDynamicPermissionSource
 {
     string Identity { get; }

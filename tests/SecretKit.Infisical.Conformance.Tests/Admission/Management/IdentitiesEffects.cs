@@ -121,8 +121,9 @@ internal static class IdentitiesEffects
             return membership.IdentityId == id && membership.Roles.Count == roles.Length &&
                 roles.All(r => membership.Roles.Any(actual => actual.Role == r.Role &&
                     actual.IsTemporary == r.IsTemporary && (r.StartsAt is null ||
-                        actual.Range == r.RelativeDuration &&
-                        DateTimeOffset.Parse(actual.StartsAt!, CultureInfo.InvariantCulture) == r.StartsAt)));
+                        actual.Range is { IsPresent: true, IsNull: false } range && range.Value == r.RelativeDuration &&
+                        actual.StartsAt is { IsPresent: true, IsNull: false } start &&
+                        DateTimeOffset.Parse(start.Value, CultureInfo.InvariantCulture) == r.StartsAt)));
         }
 
         if (c.Operation.StartsWith("List", StringComparison.Ordinal))
@@ -150,7 +151,7 @@ internal static class IdentitiesEffects
                 : IdentityOperations.ListOrganizationIdentities(c.OrganizationId);
             var independentlyExpected = await c.NeedAsync(list, NativeIdentityRole.Observer, token);
             c.Probe.Contract(MatchesInventory(independentlyExpected), NativeFailure.EffectMismatch);
-            static IEnumerable<(string Id, string Name, string? ProjectId)> Coordinates(ManagementPage<IdentitySummary> page) =>
+            static IEnumerable<(string Id, string Name, IdentityField<string> ProjectId)> Coordinates(ManagementPage<IdentitySummary> page) =>
                 page.Items.OrderBy(x => x.Id, StringComparer.Ordinal).Select(x => (x.Id, x.Name, x.ProjectId));
             var baselineCoordinates = Coordinates(independentlyExpected).ToArray();
             bool MatchesBaseline(ManagementPage<IdentitySummary> page) =>
@@ -183,10 +184,13 @@ internal static class IdentitiesEffects
 
     internal static bool Matches(IdentitySummary value, string id, string name, string? project,
         bool protection, IReadOnlyList<IdentityAttribute> metadata) =>
-        value.Id == id && value.Name == name && value.ProjectId == project &&
+        value.Id == id && value.Name == name && MatchesProject(value.ProjectId, project) &&
         value.HasDeleteProtection.IsPresent && value.HasDeleteProtection.Value == protection &&
         value.Metadata.IsPresent && value.Metadata.Value.Count == metadata.Count &&
         metadata.All(m => value.Metadata.Value.Any(actual => actual.Key == m.Key && actual.Value == m.Value));
+
+    internal static bool MatchesProject(IdentityField<string> field, string? project) =>
+        field is { IsPresent: true, IsNull: false } ? field.Value == project : project is null;
 
     internal static async ValueTask<IdentitySummary> PrepareOrganizationAsync(ProjectFamilyContext c,
         string name, CancellationToken token)

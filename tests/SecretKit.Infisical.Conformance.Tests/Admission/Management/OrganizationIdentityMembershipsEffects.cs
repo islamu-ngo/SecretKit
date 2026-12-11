@@ -58,7 +58,7 @@ internal static class OrganizationIdentityMembershipsEffects
             page.Items.Where(i => ownedIds.Contains(i.IdentityId)).Select(i => i.IdentityId).SequenceEqual(expected) &&
             witnesses.All(w => page.Items.Any(i => i.IdentityId == w.Identity.Id && i.Identity.Name == w.Identity.Name &&
                 i.Role == w.Role)) &&
-            page.Items.All(i => i.Identity.OrganizationIdField is { IsPresent: true, IsNull: false } field ?
+            page.Items.All(i => i.Identity.OrganizationId is { IsPresent: true, IsNull: false } field ?
                 field.Value == org : true) &&
             (search is null || page.Items.All(i => i.Identity.Name.Contains(search, StringComparison.Ordinal)));
         await c.CaseAsync(request, Match, async (_, ct) =>

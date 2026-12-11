@@ -142,7 +142,7 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
                     if (setup) await Assert.That(result is { IsSuccess: true }).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {
@@ -184,7 +184,7 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
                 var authority = new ManagementAuthority(client.Authority, tokens, organization, project);
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
-                await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied);
+                await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
                 await Assert.That(tokens.Hash).IsEqualTo(actor.CredentialHash);
                 if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected);
                 if (allowed) returned.Add(row.Key, result.Value);
@@ -214,7 +214,7 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
                     var full = Initial(row) with { Name = version == 2 ? row.Name + "-edited" : row.Name, Slug = version == 2 ? row.Slug + "-v2" : row.Slug, Position = version == 2 ? 2.75 : 1.5, Version = version };
                     await Assert.That(value.Id).IsEqualTo(full.Target); await Assert.That(value.Name).IsEqualTo(full.Name);
                     await Assert.That(value.Slug).IsEqualTo(full.Slug); await Assert.That(value.Position).IsEqualTo(full.Position);
-                    await Assert.That(value.SoftDeletedAtField.IsPresent && value.SoftDeletedAtField.IsNull && value.DeleteAfterField.IsPresent && value.DeleteAfterField.IsNull &&
+                    await Assert.That(value.SoftDeletedAt.IsPresent && value.SoftDeletedAt.IsNull && value.DeleteAfter.IsPresent && value.DeleteAfter.IsNull &&
                         value.DeletedByUserId.IsPresent && value.DeletedByUserId.IsNull && value.DeletedByIdentityId.IsPresent && value.DeletedByIdentityId.IsNull).IsTrue();
                     next = row.Action == EnvironmentPermissionAction.Delete ? null : full;
                 }
@@ -249,7 +249,7 @@ public sealed class InfisicalEnvironmentPermissionCalibrationTests
                     await Assert.That(fetched.IsSuccess).IsTrue(); await Assert.That(fetched.Value.Id).IsEqualTo(state.Target);
                     await Assert.That(fetched.Value.Name).IsEqualTo(state.Name); await Assert.That(fetched.Value.Slug).IsEqualTo(state.Slug);
                     await Assert.That(fetched.Value.Position).IsEqualTo(state.Position);
-                    await Assert.That(fetched.Value.SoftDeletedAtField.IsPresent && fetched.Value.SoftDeletedAtField.IsNull && fetched.Value.DeleteAfterField.IsPresent && fetched.Value.DeleteAfterField.IsNull).IsTrue();
+                    await Assert.That(fetched.Value.SoftDeletedAt.IsPresent && fetched.Value.SoftDeletedAt.IsNull && fetched.Value.DeleteAfter.IsPresent && fetched.Value.DeleteAfter.IsNull).IsTrue();
                 }
             }
         }

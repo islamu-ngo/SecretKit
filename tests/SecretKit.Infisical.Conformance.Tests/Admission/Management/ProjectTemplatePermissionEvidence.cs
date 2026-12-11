@@ -86,12 +86,12 @@ internal sealed record ProjectTemplatePermissionPacket(ProjectTemplatePermission
     ProjectTemplatePermissionSigned<ProjectTemplatePermissionStorage> Storage, ProjectTemplatePermissionSigned<ProjectTemplatePermissionIssuance> Issuer,
     ProjectTemplatePermissionSigned<ProjectTemplatePermissionJoin[]> Membership, ProjectTemplatePermissionSigned<ProjectTemplatePermissionAccess[]> Access,
     ProjectTemplatePermissionSigned<MemberPermissionSeal>[] Seals);
-internal sealed record ProjectTemplatePermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record ProjectTemplatePermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[ProjectTemplatePermissionReceipt]";
 }
-internal sealed record ProjectTemplatePermissionAttempt(ProjectTemplatePermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record ProjectTemplatePermissionAttempt(ProjectTemplatePermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     DispatchEvidence? Evidence, ProjectTemplatePermissionState? Value, bool Complete);
 internal interface IProjectTemplatePermissionSource
 {

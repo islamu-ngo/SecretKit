@@ -45,7 +45,7 @@ internal static class InfisicalStaticChangesEffects
             input.ExpectedState.Count(s => s.Key == input.Key) == 1 &&
             (update ? input.Fixture.Seeds.Any(s => s.Key == input.Key) :
                 !input.Fixture.Seeds.Any(s => s.Key == input.Key)) &&
-            input.ExpectedStatus == (denied ? SecretStatus.Denied : SecretStatus.Success) &&
+            input.ExpectedStatus == (denied ? SecretErrorCategory.Denied : null) &&
             input.ExpectedReceipt == (denied ? DispatchEvidence.Rejected : interrupted ?
                 DispatchEvidence.PossiblyDispatched : approval ? DispatchEvidence.Pending : DispatchEvidence.Applied) &&
             input.ExpectedDisposition == (approval ? InfisicalChangeDisposition.SubmittedForApproval :
@@ -55,7 +55,7 @@ internal static class InfisicalStaticChangesEffects
                 NativeFailure.MissingInput);
         else if (!interrupted)
             probe.Contract(input.ExpectedState.Single(s => s.Key == input.Key) is
-            { Status: SecretStatus.Success } state && state.Value == input.Value, NativeFailure.MissingInput);
+            { Status: null } state && state.Value == input.Value, NativeFailure.MissingInput);
         StaticSeed? baseline = null;
         if (appliedUpdate)
         {
@@ -68,7 +68,7 @@ internal static class InfisicalStaticChangesEffects
         await using var fixture = new StaticOwnedFixture(env, input.Fixture, probe, definition.Key.Scope);
         await fixture.InitializeAsync(token);
         if (baseline is not null)
-            await fixture.ObserveAsync([new(input.Key, SecretStatus.Success, baseline.Value, 1)], token,
+            await fixture.ObserveAsync([new(input.Key, null, baseline.Value, 1)], token,
                 recordEffect: false);
         InfisicalConnection client = denied ? fixture.Denied : fixture.Runtime;
         SecretReference target = fixture.Secret(client, input.Key);
@@ -88,7 +88,7 @@ internal static class InfisicalStaticChangesEffects
             catch (OperationCanceledException) when (canceled.IsCancellationRequested) { canceledBeforeDispatch = true; }
             probe.Contract(canceledBeforeDispatch && operation.Receipt.LocalId == originalReceipt &&
                 receipt.Evidence == DispatchEvidence.NotDispatched, NativeFailure.ContractMismatch);
-            await fixture.ObserveAsync([new(input.Key, SecretStatus.Absent, null, null)],
+            await fixture.ObserveAsync([new(input.Key, SecretErrorCategory.Absent, null, null)],
                 token, denied: denied, recordEffect: false);
         }
 
@@ -100,7 +100,7 @@ internal static class InfisicalStaticChangesEffects
         if (!dispatch.Cancelled)
         {
             SecretOutcome<InfisicalStaticChange> result = dispatch.Outcome!;
-            probe.Contract(result.Status == input.ExpectedStatus &&
+            probe.Contract(result.Error?.Category == input.ExpectedStatus &&
                 (!result.IsSuccess || result.Value.Disposition == input.ExpectedDisposition),
                 NativeFailure.ContractMismatch);
         }
@@ -123,7 +123,7 @@ internal static class InfisicalStaticChangesEffects
     }
 
     internal sealed record StaticChangeInput(StaticFixtureInput Fixture, string Key, string Value,
-        SecretStatus ExpectedStatus, DispatchEvidence ExpectedReceipt,
+        SecretErrorCategory? ExpectedStatus, DispatchEvidence ExpectedReceipt,
         InfisicalChangeDisposition ExpectedDisposition, StaticExpectedSecret[] ExpectedState)
     {
         public override string ToString() => "[StaticChangeInput]";

@@ -68,9 +68,9 @@ internal static class InfisicalClientEffects
             env, "C08-IR-InfisicalClient", definition);
         bool denied = definition.Key.Case == "denied-authority";
         probe.Contract(input.ExpectedState is { Length: 1 } && input.ExpectedState[0].Key == input.Key &&
-            (absent ? input.ExpectedState[0] is { Status: SecretStatus.Absent, Value: null, Version: null } :
-                input.ExpectedState[0].Status == SecretStatus.Success) &&
-            input.ExpectedStatus == (denied ? SecretStatus.Denied : absent ? SecretStatus.Unknown : SecretStatus.Success) &&
+            (absent ? input.ExpectedState[0] is { Status: SecretErrorCategory.Absent, Value: null, Version: null } :
+                input.ExpectedState[0].Status == null) &&
+            input.ExpectedStatus == (denied ? SecretErrorCategory.Denied : absent ? SecretErrorCategory.Unknown : null) &&
             (pinned ? input.Version == 1 && input.LatestValue is not null : input.Version is null) &&
             (imports ? input.ImportSeeds.Any(s => s.Key == input.Key) &&
                 !input.Fixture.Seeds.Any(s => s.Key == input.Key) :
@@ -103,7 +103,7 @@ internal static class InfisicalClientEffects
                 updateTarget, material, receipt, token);
             probe.Contract(updated.IsSuccess && updated.Value.Disposition == InfisicalChangeDisposition.Applied,
                 NativeFailure.MissingPrerequisite);
-            await fixture.ObserveAsync([new(input.Key, SecretStatus.Success, input.LatestValue, 2)], token,
+            await fixture.ObserveAsync([new(input.Key, null, input.LatestValue, 2)], token,
                 sourceFolder, recordEffect: false);
         }
         if (imports)
@@ -134,12 +134,12 @@ internal static class InfisicalClientEffects
             if (result.IsSuccess)
             {
                 using SecretRead read = result.Value;
-                probe.Contract(input.ExpectedStatus == SecretStatus.Success &&
+                probe.Contract(input.ExpectedStatus == null &&
                     read.Material.Reveal() == input.ExpectedState[0].Value &&
                     (!pinned || read.Observation.Version == input.Version!.Value.ToString(CultureInfo.InvariantCulture)),
                     NativeFailure.ContractMismatch);
             }
-            else probe.Contract(result.Status == input.ExpectedStatus &&
+            else probe.Contract(result.Error?.Category == input.ExpectedStatus &&
                 (!absent || denied || AbsenceWitness.Concealed(result)), NativeFailure.ContractMismatch);
         }
         // Independent source and destination reads distinguish import delivery from a local shadow.
@@ -161,7 +161,7 @@ internal static class InfisicalClientEffects
             }
             catch (SecretUnavailableException error)
             {
-                return SecretOutcome<SecretRead>.Failure(error.Status, error.RetryAfter, error.FailureReason);
+                return SecretOutcome<SecretRead>.Failure(error.Error);
             }
         }
     }
@@ -191,7 +191,7 @@ internal static class InfisicalClientEffects
             var scan = dispatch.Outcome!;
             if (denied)
             {
-                probe.Contract(scan.Status == SecretStatus.Denied && !scan.TryGetValue(out _), NativeFailure.ContractMismatch);
+                probe.Contract(scan.Error?.Category == SecretErrorCategory.Denied && !scan.TryGetValue(out _), NativeFailure.ContractMismatch);
             }
             else
             {
@@ -245,8 +245,8 @@ internal static class InfisicalClientEffects
             input.Fixture.Seeds.Length == input.ExpectedState.Length &&
             input.Fixture.Seeds.Select(s => s.Key).Order(StringComparer.Ordinal).SequenceEqual(
                 input.ExpectedState.Select(s => s.Key).Order(StringComparer.Ordinal)) &&
-            input.ExpectedState.All(s => s.Status == SecretStatus.Success) &&
-            input.ExpectedStatus == (denied ? SecretStatus.Denied : SecretStatus.Success) &&
+            input.ExpectedState.All(s => s.Status == null) &&
+            input.ExpectedStatus == (denied ? SecretErrorCategory.Denied : null) &&
             input.ExpectedComplete == !budget && input.MaximumItems is > 0 and <= 10000 &&
             (budget ? input.MaximumItems < input.ExpectedState.Length : input.MaximumItems >= input.ExpectedState.Length) &&
             input.ExpectedKeys.Length == (budget ? input.MaximumItems : input.ExpectedState.Length),
@@ -262,7 +262,7 @@ internal static class InfisicalClientEffects
         if (!dispatch.Cancelled)
         {
             SecretOutcome<SecretInventory> result = dispatch.Outcome!;
-            probe.Contract(result.Status == input.ExpectedStatus, NativeFailure.ContractMismatch);
+            probe.Contract(result.Error?.Category == input.ExpectedStatus, NativeFailure.ContractMismatch);
             if (result.IsSuccess)
                 probe.Contract(result.Value.IsComplete == input.ExpectedComplete &&
                     Keys(result.Value).SequenceEqual(input.ExpectedKeys.Order(StringComparer.Ordinal)) &&
@@ -291,14 +291,14 @@ internal static class InfisicalClientEffects
         .Order(StringComparer.Ordinal);
 
     internal sealed record StaticReadInput(StaticFixtureInput Fixture, string Key, int? Version,
-        string? LatestValue, StaticSeed[] ImportSeeds, SecretStatus ExpectedStatus,
+        string? LatestValue, StaticSeed[] ImportSeeds, SecretErrorCategory? ExpectedStatus,
         StaticExpectedSecret[] ExpectedState)
     {
         public override string ToString() => "[StaticReadInput]";
     }
 
     internal sealed record StaticInventoryInput(StaticFixtureInput Fixture, int MaximumItems,
-        SecretStatus ExpectedStatus, bool ExpectedComplete, string[] ExpectedKeys,
+        SecretErrorCategory? ExpectedStatus, bool ExpectedComplete, string[] ExpectedKeys,
         StaticExpectedSecret[] ExpectedState)
     {
         public override string ToString() => "[StaticInventoryInput]";

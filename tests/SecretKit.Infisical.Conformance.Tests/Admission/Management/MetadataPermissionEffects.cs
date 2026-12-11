@@ -127,7 +127,7 @@ internal static class MetadataPermissionEffects
             catch (OperationCanceledException) when (cancel.IsCancellationRequested && !token.IsCancellationRequested)
             { cancelled = true; }
             MetadataPermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-            return new(receipt.Evidence, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+            return new(receipt.Evidence, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
         }
         finally
         {
@@ -151,7 +151,7 @@ internal static class MetadataPermissionEffects
             var assigned = await client.ExecuteAsync(membership, roleAuthority,
                 roleAuthority.IssueGrant(membership.OperationId, membership.Target), original, token);
             MetadataPermissionContract.Require(assigned.IsSuccess && original.Evidence == DispatchEvidence.Applied, "effect-mismatch");
-            trial.Activated(new(original.Evidence, assigned.Status, false, membership.Target.SecondaryId ?? ""));
+            trial.Activated(new(original.Evidence, assigned.Error?.Category, false, membership.Target.SecondaryId ?? ""));
             return;
         }
         if (!MetadataPermissionContract.Template(root.Operation)) return;
@@ -162,7 +162,7 @@ internal static class MetadataPermissionEffects
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, token);
         MetadataPermissionContract.Require(result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied &&
             result.Value.Id == issued.CopyRows[0].Project && result.Value.Slug == issued.CopySlug, "effect-mismatch");
-        trial.Activated(new(receipt.Evidence, result.Status, false, request.Target.SecondaryId ?? ""));
+        trial.Activated(new(receipt.Evidence, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
     }
     internal static async ValueTask WitnessAsync(NativeEnvironment env, MetadataPermissionRoot root,
         MetadataPermissionTrial trial, bool after, CancellationToken token)
@@ -193,7 +193,7 @@ internal static class MetadataPermissionEffects
                 var result = await client.AcquireDatabaseAsync(inspected.Value, receipt, cancellationToken: token);
                 using var lease = result.IsSuccess ? result.Value : null;
                 MetadataPermissionContract.Require(allowed ? result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied :
-                    result.Status == SecretStatus.Denied && receipt.Evidence == DispatchEvidence.Rejected, "effect-mismatch");
+                    result.Error?.Category == SecretErrorCategory.Denied && receipt.Evidence == DispatchEvidence.Rejected, "effect-mismatch");
                 Guid? leaseId = null; string? material = null;
                 if (lease is not null)
                 {

@@ -26,8 +26,8 @@ internal sealed class AbsenceTarget<TItem>
 
 /// <summary>
 /// The only harness witness of Infisical resource absence. Infisical reports a resource 404 and a
-/// visible-inventory omission as <see cref="SecretStatus.Unknown"/> with
-/// <see cref="SecretFailureReason.NotFoundOrInaccessible"/>, so neither alone proves absence. Absence
+/// visible-inventory omission as <see cref="SecretErrorCategory.Unknown"/> with
+/// <see cref="SecretErrorCode.NotFoundOrInaccessible"/>, so neither alone proves absence. Absence
 /// holds only when the full-visibility observer's exact read is concealed in exactly that way (not
 /// Denied, not a transport or other failure) AND the same observer's complete inventory of the exact
 /// parent scope omits the resource by ID and by name or slug.
@@ -35,7 +35,7 @@ internal sealed class AbsenceTarget<TItem>
 internal static class AbsenceWitness
 {
     internal static bool Concealed<T>(SecretOutcome<T> exact) where T : notnull =>
-        exact is { Status: SecretStatus.Unknown, Reason: SecretFailureReason.NotFoundOrInaccessible };
+        exact.Error?.Code == SecretErrorCode.NotFoundOrInaccessible;
 
     internal static bool Omits<TItem>(SecretOutcome<ManagementPage<TItem>> inventory, AbsenceTarget<TItem> target)
         where TItem : notnull =>
@@ -111,7 +111,7 @@ internal static class AbsenceWitness
     // Infisical answers GET of an auth method that is not attached to an identity with HTTP 400, not 404.
     internal static bool Unattached<T>(SecretOutcome<T> exact, SecretOutcome<IdentitySummary> identity, string authMethod)
         where T : notnull =>
-        exact.Status == SecretStatus.Invalid && identity.IsSuccess &&
+        exact.Error?.Category == SecretErrorCategory.Invalid && identity.IsSuccess &&
         identity.Value.AuthMethods is { IsPresent: true, IsNull: false } methods &&
         !methods.Value.Contains(authMethod, StringComparer.Ordinal);
 

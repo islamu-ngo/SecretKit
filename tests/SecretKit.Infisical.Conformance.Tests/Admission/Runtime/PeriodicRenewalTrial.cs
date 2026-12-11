@@ -17,7 +17,7 @@ internal sealed class PeriodicRenewalTrial : IAsyncDisposable
     private InfisicalPeriodicTokenSession? session;
     private InfisicalTokenRenewal? live;
     private PeriodicRenewalReceipt? returned;
-    private SecretStatus observedStatus = SecretStatus.Unknown;
+    private SecretErrorCategory? observedStatus = SecretErrorCategory.Unknown;
     internal PeriodicRenewalRoot Root { get; }
     internal PeriodicRenewalBinding Binding { get; private set; } = null!;
     internal PeriodicRenewalArm Arm { get; private set; } = null!;
@@ -78,9 +78,9 @@ internal sealed class PeriodicRenewalTrial : IAsyncDisposable
         session = attached;
     }
 
-    internal void RecordStatus(SecretStatus status) => observedStatus = status;
+    internal void RecordStatus(SecretErrorCategory? status) => observedStatus = status;
 
-    internal async ValueTask<PeriodicRenewalReceipt> StopAndSnapshotAsync(SecretStatus status)
+    internal async ValueTask<PeriodicRenewalReceipt> StopAndSnapshotAsync(SecretErrorCategory? status)
     {
         Require(!closed && session is not null && returned is null, "contract-mismatch");
         observedStatus = status;
@@ -142,7 +142,7 @@ internal sealed class PeriodicRenewalTrial : IAsyncDisposable
         Require(receipt.Evidence != InfisicalRenewalEvidence.NotDispatched ||
             s.OriginalRequests == 0 && s.Outcome == PeriodicRenewalOutcome.NonApplied);
         Require(Root.Boundary == PeriodicRenewalBoundary.None || Arrival is not null);
-        Require(receipt.Status != SecretStatus.Success || !Root.ExpectsRequest ||
+        Require(receipt.Status != null || !Root.ExpectsRequest ||
             s.Outcome == PeriodicRenewalOutcome.Applied && s.OriginalCommits == 1, "effect-mismatch");
         Require(receipt.Evidence != InfisicalRenewalEvidence.Applied ||
             s.Outcome == PeriodicRenewalOutcome.Applied && s.OriginalCommits == 1, "effect-mismatch");
@@ -225,7 +225,7 @@ internal sealed class PeriodicRenewalTrial : IAsyncDisposable
             Require(session is null || (session.State == InfisicalTokenSessionState.Stopped &&
                 (live is null || ReferenceEquals(live, currentLive))), "cleanup-incomplete");
             PeriodicRenewalReceipt? Current() => session is null ? null :
-                new PeriodicRenewalReceipt(session.LastRenewal?.Evidence, returned?.Status ?? observedStatus);
+                new PeriodicRenewalReceipt(session.LastRenewal?.Evidence, returned is null ? observedStatus : returned.Status);
             var local = Current();
             Require(returned is null || returned == local, "cleanup-incomplete");
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));

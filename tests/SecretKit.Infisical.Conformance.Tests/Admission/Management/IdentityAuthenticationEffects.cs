@@ -113,7 +113,7 @@ internal static class IdentityAuthenticationEffects
                     SecretOutcome<TokenAuthTokenCreation> result = await c.ExecuteAsync(
                         () => IdentityAuthenticationOperations.CreateToken(org, id), NativeIdentityRole.Setup, ct);
                     using TokenAuthTokenCreation? issued = result.IsSuccess ? result.Value : null;
-                    if (!present) return result.Status == SecretStatus.Denied;
+                    if (!present) return result.Error?.Category == SecretErrorCategory.Denied;
                     if (!result.IsSuccess || issued is null || configuration is null ||
                         !c.TokenMatchesPolicy(issued.Metadata, configuration) ||
                         issued.ExpiresIn.GetDecimal() != configuration.AccessTokenTTL?.GetDecimal() ||
@@ -183,7 +183,7 @@ internal static class IdentityAuthenticationEffects
                     (configuration.AccessTokenPeriod?.GetDecimal() > 0 ? 0 : configuration.AccessTokenMaxTTL?.GetDecimal()) ||
                 !await c.UseTokenAsync(login.Token.Material, true, token)) return false;
         }
-        else if (outcome.Status != SecretStatus.Denied || receipt.Evidence != DispatchEvidence.Rejected) return false;
+        else if (outcome.Error?.Category != SecretErrorCategory.Denied || receipt.Evidence != DispatchEvidence.Rejected) return false;
         ManagementPage<TokenAuthToken> after = await c.NeedAsync(
             () => IdentityAuthenticationOperations.ListTokens(c.OrganizationId, c.IdentityId), NativeIdentityRole.Observer, token);
         if (!after.IsComplete || after.Items.Count != before.Items.Count + (enabled ? 1 : 0)) return false;
@@ -337,7 +337,7 @@ internal static class IdentityAuthenticationEffects
         if (induced.IsSuccess) induced.Value.Dispose();
         IdentitySummary baseline = await c.NeedAsync(() => IdentityOperations.GetOrganizationIdentity(org, id),
             NativeIdentityRole.Observer, token);
-        c.Probe.Contract(induced.Status == SecretStatus.Denied && baseline.ActiveLockoutAuthMethods.IsPresent &&
+        c.Probe.Contract(induced.Error?.Category == SecretErrorCategory.Denied && baseline.ActiveLockoutAuthMethods.IsPresent &&
             baseline.ActiveLockoutAuthMethods.Value.Contains("universal-auth", StringComparer.Ordinal), NativeFailure.MissingPrerequisite);
         await c.CaseAsync(() => IdentityAuthenticationOperations.ClearUniversalAuthLockouts(org, id),
             result => result.Deleted?.GetDecimal() > 0, async (applied, ct) =>

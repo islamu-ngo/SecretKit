@@ -18,7 +18,7 @@ internal interface IGatewayAgentObserver
         SecretMaterial enrollmentToken, IInfisicalTokenSource runtime, CancellationToken token);
     ValueTask<GatewayEnrollmentFacts> ObserveEnrollmentAsync(string gatewayId, CancellationToken token);
     // Must atomically bind the destructive operation to this ID and name.
-    ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
+    ValueTask<SecretErrorCategory?> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
         IInfisicalTokenSource setup, CancellationToken token);
 }
 
@@ -83,7 +83,7 @@ internal static class GatewayAdministrationEffects
                 SecretOutcome<GatewaySummary> found = await observer.FindOwnedAsync(c.OrganizationId, name,
                     c.Environment.Tokens(NativeIdentityRole.Observer), ct);
                 if (!applied && c.Operation == "Create")
-                    return noCreate = found.Status == SecretStatus.Absent;
+                    return noCreate = found.Error?.Category == SecretErrorCategory.Absent;
                 if (expectedId is null) throw new NativeCaseFailureException("observer-unavailable");
                 if (!found.IsSuccess || found.Value.Id != expectedId || !Match(found.Value)) return false;
                 GatewaySummary native = await c.NeedAsync(() => GatewayAdministrationOperations.Get(c.OrganizationId,
@@ -168,7 +168,7 @@ internal static class GatewayAdministrationEffects
         foreach (string candidate in candidates)
         {
             var found = await observer.FindOwnedAsync(c.OrganizationId, candidate, readAuthority, token);
-            if (found.Status == SecretStatus.Absent) continue;
+            if (found.Error?.Category == SecretErrorCategory.Absent) continue;
             if (!found.IsSuccess || found.Value.Id != acknowledgedId || found.Value.Name != candidate ||
                 matchedName is not null) return false;
             matchedName = candidate;
@@ -178,14 +178,14 @@ internal static class GatewayAdministrationEffects
             NativeIdentityRole.Observer, token);
         if (!exact.IsSuccess || exact.Value.Id != acknowledgedId || exact.Value.Name != matchedName) return false;
 
-        SecretStatus removed = await observer.RemoveOwnedAsync(c.OrganizationId, matchedName, acknowledgedId,
+        SecretErrorCategory? removed = await observer.RemoveOwnedAsync(c.OrganizationId, matchedName, acknowledgedId,
             c.Environment.Tokens(NativeIdentityRole.Setup), token);
-        if (removed is not (SecretStatus.Success or SecretStatus.Absent)) return false;
+        if (removed is not (null or SecretErrorCategory.Absent)) return false;
         var remaining = await c.ExecuteAsync(() => GatewayAdministrationOperations.Get(c.OrganizationId, acknowledgedId),
             NativeIdentityRole.Observer, token);
         if (!AbsenceWitness.Concealed(remaining)) return false;
         foreach (string candidate in candidates)
-            if ((await observer.FindOwnedAsync(c.OrganizationId, candidate, readAuthority, token)).Status != SecretStatus.Absent)
+            if ((await observer.FindOwnedAsync(c.OrganizationId, candidate, readAuthority, token)).Error?.Category != SecretErrorCategory.Absent)
                 return false;
         return true;
     }
@@ -193,19 +193,21 @@ internal static class GatewayAdministrationEffects
     internal static bool AgentMatches(GatewaySummary gateway, GatewayAgentFacts facts) =>
         facts.GatewayId == gateway.Id && !string.IsNullOrWhiteSpace(facts.IdentityId) &&
         facts.Authentication == gateway.Authentication.Method && facts.AcceptedAuthentications > 0 &&
-        facts.Heartbeat != default && (gateway.IdentityId is null || facts.IdentityId == gateway.IdentityId);
+        facts.Heartbeat != default && (!gateway.IdentityId.IsPresent || gateway.IdentityId.IsNull ||
+            facts.IdentityId == gateway.IdentityId.Value);
 
     private static bool HeartbeatAdvanced(GatewaySummary before, GatewaySummary after, GatewayAgentFacts facts)
     {
         // An agent reply (or nonce echo) alone cannot witness this invocation.
         // Explicit null is absence; an omitted native field is unavailable evidence.
-        if (!before.HasHeartbeat || !after.HasHeartbeat)
+        if (!before.Heartbeat.IsPresent || !after.Heartbeat.IsPresent)
             throw new NativeCaseFailureException("observer-unavailable");
-        if (after.Heartbeat is null) return false;
-        DateTimeOffset heartbeat = DateTimeOffset.Parse(after.Heartbeat, CultureInfo.InvariantCulture);
-        return heartbeat == facts.Heartbeat && after.IdentityId == facts.IdentityId &&
-            (before.Heartbeat is null ||
-                heartbeat > DateTimeOffset.Parse(before.Heartbeat, CultureInfo.InvariantCulture));
+        if (after.Heartbeat.IsNull) return false;
+        DateTimeOffset heartbeat = DateTimeOffset.Parse(after.Heartbeat.Value, CultureInfo.InvariantCulture);
+        return heartbeat == facts.Heartbeat &&
+            after.IdentityId is { IsPresent: true, IsNull: false } identity && identity.Value == facts.IdentityId &&
+            (before.Heartbeat.IsNull ||
+                heartbeat > DateTimeOffset.Parse(before.Heartbeat.Value, CultureInfo.InvariantCulture));
     }
 
     private static void ConfirmAgent(ProjectFamilyContext c)
@@ -217,13 +219,14 @@ internal static class GatewayAdministrationEffects
 
     private static bool SameMetadata(GatewaySummary a, GatewaySummary b) =>
         a.Id == b.Id && a.Name == b.Name && a.CanRevoke == b.CanRevoke &&
-        a.HasDirectAddress == b.HasDirectAddress && a.DirectAddress == b.DirectAddress &&
-        a.HasHeartbeat == b.HasHeartbeat && a.Heartbeat == b.Heartbeat &&
-        a.HasDirectHeartbeat == b.HasDirectHeartbeat && a.DirectHeartbeat == b.DirectHeartbeat &&
-        a.HasHeartbeatTTL == b.HasHeartbeatTTL && a.HeartbeatTTL == b.HeartbeatTTL &&
-        a.HasIdentityId == b.HasIdentityId && a.IdentityId == b.IdentityId &&
-        a.HasRelayId == b.HasRelayId && a.RelayId == b.RelayId &&
+        SameField(a.DirectAddress, b.DirectAddress) && SameField(a.Heartbeat, b.Heartbeat) &&
+        SameField(a.DirectHeartbeat, b.DirectHeartbeat) && SameField(a.HeartbeatTTL, b.HeartbeatTTL) &&
+        SameField(a.IdentityId, b.IdentityId) && SameField(a.RelayId, b.RelayId) &&
         a.Authentication.Method == b.Authentication.Method;
+
+    private static bool SameField<T>(ProjectField<T> a, ProjectField<T> b) where T : notnull =>
+        a.IsPresent == b.IsPresent && a.IsNull == b.IsNull &&
+        (!a.IsPresent || a.IsNull || EqualityComparer<T>.Default.Equals(a.Value, b.Value));
 
     private static GatewayAuthenticationInput Authentication(ProjectFamilyContext c)
     {

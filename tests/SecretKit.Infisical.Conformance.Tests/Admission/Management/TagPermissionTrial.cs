@@ -131,7 +131,7 @@ internal sealed class TagPermissionTrial : IAsyncDisposable
         Require(receipt.Evidence == (cancelled ? DispatchEvidence.NotDispatched : denied ? DispatchEvidence.Rejected :
             lost ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied) &&
             receipt.Cancelled == (cancelled || lost) && (receipt.Cancelled ? receipt.Status is null :
-                receipt.Status == (denied ? SecretStatus.Denied : SecretStatus.Success)), "effect-mismatch");
+                receipt.Status == (denied ? SecretErrorCategory.Denied : null)), "effect-mismatch");
         foreach (var signed in packet.Requests)
         {
             var ingress = verify.Verify(signed, TagPermissionJournal.Ingress, "original");
@@ -163,7 +163,7 @@ internal sealed class TagPermissionTrial : IAsyncDisposable
     {
         Require(stage == 6 && !failed && activation is null && receipt.Evidence == receipt.Native.Evidence &&
             receipt.Evidence == DispatchEvidence.Applied &&
-            receipt.Status == SecretStatus.Success && !receipt.Cancelled, "effect-mismatch");
+            receipt.Status == null && !receipt.Cancelled, "effect-mismatch");
         activation = receipt;
     }
     internal async ValueTask ObserveAsync(bool after, TagPermissionAttempt[] attempts, CancellationToken token)
@@ -200,7 +200,7 @@ internal sealed class TagPermissionTrial : IAsyncDisposable
         {
             var attempt = attempts[i]; var row = attempt.Row; var decision = decisions[i];
             bool allowed = TagPermissionContract.Allowed(root, row, after, Outcome);
-            Require(attempt.Status == (allowed ? SecretStatus.Success : SecretStatus.Denied) &&
+            Require(attempt.Status == (allowed ? null : SecretErrorCategory.Denied) &&
                 attempt.Evidence == (row.Action == TagPermissionAction.Read ? null :
                     allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected), "effect-mismatch");
             var request = ingresses.SingleOrDefault(r => r.Request == decision.Request);

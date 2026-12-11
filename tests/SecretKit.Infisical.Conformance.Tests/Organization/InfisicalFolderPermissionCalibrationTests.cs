@@ -108,7 +108,7 @@ public sealed class InfisicalFolderPermissionCalibrationTests
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     receipt, timeout.Token);
                 await Assert.That(result.IsSuccess).IsTrue();
-                trial.Activated(new(receipt, result.Status, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
             }
             if (applied && operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal))
             {
@@ -120,7 +120,7 @@ public sealed class InfisicalFolderPermissionCalibrationTests
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     receipt, timeout.Token);
                 await Assert.That(result.IsSuccess && result.Value.Id == issued.CopyProject).IsTrue();
-                trial.Activated(new(receipt, result.Status, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
             }
             await Witness(true);
 
@@ -147,7 +147,7 @@ public sealed class InfisicalFolderPermissionCalibrationTests
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !timeout.IsCancellationRequested)
                     { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {
@@ -177,12 +177,12 @@ public sealed class InfisicalFolderPermissionCalibrationTests
                     var selected = new FolderPermissionTokens(env.Tokens(role));
                     var authority = new InfisicalNativeAuthority(client.Authority, selected, row.Project, row.Environment, row.Path);
                     MutationReceipt? receipt = row.Action == FolderPermissionAction.Read ? null : client.CreateReceipt(target);
-                    SecretStatus status; FolderPermissionResponse[] values = []; bool complete = true;
+                    SecretErrorCategory? status; FolderPermissionResponse[] values = []; bool complete = true;
                     // Direct public SDK calls; neither FolderPermissionClient nor effect helpers are used.
                     if (row.List)
                     {
                         var result = await clientInventory.ListFoldersAsync(target, cancellationToken: timeout.Token);
-                        status = result.Status;
+                        status = result.Error?.Category;
                         if (result.IsSuccess) { values = result.Value.Items.Select(FolderPermissionResponse.From).ToArray(); complete = result.Value.IsComplete; }
                     }
                     else
@@ -195,7 +195,7 @@ public sealed class InfisicalFolderPermissionCalibrationTests
                             FolderPermissionAction.Delete => await clientPolicy.DeleteFolderAsync(target, authority, receipt!, cancellationToken: timeout.Token),
                             _ => throw new NativeCaseFailureException("missing-input")
                         };
-                        status = result.Status;
+                        status = result.Error?.Category;
                         if (result.IsSuccess) values = [FolderPermissionResponse.From(result.Value)];
                     }
                     attempts.Add(new(row, row.Action == FolderPermissionAction.Read ? tokens.Hash : selected.Hash,

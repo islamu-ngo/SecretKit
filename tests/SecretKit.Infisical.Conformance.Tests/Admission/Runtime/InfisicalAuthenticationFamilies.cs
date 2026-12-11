@@ -148,13 +148,13 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
         probe.Contract(baseline.IsComplete && baseline.Items.Count == 0, NativeFailure.MissingPrerequisite);
         owned = manageCleanup;
         await ReadSecretAsync(clients[(int)NativeIdentityRole.Setup], input.AllowedKey,
-            SecretStatus.Success, token);
+            null, token);
         await ReadSecretAsync(clients[(int)NativeIdentityRole.Runtime], input.AllowedKey,
-            SecretStatus.Success, token);
+            null, token);
         await ReadSecretAsync(clients[(int)NativeIdentityRole.Observer], input.AllowedKey,
-            SecretStatus.Success, token);
+            null, token);
         await ReadSecretAsync(clients[(int)NativeIdentityRole.Denied], input.AllowedKey,
-            SecretStatus.Denied, token);
+            SecretErrorCategory.Denied, token);
     }
 
     internal async ValueTask<SecretOutcome<T>> ReadAsync<T>(ManagementRequest<T> request,
@@ -195,8 +195,8 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
 
     internal async ValueTask ObserveConsumerAsync(InfisicalConnection consumer, string method, CancellationToken token)
     {
-        await ReadSecretAsync(consumer, input.AllowedKey, SecretStatus.Success, token);
-        await ReadSecretAsync(consumer, input.DeniedKey, SecretStatus.Denied, token);
+        await ReadSecretAsync(consumer, input.AllowedKey, null, token);
+        await ReadSecretAsync(consumer, input.DeniedKey, SecretErrorCategory.Denied, token);
         ManagementPage<TokenAuthToken> rows = await TokensAsync(token);
         probe.Contract(rows.Items.Count == 1 && rows.Items[0].IdentityId == input.IdentityId &&
             rows.Items[0].AuthMethod == method && rows.Items[0].AccessTokenTTL?.GetDecimal() == Expected(input.ExpectedTtl) &&
@@ -210,11 +210,11 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
     {
         await using var consumer = new InfisicalConnection(environment.Origin, new AuthenticationTokenSource(material), Network);
         bool allowed = await ReadSecretAsync(consumer, input.AllowedKey,
-            phase == AuthenticationExpiryPhase.Active ? SecretStatus.Success : SecretStatus.Denied, token);
-        bool denied = await ReadSecretAsync(consumer, input.DeniedKey, SecretStatus.Denied, token);
+            phase == AuthenticationExpiryPhase.Active ? null : SecretErrorCategory.Denied, token);
+        bool denied = await ReadSecretAsync(consumer, input.DeniedKey, SecretErrorCategory.Denied, token);
         // Fresh, explicitly selected authority reads the unchanged canary inside each callback.
         await using InfisicalConnection observer = environment.CreateClient(NativeIdentityRole.Observer);
-        bool unchanged = await ReadSecretAsync(observer, input.AllowedKey, SecretStatus.Success, token);
+        bool unchanged = await ReadSecretAsync(observer, input.AllowedKey, null, token);
         ManagementPage<TokenAuthToken> rows = await TokensAsync(token);
         TokenAuthToken[] matches = rows.Items.Where(t => t.Id == binding.TokenMetadataId).ToArray();
         bool metadata = matches.Length == 1 && matches[0].IdentityId == input.IdentityId &&
@@ -246,7 +246,7 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
         probe.Effect(NativeObservation.Unavailable);
     }
 
-    internal async ValueTask ReadWithTokenAsync(SecretMaterial material, SecretStatus expected,
+    internal async ValueTask ReadWithTokenAsync(SecretMaterial material, SecretErrorCategory? expected,
         CancellationToken token)
     {
         await using var client = new InfisicalConnection(environment.Origin, new AuthenticationTokenSource(material), Network);
@@ -292,17 +292,17 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
             row.IsAccessTokenRevoked is not null && (revoked is null || row.IsAccessTokenRevoked == revoked),
             NativeFailure.EffectMismatch);
         await ReadWithTokenAsync(issued.AccessToken, row.IsAccessTokenRevoked == true ?
-            SecretStatus.Denied : SecretStatus.Success, token);
+            SecretErrorCategory.Denied : null, token);
         if (recordEffect) probe.Effect(NativeObservation.Matched);
     }
 
-    private async ValueTask<bool> ReadSecretAsync(InfisicalConnection client, string key, SecretStatus expected,
+    private async ValueTask<bool> ReadSecretAsync(InfisicalConnection client, string key, SecretErrorCategory? expected,
         CancellationToken token)
     {
         var reference = new SecretReference(client.Authority,
             new InfisicalSecretAddress(input.ProjectId, input.Environment, input.Folder, key));
         SecretOutcome<SecretRead> read = await new InfisicalSecretClient(client).ReadAsync(reference, token);
-        bool match = read.Status == expected;
+        bool match = read.Error?.Category == expected;
         if (read.IsSuccess)
         {
             using SecretRead value = read.Value;
@@ -310,7 +310,7 @@ internal sealed class AuthenticationFixture : IAsyncDisposable
                 static (actual, expected) => actual.SequenceEqual(expected.AsSpan()));
         }
         if (!match)
-            probe.Effect(read.Status is SecretStatus.Unknown or SecretStatus.Unavailable ?
+            probe.Effect(read.Error?.Category is SecretErrorCategory.Unknown or SecretErrorCategory.Unavailable ?
                 NativeObservation.Unavailable : NativeObservation.Mismatched);
         return match;
     }

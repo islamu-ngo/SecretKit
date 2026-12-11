@@ -88,7 +88,7 @@ internal sealed class ProjectTemplatePermissionTrial : IAsyncDisposable
         Require(ingress.Length == (cancel ? 0 : 1) && commits.Length <= 1 && (!(cancel || denied) || commits.Length == 0) &&
             packet.Storage.Payload.Content.Changes.Length == 0 && packet.Access.Payload.Content.Length == 0 &&
             receipt.Evidence == (cancel ? DispatchEvidence.NotDispatched : denied ? DispatchEvidence.Rejected : lost ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied) &&
-            receipt.Cancelled == (cancel || lost) && (receipt.Cancelled ? receipt.Status is null : receipt.Status == (denied ? SecretStatus.Denied : SecretStatus.Success)), "effect-mismatch");
+            receipt.Cancelled == (cancel || lost) && (receipt.Cancelled ? receipt.Status is null : receipt.Status == (denied ? SecretErrorCategory.Denied : null)), "effect-mismatch");
         foreach (var entry in ingress)
             Require(requests.Add(entry.Request) && entry.Phase == "original" && entry.Actor == (denied ? root.Authorities.Denied : root.Authorities.Administrative) &&
                 entry.Kind == MemberPermissionActorKind.Machine && entry.Organization == root.Organization && entry.Authorized == !denied &&
@@ -110,7 +110,7 @@ internal sealed class ProjectTemplatePermissionTrial : IAsyncDisposable
     internal void Activated(ProjectTemplatePermissionReceipt receipt)
     {
         Require(stage == 6 && !failed && activation is null && receipt.Evidence == DispatchEvidence.Applied && receipt.Native.Evidence == receipt.Evidence &&
-            receipt.Status == SecretStatus.Success && !receipt.Cancelled, "effect-mismatch"); activation = receipt;
+            receipt.Status == null && !receipt.Cancelled, "effect-mismatch"); activation = receipt;
     }
     internal async ValueTask ObserveAsync(bool after, ProjectTemplatePermissionAttempt[] attempts, CancellationToken token)
     {
@@ -134,7 +134,7 @@ internal sealed class ProjectTemplatePermissionTrial : IAsyncDisposable
         {
             var attempt = attempts[i]; var row = attempt.Row; var decision = decisions[i]; var actor = Issued.Actors[row.Actor];
             bool allowed = ProjectTemplatePermissionContract.Allowed(root, row, after, Outcome), read = row.Action == ProjectTemplatePermissionAction.Read;
-            Require(attempt.Status == (allowed ? SecretStatus.Success : SecretStatus.Denied) && attempt.Complete &&
+            Require(attempt.Status == (allowed ? null : SecretErrorCategory.Denied) && attempt.Complete &&
                 attempt.CredentialHash == actor.CredentialHash && attempt.Evidence == (read ? null : allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected), "effect-mismatch");
             var entry = ingress.SingleOrDefault(e => e.Request == decision.Request);
             Require(entry is not null && entry.Phase == "action" && entry.Actor == actor.Principal && entry.Kind == actor.Kind &&

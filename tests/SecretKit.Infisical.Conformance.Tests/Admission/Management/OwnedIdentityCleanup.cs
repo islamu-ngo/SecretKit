@@ -34,8 +34,8 @@ internal sealed class OwnedIdentityCleanup
         return true;
     }
 
-    private bool InScope(IdentitySummary identity) => identity.ProjectId == project &&
-        (identity.OrganizationIdField is not { IsPresent: true, IsNull: false } org ||
+    private bool InScope(IdentitySummary identity) => IdentitiesEffects.MatchesProject(identity.ProjectId, project) &&
+        (identity.OrganizationId is not { IsPresent: true, IsNull: false } org ||
             org.Value == context.OrganizationId);
 
     private bool IsAlias(string value) => value == name || value == renamed;

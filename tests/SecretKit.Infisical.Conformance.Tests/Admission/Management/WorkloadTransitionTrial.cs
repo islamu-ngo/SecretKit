@@ -214,7 +214,7 @@ internal sealed class WorkloadTransitionTrial(IWorkloadTransitionSource source, 
             Require(receipt.Evidence == (presend ? DispatchEvidence.NotDispatched : lost ? DispatchEvidence.PossiblyDispatched :
                 denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied) &&
                 receipt.Cancelled == (presend || lost) && (receipt.Cancelled ? receipt.Status is null :
-                    receipt.Status == (denied ? SecretStatus.Denied : SecretStatus.Success)), "effect-mismatch");
+                    receipt.Status == (denied ? SecretErrorCategory.Denied : null)), "effect-mismatch");
             foreach (var original in facts.Requests)
             {
                 Event(original.Event, "ingress", facts.Arm);

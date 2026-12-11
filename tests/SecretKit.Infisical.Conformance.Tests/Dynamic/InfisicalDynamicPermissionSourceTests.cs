@@ -47,11 +47,11 @@ public sealed class InfisicalDynamicPermissionSourceTests
     [Test]
     public async Task DeniedExercisingSourceDoesNotFallBackToSetup()
     {
-        var setup = new Tokens("setup"); var denied = new Tokens("denied", SecretStatus.Denied);
+        var setup = new Tokens("setup"); var denied = new Tokens("denied", SecretErrorCategory.Denied);
         using var source = new DynamicPermissionTokens(setup, denied);
         using (var bootstrap = (await source.GetTokenAsync(CancellationToken.None)).Value) { }
         source.Seal();
-        await Assert.That((await source.GetTokenAsync(CancellationToken.None)).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await source.GetTokenAsync(CancellationToken.None)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Rejected(() => source.GetTokenAsync(CancellationToken.None).AsTask());
         await Assert.That(setup.Calls).IsEqualTo(1);
         await Assert.That(denied.Calls).IsEqualTo(1);
@@ -59,9 +59,9 @@ public sealed class InfisicalDynamicPermissionSourceTests
     [Test]
     public async Task FailedBootstrapCannotBeSealedOrReused()
     {
-        var setup = new Tokens("setup", SecretStatus.Denied); var runtime = new Tokens("runtime");
+        var setup = new Tokens("setup", SecretErrorCategory.Denied); var runtime = new Tokens("runtime");
         using var source = new DynamicPermissionTokens(setup, runtime);
-        await Assert.That((await source.GetTokenAsync(CancellationToken.None)).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await source.GetTokenAsync(CancellationToken.None)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Rejected(() => { source.Seal(); return Task.CompletedTask; });
         await Rejected(() => source.GetTokenAsync(CancellationToken.None).AsTask());
         await Assert.That(runtime.Calls).IsEqualTo(0);
@@ -99,15 +99,15 @@ public sealed class InfisicalDynamicPermissionSourceTests
         try { await action(); } catch (NativeCaseFailureException) { failed = true; }
         await Assert.That(failed).IsTrue();
     }
-    private sealed class Tokens(string value, SecretStatus status = SecretStatus.Success) : IInfisicalTokenSource
+    private sealed class Tokens(string value, SecretErrorCategory? status = null) : IInfisicalTokenSource
     {
         internal int Calls;
         public ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken token)
         {
             token.ThrowIfCancellationRequested(); Calls++;
-            return ValueTask.FromResult(status == SecretStatus.Success ?
+            return ValueTask.FromResult(status == null ?
                 SecretOutcome<InfisicalAccessToken>.Success(new(SecretMaterial.FromText(value))) :
-                SecretOutcome<InfisicalAccessToken>.Failure(status));
+                SecretOutcome<InfisicalAccessToken>.Failure(new SecretError(SecretErrorCode.Denied)));
         }
     }
     private sealed class HeldTokens(TaskCompletionSource entered, TaskCompletionSource release) : IInfisicalTokenSource

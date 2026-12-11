@@ -75,7 +75,9 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
                 var authority = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Observer), root.Organization);
                 var observed = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, get.Target), cancellationToken: deadline.Token);
                 await Assert.That(observed.IsSuccess && observed.Value.Name == state.Name && observed.Value.Configuration.AllowedAudience == state.Configuration.Audience &&
-                    observed.Value.Configuration.TokenReviewMode == "api" && observed.Value.Configuration.KubernetesHost == "https://kubernetes.example.invalid" &&
+                    observed.Value.Configuration.TokenReviewMode == "api" &&
+                    observed.Value.Configuration.KubernetesHost is { IsPresent: true, IsNull: false } host &&
+                    host.Value == "https://kubernetes.example.invalid" &&
                     observed.Value.Configuration.VerifyTlsCertificate == false && observed.Value.HasStoredCredential == false).IsTrue();
             }
             var peer = verifier.Inventory.Single(s => s.Id == issued.Id("peer"));
@@ -88,8 +90,8 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
                 using var get = IdentityTemplateOperations.GetIdentityTemplate(root.Organization, issued.Id("selected"));
                 var observer = new ManagementAuthority(client.Authority, env.Tokens(NativeIdentityRole.Observer), root.Organization);
                 var absent = await client.ExecuteAsync(get, observer, observer.IssueGrant(get.OperationId, get.Target), cancellationToken: deadline.Token);
-                await Assert.That(absent.Status).IsEqualTo(SecretStatus.Unknown);
-                await Assert.That(absent.Reason).IsEqualTo(SecretFailureReason.NotFoundOrInaccessible);
+                await Assert.That(absent.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+                await Assert.That(absent.Error?.Code).IsEqualTo(SecretErrorCode.NotFoundOrInaccessible);
             }
             if (applied && (AuthTemplatePermissionAction)action == AuthTemplatePermissionAction.Create)
                 await Assert.That(verifier.Inventory.Single(s => s.Id == issued.Id("created")).Name).IsEqualTo("auth-created-" + root.Nonce);
@@ -130,7 +132,7 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
                         using (var request = IdentityTemplateOperations.SearchIdentityTemplates(root.Organization, limit: 100))
                         {
                             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), cancellationToken: deadline.Token);
-                            await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied);
+                            await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
                             if (allowed) await Assert.That(result.Value.IsComplete && result.Value.Items.Any(t => t.Id == issued.Id("selected"))).IsTrue();
                         }
                         break;
@@ -138,7 +140,7 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
                         using (var request = IdentityTemplateOperations.ListIdentityTemplates(root.Organization, IdentityTemplateAuthMethod.Kubernetes))
                         {
                             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), cancellationToken: deadline.Token);
-                            await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied);
+                            await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
                             if (allowed) await Assert.That(result.Value.IsComplete && result.Value.Items.Any(t => t.Id == issued.Id("selected"))).IsTrue();
                         }
                         break;
@@ -161,7 +163,7 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
                     {
                         var receipt = client.CreateReceipt(request);
                         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
-                        await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied);
+                        await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
                         await Assert.That(receipt.Evidence).IsEqualTo(allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected);
                     }
                 }
@@ -187,7 +189,7 @@ public sealed class InfisicalAuthTemplatePermissionCalibrationTests
                     try { result = await execution; }
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {

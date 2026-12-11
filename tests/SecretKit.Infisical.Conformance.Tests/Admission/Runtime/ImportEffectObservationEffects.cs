@@ -71,29 +71,29 @@ internal static class ImportEffectObservationEffects
             var observed = dispatch.Outcome.Value;
             // A removed import and its undelivered value are 404s, which the SDK reports as Unknown;
             // their absence is proven separately by the observer witnesses around this dispatch.
-            SecretStatus visibility = InfisicalImportPolicyFamilies.Denied(d) ? SecretStatus.Denied :
-                i.RemoveImport ? SecretStatus.Unknown : SecretStatus.Success;
-            SecretStatus delivery = i.DeliveryDenied ? SecretStatus.Denied :
-                i.RemoveImport ? SecretStatus.Unknown : SecretStatus.Success;
-            p.Contract(observed.VisibilityStatus == visibility && observed.DeliveryStatus == delivery &&
-                observed.ImportCreated == (visibility == SecretStatus.Success ?
+            SecretErrorCategory? visibility = InfisicalImportPolicyFamilies.Denied(d) ? SecretErrorCategory.Denied :
+                i.RemoveImport ? SecretErrorCategory.Unknown : null;
+            SecretErrorCategory? delivery = i.DeliveryDenied ? SecretErrorCategory.Denied :
+                i.RemoveImport ? SecretErrorCategory.Unknown : null;
+            p.Contract(observed.VisibilityError?.Category == visibility && observed.DeliveryError?.Category == delivery &&
+                observed.ImportCreated == (visibility == null ?
                     InfisicalEffectEvidence.Observed : InfisicalEffectEvidence.Unknown) &&
-                observed.FreshIntendedReadSucceeded == (delivery == SecretStatus.Success) &&
-                (delivery == SecretStatus.Success ? observed.DeliveredAt is not null && observed.DeliveredVersion is not null :
+                observed.FreshIntendedReadSucceeded == (delivery == null) &&
+                (delivery == null ? observed.DeliveredAt is not null && observed.DeliveredVersion is not null :
                     observed.DeliveredAt is null && observed.DeliveredVersion is null), NativeFailure.ContractMismatch);
-            if (visibility == SecretStatus.Success)
+            if (visibility == null)
                 p.Contract(observed.Import is { } import && ImportsEffects.MatchesConfiguration(import, f.Source, i.Fixture.Replication),
                     NativeFailure.ContractMismatch);
-            if (delivery == SecretStatus.Success)
+            if (delivery == null)
             {
                 p.Contract(int.TryParse(observed.DeliveredVersion, NumberStyles.None, CultureInfo.InvariantCulture,
                     out int version) && version > 0, NativeFailure.ContractMismatch);
                 deliveredVersion = version;
             }
         }
-        await f.Source.ObserveAsync([new(seed.Key, SecretStatus.Success, seed.Value, null)], token);
+        await f.Source.ObserveAsync([new(seed.Key, null, seed.Value, null)], token);
         // Compare the selected delivery with fresh destination reads, not a historical read or the source version.
-        await f.Destination.ObserveAsync([new(seed.Key, i.RemoveImport ? SecretStatus.Absent : SecretStatus.Success,
+        await f.Destination.ObserveAsync([new(seed.Key, i.RemoveImport ? SecretErrorCategory.Absent : null,
             i.RemoveImport ? null : seed.Value, deliveredVersion)], token, imports: true, denied: i.DeliveryDenied);
         // Actual source and fresh delivery are measured above. They cannot establish
         // destination approval, application or replication causality. G01 remains open.

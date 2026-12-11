@@ -49,7 +49,7 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
             var role = boundary == "denied-authority" ? NativeIdentityRole.Denied : NativeIdentityRole.Administrative;
             var authority = env.CreateManagementAuthority(client, role, root.OrganizationId);
             bool cancelled = false;
-            SecretStatus status = SecretStatus.Unknown;
+            SecretErrorCategory? status = SecretErrorCategory.Unknown;
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
             if (boundary == "cancellation-boundary")
             {
@@ -92,7 +92,7 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
             {
                 var result = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
-                status = result.Status;
+                status = result.Error?.Category;
                 if (result.IsSuccess) result.Value.Dispose();
             }
             receiptEvidence = receipt.Evidence;
@@ -167,7 +167,7 @@ public sealed class InfisicalSpiffeRefreshCalibrationTests
         var authority = env.CreateManagementAuthority(client, NativeIdentityRole.Observer, request.Target.OrganizationId);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, request.Target), cancellationToken: token);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         return result.Value;
     }
     internal static SpiffeRefreshRoot Root(string boundary) => new(Guid.NewGuid().ToString("N"),

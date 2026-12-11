@@ -87,14 +87,14 @@ internal sealed record ImportPermissionPacket(ImportPermissionSigned<ImportPermi
     ImportPermissionSigned<ImportPermissionSourceState[]> Sources,
     ImportPermissionSigned<ImportPermissionReceiver[]> Receivers,
     ImportPermissionSigned<ImportPermissionSeal>[] Seals);
-internal sealed record ImportPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled,
+internal sealed record ImportPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled,
     string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[ImportPermissionReceipt]";
 }
 internal sealed record ImportPermissionAttempt(ImportPermissionRow Row, string TokenHash, string? SetupHash,
-    SecretStatus Status, DispatchEvidence? Evidence, InfisicalImport[] Values, bool Complete);
+    SecretErrorCategory? Status, DispatchEvidence? Evidence, InfisicalImport[] Values, bool Complete);
 internal interface IImportPermissionSource
 {
     string Identity { get; }

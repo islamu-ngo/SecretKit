@@ -30,7 +30,7 @@ internal static class SettingsPermissionReadback
     {
         var f = state.Fixed;
         SettingsPermissionContract.Require(value.Id == state.Id && value.Name == state.Name && value.Slug == state.Slug &&
-            value.DescriptionField.IsPresent && !value.DescriptionField.IsNull && value.Description == state.Description && value.Type == state.Type &&
+            value.Description.IsPresent && !value.Description.IsNull && value.Description.Value == state.Description && value.Type == state.Type &&
             value.CreatedAt.Value == state.CreatedAt && value.UpdatedAt.Value == state.UpdatedAt &&
             (!value.HasDeleteProtection.IsPresent || !value.HasDeleteProtection.IsNull && value.HasDeleteProtection.Value == f.DeleteProtection) &&
             (!value.AutoCapitalization.IsPresent || !value.AutoCapitalization.IsNull && value.AutoCapitalization.Value == f.AutoCapitalization) &&

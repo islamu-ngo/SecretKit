@@ -100,12 +100,12 @@ internal sealed record GatewayPermissionPacket(GatewayPermissionSigned<GatewayPe
     GatewayPermissionSigned<GatewayPermissionStorage> Storage, GatewayPermissionSigned<GatewayPermissionIssuance> Issuer,
     GatewayPermissionSigned<GatewayPermissionJoin[]> Membership, GatewayPermissionSigned<GatewayPermissionAccess[]> Access,
     GatewayPermissionSigned<GatewayPermissionConfigurations> Configuration, GatewayPermissionSigned<MemberPermissionSeal>[] Seals);
-internal sealed record GatewayPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record GatewayPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[GatewayPermissionReceipt]";
 }
-internal sealed record GatewayPermissionAttempt(GatewayPermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record GatewayPermissionAttempt(GatewayPermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     DispatchEvidence? Evidence, GatewayPermissionState? Value, bool Complete, string InputHash);
 internal interface IGatewayPermissionSource
 {

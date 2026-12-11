@@ -69,7 +69,7 @@ public sealed class InfisicalProxyObserverTests
                     {
                         serviceId = "service",
                         challenge = "selected-challenge",
-                        status = allowed ? SecretStatus.Success : SecretStatus.Denied,
+                        status = allowed ? (SecretErrorCategory?)null : SecretErrorCategory.Denied,
                         backendRequests = allowed ? 1 : 0,
                         substitutedValue = allowed ? "owned-backend-credential" : null,
                         observedRole = (ProxiedServiceCredentialRole?)ProxiedServiceCredentialRole.HeaderRewrite,
@@ -82,7 +82,7 @@ public sealed class InfisicalProxyObserverTests
                     {
                         projectId = "project",
                         ownedName = "owned",
-                        status = SecretStatus.Success,
+                        status = (SecretErrorCategory?)null,
                         remainingResources = 0
                     });
             }
@@ -101,7 +101,7 @@ public sealed class InfisicalProxyObserverTests
         await Assert.That(deniedFacts.BackendRequests).IsEqualTo(0);
         await Assert.That(deniedFacts.SubstitutedValue).IsNull();
         await Assert.That(await observer.RemoveFixtureAsync("project", "owned", setup, CancellationToken.None))
-            .IsEqualTo(SecretStatus.Success);
+            .IsNull();
         await Assert.That(prepared).IsFalse();
         allowedFacts.Dispose();
         fixture.Dispose();
@@ -128,14 +128,14 @@ public sealed class InfisicalProxyObserverTests
                 {
                     projectId = "project",
                     ownedName = mode == "cleanup" ? "other" : "owned",
-                    status = SecretStatus.Success,
+                    status = (SecretErrorCategory?)null,
                     remainingResources = 0
                 } :
                 new
                 {
                     serviceId = mode == "service" ? "other" : "service",
                     challenge = mode == "challenge" ? "other" : "selected-challenge",
-                    status = SecretStatus.Success,
+                    status = (SecretErrorCategory?)null,
                     backendRequests = 1,
                     substitutedValue = "owned",
                     observedRole = mode == "role" ? ProxiedServiceCredentialRole.CredentialSubstitution :

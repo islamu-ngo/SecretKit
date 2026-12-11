@@ -75,7 +75,7 @@ internal sealed record FolderPermissionPacket(FolderPermissionSigned<FolderPermi
     FolderPermissionSigned<FolderPermissionPolicyState[]> Policies,
     FolderPermissionSigned<FolderPermissionState[]> Inventory,
     FolderPermissionSigned<FolderPermissionSeal>[] Seals);
-internal sealed record FolderPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled,
+internal sealed record FolderPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled,
     string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
@@ -87,7 +87,7 @@ internal sealed record FolderPermissionResponse(Guid Id, Guid EnvironmentId, str
         new(Guid.Parse(folder.Id), Guid.Parse(folder.EnvironmentId), folder.Name, folder.Description, folder.Path);
 }
 internal sealed record FolderPermissionAttempt(FolderPermissionRow Row, string TokenHash, string? SetupHash,
-    SecretStatus Status, DispatchEvidence? Evidence, FolderPermissionResponse[] Values, bool Complete);
+    SecretErrorCategory? Status, DispatchEvidence? Evidence, FolderPermissionResponse[] Values, bool Complete);
 internal interface IFolderPermissionSource
 {
     string Identity { get; }

@@ -121,7 +121,7 @@ internal static class MemberPermissionEffects
                 try { result = await execution; }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested) { cancelled = true; }
                 MemberPermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-                return new(original, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                return new(original, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
             }
             finally
             {

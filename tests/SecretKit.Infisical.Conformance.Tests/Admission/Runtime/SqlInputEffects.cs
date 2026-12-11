@@ -121,7 +121,7 @@ internal static class SqlInputEffects
                 var receipt = selectedReceipt = new InfisicalDynamicMutationReceipt(target, method == "CreateDefinitionAsync" ?
                     InfisicalDynamicOperation.CreateDefinition : InfisicalDynamicOperation.UpdateDefinition);
                 trial.AttachAttemptReceipt(receipt);
-                SecretStatus status;
+                SecretErrorCategory? status;
                 Guid? acknowledgedCreateId = null;
                 try
                 {
@@ -131,14 +131,14 @@ internal static class SqlInputEffects
                             new(TimeSpan.FromSeconds(input.DefaultSeconds)),
                             variant == "maximumTtl.omitted" ? null : new(TimeSpan.FromSeconds(input.MaximumSeconds)),
                             receipt, options, cancellation.Token);
-                        status = selectedCreate.Status;
+                        status = selectedCreate.Error?.Category;
                         if (selectedCreate.IsSuccess) acknowledgedCreateId = selectedCreate.Value.Id;
                     }
                     else if (method == "UpdateDefinitionPolicyAsync")
                         status = (await client.UpdateDefinitionPolicyAsync(control,
                             new(TimeSpan.FromSeconds(input.DefaultSeconds + 1)),
                             variant == "maximumTtl.null" ? null : new(TimeSpan.FromSeconds(input.MaximumSeconds)),
-                            receipt, cancellation.Token)).Status;
+                            receipt, cancellation.Token)).Error?.Category;
                     else
                         status = (await client.UpdateDefinitionAsync(control, new(
                             variant == "defaultTtl.omitted" ? null : new(TimeSpan.FromSeconds(input.DefaultSeconds + 1)),
@@ -146,13 +146,13 @@ internal static class SqlInputEffects
                             clearMaximumTtl: variant == "maximumTtl.null",
                             inputs: variant == "inputs.omitted" ? null : changed, newName: renamed,
                             options: options, clearUsernameTemplate: variant == "usernameTemplate.null"),
-                            receipt, cancellation.Token)).Status;
+                            receipt, cancellation.Token)).Error?.Category;
                 }
                 catch (OperationCanceledException) when (cancel && boundary.IsCompletedSuccessfully && !token.IsCancellationRequested)
-                { status = SecretStatus.Unknown; }
+                { status = SecretErrorCategory.Unknown; }
                 if (cancelling is not null) await cancelling.WaitAsync(token);
-                probe.Contract(status == (cancel || lost ? SecretStatus.Unknown :
-                    denied ? SecretStatus.Denied : SecretStatus.Success), NativeFailure.ContractMismatch);
+                probe.Contract(status == (cancel || lost ? SecretErrorCategory.Unknown :
+                    denied ? SecretErrorCategory.Denied : null), NativeFailure.ContractMismatch);
                 probe.Contract(receipt.Evidence == (cancel || lost ? DispatchEvidence.PossiblyDispatched :
                     denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied), NativeFailure.ContractMismatch);
                 if (cancel || lost) probe.Contract(boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);

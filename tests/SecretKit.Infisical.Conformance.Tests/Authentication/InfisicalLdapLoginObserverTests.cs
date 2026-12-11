@@ -50,7 +50,7 @@ public sealed class InfisicalLdapLoginObserverTests
         var attempt = Attempt();
         var directory = await Open(observer, attempt);
         var first = await observer.ArmAsync(Login(directory, "first"), CancellationToken.None);
-        var issued = await observer.CompleteAsync(first, DispatchEvidence.Applied, SecretStatus.Success, CancellationToken.None);
+        var issued = await observer.CompleteAsync(first, DispatchEvidence.Applied, null, CancellationToken.None);
         await Assert.That(issued.TokenMetadataId).IsEqualTo(Id);
         await Assert.That(issued.LastLoginAt).IsEqualTo(Clock.AddSeconds(1));
         var rotation = await observer.RotateAsync(directory, CancellationToken.None);
@@ -58,14 +58,14 @@ public sealed class InfisicalLdapLoginObserverTests
         await Assert.That(async () => await observer.RotateAsync(directory, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
         var old = await observer.ArmAsync(Login(directory, "old"), CancellationToken.None);
-        var denied = await observer.CompleteAsync(old, DispatchEvidence.Rejected, SecretStatus.Denied, CancellationToken.None);
+        var denied = await observer.CompleteAsync(old, DispatchEvidence.Rejected, SecretErrorCategory.Denied, CancellationToken.None);
         await Assert.That(denied.ServiceBindAccepted).IsFalse();
         await Assert.That(denied.UserBindAttempted).IsFalse();
         var wrong = await observer.ArmAsync(Login(directory, "wrong", LdapServiceCredential.Rotated, true), CancellationToken.None);
-        var userDenied = await observer.CompleteAsync(wrong, DispatchEvidence.Rejected, SecretStatus.Denied, CancellationToken.None);
+        var userDenied = await observer.CompleteAsync(wrong, DispatchEvidence.Rejected, SecretErrorCategory.Denied, CancellationToken.None);
         await Assert.That(userDenied.ServiceBindAccepted && userDenied.UserBindAttempted && !userDenied.UserBindAccepted).IsTrue();
         var current = await observer.ArmAsync(Login(directory, "current", LdapServiceCredential.Rotated), CancellationToken.None);
-        await observer.CompleteAsync(current, DispatchEvidence.Applied, SecretStatus.Success, CancellationToken.None);
+        await observer.CompleteAsync(current, DispatchEvidence.Applied, null, CancellationToken.None);
         var visibility = await observer.SealAsync(directory, CancellationToken.None);
         await Assert.That(visibility.LoginEvents).IsEqualTo(4);
         await Assert.That(async () => await observer.ArmAsync(Login(directory, "late"), CancellationToken.None))
@@ -95,7 +95,7 @@ public sealed class InfisicalLdapLoginObserverTests
         var directory = await Open(observer, attempt);
         var first = await observer.ArmAsync(Login(directory, "first"), CancellationToken.None);
         var observed = await observer.CompleteAsync(first, DispatchEvidence.Applied,
-            SecretStatus.Success, CancellationToken.None);
+            null, CancellationToken.None);
         DateTimeOffset prior = observed.LastLoginAt.GetValueOrDefault();
         service.Change = (route, facts) =>
         {
@@ -108,12 +108,12 @@ public sealed class InfisicalLdapLoginObserverTests
         if (accepted)
         {
             var result = await observer.CompleteAsync(arm, DispatchEvidence.Applied,
-                SecretStatus.Success, CancellationToken.None);
+                null, CancellationToken.None);
             await Assert.That(result.LastLoginAt).IsEqualTo(prior);
         }
         else
             await Assert.That(async () => await observer.CompleteAsync(arm, DispatchEvidence.Applied,
-                SecretStatus.Success, CancellationToken.None)).Throws<NativeCaseFailureException>();
+                null, CancellationToken.None)).Throws<NativeCaseFailureException>();
         await observer.CloseAsync(attempt, CancellationToken.None);
     }
 
@@ -146,10 +146,10 @@ public sealed class InfisicalLdapLoginObserverTests
     }
 
     [Test]
-    [Arguments(DispatchEvidence.NotDispatched, SecretStatus.Invalid)]
-    [Arguments(DispatchEvidence.Rejected, SecretStatus.Denied)]
-    [Arguments(DispatchEvidence.PossiblyDispatched, SecretStatus.Unknown)]
-    public async Task FailedLoginHasNoIssuedMetadata(DispatchEvidence receipt, SecretStatus status)
+    [Arguments(DispatchEvidence.NotDispatched, SecretErrorCategory.Invalid)]
+    [Arguments(DispatchEvidence.Rejected, SecretErrorCategory.Denied)]
+    [Arguments(DispatchEvidence.PossiblyDispatched, SecretErrorCategory.Unknown)]
+    public async Task FailedLoginHasNoIssuedMetadata(DispatchEvidence receipt, SecretErrorCategory? status)
     {
         using var service = new Service();
         var observer = service.Observer();
@@ -377,14 +377,14 @@ public sealed class InfisicalLdapLoginObserverTests
             .Throws<NativeCaseFailureException>();
         var arm = await observer.ArmAsync(Login(directory), CancellationToken.None);
         await Assert.That(async () => await observer.CompleteAsync(arm with { }, DispatchEvidence.Applied,
-            SecretStatus.Success, CancellationToken.None)).Throws<NativeCaseFailureException>();
+            null, CancellationToken.None)).Throws<NativeCaseFailureException>();
         await Assert.That(async () => await observer.SealAsync(directory, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
         await Assert.That(async () => await observer.ArmTemplateAsync(Template(directory), CancellationToken.None))
             .Throws<NativeCaseFailureException>();
         await Assert.That(async () => await observer.RotateAsync(directory, CancellationToken.None))
             .Throws<NativeCaseFailureException>();
-        await observer.CompleteAsync(arm, DispatchEvidence.Applied, SecretStatus.Success, CancellationToken.None);
+        await observer.CompleteAsync(arm, DispatchEvidence.Applied, null, CancellationToken.None);
         await Assert.That(async () => await observer.ArmAsync(Login(directory), CancellationToken.None))
             .Throws<NativeCaseFailureException>();
         var template = await observer.ArmTemplateAsync(Template(directory), CancellationToken.None);
@@ -417,13 +417,13 @@ public sealed class InfisicalLdapLoginObserverTests
     }
 
     [Test]
-    [Arguments(DispatchEvidence.Pending, SecretStatus.Pending)]
-    [Arguments(DispatchEvidence.Conflict, SecretStatus.Conflict)]
-    [Arguments((DispatchEvidence)99, SecretStatus.Denied)]
-    [Arguments(DispatchEvidence.Applied, SecretStatus.Denied)]
-    [Arguments(DispatchEvidence.Rejected, SecretStatus.Success)]
-    [Arguments(DispatchEvidence.PossiblyDispatched, (SecretStatus)99)]
-    public async Task InvalidLoginReceiptAndStatusDoNotDispatch(DispatchEvidence receipt, SecretStatus status)
+    [Arguments(DispatchEvidence.Pending, SecretErrorCategory.Pending)]
+    [Arguments(DispatchEvidence.Conflict, SecretErrorCategory.Conflict)]
+    [Arguments((DispatchEvidence)99, SecretErrorCategory.Denied)]
+    [Arguments(DispatchEvidence.Applied, SecretErrorCategory.Denied)]
+    [Arguments(DispatchEvidence.Rejected, null)]
+    [Arguments(DispatchEvidence.PossiblyDispatched, (SecretErrorCategory)99)]
+    public async Task InvalidLoginReceiptAndStatusDoNotDispatch(DispatchEvidence receipt, SecretErrorCategory? status)
     {
         using var service = new Service();
         var observer = service.Observer();
@@ -467,7 +467,7 @@ public sealed class InfisicalLdapLoginObserverTests
         var directory = await Open(observer, attempt);
         var arm = await observer.ArmAsync(Login(directory, wrongUser: true), CancellationToken.None);
         await Assert.That(async () => await observer.CompleteAsync(arm, DispatchEvidence.Rejected,
-            SecretStatus.Denied, CancellationToken.None)).Throws<NativeCaseFailureException>();
+            SecretErrorCategory.Denied, CancellationToken.None)).Throws<NativeCaseFailureException>();
         service.Change = null;
         await observer.CloseAsync(attempt, CancellationToken.None);
     }
@@ -518,7 +518,7 @@ public sealed class InfisicalLdapLoginObserverTests
         var attempt = Attempt();
         var directory = await Open(observer, attempt);
         var first = await observer.ArmAsync(Login(directory, "first"), CancellationToken.None);
-        var completed = await observer.CompleteAsync(first, DispatchEvidence.Applied, SecretStatus.Success, CancellationToken.None);
+        var completed = await observer.CompleteAsync(first, DispatchEvidence.Applied, null, CancellationToken.None);
         service.Change = (route, facts) =>
         {
             if (route == "arm")
@@ -536,7 +536,7 @@ public sealed class InfisicalLdapLoginObserverTests
         await Assert.That(async () =>
         {
             var second = await observer.ArmAsync(Login(directory, "second"), CancellationToken.None);
-            await observer.CompleteAsync(second, DispatchEvidence.Applied, SecretStatus.Success, CancellationToken.None);
+            await observer.CompleteAsync(second, DispatchEvidence.Applied, null, CancellationToken.None);
         }).Throws<NativeCaseFailureException>();
         service.Change = null;
         await observer.CloseAsync(attempt, CancellationToken.None);
@@ -670,7 +670,7 @@ public sealed class InfisicalLdapLoginObserverTests
         {
             var arm = await observer.ArmAsync(Login(directory), CancellationToken.None);
             if (route != "arm")
-                await observer.CompleteAsync(arm, DispatchEvidence.Applied, SecretStatus.Success, CancellationToken.None);
+                await observer.CompleteAsync(arm, DispatchEvidence.Applied, null, CancellationToken.None);
             if (route == "seal") await observer.SealAsync(directory, CancellationToken.None);
         }
     }
@@ -765,7 +765,7 @@ public sealed class InfisicalLdapLoginObserverTests
                     case "complete":
                         var arm = body.GetProperty("arm").Deserialize<LdapLoginArm>(Json)!;
                         var receipt = body.GetProperty("receipt").Deserialize<DispatchEvidence>(Json);
-                        var status = body.GetProperty("status").Deserialize<SecretStatus>(Json);
+                        var status = body.GetProperty("status").Deserialize<SecretErrorCategory?>(Json);
                         bool dispatched = receipt != DispatchEvidence.NotDispatched;
                         bool serviceAccepted = dispatched && arm.Attempt.ServiceCredential == activeCredential;
                         bool userAccepted = serviceAccepted && !arm.Attempt.WrongUser;

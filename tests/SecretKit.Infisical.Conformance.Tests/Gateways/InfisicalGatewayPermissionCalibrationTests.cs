@@ -104,7 +104,7 @@ public sealed class InfisicalGatewayPermissionCalibrationTests
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
                     if (setup) await Assert.That(result is { IsSuccess: true }).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {
@@ -134,7 +134,7 @@ public sealed class InfisicalGatewayPermissionCalibrationTests
                 var authority = new ManagementAuthority(client.Authority, tokens, organization);
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
                 bool allowed = row.Control == "selected" && (after && applied ? row.Action == action : !create && row.Action != action);
-                await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied);
+                await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
                 await Assert.That(receipt.Evidence).IsEqualTo(allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected);
                 await Assert.That(tokens.Hash).IsEqualTo(actor.CredentialHash);
                 if (allowed) returned.Add(row.Key, result.Value);

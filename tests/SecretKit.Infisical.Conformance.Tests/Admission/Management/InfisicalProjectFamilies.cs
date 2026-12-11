@@ -543,7 +543,7 @@ internal sealed class ProjectFamilyContext
             {
                 Probe.Contract(applied ? result.IsSuccess && match(result.Value) &&
                     (receipt is null || receipt.Evidence == DispatchEvidence.Applied) :
-                    result.Status == SecretStatus.Denied && (receipt is null || receipt.Evidence == DispatchEvidence.Rejected),
+                    result.Error?.Category == SecretErrorCategory.Denied && (receipt is null || receipt.Evidence == DispatchEvidence.Rejected),
                     NativeFailure.ContractMismatch);
             }
             finally { if (result.IsSuccess && result.Value is IDisposable owned) owned.Dispose(); }

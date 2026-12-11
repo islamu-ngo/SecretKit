@@ -25,13 +25,13 @@ public sealed class InfisicalDatabaseFamilyTests
         string name = ProjectFamilyContext.FreshName();
         var created = await c.ExecuteAsync(() => ProjectOperations.CreateProject(Org, name, name,
             createDefaultEnvironments: false), NativeIdentityRole.Setup, CancellationToken.None);
-        await Assert.That(created.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(created.IsSuccess).IsTrue();
         var found = await c.ExecuteAsync(() => ProjectOperations.GetProjectBySlug(Org, name),
             NativeIdentityRole.Observer, CancellationToken.None);
-        await Assert.That(found.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(found.IsSuccess).IsTrue();
         var deleted = await c.ExecuteAsync(() => ProjectOperations.DeleteProject(Org, created.Value.Id),
             NativeIdentityRole.Setup, CancellationToken.None);
-        await Assert.That(deleted.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(deleted.IsSuccess).IsTrue();
         var absent = await c.ExecuteAsync(() => ProjectOperations.GetProject(Org, created.Value.Id),
             NativeIdentityRole.Observer, CancellationToken.None);
         await Assert.That(await c.AbsentAsync(absent, () => ProjectOperations.ListProjects(Org),

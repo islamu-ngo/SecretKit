@@ -167,7 +167,7 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                     try { result = await execution; }
                     catch (OperationCanceledException) when (!deadline.IsCancellationRequested) { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
-                    return new(original.Evidence, result?.Status, cancelled, request.Target.SecondaryId);
+                    return new(original.Evidence, result?.Error?.Category, cancelled, request.Target.SecondaryId);
                 }
                 finally
                 {
@@ -202,7 +202,7 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                     var result = await authentication.LoginAsync(proof, receipt, deadline.Token);
                     using var login = result.IsSuccess ? result.Value : null;
                     await Assert.That(allowed ? result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied :
-                        result.Status == SecretStatus.Denied && receipt.Evidence == DispatchEvidence.Rejected).IsTrue();
+                        result.Error?.Category == SecretErrorCategory.Denied && receipt.Evidence == DispatchEvidence.Rejected).IsTrue();
                     var reads = new List<WorkloadTransitionRead>();
                     string? hash = null;
                     if (login is not null)
@@ -238,7 +238,7 @@ public sealed class InfisicalWorkloadTransitionCalibrationTests
                 var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
                     new InfisicalSecretAddress(canary.Project, "witness", "/", canary.CanaryKey)), deadline.Token);
                 using var read = result.IsSuccess ? result.Value : null;
-                await Assert.That(allowed ? read is not null && WorkloadTransitionContract.SameMaterial(read.Material, canary.CanaryValue) : result.Status == SecretStatus.Denied).IsTrue();
+                await Assert.That(allowed ? read is not null && WorkloadTransitionContract.SameMaterial(read.Material, canary.CanaryValue) : result.Error?.Category == SecretErrorCategory.Denied).IsTrue();
             }
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }

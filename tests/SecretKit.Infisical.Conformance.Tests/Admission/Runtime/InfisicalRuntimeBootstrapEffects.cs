@@ -120,7 +120,7 @@ internal static class InfisicalRuntimeBootstrapEffects
             {
                 var settled = await sharedWaiter!;
                 probe.Contract(interruptionFixture!.AcceptedLogin() &&
-                    settled is { Status: SecretStatus.Unknown, Reason: SecretFailureReason.TransportFailure } &&
+                    settled.Error?.Code == SecretErrorCode.DispatchTransportFailure &&
                     !pending.IsAuthenticated && acquired == 1,
                     NativeFailure.ContractMismatch);
                 await pending.StopAsync();
@@ -135,13 +135,13 @@ internal static class InfisicalRuntimeBootstrapEffects
         }
 
         var outcome = dispatch.Outcome!;
-        probe.Contract(outcome.Status == (denied ? SecretStatus.Denied : SecretStatus.Success) &&
+        probe.Contract(outcome.Error?.Category == (denied ? SecretErrorCategory.Denied : null) &&
             receipt?.Evidence == (denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied), NativeFailure.ContractMismatch);
         if (!deferred) await AssertOpenCannotReplayAsync(receipt!);
         else
         {
             var latched = await pending!.EnsureAuthenticatedAsync(token);
-            probe.Contract(latched.Status == outcome.Status && ReferenceEquals(pending.OpeningAttempt, attempt) &&
+            probe.Contract(latched.Error?.Category == outcome.Error?.Category && ReferenceEquals(pending.OpeningAttempt, attempt) &&
                 ReferenceEquals(attempt.LoginReceipt, receipt) && acquired == 1 &&
                 (!latched.IsSuccess || ReferenceEquals(pending, latched.Value)), NativeFailure.ContractMismatch);
         }
@@ -186,7 +186,7 @@ internal static class InfisicalRuntimeBootstrapEffects
             var second = pending.EnsureAuthenticatedAsync(ct).AsTask();
             release.SetResult();
             var joined = await Task.WhenAll(first, second);
-            probe.Contract(joined[0].Status == joined[1].Status &&
+            probe.Contract(joined[0].Error?.Category == joined[1].Error?.Category &&
                 (!joined[0].IsSuccess || ReferenceEquals(joined[0].Value, joined[1].Value)), NativeFailure.ContractMismatch);
             return joined[0];
         }
@@ -196,7 +196,7 @@ internal static class InfisicalRuntimeBootstrapEffects
             var repeat = await InfisicalRuntimeSession.OpenUniversalAsync(options, secret, attempt,
                 new CancellationToken(canceled: true));
             await using var unexpected = repeat.IsSuccess ? repeat.Value : null;
-            probe.Contract(repeat.Status == SecretStatus.Invalid && ReferenceEquals(attempt.LoginReceipt, original),
+            probe.Contract(repeat.Error?.Category == SecretErrorCategory.Invalid && ReferenceEquals(attempt.LoginReceipt, original),
                 NativeFailure.ContractMismatch);
         }
     }

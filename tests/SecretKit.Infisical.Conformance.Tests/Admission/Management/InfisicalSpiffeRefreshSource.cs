@@ -57,7 +57,7 @@ internal sealed record SpiffeRefreshArm(
 
 internal sealed record SpiffeRefreshReceipt(
     [property: JsonRequired] DispatchEvidence Evidence,
-    [property: JsonRequired] SecretStatus Status,
+    [property: JsonRequired] SecretErrorCategory? Status,
     [property: JsonRequired] bool Cancelled);
 
 internal sealed record SpiffeRefreshSettlement(

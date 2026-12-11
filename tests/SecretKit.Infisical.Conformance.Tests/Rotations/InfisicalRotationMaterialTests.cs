@@ -116,7 +116,7 @@ public sealed class InfisicalRotationMaterialTests
         using var capability = SecretMaterial.FromText(input.SetupCapability);
         // Root and Recover/Release ownership are retained BEFORE calling Open.
         bool readAttempted = false;
-        SecretStatus? observedStatus = null;
+        SecretErrorCategory? observedStatus = null;
         RotationMaterialWindow? acceptedWindow = null;
         try
         {
@@ -133,8 +133,8 @@ public sealed class InfisicalRotationMaterialTests
             readAttempted = true;
             var got = await client.GetAsync(new(authority, new InfisicalRotationAddress(input.ProjectId,
                 input.Environment, input.Folder, profile, input.RotationId)));
-            observedStatus = got.Status;
-            await Assert.That(got.Status).IsEqualTo(SecretStatus.Success);
+            observedStatus = got.Error?.Category;
+            await Assert.That(got.IsSuccess).IsTrue();
             await using var consumer = fixture.Consumer(environment, NativeIdentityRole.Runtime);
             using var actual = await RotationMaterialPacket.ReadAsync(consumer, input, false, CancellationToken.None);
             using var wrong = actual.Wrong();
@@ -145,7 +145,7 @@ public sealed class InfisicalRotationMaterialTests
             await Assert.That(auth.Recheck).IsEqualTo(BackendAuthentication.Accepted);
             await Assert.That(auth.AllowedActions.SequenceEqual(input.AllowedActions) &&
                 auth.DeniedActions.SequenceEqual(input.DeniedActions)).IsTrue();
-            var window = await source.CompleteAsync(arm, got.Status, CancellationToken.None);
+            var window = await source.CompleteAsync(arm, got.Error?.Category, CancellationToken.None);
             acceptedWindow = window;
             await Assert.That(window.OriginalSettled && window.ExcludesLateWork &&
                 window.IndependentReadWindow && window.ConfigurationUnchanged &&
@@ -370,9 +370,9 @@ public sealed class InfisicalRotationMaterialTests
         using var capability = SecretMaterial.FromText(input.SetupCapability);
         await source.OpenAsync(root, packet, capability, CancellationToken.None);
         var recovery = await source.RecoverAsync(root, CancellationToken.None);
-        await Assert.That(() => RotationMaterialRelease.Admit(root, recovery, readAttempted: true, observedStatus: SecretStatus.Success))
+        await Assert.That(() => RotationMaterialRelease.Admit(root, recovery, readAttempted: true, observedStatus: null))
             .Throws<NativeCaseFailureException>();
-        await Assert.That(() => RotationMaterialRelease.Admit(root, recovery, readAttempted: true, observedStatus: SecretStatus.Denied))
+        await Assert.That(() => RotationMaterialRelease.Admit(root, recovery, readAttempted: true, observedStatus: SecretErrorCategory.Denied))
             .Throws<NativeCaseFailureException>();
         var release = RotationMaterialRelease.Admit(root, recovery, readAttempted: false);
         await source.ReleaseAsync(root, release, CancellationToken.None);
@@ -533,13 +533,13 @@ public sealed class InfisicalRotationMaterialTests
         var result = await client.GetAsync(new(authority, new InfisicalRotationAddress(input.ProjectId,
             input.Environment, input.Folder, input.Profile, input.RotationId)));
         boundary.Disarm();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(boundary.Reached.Task.IsCompletedSuccessfully).IsTrue();
         await Assert.That(fixture.MetadataReads).IsEqualTo(1);
         await using var consumer = fixture.Consumer(environment, NativeIdentityRole.Runtime);
         using var actual = await RotationMaterialPacket.ReadAsync(consumer, input, false, CancellationToken.None);
         await trial.AuthenticateAsync(actual, CancellationToken.None);
-        await trial.CompleteAsync(result.Status, CancellationToken.None);
+        await trial.CompleteAsync(result.Error?.Category, CancellationToken.None);
         await trial.DisposeAsync();
         await Assert.That(fixture.MetadataReads).IsEqualTo(1);
         await Assert.That(fixture.Residual).IsEqualTo(0);
@@ -619,7 +619,7 @@ public sealed class InfisicalRotationMaterialTests
             var result = await inner.AuthenticateAsync(arm, actual, wrong, token);
             return stage == "authenticate" ? result with { Stamp = Change(result.Stamp) } : result;
         }
-        public async ValueTask<RotationMaterialWindow> CompleteAsync(RotationMaterialArm arm, SecretStatus status, CancellationToken token)
+        public async ValueTask<RotationMaterialWindow> CompleteAsync(RotationMaterialArm arm, SecretErrorCategory? status, CancellationToken token)
         {
             var result = await inner.CompleteAsync(arm, status, token);
             return stage == "complete" ? result with { Stamp = Change(result.Stamp) } : result;

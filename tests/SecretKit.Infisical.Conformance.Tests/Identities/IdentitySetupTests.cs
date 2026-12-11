@@ -64,15 +64,15 @@ public sealed class IdentitySetupTests
         var writeTarget = new SecretReference(writer.Authority, new InfisicalSecretAddress(project.Id, "dev", "/", key));
         var writeReceipt = writer.CreateReceipt(writeTarget);
         var written = await writerSecrets.CreateAsync(writeTarget, material, writeReceipt, deadline.Token);
-        Require(written.Status, "machine-secret-create", writeReceipt.Evidence);
+        Require(written.Error?.Category, "machine-secret-create", writeReceipt.Evidence);
         var otherWriteTarget = new SecretReference(writer.Authority,
             new InfisicalSecretAddress(otherProject.Id, "dev", "/", key));
         var otherWriteReceipt = writer.CreateReceipt(otherWriteTarget);
         var otherWritten = await writerSecrets.CreateAsync(otherWriteTarget, otherMaterial, otherWriteReceipt, deadline.Token);
-        Require(otherWritten.Status, "isolation-secret-create", otherWriteReceipt.Evidence);
+        Require(otherWritten.Error?.Category, "isolation-secret-create", otherWriteReceipt.Evidence);
         var runtimeTarget = new SecretReference(reader.Authority, new InfisicalSecretAddress(project.Id, "dev", "/", key));
         var read = await readerSecrets.ReadAsync(runtimeTarget, deadline.Token);
-        Require(read.Status, "restricted-runtime-read", DispatchEvidence.NotDispatched);
+        Require(read.Error?.Category, "restricted-runtime-read", DispatchEvidence.NotDispatched);
         using var observed = read.Value;
         if (observed.Material.Reveal() != material.Reveal())
             throw new InvalidOperationException("Owned runtime material did not match.");
@@ -80,17 +80,17 @@ public sealed class IdentitySetupTests
             new InfisicalSecretAddress(project.Id, "dev", "/", "SDK_DENIED_WRITE"));
         var actualDeniedReceipt = reader.CreateReceipt(selectedDeniedWrite);
         var actualDenied = await readerSecrets.CreateAsync(selectedDeniedWrite, material, actualDeniedReceipt, deadline.Token);
-        await Assert.That(actualDenied.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(actualDenied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(actualDeniedReceipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
         var deniedRead = await new InfisicalSecretClient(deniedReader).ReadAsync(new SecretReference(deniedReader.Authority,
             new InfisicalSecretAddress(project.Id, "dev", "/", key)), deadline.Token);
-        await Assert.That(deniedRead.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(deniedRead.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         var wrongProjectRead = await readerSecrets.ReadAsync(new SecretReference(reader.Authority,
             new InfisicalSecretAddress(otherProject.Id, "dev", "/", key)), deadline.Token);
-        await Assert.That(wrongProjectRead.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(wrongProjectRead.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That((await readerSecrets.ReadAsync(new SecretReference(writer.Authority,
-            new InfisicalSecretAddress(project.Id, "dev", "/", key)), deadline.Token)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+            new InfisicalSecretAddress(project.Id, "dev", "/", key)), deadline.Token)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipts.All(receipt => receipt.Evidence == DispatchEvidence.Applied)).IsTrue();
         Console.WriteLine("OWNED_MACHINE_ACTORS_AND_SCOPE_PASSED");
         if (scenario == OwnedConformanceScenario.Authentication)
@@ -198,7 +198,7 @@ public sealed class IdentitySetupTests
                 throw new InvalidOperationException("Universal configuration did not report a client identifier.");
             var login = await authentication.LoginAsync(clientId, secret.ClientSecret, loginReceipt,
                 cancellationToken: deadline.Token);
-            Require(login.Status, "universal-login", loginReceipt.Evidence);
+            Require(login.Error?.Category, "universal-login", loginReceipt.Evidence);
             using var issued = login.Value;
             return new SelectedTokens(issued.Token.Material, identity.Id);
         }
@@ -210,7 +210,7 @@ public sealed class IdentitySetupTests
             receipts.Add(receipt);
             var result = await management.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target),
                 receipt, deadline.Token);
-            Require(result.Status, step, receipt.Evidence);
+            Require(result.Error?.Category, step, receipt.Evidence);
             return result.Value;
         }
 
@@ -235,9 +235,9 @@ public sealed class IdentitySetupTests
 
     private static string Required(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
         ? value : throw new InvalidOperationException("Missing explicit owned conformance injection.");
-    private static void Require(SecretStatus status, string step, DispatchEvidence evidence)
+    private static void Require(SecretErrorCategory? status, string step, DispatchEvidence evidence)
     {
-        if (status != SecretStatus.Success)
+        if (status != null)
             throw new InvalidOperationException($"Owned conformance {step}: {status}; evidence: {evidence}.");
     }
 

@@ -113,7 +113,7 @@ public sealed class InfisicalProjectTemplatePermissionCalibrationTests
                     try { result = await execution; } catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
                     if (setup) await Assert.That(result is { IsSuccess: true }).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {
@@ -144,7 +144,7 @@ public sealed class InfisicalProjectTemplatePermissionCalibrationTests
                 submitted.Add(row.Key, request.Target.SecondaryId ?? ProjectTemplatePermissionContract.RawHash([]));
                 var response = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
                 bool allow = row.Control == "selected" && (after && applied ? row.Action == action : !create && (int)row.Action == ((int)action + 1) % 4);
-                await Assert.That(response.Status).IsEqualTo(allow ? SecretStatus.Success : SecretStatus.Denied);
+                await Assert.That(response.Error?.Category).IsEqualTo(allow ? null : SecretErrorCategory.Denied);
                 await Assert.That(tokens.Hash).IsEqualTo(actor.CredentialHash);
                 if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(allow ? DispatchEvidence.Applied : DispatchEvidence.Rejected);
                 if (allow) returned.Add(row.Key, response.Value);

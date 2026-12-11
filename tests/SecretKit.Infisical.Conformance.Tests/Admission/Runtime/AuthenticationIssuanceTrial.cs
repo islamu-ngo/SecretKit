@@ -189,7 +189,7 @@ internal sealed class AuthenticationIssuanceTrial : IAsyncDisposable
             var result = await new InfisicalSecretClient(client).ReadAsync(new(client.Authority,
                 new InfisicalSecretAddress(root.Project, root.Environment, root.Folder, name)), token);
             using SecretRead? read = result.IsSuccess ? result.Value : null;
-            Require(result.Status == (allowed ? SecretStatus.Success : SecretStatus.Denied) &&
+            Require(result.Error?.Category == (allowed ? null : SecretErrorCategory.Denied) &&
                 (!allowed || AuthenticationIssuanceContract.EqualWitness(valueWitness,
                     AuthenticationIssuanceContract.Witness(root, key, read!.Material, "canary"))), "effect-mismatch");
         }

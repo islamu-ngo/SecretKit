@@ -119,20 +119,21 @@ internal sealed class ProxyPermissionPlan
     internal bool InitiallyPresent(ProxyPermissionRow row) => row.Action != ProxyPermissionAction.Create;
     internal ProxyPermissionState Snapshot(ProxyPermissionRow row, ProxyPermissionIssued issued, ProxiedServiceSummary value, int version)
     {
-        ProxyPermissionContract.Require(value.HasIsEnabled && value.IsEnabled is not null && value.HasCredentials && value.Credentials.Count == 2, "effect-mismatch");
+        ProxyPermissionContract.Require(value.IsEnabled is { IsPresent: true, IsNull: false } &&
+            value.Credentials is { IsPresent: true, IsNull: false } && value.Credentials.Value.Count == 2, "effect-mismatch");
         ProxyPermissionCredentialState Credential(int slot)
         {
-            var c = value.Credentials[slot];
+            var c = value.Credentials.Value[slot];
             ProxyPermissionContract.Require(c.Role == "credential-substitution" && c.ServiceId == value.Id &&
-                c.HasSecretKey && c.SecretKey is not null && c.HasPlaceholderKey && c.PlaceholderKey is not null &&
-                c.HasPlaceholderValue && c.PlaceholderValue is not null && c.HasSubstitutionSurfaces && c.SubstitutionSurfaces is not null &&
-                c.HasDynamicSecretName && c.DynamicSecretName is null && c.HasDynamicSecretField && c.DynamicSecretField is null &&
-                c.HasHeaderName && c.HeaderName is null && c.HasHeaderPrefix && c.HeaderPrefix is null && c.HasHeaderPurpose && c.HeaderPurpose is null, "effect-mismatch");
-            return new(slot, c.Id, c.ServiceId, CredentialFingerprint(c.SecretKey!, c.PlaceholderKey!,
-                ProxyPermissionContract.Hash(c.PlaceholderValue!.Reveal()), string.Join(",", c.SubstitutionSurfaces!)));
+                c.SecretKey is { IsPresent: true, IsNull: false } && c.PlaceholderKey is { IsPresent: true, IsNull: false } &&
+                c.PlaceholderValue is { IsPresent: true, IsNull: false } && c.SubstitutionSurfaces is { IsPresent: true, IsNull: false } &&
+                c.DynamicSecretName.IsNull && c.DynamicSecretField.IsNull &&
+                c.HeaderName.IsNull && c.HeaderPrefix.IsNull && c.HeaderPurpose.IsNull, "effect-mismatch");
+            return new(slot, c.Id, c.ServiceId, CredentialFingerprint(c.SecretKey.Value, c.PlaceholderKey.Value,
+                ProxyPermissionContract.Hash(c.PlaceholderValue.Value.Reveal()), string.Join(",", c.SubstitutionSurfaces.Value)));
         }
         return new(row.Key, value.Id, issued.Id(row.Organization), issued.Id(row.Project), value.Name, value.HostPattern,
-            row.Environment, row.SecretPath, value.FolderId, value.IsEnabled!.Value, version, Credential(0), Credential(1));
+            row.Environment, row.SecretPath, value.FolderId, value.IsEnabled.Value, version, Credential(0), Credential(1));
     }
 }
 

@@ -177,7 +177,7 @@ internal sealed record OrganizationUserArm(
     [property: JsonRequired] bool ExclusiveIngress,
     [property: JsonRequired] int MaximumOriginalRequests);
 
-internal sealed record OrganizationUserReceipt(DispatchEvidence Evidence, SecretStatus? Status, bool Cancelled);
+internal sealed record OrganizationUserReceipt(DispatchEvidence Evidence, SecretErrorCategory? Status, bool Cancelled);
 
 internal sealed record OrganizationUserFence(
     [property: JsonRequired] OrganizationUserStamp Stamp,

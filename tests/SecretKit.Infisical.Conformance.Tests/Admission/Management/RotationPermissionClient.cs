@@ -39,7 +39,8 @@ internal static class RotationPermissionClient
         RotationPermissionContract.Require(r is not null && p.RotationStatement is not null, "effect-mismatch");
         return new(s.Id, s.ProjectId, s.Environment, s.SecretPath, s.ConnectionId, s.Name, p.Username1, p.Username2,
             s.SecretsMapping.Username, s.SecretsMapping.Password, s.RotationInterval, s.RotateAtUtc.Hours,
-            s.RotateAtUtc.Minutes, s.IsAutoRotationEnabled == true, s.HasDescription, s.Description, r!.Length,
+            s.RotateAtUtc.Minutes, s.IsAutoRotationEnabled == true, s.Description.IsPresent,
+            s.Description is { IsPresent: true, IsNull: false } description ? description.Value : null, r!.Length,
             r.Digits, r.Lowercase, r.Symbols, r.Uppercase, r.AllowedSymbols ?? "",
             RotationPermissionContract.Hash(p.RotationStatement!.Reveal()), s.EnvironmentId, s.FolderId,
             profile);
@@ -62,7 +63,7 @@ internal static class RotationPermissionClient
             await using var native = new InfisicalRotationClient(client, authority);
             var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
             var result = await native.RotateSecretsAsync(target, receipt, cancellationToken: token);
-            return new(row, tokens.Hash, result.Status, null, receipt.Dispatch, [], true, []);
+            return new(row, tokens.Hash, result.Error?.Category, null, receipt.Dispatch, [], true, []);
         }
         if (row.SqlProfile == InfisicalRotationProfile.MysqlCredentials)
             return await MySqlAsync(env, root, row, tokens, token);
@@ -77,7 +78,7 @@ internal static class RotationPermissionClient
         using var editedStatement = SecretMaterial.FromText(RotationPermissionContract.Statement + " -- changed");
         using var editedParameters = new SqlRotationParameters(row.Username1, row.Username2,
             new(32, 3, 3, 3, 3, "!@#"), editedStatement);
-        RotationPermissionAttempt Result(SecretStatus status, ManagementReceipt? receipt,
+        RotationPermissionAttempt Result(SecretErrorCategory? status, ManagementReceipt? receipt,
             RotationPermissionConfiguration[] values, bool complete = true, string[]? hashes = null) =>
             new(row, tokens.Hash, status,
                 row.Action is RotationPermissionAction.Read or RotationPermissionAction.ReadGeneratedCredentials ? null : receipt?.Evidence,
@@ -93,19 +94,19 @@ internal static class RotationPermissionClient
         {
             using var request = PostgresSecretRotationOperations.List(root.Organization, row.Project);
             var (outcome, receipt) = await Send(request);
-            if (!outcome.IsSuccess) return Result(outcome.Status, receipt, []);
+            if (!outcome.IsSuccess) return Result(outcome.Error?.Category, receipt, []);
             using var value = outcome.Value;
-            return Result(outcome.Status, receipt, value.Items.Select(item => Value(item, InfisicalRotationProfile.PostgresCredentials)).ToArray(), value.IsComplete);
+            return Result(outcome.Error?.Category, receipt, value.Items.Select(item => Value(item, InfisicalRotationProfile.PostgresCredentials)).ToArray(), value.IsComplete);
         }
         if (row.Action == RotationPermissionAction.ReadGeneratedCredentials)
         {
             using var request = PostgresSecretRotationOperations.GetGeneratedCredentials(root.Organization, row.Address);
             var (outcome, receipt) = await Send(request);
-            if (!outcome.IsSuccess) return Result(outcome.Status, receipt, []);
+            if (!outcome.IsSuccess) return Result(outcome.Error?.Category, receipt, []);
             using var value = outcome.Value;
             RotationPermissionContract.Require(value.RotationId == row.Id.ToString() && value.Items.Count == 2 &&
                 value.ActiveIndex is 0 or 1, "effect-mismatch");
-            return Result(outcome.Status, receipt, [], hashes: value.Items.Select(x =>
+            return Result(outcome.Error?.Category, receipt, [], hashes: value.Items.Select(x =>
                 RotationPermissionContract.MaterialHash(x.Username.Reveal(), x.Password.Reveal())).ToArray());
         }
         using var operation = row.Action switch
@@ -123,9 +124,9 @@ internal static class RotationPermissionClient
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
         var (selected, original) = await Send(operation);
-        if (!selected.IsSuccess) return Result(selected.Status, original, []);
+        if (!selected.IsSuccess) return Result(selected.Error?.Category, original, []);
         using var summary = selected.Value;
-        return Result(selected.Status, original, [Value(summary, InfisicalRotationProfile.PostgresCredentials)]);
+        return Result(selected.Error?.Category, original, [Value(summary, InfisicalRotationProfile.PostgresCredentials)]);
     }
     private static async ValueTask<RotationPermissionAttempt> MySqlAsync(NativeEnvironment env,
         RotationPermissionRoot root, RotationPermissionRow row, RotationPermissionTokens tokens, CancellationToken token)
@@ -143,26 +144,26 @@ internal static class RotationPermissionClient
             return (await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, request.Target), receipt, token), receipt);
         }
-        RotationPermissionAttempt Result(SecretStatus status, ManagementReceipt? receipt,
+        RotationPermissionAttempt Result(SecretErrorCategory? status, ManagementReceipt? receipt,
             RotationPermissionConfiguration[] values, bool complete = true, string[]? material = null) =>
             new(row, tokens.Hash, status, receipt?.Evidence, null, values, complete, material ?? []);
         if (row.List)
         {
             using var request = MySqlSecretRotationOperations.List(root.Organization, row.Project);
             var (result, receipt) = await Send(request);
-            if (!result.IsSuccess) return Result(result.Status, receipt, []);
+            if (!result.IsSuccess) return Result(result.Error?.Category, receipt, []);
             using var list = result.Value;
-            return Result(result.Status, receipt, list.Items.Select(item => Value(item, InfisicalRotationProfile.MysqlCredentials)).ToArray(), list.IsComplete);
+            return Result(result.Error?.Category, receipt, list.Items.Select(item => Value(item, InfisicalRotationProfile.MysqlCredentials)).ToArray(), list.IsComplete);
         }
         if (row.Action == RotationPermissionAction.ReadGeneratedCredentials)
         {
             using var request = MySqlSecretRotationOperations.GetGeneratedCredentials(root.Organization, row.Address);
             var (result, receipt) = await Send(request);
-            if (!result.IsSuccess) return Result(result.Status, receipt, []);
+            if (!result.IsSuccess) return Result(result.Error?.Category, receipt, []);
             using var credentials = result.Value;
             RotationPermissionContract.Require(credentials.RotationId == row.Id.ToString() &&
                 credentials.Items.Count == 2 && credentials.ActiveIndex is 0 or 1, "effect-mismatch");
-            return Result(result.Status, receipt, [], material: credentials.Items.Select(p =>
+            return Result(result.Error?.Category, receipt, [], material: credentials.Items.Select(p =>
                 RotationPermissionContract.MaterialHash(p.Username.Reveal(), p.Password.Reveal())).ToArray());
         }
         using var operation = row.Action switch
@@ -180,9 +181,9 @@ internal static class RotationPermissionClient
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
         var (selected, original) = await Send(operation);
-        if (!selected.IsSuccess) return Result(selected.Status, original, []);
+        if (!selected.IsSuccess) return Result(selected.Error?.Category, original, []);
         using var summary = selected.Value;
-        return Result(selected.Status, original, [Value(summary, InfisicalRotationProfile.MysqlCredentials)]);
+        return Result(selected.Error?.Category, original, [Value(summary, InfisicalRotationProfile.MysqlCredentials)]);
     }
     private static async ValueTask<RotationPermissionAttempt> MsSqlAsync(NativeEnvironment env,
         RotationPermissionRoot root, RotationPermissionRow row, RotationPermissionTokens tokens, CancellationToken token)
@@ -200,26 +201,26 @@ internal static class RotationPermissionClient
             return (await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, request.Target), receipt, token), receipt);
         }
-        RotationPermissionAttempt Result(SecretStatus status, ManagementReceipt? receipt,
+        RotationPermissionAttempt Result(SecretErrorCategory? status, ManagementReceipt? receipt,
             RotationPermissionConfiguration[] values, bool complete = true, string[]? material = null) =>
             new(row, tokens.Hash, status, receipt?.Evidence, null, values, complete, material ?? []);
         if (row.List)
         {
             using var request = MsSqlSecretRotationOperations.List(root.Organization, row.Project);
             var (result, receipt) = await Send(request);
-            if (!result.IsSuccess) return Result(result.Status, receipt, []);
+            if (!result.IsSuccess) return Result(result.Error?.Category, receipt, []);
             using var list = result.Value;
-            return Result(result.Status, receipt, list.Items.Select(item => Value(item, InfisicalRotationProfile.MssqlCredentials)).ToArray(), list.IsComplete);
+            return Result(result.Error?.Category, receipt, list.Items.Select(item => Value(item, InfisicalRotationProfile.MssqlCredentials)).ToArray(), list.IsComplete);
         }
         if (row.Action == RotationPermissionAction.ReadGeneratedCredentials)
         {
             using var request = MsSqlSecretRotationOperations.GetGeneratedCredentials(root.Organization, row.Address);
             var (result, receipt) = await Send(request);
-            if (!result.IsSuccess) return Result(result.Status, receipt, []);
+            if (!result.IsSuccess) return Result(result.Error?.Category, receipt, []);
             using var credentials = result.Value;
             RotationPermissionContract.Require(credentials.RotationId == row.Id.ToString() &&
                 credentials.Items.Count == 2 && credentials.ActiveIndex is 0 or 1, "effect-mismatch");
-            return Result(result.Status, receipt, [], material: credentials.Items.Select(p =>
+            return Result(result.Error?.Category, receipt, [], material: credentials.Items.Select(p =>
                 RotationPermissionContract.MaterialHash(p.Username.Reveal(), p.Password.Reveal())).ToArray());
         }
         using var operation = row.Action switch
@@ -237,8 +238,8 @@ internal static class RotationPermissionClient
             _ => throw new NativeCaseFailureException("contract-mismatch")
         };
         var (selected, original) = await Send(operation);
-        if (!selected.IsSuccess) return Result(selected.Status, original, []);
+        if (!selected.IsSuccess) return Result(selected.Error?.Category, original, []);
         using var summary = selected.Value;
-        return Result(selected.Status, original, [Value(summary, InfisicalRotationProfile.MssqlCredentials)]);
+        return Result(selected.Error?.Category, original, [Value(summary, InfisicalRotationProfile.MssqlCredentials)]);
     }
 }

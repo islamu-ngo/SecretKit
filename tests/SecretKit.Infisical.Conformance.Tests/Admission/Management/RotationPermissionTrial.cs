@@ -147,7 +147,7 @@ internal sealed class RotationPermissionTrial : IAsyncDisposable
         Require(receipt.Evidence == (cancelled ? DispatchEvidence.NotDispatched : denied ? DispatchEvidence.Rejected :
             lost ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied) &&
             receipt.Cancelled == (cancelled || lost) &&
-            (receipt.Cancelled ? receipt.Status is null : receipt.Status == (denied ? SecretStatus.Denied : SecretStatus.Success)), "effect-mismatch");
+            (receipt.Cancelled ? receipt.Status is null : receipt.Status == (denied ? SecretErrorCategory.Denied : null)), "effect-mismatch");
         foreach (var signed in p.Requests)
         {
             var i = journals.Verify(signed, RotationPermissionJournal.Ingress, "original");
@@ -177,7 +177,7 @@ internal sealed class RotationPermissionTrial : IAsyncDisposable
     internal void Activated(RotationPermissionReceipt receipt)
     {
         Require(stage == 6 && activation is null && receipt.Evidence == receipt.Native.Evidence &&
-            receipt.Evidence == DispatchEvidence.Applied && receipt.Status == SecretStatus.Success && !receipt.Cancelled,
+            receipt.Evidence == DispatchEvidence.Applied && receipt.Status == null && !receipt.Cancelled,
             "effect-mismatch");
         activation = receipt;
     }
@@ -212,7 +212,7 @@ internal sealed class RotationPermissionTrial : IAsyncDisposable
             var a = attempts[n]; var r = a.Row; var d = decisions[n];
             bool allowed = RotationPermissionContract.Allowed(root, r, after, Outcome);
             var i = ingress.Single(x => x.Request == d.Request);
-            Require(a.Status == (allowed ? SecretStatus.Success : SecretStatus.Denied) &&
+            Require(a.Status == (allowed ? null : SecretErrorCategory.Denied) &&
                 i.Principal == r.Principal && !i.Bootstrap && i.TokenHash == a.TokenHash && i.Rotation == r.Id &&
                 i.Method == Method(r.Action) && i.Path == Path(r) && RotationPermissionContract.Text(i.BodyHash) &&
                 i.Authorized == allowed && d.Allowed == allowed && d.Principal == r.Principal &&

@@ -89,12 +89,12 @@ internal sealed record SettingsPermissionPacket(SettingsPermissionSigned[] Journ
     internal T[] Values<T>(SettingsPermissionJournal journal, string kind) => Journals.Single(j => j.Content.Journal == journal)
         .Content.Events.Where(e => e.Kind == kind).Select(e => e.Value.Deserialize<T>(SettingsPermissionContract.Options)!).ToArray();
 }
-internal sealed record SettingsPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record SettingsPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
 }
 internal sealed record SettingsPermissionRow(string Control, string Project, int Actor);
-internal sealed record SettingsPermissionAttempt(SettingsPermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record SettingsPermissionAttempt(SettingsPermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     ManagementReceipt Receipt, DispatchEvidence Evidence, string InputHash, ProjectSummary? Value);
 internal interface ISettingsPermissionSource
 {

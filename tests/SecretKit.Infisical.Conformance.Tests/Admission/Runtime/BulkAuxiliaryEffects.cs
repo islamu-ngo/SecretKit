@@ -98,7 +98,7 @@ internal static class BulkAuxiliaryEffects
             if (!dispatch.Cancelled)
             {
                 var outcome = dispatch.Outcome!;
-                probe.Contract(outcome.Status == input.Bulk.ExpectedStatus, NativeFailure.ContractMismatch);
+                probe.Contract(outcome.Error?.Category == input.Bulk.ExpectedStatus, NativeFailure.ContractMismatch);
                 if (outcome.IsSuccess)
                     probe.Contract(outcome.Value.AllApplied == input.Bulk.ExpectedAllApplied &&
                         outcome.Value.ApprovalPending == input.Bulk.ExpectedApprovalPending &&
@@ -224,7 +224,7 @@ internal static class BulkAuxiliaryEffects
             var rejected = await new InfisicalSecretClient(denied).ReadAsync(new(denied.Authority,
                 new InfisicalSecretAddress(root.ProjectId, root.Environment, root.Folder, row.Key)), token);
             if (rejected.IsSuccess) rejected.Value.Dispose();
-            probe.Contract(rejected.Status == SecretStatus.Denied, NativeFailure.ContractMismatch);
+            probe.Contract(rejected.Error?.Category == SecretErrorCategory.Denied, NativeFailure.ContractMismatch);
         }
     }
 
@@ -257,7 +257,7 @@ internal static class BulkAuxiliaryEffects
         using var derived = new BulkAuxiliaryExpectedRows(input, method, definition.Key.Case);
         BulkAuxiliaryContract.Require(BulkAuxiliaryContract.Equal(input.Expected, derived.Rows, false), "missing-input");
         if (definition.Key.Case == "denied-authority" ||
-            bulk.ExpectedStatus is not SecretStatus.Success)
+            bulk.ExpectedStatus is not null)
             BulkAuxiliaryContract.Require(BulkAuxiliaryContract.Equal(input.Expected, input.Baseline, false), "missing-input");
     }
 

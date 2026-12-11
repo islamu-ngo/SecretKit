@@ -34,7 +34,7 @@ public sealed class InfisicalAuthTemplatePermissionScopeTests
             {
                 var authority = new ManagementAuthority(client.Authority, tokens, root.Organization);
                 var result = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, get.Target), cancellationToken: deadline.Token);
-                await Assert.That(result.Status).IsEqualTo(attach ? SecretStatus.Denied : SecretStatus.Success);
+                await Assert.That(result.Error?.Category).IsEqualTo(attach ? SecretErrorCategory.Denied : null);
                 if (!attach) await Assert.That(result.Value.Id).IsEqualTo(trial.Issued.Id("selected"));
             }
             using (var tokens = new MemberPermissionTokens(trial.Issued.Actors[0].Credential))
@@ -42,7 +42,7 @@ public sealed class InfisicalAuthTemplatePermissionScopeTests
             {
                 var authority = new ManagementAuthority(client.Authority, tokens, root.Organization);
                 var result = await client.ExecuteAsync(usage, authority, authority.IssueGrant(usage.OperationId, usage.Target), cancellationToken: deadline.Token);
-                await Assert.That(result.Status).IsEqualTo(attach ? SecretStatus.Denied : SecretStatus.Success);
+                await Assert.That(result.Error?.Category).IsEqualTo(attach ? SecretErrorCategory.Denied : null);
                 if (!attach) await Assert.That(result.Value.IsComplete && result.Value.Items.Count == 0).IsTrue();
             }
             string foreign = trial.Issued.Id(AuthTemplatePermissionPlan.OtherOrganization);
@@ -54,7 +54,7 @@ public sealed class InfisicalAuthTemplatePermissionScopeTests
                 var result = await client.ExecuteAsync(misleading, authority, authority.IssueGrant(misleading.OperationId, misleading.Target), cancellationToken: deadline.Token);
                 // The provider still returns the actor's organization; SDK response
                 // validation rejects the foreign organization assertion.
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+                await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             }
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }

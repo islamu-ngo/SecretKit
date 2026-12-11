@@ -32,10 +32,10 @@ internal sealed record RotationMutationReceipt(
     [property: JsonRequired] InfisicalRotationAction Action,
     [property: JsonRequired] InfisicalRotationDispatch Dispatch,
     [property: JsonRequired] InfisicalRotationEffect Effect,
-    [property: JsonRequired] SecretStatus Status)
+    [property: JsonRequired] SecretErrorCategory? Status)
 {
     internal static RotationMutationReceipt Capture(RotationMutationRoot root,
-        InfisicalRotationReceipt receipt, SecretStatus status) =>
+        InfisicalRotationReceipt receipt, SecretErrorCategory? status) =>
         new(root.AttemptId, receipt.Action, receipt.Dispatch, receipt.Effect, status);
     public override string ToString() => "[RotationMutationReceipt]";
 }

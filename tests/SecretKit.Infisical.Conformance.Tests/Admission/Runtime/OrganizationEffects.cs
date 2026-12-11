@@ -230,7 +230,7 @@ internal static class OrganizationEffects
                 id = acknowledged.Id;
             }
             InfisicalImportPolicyFamilies.Result(dispatch, get ? null : receiptMain,
-                denied ? SecretStatus.Denied : SecretStatus.Success,
+                denied ? SecretErrorCategory.Denied : null,
                 InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
                     denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, p);
             string expectedSlug = update && i.ExpectedApplied && i.RenameSlug ? renamed : slug;
@@ -349,7 +349,7 @@ internal static class OrganizationEffects
                 var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "GET",
                     ct => new InfisicalInventoryClient(c).ListTagsAsync(target, i.MaximumItems, ct), token);
                 InfisicalImportPolicyFamilies.Result(dispatch, null,
-                    denied ? SecretStatus.Denied : SecretStatus.Success, default, p);
+                    denied ? SecretErrorCategory.Denied : null, default, p);
                 if (dispatch.Outcome is { IsSuccess: true } result)
                     p.Contract(result.Value.IsComplete &&
                         result.Value.Items.Select(t => t.Id).Distinct().Count() == result.Value.Items.Count &&
@@ -367,7 +367,7 @@ internal static class OrganizationEffects
                         delete ? new InfisicalPolicyClient(c).DeleteTagAsync(target, Authority(c, denied ? NativeIdentityRole.Denied : NativeIdentityRole.Runtime), receipt, ct) :
                         new InfisicalInventoryClient(c).GetTagAsync(target, ct), token);
                 InfisicalImportPolicyFamilies.Result(dispatch, create || update || delete ? receipt : null,
-                    denied ? SecretStatus.Denied : SecretStatus.Success,
+                    denied ? SecretErrorCategory.Denied : null,
                     InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
                         denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, p);
                 if (create && receipt.Evidence == DispatchEvidence.Applied && dispatch.Outcome is { IsSuccess: true } result)
@@ -467,7 +467,7 @@ internal static class OrganizationEffects
                 ct => new InfisicalPolicyClient(c).UpdateFoldersAsync(target,
                     [new(id!, renamed, i.Description, i.ClearDescription),
                         new(second.Value.Id, secondName + "-new", i.Description, i.ClearDescription)], authority, receipt, ct), token);
-            InfisicalImportPolicyFamilies.Result(dispatch, receipt, denied ? SecretStatus.Denied : SecretStatus.Success,
+            InfisicalImportPolicyFamilies.Result(dispatch, receipt, denied ? SecretErrorCategory.Denied : null,
                 InfisicalImportPolicyFamilies.Interrupted(d) || i.PartialBatch && !denied ? DispatchEvidence.PossiblyDispatched :
                     denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, p);
             if (dispatch.Outcome is { IsSuccess: true } result)
@@ -486,7 +486,7 @@ internal static class OrganizationEffects
             var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "POST",
                 ct => new InfisicalPolicyClient(c).MoveFolderAsync(target, new(i.Fixture.ProjectId, i.Fixture.Environment,
                     i.Fixture.EnvironmentId, destination), authority, receipt, ct), token);
-            InfisicalImportPolicyFamilies.Result(dispatch, receipt, denied ? SecretStatus.Denied : SecretStatus.Success,
+            InfisicalImportPolicyFamilies.Result(dispatch, receipt, denied ? SecretErrorCategory.Denied : null,
                 InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
                     denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, p);
         }
@@ -494,7 +494,7 @@ internal static class OrganizationEffects
         {
             var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "GET",
                 ct => new InfisicalInventoryClient(c).ListFoldersAsync(target, i.MaximumItems, i.Recursive, i.LastSecretModified, ct), token);
-            InfisicalImportPolicyFamilies.Result(dispatch, null, denied ? SecretStatus.Denied : SecretStatus.Success, default, p);
+            InfisicalImportPolicyFamilies.Result(dispatch, null, denied ? SecretErrorCategory.Denied : null, default, p);
             if (dispatch.Outcome is { IsSuccess: true } result)
                 p.Contract(result.Value.IsComplete &&
                     result.Value.Items.Select(folder => folder.Id).Distinct().Count() == result.Value.Items.Count &&
@@ -509,7 +509,7 @@ internal static class OrganizationEffects
                     get ? new InfisicalInventoryClient(c).GetFolderAsync(target, ct) : delete ?
                     new InfisicalPolicyClient(c).DeleteFolderAsync(target, authority, receipt, i.ForceDelete, ct) :
                     new InfisicalPolicyClient(c).UpdateFolderAsync(target, authority, receipt, i.Description, i.ClearDescription, ct), token);
-            InfisicalImportPolicyFamilies.Result(dispatch, get ? null : receipt, denied ? SecretStatus.Denied : SecretStatus.Success,
+            InfisicalImportPolicyFamilies.Result(dispatch, get ? null : receipt, denied ? SecretErrorCategory.Denied : null,
                 InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
                     denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, p);
             if (create && dispatch.Outcome is { IsSuccess: true } result) id = result.Value.Id;

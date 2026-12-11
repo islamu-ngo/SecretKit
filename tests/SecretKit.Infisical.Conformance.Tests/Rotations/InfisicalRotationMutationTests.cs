@@ -106,7 +106,7 @@ public sealed class InfisicalRotationMutationTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         // The local root and cleanup owner precede Open.
         InfisicalRotationReceipt? live = null;
-        SecretStatus status = SecretStatus.Unknown;
+        SecretErrorCategory? status = SecretErrorCategory.Unknown;
         RotationMutationSettlement? accepted = null;
         RotationMutationBinding? opened = null;
         try
@@ -127,9 +127,9 @@ public sealed class InfisicalRotationMutationTests
             var result = method == "RotateSecretsAsync" ?
                 await client.RotateSecretsAsync(target, receipt, cancellationToken: deadline.Token) :
                 await client.SetAutomaticRotationAsync(target, enabled, receipt, cancellationToken: deadline.Token);
-            status = result.Status;
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
-            var original = RotationMutationReceipt.Capture(root, receipt, result.Status);
+            status = result.Error?.Category;
+            await Assert.That(result.IsSuccess).IsTrue();
+            var original = RotationMutationReceipt.Capture(root, receipt, result.Error?.Category);
             var settlement = await source.SettleAsync(arm, original, deadline.Token);
             await Assert.That(settlement.Stamp.Root == root && settlement.Arm.Stamp.Root == root && settlement.Receipt == original &&
                 settlement.OriginalTerminal && settlement.ExcludesLateWork && settlement.CompleteDeliveryInventory).IsTrue();
@@ -166,14 +166,14 @@ public sealed class InfisicalRotationMutationTests
             await Assert.That(auth.Recheck).IsEqualTo(BackendAuthentication.Accepted);
             await Assert.That(auth.AllowedActions.SequenceEqual(m.AllowedActions) &&
                 auth.DeniedActions.SequenceEqual(m.DeniedActions)).IsTrue();
-            await Assert.That(RotationMutationReceipt.Capture(root, receipt, result.Status)).IsEqualTo(original);
+            await Assert.That(RotationMutationReceipt.Capture(root, receipt, result.Error?.Category)).IsEqualTo(original);
             accepted = settlement;
             var replay = method == "RotateSecretsAsync" ?
                 await client.RotateSecretsAsync(target, receipt, cancellationToken: deadline.Token) :
                 await client.SetAutomaticRotationAsync(target, enabled, receipt, cancellationToken: deadline.Token);
-            await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(fixture.RequestJournal.Count).IsEqualTo(1);
-            await Assert.That(RotationMutationReceipt.Capture(root, receipt, result.Status)).IsEqualTo(original);
+            await Assert.That(RotationMutationReceipt.Capture(root, receipt, result.Error?.Category)).IsEqualTo(original);
         }
         finally
         {
@@ -753,7 +753,7 @@ public sealed class InfisicalRotationMutationTests
         using var capability = SecretMaterial.FromText(m.SetupCapability);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         InfisicalRotationReceipt? live = null;
-        SecretStatus status = SecretStatus.Unknown;
+        SecretErrorCategory? status = SecretErrorCategory.Unknown;
         RotationMutationSettlement? accepted = null;
         RotationMutationBinding? opened = null;
         async ValueTask Release()
@@ -781,7 +781,7 @@ public sealed class InfisicalRotationMutationTests
             Task? cancel = boundary == "canceled" ? transport.Reached.Task.ContinueWith(_ => cancellation.Cancel(),
                 CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default) : null;
             bool canceled = false;
-            try { status = (await client.RotateSecretsAsync(target, receipt, cancellationToken: cancellation.Token)).Status; }
+            try { status = (await client.RotateSecretsAsync(target, receipt, cancellationToken: cancellation.Token)).Error?.Category; }
             catch (OperationCanceledException) when (beforeSend ||
                 boundary == "canceled" && transport.Reached.Task.IsCompletedSuccessfully)
             { canceled = true; }
@@ -804,7 +804,7 @@ public sealed class InfisicalRotationMutationTests
             if (!beforeSend)
             {
                 var replay = await client.RotateSecretsAsync(target, receipt, cancellationToken: deadline.Token);
-                await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+                await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             }
             await Assert.That(fixture.RequestJournal.Count).IsEqualTo(expectedRequests);
             await Assert.That(RotationMutationReceipt.Capture(root, receipt, status)).IsEqualTo(original);

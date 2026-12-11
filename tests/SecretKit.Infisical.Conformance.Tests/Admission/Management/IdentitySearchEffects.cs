@@ -5,6 +5,9 @@ namespace SecretKit.Infisical.Conformance.Tests;
 
 internal static class IdentitySearchEffects
 {
+    private static string? ProjectedText(ProjectField<string> field) =>
+        field is { IsPresent: true, IsNull: false } ? field.Value : null;
+
     private sealed record Witness(IdentitySearchScope Scope, string? ProjectId, string IdentityId,
         string MembershipId, string Name, string[] Roles, IReadOnlyList<ProjectMembershipRole>? Assignments = null)
     {
@@ -117,9 +120,10 @@ internal static class IdentitySearchEffects
                     !row.Roles.Select(r => r.Role).Order(StringComparer.Ordinal)
                         .SequenceEqual(witness.Roles.Order(StringComparer.Ordinal))) return false;
                 if (witness.Assignments is { } assignments && !row.Roles.All(r => assignments.Any(a =>
-                    a.Id == r.Id && a.Role == r.Role && a.CustomRoleId == r.CustomRoleId &&
-                    a.IsTemporary == r.IsTemporary && a.Mode == r.Mode && a.Range == r.Range &&
-                    a.StartsAt == r.StartsAt && a.EndsAt == r.EndsAt))) return false;
+                    a.Id == r.Id && a.Role == r.Role && ProjectedText(a.CustomRoleId) == ProjectedText(r.CustomRoleId) &&
+                    a.IsTemporary == r.IsTemporary && ProjectedText(a.Mode) == ProjectedText(r.Mode) &&
+                    ProjectedText(a.Range) == ProjectedText(r.Range) &&
+                    ProjectedText(a.StartsAt) == ProjectedText(r.StartsAt) && ProjectedText(a.EndsAt) == ProjectedText(r.EndsAt)))) return false;
                 ordered.Add(witness);
             }
             // LastLogin has no established native login witnesses. The family classifies that
@@ -229,9 +233,10 @@ internal static class IdentitySearchEffects
                     row.Roles.Select(r => r.Id).Distinct(StringComparer.Ordinal).Count() != row.Roles.Count ||
                     !row.LastLoginTime.IsPresent || !row.LastLoginAuthMethod.IsPresent) return false;
                 if (witness.Assignments is { } assignments && !row.Roles.All(r => assignments.Any(a =>
-                    a.Id == r.Id && a.Role == r.Role && a.CustomRoleId == r.CustomRoleId &&
-                    a.IsTemporary == r.IsTemporary && a.Mode == r.Mode && a.Range == r.Range &&
-                    a.StartsAt == r.StartsAt && a.EndsAt == r.EndsAt))) return false;
+                    a.Id == r.Id && a.Role == r.Role && ProjectedText(a.CustomRoleId) == ProjectedText(r.CustomRoleId) &&
+                    a.IsTemporary == r.IsTemporary && ProjectedText(a.Mode) == ProjectedText(r.Mode) &&
+                    ProjectedText(a.Range) == ProjectedText(r.Range) &&
+                    ProjectedText(a.StartsAt) == ProjectedText(r.StartsAt) && ProjectedText(a.EndsAt) == ProjectedText(r.EndsAt)))) return false;
                 DateTimeOffset? at = Time(witness);
                 if (at is null)
                 {

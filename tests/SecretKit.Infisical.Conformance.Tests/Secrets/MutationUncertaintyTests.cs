@@ -32,7 +32,7 @@ public sealed class MutationUncertaintyTests
             var result = await new InfisicalSecretClient(client).ReadAsync(new SecretReference(client.Authority,
                 new InfisicalSecretAddress("project", "dev", "/", "fixture")), deadline.Token);
             // The second origin would return valid material if the SDK followed the redirect.
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await initial;
         }
         finally
@@ -84,8 +84,8 @@ public sealed class MutationUncertaintyTests
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
             var inspectionTarget = new SecretReference(inspection.Authority,
                 new InfisicalSecretAddress(project, "dev", "/", key));
-            await Assert.That((await inspectionSecrets.ReadAsync(inspectionTarget, cancellationToken)).Status)
-                .IsEqualTo(SecretStatus.Absent);
+            await Assert.That((await inspectionSecrets.ReadAsync(inspectionTarget, cancellationToken)).Error?.Category)
+                .IsEqualTo(SecretErrorCategory.Absent);
 
             // Both signals exist before the mutation is triggered; no sleep or polling.
             Task committed = proxy.Committed.Task;
@@ -101,15 +101,15 @@ public sealed class MutationUncertaintyTests
                     cancel.Cancel();
                     await Assert.That(async () => await pending).Throws<OperationCanceledException>();
                 }
-                else await Assert.That((await pending).Status).IsEqualTo(SecretStatus.Unknown);
+                else await Assert.That((await pending).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
                 var observed = await inspectionSecrets.ReadAsync(inspectionTarget, cancellationToken);
-                await Assert.That(observed.Status).IsEqualTo(SecretStatus.Success);
+                await Assert.That(observed.IsSuccess).IsTrue();
                 using var read = observed.Value;
                 // Plaintext is compared privately; an assertion failure never prints either value.
                 await Assert.That(read.Material.Reveal() == material.Reveal()).IsTrue();
-                await Assert.That((await clientSecrets.CreateAsync(target, material, receipt, cancellationToken)).Status)
-                    .IsEqualTo(SecretStatus.Invalid);
+                await Assert.That((await clientSecrets.CreateAsync(target, material, receipt, cancellationToken)).Error?.Category)
+                    .IsEqualTo(SecretErrorCategory.Invalid);
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
                 await Assert.That(proxy.CommittedWrites).IsEqualTo(1);
             }

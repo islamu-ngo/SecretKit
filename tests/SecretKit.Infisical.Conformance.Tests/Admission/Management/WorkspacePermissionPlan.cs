@@ -105,7 +105,7 @@ internal sealed class WorkspacePermissionPlan
     });
     internal WorkspacePermissionState Snapshot(WorkspacePermissionRow row, WorkspacePermissionIssued issued, ProjectSummary value, int version)
     {
-        WorkspacePermissionContract.Require(value.Type == "secret-manager" && value.DescriptionField.IsPresent && !value.DescriptionField.IsNull &&
+        WorkspacePermissionContract.Require(value.Type == "secret-manager" && value.Description.IsPresent && !value.Description.IsNull &&
             value.HasDeleteProtection.IsPresent && !value.HasDeleteProtection.IsNull && value.AuditLogsRetentionDays.IsPresent && !value.AuditLogsRetentionDays.IsNull &&
             value.SecretSharing.IsPresent && !value.SecretSharing.IsNull && value.AutoCapitalization.IsPresent && !value.AutoCapitalization.IsNull &&
             value.EnforceEncryptedSecretManagerSecretMetadata.IsPresent && !value.EnforceEncryptedSecretManagerSecretMetadata.IsNull &&
@@ -124,7 +124,7 @@ internal sealed class WorkspacePermissionPlan
             environments = Array.Empty<string>(),
             deletedEnvironments = Array.Empty<string>()
         });
-        return new(row.Target, value.Id, issued.Id(row.Organization), issued.Id(row.Project), value.Name, value.Slug, value.Description!, config, version);
+        return new(row.Target, value.Id, issued.Id(row.Organization), issued.Id(row.Project), value.Name, value.Slug, value.Description.Value, config, version);
     }
 }
 

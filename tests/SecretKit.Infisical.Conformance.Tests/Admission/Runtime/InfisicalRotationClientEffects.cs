@@ -125,30 +125,30 @@ internal static class InfisicalRotationClientEffects
                 boundary.ContinueWith(_ => cancellation.Cancel(), CancellationToken.None,
                     TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default) : null;
             transport.Arm();
-            SecretStatus status = SecretStatus.Unknown;
+            SecretErrorCategory? status = SecretErrorCategory.Unknown;
             try
             {
                 switch (method)
                 {
                     case "GetAsync":
                         var got = await client.GetAsync(target, cancellation.Token);
-                        status = got.Status;
+                        status = got.Error?.Category;
                         if (got.IsSuccess) probe.Contract(SameAddress(got.Value.Address, address),
                             NativeFailure.ContractMismatch);
                         break;
                     case "ListAsync":
                         var list = await client.ListAsync(new(authority, new InfisicalRotationScope(address.ProjectId)),
                             input.MaximumItems, cancellation.Token);
-                        status = list.Status;
+                        status = list.Error?.Category;
                         if (list.IsSuccess) probe.Contract(list.Value.Items.Count <= input.MaximumItems &&
                             list.Value.Items.Any(p => SameAddress(p.Address, address)), NativeFailure.ContractMismatch);
                         break;
                     case "RotateSecretsAsync":
-                        status = (await client.RotateSecretsAsync(target, receipt!, precondition, cancellation.Token)).Status;
+                        status = (await client.RotateSecretsAsync(target, receipt!, precondition, cancellation.Token)).Error?.Category;
                         break;
                     case "SetAutomaticRotationAsync":
                         status = (await client.SetAutomaticRotationAsync(target, enabled, receipt!, precondition,
-                            cancellation.Token)).Status;
+                            cancellation.Token)).Error?.Category;
                         break;
                     default:
                         probe.Contract(false, NativeFailure.ContractMismatch);
@@ -158,8 +158,8 @@ internal static class InfisicalRotationClientEffects
             catch (OperationCanceledException) when (cancel && boundary.IsCompletedSuccessfully && !token.IsCancellationRequested) { }
             if (cancellationTask is not null) await cancellationTask.WaitAsync(token);
             bool rejected = precondition != InfisicalRotationPrecondition.None;
-            probe.Contract(status == (rejected ? SecretStatus.Unsupported : cancel || lost ? SecretStatus.Unknown :
-                denied ? SecretStatus.Denied : SecretStatus.Success), NativeFailure.ContractMismatch);
+            probe.Contract(status == (rejected ? SecretErrorCategory.Unsupported : cancel || lost ? SecretErrorCategory.Unknown :
+                denied ? SecretErrorCategory.Denied : null), NativeFailure.ContractMismatch);
             if ((cancel || lost) && !rejected) probe.Contract(boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
             if (receipt is not null)
             {

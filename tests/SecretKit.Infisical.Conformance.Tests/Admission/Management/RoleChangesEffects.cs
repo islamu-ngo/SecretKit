@@ -187,8 +187,8 @@ internal sealed class PermissionRoleScenario
         SecretOutcome<GroupMetadata> denied = await context.ExecuteAsync(() =>
             ScopedAccessOperations.GetGroup(context.OrganizationId, group!.Id), NativeIdentityRole.Denied, token);
         bool matched = (access ? allowed.IsSuccess && allowed.Value.Id == group!.Id &&
-            allowed.Value.Name == group.Name : allowed.Status == SecretStatus.Denied) &&
-            denied.Status == SecretStatus.Denied;
+            allowed.Value.Name == group.Name : allowed.Error?.Category == SecretErrorCategory.Denied) &&
+            denied.Error?.Category == SecretErrorCategory.Denied;
         if (matched && access)
         {
             context.Environment.ConfirmPrerequisite(context.Definition.Key.Scope,

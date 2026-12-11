@@ -90,10 +90,10 @@ internal sealed class EnvironmentPermissionPlan
     internal bool InitiallyPresent(EnvironmentPermissionRow row) => row.Action != EnvironmentPermissionAction.Create;
     internal EnvironmentPermissionState Snapshot(EnvironmentPermissionRow row, EnvironmentPermissionIssued issued, ProjectEnvironment value, int version)
     {
-        EnvironmentPermissionContract.Require(value.SoftDeletedAtField.IsPresent && value.DeleteAfterField.IsPresent &&
+        EnvironmentPermissionContract.Require(value.SoftDeletedAt.IsPresent && value.DeleteAfter.IsPresent &&
             value.DeletedByUserId.IsPresent && value.DeletedByIdentityId.IsPresent, "effect-mismatch");
         return new(row.Key, value.Id, issued.Id(row.Organization), issued.Id(row.Project), value.Name, value.Slug, value.Position,
-            value.SoftDeletedAt is not null || value.DeleteAfter is not null || !value.DeletedByUserId.IsNull || !value.DeletedByIdentityId.IsNull, version);
+            !value.SoftDeletedAt.IsNull || !value.DeleteAfter.IsNull || !value.DeletedByUserId.IsNull || !value.DeletedByIdentityId.IsNull, version);
     }
 }
 

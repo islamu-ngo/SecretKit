@@ -139,7 +139,7 @@ public sealed class InfisicalProxyPermissionCalibrationTests
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
                     if (setup) await Assert.That(result is { IsSuccess: true }).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {
@@ -174,20 +174,22 @@ public sealed class InfisicalProxyPermissionCalibrationTests
         });
         ProxyPermissionState Snapshot(ProxyPermissionRow row, ProxiedServiceSummary summary, int version)
         {
-            ProxyPermissionContract.Require(summary.Credentials.Count == 2 && summary.HasIsEnabled, "effect-mismatch");
+            ProxyPermissionContract.Require(summary.Credentials is { IsPresent: true, IsNull: false } &&
+                summary.Credentials.Value.Count == 2 && summary.IsEnabled is { IsPresent: true, IsNull: false }, "effect-mismatch");
             ProxyPermissionCredentialState Credential(int slot)
             {
-                var c = summary.Credentials[slot];
+                var c = summary.Credentials.Value[slot];
                 ProxyPermissionContract.Require(c.ServiceId == summary.Id && c.Role == "credential-substitution" &&
-                    c.SecretKey == "TARGET_" + slot + "_V" + version && c.PlaceholderKey == "TOKEN_" + slot &&
-                    c.PlaceholderValue?.Reveal() == Marker(row, version, slot) && c.SubstitutionSurfaces is not null &&
-                    c.SubstitutionSurfaces.SequenceEqual(["header", "query"]) && c.HasDynamicSecretName && c.DynamicSecretName is null &&
-                    c.HasDynamicSecretField && c.DynamicSecretField is null && c.HasHeaderName && c.HeaderName is null &&
-                    c.HasHeaderPrefix && c.HeaderPrefix is null && c.HasHeaderPurpose && c.HeaderPurpose is null, "effect-mismatch");
+                    c.SecretKey is { IsPresent: true, IsNull: false } && c.SecretKey.Value == "TARGET_" + slot + "_V" + version &&
+                    c.PlaceholderKey is { IsPresent: true, IsNull: false } && c.PlaceholderKey.Value == "TOKEN_" + slot &&
+                    c.PlaceholderValue is { IsPresent: true, IsNull: false } && c.PlaceholderValue.Value.Reveal() == Marker(row, version, slot) &&
+                    c.SubstitutionSurfaces is { IsPresent: true, IsNull: false } && c.SubstitutionSurfaces.Value.SequenceEqual(["header", "query"]) &&
+                    c.DynamicSecretName.IsNull && c.DynamicSecretField.IsNull && c.HeaderName.IsNull &&
+                    c.HeaderPrefix.IsNull && c.HeaderPurpose.IsNull, "effect-mismatch");
                 return new(slot, c.Id, c.ServiceId, Fingerprint(row, version, slot));
             }
             return new(row.Key, summary.Id, issued!.Id(row.Organization), issued.Id(row.Project), summary.Name, summary.HostPattern,
-                row.Environment, row.SecretPath, summary.FolderId, summary.IsEnabled!.Value, version, Credential(0), Credential(1));
+                row.Environment, row.SecretPath, summary.FolderId, summary.IsEnabled.Value, version, Credential(0), Credential(1));
         }
         async Task Witness(bool after)
         {
@@ -229,7 +231,7 @@ public sealed class InfisicalProxyPermissionCalibrationTests
                 var client = env.CreateManagementClient(); var authority = new ManagementAuthority(client.Authority, tokens, organization, project);
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
-                await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied);
+                await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied);
                 await Assert.That(tokens.Hash).IsEqualTo(actor.CredentialHash);
                 if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected);
                 if (result.IsSuccess)
@@ -238,7 +240,7 @@ public sealed class InfisicalProxyPermissionCalibrationTests
                     if (row.Action == ProxyPermissionAction.Delete)
                     {
                         await Assert.That(summary.Id).IsEqualTo(target); await Assert.That(summary.Name).IsEqualTo(row.Name);
-                        await Assert.That(summary.HasCredentials).IsFalse(); returned.Add(row.Key, null);
+                        await Assert.That(summary.Credentials.IsPresent).IsFalse(); returned.Add(row.Key, null);
                     }
                     else returned.Add(row.Key, Snapshot(row, summary, version));
                 }

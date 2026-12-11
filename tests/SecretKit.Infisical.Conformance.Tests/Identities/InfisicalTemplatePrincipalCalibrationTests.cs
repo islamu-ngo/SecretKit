@@ -118,9 +118,10 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
                 await Assert.That(success.Value.Name).IsEqualTo(i.TemplateName);
                 await Assert.That(success.Value.Id).IsEqualTo(i.TemplateId);
                 await Assert.That(success.Value.IncludesPermissionConditionValues)
-                    .IsEqualTo(success.Value.Roles.Any(role => role.Permissions.Any(permission => permission.IncludesConditionValues)));
+                    .IsEqualTo(success.Value.Roles.Any(role => role.Permissions.Any(permission =>
+                        permission.Conditions.IsPresent && !permission.Conditions.IsNull)));
             }
-            await trial.SettleAsync(new(receipt.Evidence, outcome?.Status, cancelled, request.Target.SecondaryId!), timeout.Token);
+            await trial.SettleAsync(new(receipt.Evidence, outcome?.Error?.Category, cancelled, request.Target.SecondaryId!), timeout.Token);
             if (trial.Outcome != TemplatePrincipalOutcome.Partial) { await Copy(true); await Witness(true); }
             return trial;
 
@@ -157,7 +158,7 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     receipt, timeout.Token);
                 await Assert.That(result.IsSuccess).IsTrue().Because(request.OperationId + ":" +
-                    result.Status + ":" + fixture.HttpJournal.LastOrDefault().Status);
+                    result.Error?.Category + ":" + fixture.HttpJournal.LastOrDefault().Status);
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
                 return result.Value;
             }
@@ -188,7 +189,7 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
                     var reference = new SecretReference(setup.Authority, new InfisicalSecretAddress(project, environment, "/", i.Key));
                     var receipt = setup.CreateReceipt(reference);
                     var result = await new InfisicalSecretClient(setup).CreateAsync(reference, value, receipt, timeout.Token);
-                    await Assert.That(result.IsSuccess).IsTrue().Because(result.Status.ToString());
+                    await Assert.That(result.IsSuccess).IsTrue().Because(result.Error?.Category.ToString() ?? "Success");
                     await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
                 }
             }
@@ -250,7 +251,7 @@ public sealed class InfisicalTemplatePrincipalCalibrationTests
                         try { valueHash = TemplatePrincipalContract.HashBytes(bytes); }
                         finally { Array.Clear(chars); CryptographicOperations.ZeroMemory(bytes); }
                     }
-                    await Assert.That(expected ? result.IsSuccess && valueHash == i.ValueHash : result.Status == SecretStatus.Denied).IsTrue();
+                    await Assert.That(expected ? result.IsSuccess && valueHash == i.ValueHash : result.Error?.Category == SecretErrorCategory.Denied).IsTrue();
                     attempts.Add(new(actor, credential, hash, project, selectedEnvironment, expected, valueHash));
                 }
             }

@@ -119,10 +119,10 @@ public sealed partial class InfisicalProjectFamilyTests
                     phase == MembershipExpiryPhase.Expired && fault == "ignored-expiry";
                 var runtime = await OwnershipExecute(client, ScopedAccessOperations.GetGroup(OwnerOrg, group.Id),
                     "runtime", OwnerOrg, ct);
-                await Assert.That(runtime.Status).IsEqualTo(active ? SecretStatus.Success : SecretStatus.Denied);
+                await Assert.That(runtime.Error?.Category).IsEqualTo(active ? null : SecretErrorCategory.Denied);
                 if (active) await Assert.That(runtime.Value.Id).IsEqualTo(group.Id);
                 await Assert.That((await OwnershipExecute(client, ScopedAccessOperations.GetGroup(OwnerOrg, group.Id),
-                    "denied", OwnerOrg, ct)).Status).IsEqualTo(SecretStatus.Denied);
+                    "denied", OwnerOrg, ct)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
                 await Need(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id), "owner-observer", OwnerOrg);
                 await Need(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id), "observer", OwnerOrg);
                 MembershipSummary metadata = await Need(MembershipOperations.GetOrganizationGroup(Org, group.Id), "observer", Org);
@@ -136,12 +136,12 @@ public sealed partial class InfisicalProjectFamilyTests
                     ProjectMembershipRole temporary = metadata.Roles.Value.Single(r => r.IsTemporary == true);
                     await Assert.That(temporary.Id).IsEqualTo(fence.TemporaryAssignmentId);
                     await Assert.That(temporary.Role).IsEqualTo("custom");
-                    await Assert.That(temporary.CustomRoleId).IsEqualTo(role.Id);
-                    await Assert.That(temporary.CustomRoleSlug).IsEqualTo(role.Slug);
-                    await Assert.That(temporary.Mode).IsEqualTo("relative");
-                    await Assert.That(temporary.Range).IsEqualTo("1m");
-                    await Assert.That(DateTimeOffset.Parse(temporary.StartsAt!)).IsEqualTo(arm.StartsAt);
-                    await Assert.That(DateTimeOffset.Parse(temporary.EndsAt!)).IsEqualTo(arm.EndsAt);
+                    await Assert.That(temporary.CustomRoleId.Value).IsEqualTo(role.Id);
+                    await Assert.That(temporary.CustomRoleSlug.Value).IsEqualTo(role.Slug);
+                    await Assert.That(temporary.Mode.Value).IsEqualTo("relative");
+                    await Assert.That(temporary.Range.Value).IsEqualTo("1m");
+                    await Assert.That(DateTimeOffset.Parse(temporary.StartsAt.Value)).IsEqualTo(arm.StartsAt);
+                    await Assert.That(DateTimeOffset.Parse(temporary.EndsAt.Value)).IsEqualTo(arm.EndsAt);
                 }
                 MembershipSummary unchanged = await Need(MembershipOperations.GetOrganizationGroup(OwnerOrg, group.Id),
                     "owner-observer", OwnerOrg);
@@ -401,7 +401,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await Assert.That(AbsenceWitness.Holds(targetAbsent, targetInventory,
             new AbsenceTarget<MembershipSummary>(null, group.Id, m => m.Id, m => m.PrincipalId))).IsTrue();
         await Assert.That((await Call(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id),
-            "runtime", OwnerOrg)).Status).IsEqualTo(SecretStatus.Denied);
+            "runtime", OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         RoleSummary custom = (await Call(RoleChangeOperations.CreateOrganizationRole(Org,
             new("target-reader", "target-reader", permissions: [new(OrganizationRoleSubject.Groups, OrganizationRoleAction.Read)])),
             "setup", Org)).Value;
@@ -410,7 +410,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await Assert.That(added.Id == ownerMembership.Id).IsFalse();
         await Assert.That(added.Group!.OrganizationId.Value).IsEqualTo(OwnerOrg);
         await Assert.That((await Call(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id),
-            "runtime", OwnerOrg)).Status).IsEqualTo(SecretStatus.Denied);
+            "runtime", OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         var updated = (await Call(MembershipOperations.UpdateOrganizationGroupRoles(Org, group.Id, [new(custom.Slug)]),
             "administrative", Org)).Value;
         await Assert.That(updated.Id).IsEqualTo(added.Id);
@@ -432,14 +432,14 @@ public sealed partial class InfisicalProjectFamilyTests
         // These grants are valid host intent. The provider still sees only the
         // bearer context, so a target token cannot acquire root write authority.
         await Assert.That((await Call(ScopedAccessOperations.DeleteGroup(OwnerOrg, group.Id),
-            "administrative", OwnerOrg)).Status).IsEqualTo(SecretStatus.Denied);
+            "administrative", OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That((await Call(RoleChangeOperations.CreateOrganizationRole(Org,
             new("wrong", "wrong", permissions: [new(OrganizationRoleSubject.Groups, OrganizationRoleAction.Read)])),
-            "owner-setup", Org)).Status).IsEqualTo(SecretStatus.Denied);
+            "owner-setup", Org)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That((await Call(MembershipOperations.AddOrganizationGroup(Org, group.Id, [new("viewer")]),
-            "owner-setup", Org)).Status).IsEqualTo(SecretStatus.Denied);
+            "owner-setup", Org)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That((await Call(ScopedAccessOperations.DeleteGroup(OwnerOrg, group.Id),
-            "owner-observer", OwnerOrg)).Status).IsEqualTo(SecretStatus.Denied);
+            "owner-observer", OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         // A different host OrganizationId cannot alter the authenticated context.
         var hostOwnerIntent = (await Call(MembershipOperations.GetOrganizationGroup(OwnerOrg, group.Id),
             "observer", OwnerOrg)).Value;
@@ -447,11 +447,11 @@ public sealed partial class InfisicalProjectFamilyTests
         await Assert.That((await Call(MembershipOperations.RemoveOrganizationGroup(Org, group.Id),
             "setup", Org)).Value.Id).IsEqualTo(added.Id);
         await Assert.That((await Call(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id),
-            "runtime", OwnerOrg)).Status).IsEqualTo(SecretStatus.Denied);
+            "runtime", OwnerOrg)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That((await Call(MembershipOperations.GetOrganizationGroup(OwnerOrg, group.Id),
             "owner-observer", OwnerOrg)).Value.Id).IsEqualTo(ownerMembership.Id);
         await Assert.That((await Call(ScopedAccessOperations.DeleteGroup(OwnerOrg, group.Id),
-            "owner-setup", OwnerOrg)).Status).IsEqualTo(SecretStatus.Success);
+            "owner-setup", OwnerOrg)).IsSuccess).IsTrue();
         var ownerAbsent = await Call(ScopedAccessOperations.GetGroup(OwnerOrg, group.Id), "owner-observer", OwnerOrg);
         var ownerInventory = await Call(ScopedAccessOperations.ListGroups(OwnerOrg), "owner-observer", OwnerOrg);
         await Assert.That(AbsenceWitness.Holds(ownerAbsent, ownerInventory,
@@ -475,12 +475,12 @@ public sealed partial class InfisicalProjectFamilyTests
             "owner-setup", OwnerOrg, deadline.Token)).Value;
         var remove = await OwnershipExecute(client, MembershipOperations.RemoveOrganizationGroup(OwnerOrg, group.Id),
             "owner-setup", OwnerOrg, deadline.Token);
-        await Assert.That(remove.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(remove.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That((await OwnershipExecute(client, MembershipOperations.GetOrganizationGroup(OwnerOrg, group.Id),
             "owner-observer", OwnerOrg, deadline.Token)).IsSuccess).IsTrue();
         await Assert.That(backend.OwnerUnlinkDispatches).IsEqualTo(1);
         await Assert.That((await OwnershipExecute(client, ScopedAccessOperations.DeleteGroup(OwnerOrg, group.Id),
-            "owner-setup", OwnerOrg, deadline.Token)).Status).IsEqualTo(SecretStatus.Success);
+            "owner-setup", OwnerOrg, deadline.Token)).IsSuccess).IsTrue();
         await Assert.That(backend.GroupCount).IsEqualTo(0);
     }
 
@@ -648,7 +648,7 @@ public sealed partial class InfisicalProjectFamilyTests
         await Assert.That(ownership.Acknowledge(created)).IsTrue();
         var hidden = await context.ExecuteAsync(() => ProjectOperations.GetProject(Org, created.Id),
             NativeIdentityRole.Observer, CancellationToken.None);
-        await Assert.That(hidden.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(hidden.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         var inventory = await context.NeedAsync(() => ProjectOperations.ListProjects(Org),
             NativeIdentityRole.Observer, CancellationToken.None);
         await Assert.That(inventory.IsComplete && inventory.Items.All(p => p.Id != created.Id && p.Slug != slug)).IsTrue();
@@ -657,8 +657,8 @@ public sealed partial class InfisicalProjectFamilyTests
             NativeIdentityRole.Setup, CancellationToken.None);
         var forbiddenDelete = await context.ExecuteAsync(() => ProjectOperations.DeleteProject(Org, created.Id),
             NativeIdentityRole.Setup, CancellationToken.None);
-        await Assert.That(forbiddenClear.Status).IsEqualTo(SecretStatus.Denied);
-        await Assert.That(forbiddenDelete.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(forbiddenClear.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That(forbiddenDelete.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
 
         await context.AddObserversAsync(created.Id, CancellationToken.None, NativeIdentityRole.Administrative);
         ProjectSummary visible = await context.NeedAsync(() => ProjectOperations.GetProject(Org, created.Id),
@@ -1534,7 +1534,7 @@ public sealed partial class InfisicalProjectFamilyTests
                 callbacks++;
                 await using InfisicalConnection runtime = environment.CreateRuntimeClient();
                 await using InfisicalConnection denied = environment.CreateClient(NativeIdentityRole.Denied);
-                async ValueTask<SecretStatus> Read(InfisicalConnection reader, string id)
+                async ValueTask<SecretErrorCategory?> Read(InfisicalConnection reader, string id)
                 {
                     SecretOutcome<SecretRead> read = await new InfisicalSecretClient(reader).ReadAsync(new(reader.Authority,
                         new InfisicalSecretAddress(id, "witness", "/", "temporal-canary")), ct);
@@ -1544,13 +1544,13 @@ public sealed partial class InfisicalProjectFamilyTests
                         await Assert.That(value.Material.ExportCharacters().AsSpan()
                             .SequenceEqual("offline-temporal-canary")).IsTrue();
                     }
-                    return read.Status;
+                    return read.Error?.Category;
                 }
-                SecretStatus target = await Read(runtime, project), unaffected = await Read(runtime, control);
-                await Assert.That(await Read(denied, project)).IsEqualTo(SecretStatus.Denied);
+                SecretErrorCategory? target = await Read(runtime, project), unaffected = await Read(runtime, control);
+                await Assert.That(await Read(denied, project)).IsEqualTo(SecretErrorCategory.Denied);
                 bool credentialExpired = expiryMode == "expired-credential" && phase == MembershipExpiryPhase.Expired;
-                await Assert.That(unaffected == SecretStatus.Success).IsEqualTo(!credentialExpired);
-                await Assert.That(target == SecretStatus.Success).IsEqualTo(phase == MembershipExpiryPhase.Active);
+                await Assert.That(unaffected == null).IsEqualTo(!credentialExpired);
+                await Assert.That(target == null).IsEqualTo(phase == MembershipExpiryPhase.Active);
                 ProjectIdentityMembershipSummary metadata = await Execute(
                     MembershipOperations.GetProjectIdentityMembership(Org, project, Runtime));
                 await Assert.That(metadata.Id).IsEqualTo(fence.MembershipId);
@@ -1564,7 +1564,7 @@ public sealed partial class InfisicalProjectFamilyTests
                     await Assert.That(temporary.Role).IsEqualTo("viewer");
                 }
                 // A denied target plus an expired credential is not expiry proof.
-                return target != SecretStatus.Success && unaffected == SecretStatus.Success;
+                return target != null && unaffected == null;
             }, token);
             await Assert.That(callbacks).IsEqualTo(1);
             await Assert.That(measured.Window.EventObserved).IsTrue();

@@ -420,12 +420,12 @@ internal static class IdentityTemplatesEffects
                 settings.TokenReviewMode is not null && owned.TokenReviewMode != settings.TokenReviewMode ||
                 settings.VerifyTlsCertificate is not null && owned.VerifyTlsCertificate != settings.VerifyTlsCertificate ||
                 settings.CaCertificate is not null && owned.CaCert != settings.CaCertificate ||
-                settings.HasKubernetesHost && (!owned.KubernetesHost.IsPresent ||
-                    (owned.KubernetesHost.IsNull ? null : owned.KubernetesHost.Value) != settings.KubernetesHost) ||
-                settings.HasGatewayId && (!owned.GatewayId.IsPresent ||
-                    (owned.GatewayId.IsNull ? null : owned.GatewayId.Value) != settings.GatewayId) ||
-                settings.HasGatewayPoolId && (!owned.GatewayPoolId.IsPresent ||
-                    (owned.GatewayPoolId.IsNull ? null : owned.GatewayPoolId.Value) != settings.GatewayPoolId))) return false;
+                settings.KubernetesHost.IsPresent && (!owned.KubernetesHost.IsPresent ||
+                    (owned.KubernetesHost.IsNull ? null : owned.KubernetesHost.Value) != TemplateFields.ProjectedText(settings.KubernetesHost)) ||
+                settings.GatewayId.IsPresent && (!owned.GatewayId.IsPresent ||
+                    (owned.GatewayId.IsNull ? null : owned.GatewayId.Value) != TemplateFields.ProjectedText(settings.GatewayId)) ||
+                settings.GatewayPoolId.IsPresent && (!owned.GatewayPoolId.IsPresent ||
+                    (owned.GatewayPoolId.IsNull ? null : owned.GatewayPoolId.Value) != TemplateFields.ProjectedText(settings.GatewayPoolId)))) return false;
             if (expected && verifyReviewer)
             {
                 if (!owned.TokenReviewerJwt.IsPresent || owned.TokenReviewerJwt.IsNull)
@@ -464,17 +464,17 @@ internal static class IdentityTemplatesEffects
             ["ldapCa"] = a.LdapCaCertificate,
             ["stored"] = before.HasStoredCredential,
             ["mode"] = a.TokenReviewMode,
-            ["host"] = a.KubernetesHost,
-            ["gateway"] = a.GatewayId,
-            ["pool"] = a.GatewayPoolId,
+            ["host"] = TemplateFields.ProjectedText(a.KubernetesHost),
+            ["gateway"] = TemplateFields.ProjectedText(a.GatewayId),
+            ["pool"] = TemplateFields.ProjectedText(a.GatewayPoolId),
             ["audience"] = a.AllowedAudience,
             ["tls"] = a.VerifyTlsCertificate
         };
         string[] changedFields = changed.ToArray();
         foreach (string key in changedFields) prior.Remove(key);
         using var expectation = new TemplateFields(new IdentityTemplateOidcPatch(), prior);
-        return expectation.Matches(after) && (changedFields.Contains("host") || a.HasKubernetesHost == b.HasKubernetesHost) &&
-            (changedFields.Contains("gateway") || a.HasGatewayId == b.HasGatewayId) &&
-            (changedFields.Contains("pool") || a.HasGatewayPoolId == b.HasGatewayPoolId);
+        return expectation.Matches(after) && (changedFields.Contains("host") || a.KubernetesHost.IsPresent == b.KubernetesHost.IsPresent) &&
+            (changedFields.Contains("gateway") || a.GatewayId.IsPresent == b.GatewayId.IsPresent) &&
+            (changedFields.Contains("pool") || a.GatewayPoolId.IsPresent == b.GatewayPoolId.IsPresent);
     }
 }

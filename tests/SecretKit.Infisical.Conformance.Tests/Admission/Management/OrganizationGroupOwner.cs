@@ -205,8 +205,10 @@ internal sealed class OrganizationGroupOwner
     private static bool NoAccess(MembershipSummary membership) =>
         membership.Roles.IsPresent && !membership.Roles.IsNull && membership.Roles.Value.Count == 1 &&
         membership.Roles.Value[0].Role == "no-access" && membership.Roles.Value[0].IsTemporary == false &&
-        membership.Roles.Value[0].Mode is null && membership.Roles.Value[0].Range is null &&
-        membership.Roles.Value[0].StartsAt is null && membership.Roles.Value[0].EndsAt is null;
+        TemporalMembershipEffects.ProjectedText(membership.Roles.Value[0].Mode) is null &&
+        TemporalMembershipEffects.ProjectedText(membership.Roles.Value[0].Range) is null &&
+        TemporalMembershipEffects.ProjectedText(membership.Roles.Value[0].StartsAt) is null &&
+        TemporalMembershipEffects.ProjectedText(membership.Roles.Value[0].EndsAt) is null;
     public override string ToString() => "[OrganizationGroupOwner]";
 
     private sealed class Ownership

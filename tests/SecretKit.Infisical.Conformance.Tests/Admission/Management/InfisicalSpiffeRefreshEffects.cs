@@ -156,7 +156,7 @@ internal static class InfisicalSpiffeRefreshEffects
                 result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied &&
                 login!.ExpiresIn == TimeSpan.FromSeconds(600) && login.AccessTokenMaxTtl == TimeSpan.FromSeconds(1800) &&
                 await c.UseTokenAsync(login.Token.Material, true, token) :
-                result.Status == SecretStatus.Denied && receipt.Evidence == DispatchEvidence.Rejected);
+                result.Error?.Category == SecretErrorCategory.Denied && receipt.Evidence == DispatchEvidence.Rejected);
             SpiffeRefreshProofFacts journal = await source.ProofAsync(binding, arm, phase, kind, jwt, token);
             InfisicalSpiffeRefreshSource.Require(journal.Registration == binding.Registration && journal.Arm == arm &&
                 journal.Phase == phase && journal.Proof == kind && journal.Allowed == allowed &&
@@ -175,7 +175,7 @@ internal static class InfisicalSpiffeRefreshEffects
             NativeIdentityRole.Denied : NativeIdentityRole.Administrative;
         ManagementAuthority authority = c.Environment.CreateManagementAuthority(client, role, c.OrganizationId);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
-        SecretStatus status = SecretStatus.Unknown;
+        SecretErrorCategory? status = SecretErrorCategory.Unknown;
         bool cancelled = false;
         if (c.Definition.Key.Case == "cancellation-boundary")
         {
@@ -218,11 +218,11 @@ internal static class InfisicalSpiffeRefreshEffects
         {
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, request.Target), original, token);
-            status = result.Status;
+            status = result.Error?.Category;
             try
             {
                 InfisicalSpiffeRefreshSource.Require(role == NativeIdentityRole.Denied ?
-                    status == SecretStatus.Denied : result.IsSuccess && Matches(result.Value, c.IdentityId, input));
+                    status == SecretErrorCategory.Denied : result.IsSuccess && Matches(result.Value, c.IdentityId, input));
             }
             finally { if (result.IsSuccess) result.Value.Dispose(); }
         }

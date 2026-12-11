@@ -28,11 +28,11 @@ internal sealed class InfisicalGatewayObserver(InfisicalLifecycleObservers chann
             selected.Material.Use(value => writer.WriteString("observerToken", value));
         }, token);
         if (facts.OrganizationId != organizationId || facts.OwnedName != name ||
-            facts.Status is not (SecretStatus.Success or SecretStatus.Absent) ||
-            (facts.Status == SecretStatus.Absent ? facts.GatewayId is not null :
+            facts.Status is not (null or SecretErrorCategory.Absent) ||
+            (facts.Status == SecretErrorCategory.Absent ? facts.GatewayId is not null :
                 !Guid.TryParseExact(facts.GatewayId, "D", out _)))
             throw new NativeCaseFailureException("observer-unavailable");
-        if (facts.Status == SecretStatus.Absent) return SecretOutcome<GatewaySummary>.Failure(SecretStatus.Absent);
+        if (facts.Status == SecretErrorCategory.Absent) return SecretOutcome<GatewaySummary>.Failure(new SecretError(SecretErrorCode.Absent));
         using ManagementRequest<GatewaySummary> request = GatewayAdministrationOperations.Get(organizationId, facts.GatewayId!);
         var authority = new ManagementAuthority(client.Authority, observer, organizationId);
         SecretOutcome<GatewaySummary> result = await client.ExecuteAsync(request, authority,
@@ -61,7 +61,8 @@ internal sealed class InfisicalGatewayObserver(InfisicalLifecycleObservers chann
         {
             Owned(writer, organizationId, gateway.Name);
             writer.WriteString("gatewayId", gateway.Id);
-            writer.WriteString("identityId", gateway.IdentityId ?? gateway.Authentication.IdentityId);
+            writer.WriteString("identityId", gateway.IdentityId is { IsPresent: true, IsNull: false } identity
+                ? identity.Value : gateway.Authentication.IdentityId);
             writer.WriteNumber("authentication", (int)gateway.Authentication.Method);
             selected.Material.Use(value => writer.WriteString("runtimeToken", value));
             if (enrollment is not null) enrollment.Use(value => writer.WriteString("enrollmentToken", value));
@@ -86,16 +87,16 @@ internal sealed class InfisicalGatewayObserver(InfisicalLifecycleObservers chann
         return new(facts.GatewayId, facts.IssuedTokens, facts.EnrolledAgents);
     }
 
-    public async ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
+    public async ValueTask<SecretErrorCategory?> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
         IInfisicalTokenSource setup, CancellationToken token)
     {
         if (!Guid.TryParseExact(expectedGatewayId, "D", out _))
-            return SecretStatus.Invalid;
+            return SecretErrorCategory.Invalid;
         CleanupCapability capability = await channel.PostAsync<CleanupCapability>("gateway/cleanup-capability",
             writer => Owned(writer, organizationId, name), token);
         if (capability.OrganizationId != organizationId || capability.OwnedName != name ||
             capability.Contract != "atomic-id-and-name-v1")
-            return SecretStatus.Unavailable;
+            return SecretErrorCategory.Unavailable;
         using var selected = await SelectedToken(setup, token);
         CleanupFacts facts = await channel.PostAsync<CleanupFacts>("gateway/cleanup-by-id", writer =>
         {
@@ -106,7 +107,7 @@ internal sealed class InfisicalGatewayObserver(InfisicalLifecycleObservers chann
         if (facts.OrganizationId != organizationId || facts.OwnedName != name ||
             facts.GatewayId != expectedGatewayId ||
             facts.RemainingGateways != 0 || facts.RemainingAgents != 0 || facts.RemainingEnrollmentTokens != 0 ||
-            facts.Status is not (SecretStatus.Success or SecretStatus.Absent))
+            facts.Status is not (null or SecretErrorCategory.Absent))
             throw new NativeCaseFailureException("cleanup-incomplete");
         return facts.Status;
     }
@@ -125,7 +126,7 @@ internal sealed class InfisicalGatewayObserver(InfisicalLifecycleObservers chann
     }
 
     private sealed record LookupFacts([property: JsonRequired] string OrganizationId,
-        [property: JsonRequired] string OwnedName, [property: JsonRequired] SecretStatus Status,
+        [property: JsonRequired] string OwnedName, [property: JsonRequired] SecretErrorCategory? Status,
         [property: JsonRequired] string? GatewayId)
     {
         public override string ToString() => "[GatewayLookupFacts]";
@@ -148,7 +149,7 @@ internal sealed class InfisicalGatewayObserver(InfisicalLifecycleObservers chann
 
     private sealed record CleanupFacts([property: JsonRequired] string OrganizationId,
         [property: JsonRequired] string OwnedName, [property: JsonRequired] string GatewayId,
-        [property: JsonRequired] SecretStatus Status,
+        [property: JsonRequired] SecretErrorCategory? Status,
         [property: JsonRequired] int RemainingGateways, [property: JsonRequired] int RemainingAgents,
         [property: JsonRequired] int RemainingEnrollmentTokens)
     {

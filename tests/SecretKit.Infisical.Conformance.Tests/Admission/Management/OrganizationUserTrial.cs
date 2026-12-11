@@ -190,7 +190,7 @@ internal sealed class OrganizationUserTrial(IOrganizationUserSource source, Orga
                 }) : receipt.Evidence == DispatchEvidence.NotDispatched) &&
                 receipt.Cancelled == (root.Case is "cancellation-boundary" or "lost-response-no-replay") &&
                 (receipt.Cancelled ? receipt.Status is null : receipt.Status ==
-                    (root.Case == "denied-authority" ? SecretStatus.Denied : SecretStatus.Success)) &&
+                    (root.Case == "denied-authority" ? SecretErrorCategory.Denied : null)) &&
                 facts.Outcome == (facts.CommittedMembershipIds.Length == 0 ? OrganizationUserOutcome.NonApplied :
                     facts.CommittedMembershipIds.Length == Intent.MembershipIds.Length ? OrganizationUserOutcome.Applied :
                         OrganizationUserOutcome.Partial) &&

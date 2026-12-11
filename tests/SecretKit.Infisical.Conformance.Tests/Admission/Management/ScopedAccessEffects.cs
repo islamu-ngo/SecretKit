@@ -14,7 +14,7 @@ internal static class ScopedAccessEffects
             if (c.Operation == "ListOrganizationRoles")
                 await c.CaseAsync(() => ScopedAccessOperations.ListOrganizationRoles(c.OrganizationId),
                     page => Complete(page, r => r.Id) && page.Items.Count(r => r.Id == role.Id && r.Slug == role.Slug &&
-                        r.Name == role.Name && !r.IncludesPermissions) == 1,
+                        r.Name == role.Name && r.Permissions is null) == 1,
                     (_, ct) => role.ObserveAsync(true, true, ct), token);
             else
             {
@@ -178,7 +178,7 @@ internal static class ScopedAccessEffects
         c.Probe.Contract(exact.Value.Permissions is { Count: 1 } permissions &&
             permissions[0].Subject is { IsScalar: true } subject && subject.Values.SequenceEqual(["groups"]) &&
             permissions[0].Action is { IsScalar: true } action && action.Values.SequenceEqual(["read"]) &&
-            permissions[0].Inverted != true && !permissions[0].IncludesConditionValues,
+            permissions[0].Inverted != true && (!permissions[0].Conditions.IsPresent || permissions[0].Conditions.IsNull),
             NativeFailure.MissingPrerequisite);
         return slug;
     }
@@ -290,7 +290,7 @@ internal static class ScopedAccessEffects
                     SecretOutcome<GroupMetadata> deniedRead = await c.ExecuteAsync(
                         () => ScopedAccessOperations.GetGroup(org, id), NativeIdentityRole.Denied, ct);
                     if ((applied ? !protectedRead.IsSuccess || protectedRead.Value.Id != id :
-                        protectedRead.Status != SecretStatus.Denied) || deniedRead.Status != SecretStatus.Denied) return false;
+                        protectedRead.Error?.Category != SecretErrorCategory.Denied) || deniedRead.Error?.Category != SecretErrorCategory.Denied) return false;
                 }
             }
             bool matched = await inside.ReadAsync(NativeIdentityRole.Runtime, access, ct) &&
@@ -525,8 +525,8 @@ internal static class ScopedAccessEffects
         c.Probe.Contract(owned.Acknowledge(identity), NativeFailure.MissingPrerequisite);
         IdentitySummary read = await c.NeedAsync(() => IdentityOperations.GetOrganizationIdentity(c.OrganizationId, identity.Id),
             NativeIdentityRole.Observer, token);
-        c.Probe.Contract(read.Id == identity.Id && read.Name == name && read.ProjectId is null &&
-            read.OrganizationIdField is { IsPresent: true, IsNull: false } org && org.Value == c.OrganizationId &&
+        c.Probe.Contract(read.Id == identity.Id && read.Name == name && IdentitiesEffects.MatchesProject(read.ProjectId, null) &&
+            read.OrganizationId is { IsPresent: true, IsNull: false } org && org.Value == c.OrganizationId &&
             read.Membership is { IsPresent: true, IsNull: false } membership &&
             membership.Value.Role is { IsPresent: true, IsNull: false, Value: "no-access" },
             NativeFailure.ObserverUnavailable);

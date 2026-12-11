@@ -130,9 +130,9 @@ public sealed class InfisicalProjectTypeCalibrationTests
                 try { outcome = await execution; }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { cancelled = true; }
                 await Assert.That(!request.IsMutation && cancelled == presend &&
-                    (presend || (boundary == "denied-authority" ? outcome?.Status == SecretStatus.Denied :
+                    (presend || (boundary == "denied-authority" ? outcome?.Error?.Category == SecretErrorCategory.Denied :
                         outcome is { IsSuccess: true } result && trial.OriginalPage(result.Value)))).IsTrue();
-                await trial.SettleAsync(new(outcome?.Status, cancelled), CancellationToken.None);
+                await trial.SettleAsync(new(outcome?.Error?.Category, cancelled), CancellationToken.None);
             }
             finally
             {
@@ -159,7 +159,7 @@ public sealed class InfisicalProjectTypeCalibrationTests
                     var auth = env.CreateManagementAuthority(fresh, role, root.OrganizationId);
                     using var list = ProjectOperations.ListProjects(root.OrganizationId, query.Type, query.IncludeRoles);
                     var result = await fresh.ExecuteAsync(list, auth, auth.IssueGrant(list.OperationId, list.Target));
-                    await Assert.That(allowed ? result.IsSuccess && result.Value.IsComplete : result.Status == SecretStatus.Denied).IsTrue();
+                    await Assert.That(allowed ? result.IsSuccess && result.Value.IsComplete : result.Error?.Category == SecretErrorCategory.Denied).IsTrue();
                     string actor = role switch
                     {
                         NativeIdentityRole.Observer => root.Authorities.Observer,

@@ -104,7 +104,7 @@ public sealed class InfisicalTagPermissionCalibrationTests
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     receipt, timeout.Token);
                 await Assert.That(result.IsSuccess).IsTrue();
-                trial.Activated(new(receipt, result.Status, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
             }
             if (applied && operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal))
             {
@@ -116,7 +116,7 @@ public sealed class InfisicalTagPermissionCalibrationTests
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     receipt, timeout.Token);
                 await Assert.That(result.IsSuccess && result.Value.Id == issued.CopyProject).IsTrue();
-                trial.Activated(new(receipt, result.Status, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
             }
             await Witness(true);
 
@@ -143,7 +143,7 @@ public sealed class InfisicalTagPermissionCalibrationTests
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !timeout.IsCancellationRequested)
                     { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {
@@ -173,12 +173,12 @@ public sealed class InfisicalTagPermissionCalibrationTests
                     var selected = new TagPermissionTokens(env.Tokens(role));
                     var authority = new InfisicalNativeAuthority(client.Authority, selected, row.Project);
                     MutationReceipt? receipt = row.Action == TagPermissionAction.Read ? null : client.CreateReceipt(target);
-                    SecretStatus status; TagPermissionResponse[] values = []; bool complete = true;
+                    SecretErrorCategory? status; TagPermissionResponse[] values = []; bool complete = true;
                     // Direct public SDK calls; neither TagPermissionClient nor effect helpers are used.
                     if (row.List)
                     {
                         var result = await clientInventory.ListTagsAsync(target, cancellationToken: timeout.Token);
-                        status = result.Status;
+                        status = result.Error?.Category;
                         if (result.IsSuccess) { values = result.Value.Items.Select(TagPermissionResponse.From).ToArray(); complete = result.Value.IsComplete; }
                     }
                     else
@@ -191,7 +191,7 @@ public sealed class InfisicalTagPermissionCalibrationTests
                             TagPermissionAction.Delete => await clientPolicy.DeleteTagAsync(target, authority, receipt!, cancellationToken: timeout.Token),
                             _ => throw new NativeCaseFailureException("missing-input")
                         };
-                        status = result.Status;
+                        status = result.Error?.Category;
                         if (result.IsSuccess) values = [TagPermissionResponse.From(result.Value)];
                     }
                     attempts.Add(new(row, row.Action == TagPermissionAction.Read ? tokens.Hash : selected.Hash,

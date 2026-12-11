@@ -121,7 +121,7 @@ internal sealed record LdapLoginArm(
 internal sealed record LdapLoginFence(
     [property: JsonRequired] LdapLoginArm Arm,
     [property: JsonRequired] DispatchEvidence Disposition,
-    [property: JsonRequired] SecretStatus Status,
+    [property: JsonRequired] SecretErrorCategory? Status,
     [property: JsonRequired] string ProviderRequestId,
     [property: JsonRequired] string EventId,
     [property: JsonRequired] long Sequence,
@@ -212,7 +212,7 @@ internal interface ILdapLoginObserver
     ValueTask<LdapDirectoryRotation> RotateAsync(LdapDirectoryBinding directory, CancellationToken token);
     ValueTask<LdapLoginArm> ArmAsync(LdapLoginAttempt attempt, CancellationToken token);
     ValueTask<LdapLoginFence> CompleteAsync(LdapLoginArm arm, DispatchEvidence receipt,
-        SecretStatus status, CancellationToken token);
+        SecretErrorCategory? status, CancellationToken token);
     ValueTask<LdapTemplateArm> ArmTemplateAsync(LdapTemplateAttempt attempt, CancellationToken token);
     ValueTask<LdapTemplateFence> CompleteTemplateAsync(LdapTemplateArm arm,
         DispatchEvidence receipt, CancellationToken token);

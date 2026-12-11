@@ -170,14 +170,16 @@ internal static class MembershipsEffects
         SecretOutcome<GroupMetadata> priorAccess = await c.ExecuteAsync(
             () => ScopedAccessOperations.GetGroup(owner.OrganizationId, group.Id), NativeIdentityRole.Runtime, token);
         c.Probe.Contract(!add && !update ? priorAccess.IsSuccess && priorAccess.Value.Id == group.Id :
-            priorAccess.Status == SecretStatus.Denied, NativeFailure.MissingPrerequisite);
+            priorAccess.Error?.Category == SecretErrorCategory.Denied, NativeFailure.MissingPrerequisite);
         MembershipRole[] roles = [new(roleName, omitPermanentDiscriminator: c.Variant == "roles.permanent-discriminator-omitted")];
         bool Match(MembershipSummary m) => OrganizationGroupOwner.Parent(m, group.Id, owner.OrganizationId) &&
             m.Id != owner.MembershipId(group) && (targetId is null || m.Id == targetId);
         bool Role(MembershipSummary m, bool access) => m.Roles.IsPresent && !m.Roles.IsNull &&
             m.Roles.Value.Count == 1 && m.Roles.Value[0].IsTemporary == false &&
-            (access ? m.Roles.Value[0].CustomRoleId == roleId && m.Roles.Value[0].CustomRoleSlug == roleName :
-                m.Roles.Value[0].Role == "no-access" && m.Roles.Value[0].CustomRoleId is null);
+            (access ? m.Roles.Value[0].CustomRoleId is { IsPresent: true, IsNull: false } id && id.Value == roleId &&
+                m.Roles.Value[0].CustomRoleSlug is { IsPresent: true, IsNull: false } slug && slug.Value == roleName :
+                m.Roles.Value[0].Role == "no-access" &&
+                (!m.Roles.Value[0].CustomRoleId.IsPresent || m.Roles.Value[0].CustomRoleId.IsNull));
         async ValueTask<bool> Observe(bool applied, CancellationToken ct)
         {
             bool present = applied ? !remove : !add, access = applied ? !remove : !add && !update;
@@ -189,8 +191,8 @@ internal static class MembershipsEffects
                 () => ScopedAccessOperations.GetGroup(owner.OrganizationId, group.Id), NativeIdentityRole.Denied, ct);
             bool matched = (present ? membership.IsSuccess && Match(membership.Value) && Role(membership.Value, access) :
                     await MembershipAbsent(membership, targetId, ct)) &&
-                (access ? allowed.IsSuccess && allowed.Value.Id == group.Id : allowed.Status == SecretStatus.Denied) &&
-                denied.Status == SecretStatus.Denied && await owner.ObserveAsync(group, ct);
+                (access ? allowed.IsSuccess && allowed.Value.Id == group.Id : allowed.Error?.Category == SecretErrorCategory.Denied) &&
+                denied.Error?.Category == SecretErrorCategory.Denied && await owner.ObserveAsync(group, ct);
             if (matched && present) targetId ??= membership.Value.Id;
             if (matched) c.Environment.ConfirmPrerequisite(c.Definition.Key.Scope, "membership-principal-observer", NativeObservation.Matched);
             return matched;

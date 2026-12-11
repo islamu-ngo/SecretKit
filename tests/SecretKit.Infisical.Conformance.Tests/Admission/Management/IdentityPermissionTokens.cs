@@ -92,7 +92,7 @@ internal sealed class IdentityPermissionTokens(IdentityPermissionRoot root, Iden
             foreach (var attempt in attempts.Where(a => IdentityPermissionContract.TokenAction(a.Row.Action)))
             {
                 bool create = attempt.Row.Action == IdentityPermissionAction.CreateToken;
-                bool allowed = attempt.Status == Core.SecretStatus.Success;
+                bool allowed = attempt.Status == null;
                 var issue = next.SingleOrDefault(i => i.Row == attempt.Row.Key);
                 if (create && !allowed) { IdentityPermissionContract.Require(issue is null); continue; }
                 IdentityPermissionContract.Require(issue is not null);

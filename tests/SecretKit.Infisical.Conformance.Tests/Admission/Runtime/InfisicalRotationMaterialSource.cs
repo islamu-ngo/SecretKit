@@ -50,11 +50,12 @@ internal sealed class InfisicalRotationMaterialSource(InfisicalLifecycleObserver
             wrong.Write(writer, "wrong");
         }, token);
 
-    public ValueTask<RotationMaterialWindow> CompleteAsync(RotationMaterialArm arm, SecretStatus status,
+    public ValueTask<RotationMaterialWindow> CompleteAsync(RotationMaterialArm arm, SecretErrorCategory? status,
         CancellationToken token) => Post<RotationMaterialWindow>(arm.Stamp.Root, "complete", writer =>
         {
             Write(writer, "arm", arm);
-            Write(writer, "status", status);
+            if (status is { } failureCategory) Write(writer, "status", failureCategory);
+                else writer.WriteNull("status");
         }, token);
 
     public async ValueTask<RotationMaterialRecovery> RecoverAsync(RotationMaterialRoot root, CancellationToken token)

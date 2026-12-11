@@ -66,7 +66,7 @@ internal static class InfisicalSuppliedTokenEffects
             clock.Now = threshold;
             var expired = await source.GetTokenAsync(token);
             if (expired.IsSuccess) expired.Value.Dispose();
-            probe.Contract(expired is { Status: SecretStatus.Expired, Reason: SecretFailureReason.CredentialUnavailable } &&
+            probe.Contract(expired.Error?.Code == SecretErrorCode.CredentialExpired &&
                 SameMaterial(delivered.Material, supplied.Material), NativeFailure.ContractMismatch);
         }
         source.Dispose();
@@ -96,7 +96,7 @@ internal static class InfisicalSuppliedTokenEffects
         {
             var read = await new InfisicalSecretClient(client).ReadAsync(fixture.Secret(client, input.Key), token);
             using var owned = read.IsSuccess ? read.Value : null;
-            return expectDenial ? read.Status == SecretStatus.Denied :
+            return expectDenial ? read.Error?.Category == SecretErrorCategory.Denied :
                 owned is not null && owned.Material.Use(protectedValue, static (span, value) => span.SequenceEqual(value));
         }
     }

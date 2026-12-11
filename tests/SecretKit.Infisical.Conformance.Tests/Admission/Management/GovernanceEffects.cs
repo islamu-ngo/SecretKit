@@ -133,7 +133,7 @@ internal sealed record ShareViewLimitFacts(
     [property: JsonRequired] int ViewsBeforeExhaustedAccess,
     [property: JsonRequired] int ViewsAfterExhaustedAccess,
     [property: JsonRequired] DateTimeOffset ExhaustedObservationTime,
-    [property: JsonRequired] SecretStatus ExhaustedStatus,
+    [property: JsonRequired] SecretErrorCategory? ExhaustedStatus,
     [property: JsonRequired] bool MaterialReturned)
 {
     internal static bool MatchesDelivery(int? maximumViews, int viewsAfter, DateTimeOffset expiresAt,
@@ -143,23 +143,23 @@ internal sealed record ShareViewLimitFacts(
                 measured.MaximumViews == maximum && measured.ViewsBeforeExhaustedAccess == maximum &&
                 measured.ViewsAfterExhaustedAccess == maximum && !measured.MaterialReturned &&
                 measured.ExhaustedObservationTime != default && measured.ExhaustedObservationTime < expiresAt &&
-                measured.ExhaustedStatus is SecretStatus.Denied or SecretStatus.Absent
+                measured.ExhaustedStatus is SecretErrorCategory.Denied or SecretErrorCategory.Absent
             : exhaustion is null;
 }
 
-internal sealed class ShareDeliveryFacts(string shareId, SecretStatus recipientStatus, SecretStatus deniedStatus,
+internal sealed class ShareDeliveryFacts(string shareId, SecretErrorCategory? recipientStatus, SecretErrorCategory? deniedStatus,
     int viewsBefore, int viewsAfter, DateTimeOffset expiresAt, DateTimeOffset expiredObservationTime,
-    SecretStatus expiredStatus, SecretMaterial? material, ShareAudience audience, int? maximumViews,
+    SecretErrorCategory? expiredStatus, SecretMaterial? material, ShareAudience audience, int? maximumViews,
     bool? allowExternalEmails, IReadOnlyList<string>? authorizedEmails, ShareViewLimitFacts? viewLimit = null) : IDisposable
 {
     [JsonIgnore] public string ShareId { get; } = shareId;
-    public SecretStatus RecipientStatus { get; } = recipientStatus;
-    public SecretStatus DeniedStatus { get; } = deniedStatus;
+    public SecretErrorCategory? RecipientStatus { get; } = recipientStatus;
+    public SecretErrorCategory? DeniedStatus { get; } = deniedStatus;
     public int ViewsBefore { get; } = viewsBefore;
     public int ViewsAfter { get; } = viewsAfter;
     public DateTimeOffset ExpiresAt { get; } = expiresAt;
     public DateTimeOffset ExpiredObservationTime { get; } = expiredObservationTime;
-    public SecretStatus ExpiredStatus { get; } = expiredStatus;
+    public SecretErrorCategory? ExpiredStatus { get; } = expiredStatus;
     [JsonIgnore] public SecretMaterial? Material { get; } = material;
     public ShareAudience Audience { get; } = audience;
     public int? MaximumViews { get; } = maximumViews;
@@ -446,7 +446,7 @@ internal static class GovernanceEffects
             bool alreadyDeleted = receipt is not null && (await Settle(ct)).Applied == 1 && c.Operation == "DeleteShare";
             SecretOutcome<SharedSecretMetadata> found = await observer.FindOwnedAsync(c.OrganizationId, name,
                 c.Environment.Tokens(NativeIdentityRole.Observer), ct);
-            if (found.Status == SecretStatus.Absent) return await ShareAbsent(originalId, ct);
+            if (found.Error?.Category == SecretErrorCategory.Absent) return await ShareAbsent(originalId, ct);
             if (alreadyDeleted || originalId is null || !found.IsSuccess || found.Value.Id != originalId || !MatchesScope(found.Value))
                 return false;
             var inventory = await c.ExecuteAsync(() => SharingOperations.ListShares(c.OrganizationId),
@@ -461,7 +461,7 @@ internal static class GovernanceEffects
             SecretOutcome<SharedSecretMetadata> absent = await observer.FindOwnedAsync(c.OrganizationId, name,
                 c.Environment.Tokens(NativeIdentityRole.Observer), ct);
             return removed.IsSuccess && (removed.Value.Name is null || removed.Value.Name == name) &&
-                absent.Status == SecretStatus.Absent && await ShareAbsent(originalId, ct);
+                absent.Error?.Category == SecretErrorCategory.Absent && await ShareAbsent(originalId, ct);
         });
         var armed = await journal.ArmCreationAsync(creation, token);
         c.Probe.Contract(armed.Intent == creation && armed.ExistingIds is not null, NativeFailure.ObserverUnavailable);
@@ -491,7 +491,7 @@ internal static class GovernanceEffects
             SecretOutcome<SharedSecretMetadata> found = await observer.FindOwnedAsync(c.OrganizationId, name,
                 c.Environment.Tokens(NativeIdentityRole.Observer), ct);
             bool absent = c.Operation == "CreateShare" && !applied || c.Operation == "DeleteShare" && applied;
-            if (absent) return found.Status == SecretStatus.Absent && await ShareAbsent(id, ct);
+            if (absent) return found.Error?.Category == SecretErrorCategory.Absent && await ShareAbsent(id, ct);
             if (!found.IsSuccess || !Match(found.Value)) return false;
             int? immediateViews = null;
             if (c.Operation == "AccessShare")
@@ -505,8 +505,8 @@ internal static class GovernanceEffects
             }
             using ShareDeliveryFacts delivered = await observer.DeliverAsync(c.OrganizationId, found.Value.Id, password,
                 c.Environment.Tokens(NativeIdentityRole.Runtime), c.Environment.Tokens(NativeIdentityRole.Denied), ct);
-            return delivered.ShareId == found.Value.Id && delivered.RecipientStatus == SecretStatus.Success &&
-                delivered.DeniedStatus == SecretStatus.Denied && delivered.Material is not null &&
+            return delivered.ShareId == found.Value.Id && delivered.RecipientStatus == null &&
+                delivered.DeniedStatus == SecretErrorCategory.Denied && delivered.Material is not null &&
                 ProxiedServiceAdministrationEffects.SameMaterial(delivered.Material, material) &&
                 delivered.ViewsBefore >= 0 && (long)delivered.ViewsAfter == (long)delivered.ViewsBefore + 1 &&
                 (immediateViews is null || delivered.ViewsBefore == immediateViews) &&
@@ -518,7 +518,7 @@ internal static class GovernanceEffects
                 (emails is null || delivered.AuthorizedEmails is not null && delivered.AuthorizedEmails.SequenceEqual(emails)) &&
                 delivered.ExpiresAt == DateTimeOffset.Parse(found.Value.ExpiresAt, CultureInfo.InvariantCulture) &&
                 (views is not null || delivered.ExpiredObservationTime >= delivered.ExpiresAt &&
-                    delivered.ExpiredStatus is SecretStatus.Denied or SecretStatus.Absent);
+                    delivered.ExpiredStatus is SecretErrorCategory.Denied or SecretErrorCategory.Absent);
         }
         switch (c.Operation)
         {

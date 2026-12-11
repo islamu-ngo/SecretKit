@@ -67,7 +67,7 @@ internal static class GatewayPermissionEffects
                 try { result = await execution; }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested) { cancelled = true; }
                 GatewayPermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-                return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
             }
             finally
             {
@@ -111,6 +111,6 @@ internal static class GatewayPermissionClient
             var fresh = await client.ExecuteAsync(read, observer, observer.IssueGrant(read.OperationId, read.Target), cancellationToken: token);
             GatewayPermissionContract.Require(fresh.IsSuccess && plan.Snapshot(row, issued, fresh.Value, version) == value, "effect-mismatch");
         }
-        return new(row, tokens.Hash, result.Status, receipt.Evidence, value, true, request.Target.SecondaryId ?? "");
+        return new(row, tokens.Hash, result.Error?.Category, receipt.Evidence, value, true, request.Target.SecondaryId ?? "");
     }
 }

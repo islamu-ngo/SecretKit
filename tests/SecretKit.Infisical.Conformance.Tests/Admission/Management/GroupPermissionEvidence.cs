@@ -88,12 +88,12 @@ internal sealed record GroupPermissionPacket(GroupPermissionSigned<GroupPermissi
     GroupPermissionSigned<GroupPermissionStorage> Storage, GroupPermissionSigned<GroupPermissionIssuance> Issuer,
     GroupPermissionSigned<GroupPermissionJoin[]> Membership, GroupPermissionSigned<GroupPermissionAccess[]> Access,
     GroupPermissionSigned<MemberPermissionSeal>[] Seals);
-internal sealed record GroupPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record GroupPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[GroupPermissionReceipt]";
 }
-internal sealed record GroupPermissionAttempt(GroupPermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record GroupPermissionAttempt(GroupPermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     DispatchEvidence? Evidence, string Group, string Membership, string Member, string Name, string Role, bool Complete);
 internal interface IGroupPermissionSource
 {

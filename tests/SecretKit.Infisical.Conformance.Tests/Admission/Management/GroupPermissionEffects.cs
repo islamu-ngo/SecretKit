@@ -103,7 +103,7 @@ internal static class GroupPermissionEffects
                 try { result = await execution; }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested) { cancelled = true; }
                 GroupPermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-                return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
             }
             finally
             {
@@ -160,7 +160,7 @@ internal static class GroupPermissionClient
             {
                 using var request = MembershipOperations.UpdateProjectGroupRoles(org, project, group, membership, [new(role)]);
                 var result = await Send(request);
-                return new(row, tokens.Hash, result.Outcome.Status, result.Receipt?.Evidence, group, membership, "", "",
+                return new(row, tokens.Hash, result.Outcome.Error?.Category, result.Receipt?.Evidence, group, membership, "", "",
                     result.Outcome.IsSuccess ? result.Outcome.Value.Items.Single().Role : "", !result.Outcome.IsSuccess || result.Outcome.Value.IsComplete);
             }
             using var change = row.Action switch
@@ -171,7 +171,7 @@ internal static class GroupPermissionClient
                 _ => throw new NativeCaseFailureException("observer-unavailable")
             };
             var changed = await Send(change);
-            return new(row, tokens.Hash, changed.Outcome.Status, changed.Receipt?.Evidence, changed.Outcome.IsSuccess ? changed.Outcome.Value.PrincipalId : "",
+            return new(row, tokens.Hash, changed.Outcome.Error?.Category, changed.Receipt?.Evidence, changed.Outcome.IsSuccess ? changed.Outcome.Value.PrincipalId : "",
                 changed.Outcome.IsSuccess ? changed.Outcome.Value.Id : "", "", changed.Outcome.IsSuccess ? changed.Outcome.Value.Group?.Name.Value ?? "" : "", "", true);
         }
         if (row.Action is GroupPermissionAction.AddMembers or GroupPermissionAction.RemoveMembers)
@@ -179,7 +179,7 @@ internal static class GroupPermissionClient
             using var request = row.Action == GroupPermissionAction.AddMembers ? ScopedAccessOperations.AddGroupUser(org, group, plan.Username(row.User)) :
                 ScopedAccessOperations.RemoveGroupUser(org, group, plan.Username(row.User));
             var result = await Send(request);
-            return new(row, tokens.Hash, result.Outcome.Status, result.Receipt?.Evidence, group, "",
+            return new(row, tokens.Hash, result.Outcome.Error?.Category, result.Receipt?.Evidence, group, "",
                 result.Outcome.IsSuccess ? result.Outcome.Value.Id : "", result.Outcome.IsSuccess ? result.Outcome.Value.Username : "", "", true);
         }
         if (row.Action is GroupPermissionAction.AddIdentities or GroupPermissionAction.RemoveIdentities)
@@ -187,7 +187,7 @@ internal static class GroupPermissionClient
             using var request = row.Action == GroupPermissionAction.AddIdentities ? ScopedAccessOperations.AddGroupIdentity(org, group, issued.Id(row.Identity)) :
                 ScopedAccessOperations.RemoveGroupIdentity(org, group, issued.Id(row.Identity));
             var result = await Send(request);
-            return new(row, tokens.Hash, result.Outcome.Status, result.Receipt?.Evidence, group,
+            return new(row, tokens.Hash, result.Outcome.Error?.Category, result.Receipt?.Evidence, group,
                 result.Outcome.IsSuccess ? result.Outcome.Value.Id : "", "", "", "", true);
         }
         using var native = row.Action switch
@@ -200,7 +200,7 @@ internal static class GroupPermissionClient
             _ => throw new NativeCaseFailureException("observer-unavailable")
         };
         var response = await Send(native);
-        return new(row, tokens.Hash, response.Outcome.Status, response.Receipt?.Evidence,
+        return new(row, tokens.Hash, response.Outcome.Error?.Category, response.Receipt?.Evidence,
             response.Outcome.IsSuccess ? response.Outcome.Value.Id : "", "", "", response.Outcome.IsSuccess ? response.Outcome.Value.Name : "", "", true);
         async ValueTask<(SecretOutcome<T> Outcome, ManagementReceipt? Receipt)> Send<T>(ManagementRequest<T> request) where T : notnull
         {

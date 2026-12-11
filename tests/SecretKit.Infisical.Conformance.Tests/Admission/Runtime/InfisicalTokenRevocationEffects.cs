@@ -34,12 +34,8 @@ internal static class InfisicalTokenRevocationEffects
         }
         using var authentication = new InfisicalProofAuthentication(environment.Origin, fixture.Network);
         InfisicalTokenRevocationReceipt receipt = authentication.CreateRevocationReceipt();
-        AuthenticationDispatchResult<SecretStatus> dispatch = await AuthenticationDispatch.InvokeAsync(
-            environment, definition, probe, "/api/v1/auth/token/revoke", async ct =>
-            {
-                SecretStatus status = (await authentication.RevokeTokenAsync(issued.AccessToken, receipt, ct)).Status;
-                return SecretOutcome<SecretStatus>.Success(status);
-            }, token);
+        AuthenticationDispatchResult<InfisicalTokenRevocationReceipt> dispatch = await AuthenticationDispatch.InvokeAsync(
+            environment, definition, probe, "/api/v1/auth/token/revoke", ct => authentication.RevokeTokenAsync(issued.AccessToken, receipt, ct), token);
         if (dispatch.Interrupted)
         {
             probe.Contract(receipt.Evidence == DispatchEvidence.PossiblyDispatched, NativeFailure.ContractMismatch);
@@ -54,7 +50,7 @@ internal static class InfisicalTokenRevocationEffects
             }
             return;
         }
-        probe.Contract(dispatch.Outcome!.Value == (denied ? SecretStatus.Denied : SecretStatus.Success) &&
+        probe.Contract(dispatch.Outcome!.Error?.Category == (denied ? SecretErrorCategory.Denied : null) &&
             receipt.Evidence == (denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied),
             NativeFailure.ContractMismatch);
         await fixture.ObserveRevocationAsync(issued, true, token);

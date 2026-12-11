@@ -80,7 +80,7 @@ public sealed class InfisicalMetadataPermissionCalibrationTests
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     original, timeout.Token);
                 await Assert.That(result.IsSuccess && original.Evidence == DispatchEvidence.Applied).IsTrue();
-                trial.Activated(new(original.Evidence, result.Status, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(original.Evidence, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
             }
             if (operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal) && applied)
             {
@@ -93,7 +93,7 @@ public sealed class InfisicalMetadataPermissionCalibrationTests
                     original, timeout.Token);
                 await Assert.That(result.IsSuccess && result.Value.Id == issued.CopyRows[0].Project &&
                     original.Evidence == DispatchEvidence.Applied).IsTrue();
-                trial.Activated(new(original.Evidence, result.Status, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(original.Evidence, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
             }
             await DirectWitness(true);
 
@@ -120,7 +120,7 @@ public sealed class InfisicalMetadataPermissionCalibrationTests
                     try { result = await execution; }
                     catch (OperationCanceledException) when (!timeout.IsCancellationRequested) { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
-                    return new(original.Evidence, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(original.Evidence, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {
@@ -156,7 +156,7 @@ public sealed class InfisicalMetadataPermissionCalibrationTests
                         var acquired = await client.AcquireDatabaseAsync(definition.Value, original, cancellationToken: timeout.Token);
                         using var lease = acquired.IsSuccess ? acquired.Value : null;
                         await Assert.That(allowed ? acquired.IsSuccess && original.Evidence == DispatchEvidence.Applied :
-                            acquired.Status == SecretStatus.Denied && original.Evidence == DispatchEvidence.Rejected).IsTrue();
+                            acquired.Error?.Category == SecretErrorCategory.Denied && original.Evidence == DispatchEvidence.Rejected).IsTrue();
                         Guid? id = null; string? material = null;
                         if (lease is not null)
                         {

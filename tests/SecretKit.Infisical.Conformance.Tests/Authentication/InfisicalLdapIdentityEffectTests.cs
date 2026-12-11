@@ -76,7 +76,7 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
     internal long Tick() => ++Sequence;
     private sealed record TemplateEvent(long Sequence, string Id, string Name, string Role, bool Applied);
     internal sealed record LoginEvent(long Sequence, string Identity, bool Service, bool User,
-        string? Metadata, DateTimeOffset? At, SecretStatus Status, string Name, string Template, string Membership);
+        string? Metadata, DateTimeOffset? At, SecretErrorCategory? Status, string Name, string Template, string Membership);
     internal List<LoginEvent> Logins { get; } = [];
 
     internal (int Matching, int Returned, int Reported) SelectedPage => backend.SelectedPage;
@@ -350,7 +350,7 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
         long sequence = Tick();
         string? metadata = user ? Guid.NewGuid().ToString() : null;
         DateTimeOffset? at = user ? Clock : null;
-        Logins.Add(new(sequence, identity, service, user, metadata, at, user ? SecretStatus.Success : SecretStatus.Denied,
+        Logins.Add(new(sequence, identity, service, user, metadata, at, user ? null : SecretErrorCategory.Denied,
             backend.identities.TryGetValue(identity, out var configured) ? Text(configured, "name") : "",
             config.Template ?? "", identity));
         var successful = Logins.Where(l => l.Metadata is not null).DistinctBy(l => l.Identity).Take(2).ToArray();
@@ -421,24 +421,24 @@ internal sealed class LdapIdentityFixture : IAsyncDisposable
             using var material = SecretMaterial.FromText(password);
             using var proof = InfisicalLoginProof.Ldap(id, "login-user", material);
             var outcome = await auth.LoginAsync(proof, auth.CreateReceipt());
-            await Assert.That(outcome.Status).IsEqualTo(password == User ? SecretStatus.Success : SecretStatus.Denied);
+            await Assert.That(outcome.Error?.Category).IsEqualTo(password == User ? null : SecretErrorCategory.Denied);
             if (!outcome.IsSuccess) continue;
             using var login = outcome.Value;
             await using var client = new InfisicalConnection(Origin, new AuthenticationTokenSource(login.Token.Material),
                 new() { AllowLoopbackDevelopmentHttp = true });
             var clientSecrets = new InfisicalSecretClient(client);
             var allowed = await clientSecrets.ReadAsync(new(client.Authority, new InfisicalSecretAddress(project, "witness", "/", "canary")));
-            await Assert.That(allowed.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(allowed.IsSuccess).IsTrue();
             using var read = allowed.Value;
             await Assert.That(read.Material.Reveal()).IsEqualTo("owned-canary");
             var denied = await clientSecrets.ReadAsync(new(client.Authority, new InfisicalSecretAddress(outside, "witness", "/", "canary")));
-            await Assert.That(denied.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         ServicePassword = Rotated;
         using var valid = SecretMaterial.FromText(User);
         using var staleProof = InfisicalLoginProof.Ldap(id, "login-user", valid);
         var stale = await auth.LoginAsync(staleProof, auth.CreateReceipt());
-        await Assert.That(stale.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(stale.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(Logins[^1].Service).IsFalse();
     }
 
@@ -535,7 +535,7 @@ internal sealed class LdapFixtureSource(LdapIdentityFixture backend) : ILdapLogi
         return ValueTask.FromResult(new LdapLoginArm(attempt, registration, backend.Sequence, backend.Clock, root && !Sealed));
     }
 
-    public ValueTask<LdapLoginFence> CompleteAsync(LdapLoginArm arm, DispatchEvidence receipt, SecretStatus status, CancellationToken token)
+    public ValueTask<LdapLoginFence> CompleteAsync(LdapLoginArm arm, DispatchEvidence receipt, SecretErrorCategory? status, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var events = backend.Logins.Where(e => e.Sequence > arm.Cursor && e.Identity == arm.Attempt.IdentityId &&
@@ -544,7 +544,7 @@ internal sealed class LdapFixtureSource(LdapIdentityFixture backend) : ILdapLogi
         registrations.Remove(arm.RegistrationId);
         return ValueTask.FromResult(new LdapLoginFence(arm,
             last is null ? DispatchEvidence.NotDispatched : last.Metadata is null ? DispatchEvidence.Rejected : DispatchEvidence.Applied,
-            last?.Status ?? SecretStatus.Unknown, last is null ? "" : "request-" + last.Sequence,
+            last is null ? SecretErrorCategory.Unknown : last.Status, last is null ? "" : "request-" + last.Sequence,
             last is null ? "" : "event-" + last.Sequence, last?.Sequence ?? backend.Tick(),
             last?.Service ?? false, last?.Service ?? false, last?.User ?? false, last?.Metadata is not null,
             last?.Metadata, backend.Mode == "source-timestamp-poison" ? last?.At?.AddHours(1) : last?.At,

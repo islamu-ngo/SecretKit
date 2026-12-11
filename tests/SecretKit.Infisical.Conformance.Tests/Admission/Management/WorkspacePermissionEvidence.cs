@@ -92,12 +92,12 @@ internal sealed record WorkspacePermissionPacket(WorkspacePermissionSigned<Works
     WorkspacePermissionSigned<WorkspacePermissionStorage> Storage, WorkspacePermissionSigned<WorkspacePermissionIssuance> Issuer,
     WorkspacePermissionSigned<WorkspacePermissionJoin[]> Membership, WorkspacePermissionSigned<WorkspacePermissionAccess[]> Access,
     WorkspacePermissionSigned<MemberPermissionSeal>[] Seals);
-internal sealed record WorkspacePermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record WorkspacePermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[WorkspacePermissionReceipt]";
 }
-internal sealed record WorkspacePermissionAttempt(WorkspacePermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record WorkspacePermissionAttempt(WorkspacePermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     DispatchEvidence? Evidence, WorkspacePermissionState? Value, bool Complete, string IntentHash);
 internal interface IWorkspacePermissionSource
 {

@@ -241,10 +241,10 @@ internal sealed class LdapLoginTrial
                 // Settle the original attempt even if the SDK operation was cancelled.
                 using var settle = new CancellationTokenSource(timeout);
                 facts = await source.CompleteAsync(arm, receipt.Evidence,
-                    outcome?.Status ?? SecretStatus.Unknown, settle.Token);
+                    outcome is null ? SecretErrorCategory.Unknown : outcome.Error?.Category, settle.Token);
             }
             Require(facts.Arm == arm && Compatible(receipt.Evidence, facts.Disposition) &&
-                facts.Status == outcome!.Status && Next(facts.Sequence) && Unique(events, facts.EventId) &&
+                facts.Status == outcome!.Error?.Category && Next(facts.Sequence) && Unique(events, facts.EventId) &&
                 Unique(requests, facts.ProviderRequestId) && facts.MatchedRequests == 1 &&
                 facts.ProviderClockObserved && facts.ExcludesLateCommit);
             loginEvents += facts.MatchedRequests;
@@ -254,7 +254,7 @@ internal sealed class LdapLoginTrial
                 facts.UserBindAccepted == (serviceAccepted && !wrongUser));
             if (!expectedSuccess)
             {
-                Require(outcome.Status == SecretStatus.Denied && !facts.TokenIssued &&
+                Require(outcome.Error?.Category == SecretErrorCategory.Denied && !facts.TokenIssued &&
                     facts.MatchedIssuances == 0 && facts.TokenMetadataId is null &&
                     facts.LastLoginAt is null && facts.LastLoginAuthMethod is null && facts.CredentialWitness is null);
                 return facts;
@@ -280,7 +280,7 @@ internal sealed class LdapLoginTrial
             finally { if (permitted.IsSuccess) permitted.Value.Dispose(); }
             var forbidden = await consumerSecrets.ReadAsync(new(consumer.Authority,
                 new InfisicalSecretAddress(denied.Project, denied.Environment, denied.Path, denied.Key)), deadline.Token);
-            try { Require(forbidden.Status == SecretStatus.Denied); }
+            try { Require(forbidden.Error?.Category == SecretErrorCategory.Denied); }
             finally { if (forbidden.IsSuccess) forbidden.Value.Dispose(); }
             // Provider-clock facts are compared to an independent non-search exact read.
             var observed = await c.NeedAsync(() => IdentityOperations.GetOrganizationIdentity(

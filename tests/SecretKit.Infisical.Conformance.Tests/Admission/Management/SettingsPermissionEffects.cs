@@ -55,7 +55,7 @@ internal static class SettingsPermissionEffects
         var receipt = client.CreateReceipt(request);
         var authority = new ManagementAuthority(client.Authority, tokens, root.Organization, issued.Id(row.Project));
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, token);
-        return new(row, tokens.Hash, result.Status, receipt, receipt.Evidence, request.Target.SecondaryId ?? "",
+        return new(row, tokens.Hash, result.Error?.Category, receipt, receipt.Evidence, request.Target.SecondaryId ?? "",
             result.IsSuccess ? result.Value : null);
     }
     internal static string OriginalPath(SettingsPermissionRoot root, SettingsPermissionPlan plan, SettingsPermissionIssued issued) =>
@@ -108,7 +108,7 @@ internal static class SettingsPermissionEffects
                 try { result = await execution; }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested) { cancelled = true; }
                 SettingsPermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-                return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
             }
             finally
             {

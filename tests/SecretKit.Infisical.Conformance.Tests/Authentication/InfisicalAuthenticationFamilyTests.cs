@@ -770,7 +770,7 @@ public sealed class InfisicalAuthenticationFamilyTests
                     new HintedTokenSource(hinted.Material), DevelopmentNetwork);
                 int readsBeforeHint = backend.IssuedAllowedReads;
                 await Assert.That(await ReadCanaryAsync(locallyExpired, "ALLOWED", CancellationToken.None))
-                    .IsEqualTo(SecretStatus.Expired);
+                    .IsEqualTo(SecretErrorCategory.Expired);
                 await Assert.That(backend.IssuedAllowedReads).IsEqualTo(readsBeforeHint);
                 await using var consumer = new InfisicalConnection(backend.Origin,
                     new AuthenticationTokenSource(hinted.Material), DevelopmentNetwork);
@@ -783,8 +783,8 @@ public sealed class InfisicalAuthenticationFamilyTests
                         return (Allowed: allowed, Denied: denied);
                     }, CancellationToken.None);
                     await Assert.That(observation.Sample.Allowed).IsEqualTo(
-                        phase == AuthenticationExpiryPhase.Active ? SecretStatus.Success : SecretStatus.Denied);
-                    await Assert.That(observation.Sample.Denied).IsEqualTo(SecretStatus.Denied);
+                        phase == AuthenticationExpiryPhase.Active ? null : SecretErrorCategory.Denied);
+                    await Assert.That(observation.Sample.Denied).IsEqualTo(SecretErrorCategory.Denied);
                     await Assert.That(observation.Window.ClosedAt).IsEqualTo(backend.SourceClock);
                 }
                 await Assert.That(backend.ExpiredAllowedReads).IsEqualTo(1);
@@ -858,7 +858,7 @@ public sealed class InfisicalAuthenticationFamilyTests
         return Environment(backend.Origin, families, declaredScopes);
     }
 
-    private static async ValueTask<SecretStatus> ReadCanaryAsync(InfisicalConnection client, string key,
+    private static async ValueTask<SecretErrorCategory?> ReadCanaryAsync(InfisicalConnection client, string key,
         CancellationToken token)
     {
         var result = await new InfisicalSecretClient(client).ReadAsync(new SecretReference(client.Authority,
@@ -867,9 +867,9 @@ public sealed class InfisicalAuthenticationFamilyTests
         {
             using var value = result.Value;
             if (!value.Material.Use(static actual => actual.SequenceEqual("owned-material")))
-                return SecretStatus.Unavailable;
+                return SecretErrorCategory.Unavailable;
         }
-        return result.Status;
+        return result.Error?.Category;
     }
 
     private static byte[] Witness(ReadOnlySpan<byte> key, AuthenticationExpiryAttempt attempt, SecretMaterial material)
@@ -1301,7 +1301,7 @@ public sealed class InfisicalAuthenticationFamilyTests
                 using var material = SecretMaterial.FromText("issued");
                 await using var hinted = new InfisicalConnection(backend.Origin,
                     new HintedTokenSource(material), DevelopmentNetwork);
-                if (await ReadCanaryAsync(hinted, "ALLOWED", token) != SecretStatus.Expired)
+                if (await ReadCanaryAsync(hinted, "ALLOWED", token) != SecretErrorCategory.Expired)
                     throw new InvalidOperationException("local-hint-fault-not-reached");
                 sampled = default!;
             }
@@ -1309,7 +1309,7 @@ public sealed class InfisicalAuthenticationFamilyTests
             using var observerMaterial = SecretMaterial.FromText("observer");
             await using var observer = new InfisicalConnection(backend.Origin,
                 new AuthenticationTokenSource(observerMaterial), DevelopmentNetwork);
-            if (await ReadCanaryAsync(observer, "ALLOWED", token) == SecretStatus.Success) ObserverSuccesses++;
+            if (await ReadCanaryAsync(observer, "ALLOWED", token) == null) ObserverSuccesses++;
             if (fault == "callback-straddles" && !expired) backend.SourceClock = backend.IssuedExpiresAt;
             Windows++;
             var window = new AuthenticationExpiryWindow(

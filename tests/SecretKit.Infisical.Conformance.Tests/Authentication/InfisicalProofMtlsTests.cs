@@ -142,7 +142,7 @@ public sealed class InfisicalProofMtlsTests
             SecretOutcome<InfisicalProofLogin> outcome = await pending.WaitAsync(Deadline);
             using (InfisicalProofLogin? issued = outcome.IsSuccess ? outcome.Value : null)
             {
-                await Assert.That(outcome.Status).IsEqualTo(denied ? SecretStatus.Denied : SecretStatus.Success);
+                await Assert.That(outcome.Error?.Category).IsEqualTo(denied ? SecretErrorCategory.Denied : null);
                 await Assert.That(receipt.Evidence).IsEqualTo(denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied);
                 if (issued is not null)
                 {
@@ -155,7 +155,7 @@ public sealed class InfisicalProofMtlsTests
             await exchange.Finished.WaitAsync(Deadline);
             var replay = await authentication.LoginAsync(proof, receipt);
             using InfisicalProofLogin? unexpected = replay.IsSuccess ? replay.Value : null;
-            await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(server.Requests).IsEqualTo(iteration + 1);
         }
     }
@@ -207,12 +207,12 @@ public sealed class InfisicalProofMtlsTests
         {
             var outcome = await pending.WaitAsync(Deadline);
             using InfisicalProofLogin? unexpected = outcome.IsSuccess ? outcome.Value : null;
-            await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         }
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         var replay = await authentication.LoginAsync(proof, receipt);
         using InfisicalProofLogin? replayToken = replay.IsSuccess ? replay.Value : null;
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(server.Requests).IsEqualTo(1);
         await Assert.That(server.Commits).IsEqualTo(1);
@@ -243,7 +243,7 @@ public sealed class InfisicalProofMtlsTests
         await Assert.That(await exchange.TlsLeaf.Task.WaitAsync(Deadline))
             .IsEqualTo(unexpected ? Leaf(certificates.Server) : "<missing>");
         await Assert.That(exchange.TlsRejected).IsTrue();
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(server.Requests).IsEqualTo(0);
         await Assert.That(server.Commits).IsEqualTo(0);

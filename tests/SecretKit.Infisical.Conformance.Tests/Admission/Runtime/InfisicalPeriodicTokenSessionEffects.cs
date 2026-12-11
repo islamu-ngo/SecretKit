@@ -83,7 +83,7 @@ internal static class InfisicalPeriodicTokenSessionEffects
                 return;
             }
             SecretOutcome<InfisicalAccessToken> result = await session.GetTokenAsync(token);
-            probe.Contract(result.Status == (recovery || expired ? SecretStatus.RecoveryRequired : SecretStatus.Success) &&
+            probe.Contract(result.Error?.Category == (recovery || expired ? SecretErrorCategory.RecoveryRequired : null) &&
                 session.LastRenewal is null, NativeFailure.ContractMismatch);
             if (recovery || expired)
             {
@@ -110,8 +110,8 @@ internal static class InfisicalPeriodicTokenSessionEffects
 
         if (recovery || expired)
         {
-            var result = (await session.RenewAsync(token)).Status;
-            probe.Contract(result == SecretStatus.RecoveryRequired && session.LastRenewal is null &&
+            var result = (await session.RenewAsync(token)).Error?.Category;
+            probe.Contract(result == SecretErrorCategory.RecoveryRequired && session.LastRenewal is null &&
                 !(await session.GetTokenAsync(token)).IsSuccess, NativeFailure.ContractMismatch);
             probe.Effect(NativeObservation.Matched);
             return;
@@ -120,9 +120,9 @@ internal static class InfisicalPeriodicTokenSessionEffects
         using var boundary = cancelled || lost ? new LifecycleSessionBoundary(env.Origin, waiter, lost,
             () => session.LastRenewal, () => _ = session.StopAsync()) : null;
         var reached = boundary?.Reached.Task; // subscribed before SDK renewal
-        SecretStatus status = SecretStatus.Unknown;
+        SecretErrorCategory? status = SecretErrorCategory.Unknown;
         Task<SecretOutcome<InfisicalTokenRenewal>> execution = session.RenewAsync(waiter.Token).AsTask();
-        try { status = (await execution).Status; }
+        try { status = (await execution).Error?.Category; }
         catch (OperationCanceledException) when (waiter.IsCancellationRequested && !token.IsCancellationRequested) { }
         if (cancelled || lost)
         {
@@ -163,7 +163,7 @@ internal static class InfisicalPeriodicTokenSessionEffects
             return;
         }
         InfisicalTokenRenewal? receipt = session.LastRenewal;
-        probe.Contract(status == (denied ? SecretStatus.Denied : SecretStatus.Success) &&
+        probe.Contract(status == (denied ? SecretErrorCategory.Denied : null) &&
             receipt?.Evidence == (denied ? InfisicalRenewalEvidence.Rejected : InfisicalRenewalEvidence.Applied),
             NativeFailure.ContractMismatch);
         if (denied)
@@ -231,7 +231,7 @@ internal static class InfisicalPeriodicTokenSessionEffects
             using var independent = observed.Value;
             probe.Contract(independent.Material.Reveal() == input.ProtectedValue, NativeFailure.EffectMismatch);
         }
-        probe.Contract(observed.IsSuccess && intended.Status == (denied ? SecretStatus.Denied : SecretStatus.Success),
+        probe.Contract(observed.IsSuccess && intended.Error?.Category == (denied ? SecretErrorCategory.Denied : null),
             NativeFailure.EffectMismatch);
         if (!denied)
         {
@@ -239,7 +239,7 @@ internal static class InfisicalPeriodicTokenSessionEffects
             await using var deniedClient = env.CreateDeniedClient();
             var rejected = await new InfisicalSecretClient(deniedClient).ReadAsync(new(deniedClient.Authority, setupTarget.Address), token);
             if (rejected.IsSuccess) rejected.Value.Dispose();
-            probe.Contract(rejected.Status == SecretStatus.Denied, NativeFailure.EffectMismatch);
+            probe.Contract(rejected.Error?.Category == SecretErrorCategory.Denied, NativeFailure.EffectMismatch);
         }
         if (recordEffect) probe.Effect(NativeObservation.Matched);
     }

@@ -905,7 +905,7 @@ public sealed class InfisicalLifecycleFamilyTests
         var input = SessionInput(variant);
         await using var session = InfisicalPeriodicTokenSessionEffects.CreateSession(env, input, material, clock);
         var result = await session.GetTokenAsync(CancellationToken.None);
-        await Assert.That(result.Status).IsEqualTo(recovery ? SecretStatus.RecoveryRequired : SecretStatus.Success);
+        await Assert.That(result.Error?.Category).IsEqualTo(recovery ? SecretErrorCategory.RecoveryRequired : null);
         await Assert.That(session.LastRenewal).IsNull();
         if (!recovery)
         {

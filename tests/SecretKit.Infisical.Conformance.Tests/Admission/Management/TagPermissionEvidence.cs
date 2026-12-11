@@ -88,7 +88,7 @@ internal sealed record TagPermissionPacket(TagPermissionSigned<TagPermissionOwne
     TagPermissionSigned<TagPermissionPolicyState[]> Policies,
     TagPermissionSigned<TagPermissionState[]> Inventory,
     TagPermissionSigned<TagPermissionSeal>[] Seals);
-internal sealed record TagPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled,
+internal sealed record TagPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled,
     string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
@@ -100,7 +100,7 @@ internal sealed record TagPermissionResponse(Guid Id, string Project, string? Na
         new(Guid.Parse(tag.Id), tag.ProjectId, tag.Name, tag.Slug, tag.Color);
 }
 internal sealed record TagPermissionAttempt(TagPermissionRow Row, string TokenHash, string? SetupHash,
-    SecretStatus Status, DispatchEvidence? Evidence, TagPermissionResponse[] Values, bool Complete);
+    SecretErrorCategory? Status, DispatchEvidence? Evidence, TagPermissionResponse[] Values, bool Complete);
 internal interface ITagPermissionSource
 {
     string Identity { get; }

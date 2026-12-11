@@ -29,12 +29,12 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
             var binding = await source.OpenAsync(root, borrowed, capability, deadline.Token);
             var arm = await source.ArmAsync(binding, deadline.Token);
             await using var original = Session();
-            await Assert.That((await original.RenewAsync(deadline.Token)).Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That((await original.RenewAsync(deadline.Token)).IsSuccess).IsTrue();
             await original.StopAsync();
-            var receipt = new PeriodicRenewalReceipt(original.LastRenewal!.Evidence, SecretStatus.Success);
+            var receipt = new PeriodicRenewalReceipt(original.LastRenewal!.Evidence, null);
             if (afterFence) await source.SettleAsync(arm, receipt, deadline.Token);
             await using var foreign = Session();
-            await Assert.That((await foreign.RenewAsync(deadline.Token)).Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That((await foreign.RenewAsync(deadline.Token)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await foreign.StopAsync();
             if (!afterFence)
             {
@@ -113,7 +113,7 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
             armAttempted = true;
             var arm = armed = await source.ArmAsync(binding, deadline.Token);
             InfisicalAccessToken? actual = null;
-            SecretStatus status = SecretStatus.Unknown;
+            SecretErrorCategory? status = SecretErrorCategory.Unknown;
             try
             {
                 if (interrupted)
@@ -126,13 +126,13 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
                     await Assert.That(signal.CredentialHandle).IsEqualTo(binding.CredentialHandle);
                     waiter.Cancel();
                     await session.StopAsync();
-                    try { status = (await execution).Status; }
+                    try { status = (await execution).Error?.Category; }
                     catch (OperationCanceledException) when (!deadline.IsCancellationRequested) { }
                 }
                 else if (renew)
                 {
-                    status = (await session.RenewAsync(deadline.Token)).Status;
-                    if (status == SecretStatus.Success) actual = (await session.GetTokenAsync(deadline.Token)).Value;
+                    status = (await session.RenewAsync(deadline.Token)).Error?.Category;
+                    if (status == null) actual = (await session.GetTokenAsync(deadline.Token)).Value;
                 }
                 else if (boundary == "cancellation-boundary")
                 {
@@ -146,7 +146,7 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
                 else
                 {
                     var result = await session.GetTokenAsync(deadline.Token);
-                    status = result.Status;
+                    status = result.Error?.Category;
                     if (result.IsSuccess) actual = result.Value;
                 }
                 await session.StopAsync();
@@ -189,15 +189,15 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
                     await Assert.That(actual.ExpiresAt).IsEqualTo(delivery.Lifetime.ExpiresAt);
                     using var wrong = SecretMaterial.FromText("wrong-independent");
                     await Assert.That(await Read(actual.Material, "allowed")).IsEqualTo(
-                        boundary == "denied-authority" ? SecretStatus.Denied : SecretStatus.Success);
-                    await Assert.That(await Read(wrong, "allowed")).IsEqualTo(SecretStatus.Denied);
-                    await Assert.That(await Read(actual.Material, "forbidden")).IsEqualTo(SecretStatus.Denied);
+                        boundary == "denied-authority" ? SecretErrorCategory.Denied : null);
+                    await Assert.That(await Read(wrong, "allowed")).IsEqualTo(SecretErrorCategory.Denied);
+                    await Assert.That(await Read(actual.Material, "forbidden")).IsEqualTo(SecretErrorCategory.Denied);
                     await Assert.That(await Read(actual.Material, "allowed")).IsEqualTo(
-                        boundary == "denied-authority" ? SecretStatus.Denied : SecretStatus.Success);
+                        boundary == "denied-authority" ? SecretErrorCategory.Denied : null);
                     using var denied = SecretMaterial.FromText("denied");
                     using var observer = SecretMaterial.FromText("observer");
-                    await Assert.That(await Read(denied, "allowed")).IsEqualTo(SecretStatus.Denied);
-                    await Assert.That(await Read(observer, "allowed")).IsEqualTo(SecretStatus.Success);
+                    await Assert.That(await Read(denied, "allowed")).IsEqualTo(SecretErrorCategory.Denied);
+                    await Assert.That(await Read(observer, "allowed")).IsNull();
                 }
                 else await Assert.That(fixture.Source.Deliveries).IsEqualTo(0);
                 var recovered = await source.RecoverAsync(root, deadline.Token);
@@ -230,7 +230,7 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
         await Assert.That(fixture.CapturedResources + fixture.Source.Registrations + fixture.PendingWork).IsEqualTo(0);
         await Assert.That(fixture.Source.Buffers.All(b => b.All(v => v == 0))).IsTrue();
 
-        async Task<SecretStatus> Read(SecretMaterial material, string key)
+        async Task<SecretErrorCategory?> Read(SecretMaterial material, string key)
         {
             // Fresh public consumer, independent of the effect implementation.
             using var tokens = new CalibrationTokens(material);
@@ -243,7 +243,7 @@ public sealed class InfisicalPeriodicRenewalCalibrationTests
                 using var value = result.Value;
                 await Assert.That(value.Material.Reveal()).IsEqualTo("canary-value");
             }
-            return result.Status;
+            return result.Error?.Category;
         }
     }
 

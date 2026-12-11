@@ -12,7 +12,7 @@ internal sealed class BulkAuxiliaryExpectedRows : IDisposable
     {
         var rows = input.Baseline.ToDictionary(r => r.Key, Copy);
         if (boundary is not ("denied-authority" or "cancellation-boundary") &&
-            input.Bulk.ExpectedStatus == SecretStatus.Success)
+            input.Bulk.ExpectedStatus == null)
         {
             foreach (var item in input.Bulk.Items)
             {

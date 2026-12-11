@@ -162,7 +162,7 @@ public sealed class InfisicalWorkspacePermissionCalibrationTests
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !deadline.IsCancellationRequested) { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
                     if (setup) await Assert.That(result is { IsSuccess: true }).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {
@@ -200,7 +200,7 @@ public sealed class InfisicalWorkspacePermissionCalibrationTests
                 var authority = new ManagementAuthority(client.Authority, tokens, organization, request.Target.ProjectId);
                 var receipt = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, deadline.Token);
-                await Assert.That(result.Status).IsEqualTo(allowed ? SecretStatus.Success : SecretStatus.Denied).Because(result.Status.ToString());
+                await Assert.That(result.Error?.Category).IsEqualTo(allowed ? null : SecretErrorCategory.Denied).Because(result.Error?.Category.ToString() ?? "Success");
                 await Assert.That(tokens.Hash).IsEqualTo(actor.CredentialHash);
                 await Assert.That(receipt.Evidence).IsEqualTo(allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected);
                 if (allowed) returned.Add(row.Key, result.Value);
@@ -285,7 +285,7 @@ public sealed class InfisicalWorkspacePermissionCalibrationTests
                             p => p.Id, p => p.Slug))).IsTrue();
                     continue;
                 }
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+                await Assert.That(result.IsSuccess).IsTrue();
                 await Assert.That(result.Value.Environments.IsPresent && result.Value.Environments.Value.Count == 0 && result.Value.DeletedEnvironments.IsPresent && result.Value.DeletedEnvironments.Value.Count == 0).IsTrue();
                 await Assert.That(result.Value.Name).IsEqualTo(state.Name); await Assert.That(result.Value.Slug).IsEqualTo(state.Slug);
                 using var bySlug = ProjectOperations.GetProjectBySlug(root.Organization, state.Slug);

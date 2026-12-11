@@ -132,7 +132,7 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
             a.Input == receipt.IntentHash) && receipt.Native.Evidence == receipt.Evidence, "effect-mismatch"); Original = receipt;
         bool cancel = root.Boundary == "cancellation-boundary", denied = root.Boundary == "denied-authority", lost = root.Boundary == "lost-response-no-replay";
         Require(receipt.Evidence == (cancel ? DispatchEvidence.NotDispatched : denied ? DispatchEvidence.Rejected : lost ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied) &&
-            receipt.Cancelled == (cancel || lost) && (receipt.Cancelled ? receipt.Status is null : receipt.Status == (denied ? SecretStatus.Denied : SecretStatus.Success)), "effect-mismatch");
+            receipt.Cancelled == (cancel || lost) && (receipt.Cancelled ? receipt.Status is null : receipt.Status == (denied ? SecretErrorCategory.Denied : null)), "effect-mismatch");
         var packet = await StepAsync(AuditPermissionStep.Settle, null, token);
         var ingress = packet.Ingress.Payload.Content.Where(e => e.Phase == "original").ToArray();
         var commits = packet.Policy.Payload.Content.Commits;
@@ -158,7 +158,7 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
     {
         Require(stage == (int)AuditPermissionStep.SeedAfter && !failed && activation is null && receipt.Evidence == DispatchEvidence.Applied &&
             policyWrites.Any(a => a.Phase == "activation" && ReferenceEquals(a.Receipt, receipt.Native) && a.Input == receipt.IntentHash) &&
-            receipt.Native.Evidence == receipt.Evidence && receipt.Status == SecretStatus.Success && !receipt.Cancelled, "effect-mismatch"); activation = receipt;
+            receipt.Native.Evidence == receipt.Evidence && receipt.Status == null && !receipt.Cancelled, "effect-mismatch"); activation = receipt;
     }
     internal async ValueTask ObserveAsync(bool after, AuditPermissionAttempt[] attempts, CancellationToken token)
     {
@@ -183,7 +183,7 @@ internal sealed class AuditPermissionTrial : IAsyncDisposable
                 var d = decisions[decisionIndex++];
                 using var query = AuditPermissionClient.Request(root, Plan, Issued, row, offset);
                 Require(page.Offset == offset && page.Limit == AuditPermissionClient.PageSize && page.QueryHash == query.Target.SecondaryId &&
-                    page.Status == (allowed ? SecretStatus.Success : SecretStatus.Denied) &&
+                    page.Status == (allowed ? null : SecretErrorCategory.Denied) &&
                     d.Actor == actor.Principal && d.Kind == actor.Kind && d.CredentialId == actor.CredentialId && d.CredentialHash == actor.CredentialHash &&
                     d.Organization == Issued.Id(row.Organization) && d.Project == Issued.Id(row.Project) && d.Revision == revision && d.QueryHash == page.QueryHash &&
                     d.Offset == offset && d.Limit == page.Limit && d.Allowed == allowed && d.Returned.SequenceEqual(page.Values.Select(v => v.Id)) &&

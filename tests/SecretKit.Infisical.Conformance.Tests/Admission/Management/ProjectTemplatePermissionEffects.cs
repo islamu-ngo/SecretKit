@@ -63,7 +63,7 @@ internal static class ProjectTemplatePermissionEffects
                 try { result = await execution; }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested) { cancelled = true; }
                 ProjectTemplatePermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-                return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
             }
             finally
             {
@@ -101,7 +101,7 @@ internal static class ProjectTemplatePermissionClient
         };
         var authority = new ManagementAuthority(client.Authority, tokens, org); var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, token);
-        return new(row, tokens.Hash, result.Status, receipt?.Evidence, result.IsSuccess ? plan.Snapshot(row, result.Value,
+        return new(row, tokens.Hash, result.Error?.Category, receipt?.Evidence, result.IsSuccess ? plan.Snapshot(row, result.Value,
             row.Action == ProjectTemplatePermissionAction.Edit ? 2 : 1) : null, true);
     }
 }

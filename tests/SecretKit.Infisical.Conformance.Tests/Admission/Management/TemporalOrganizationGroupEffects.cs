@@ -116,7 +116,7 @@ internal static class TemporalOrganizationGroupEffects
         {
             var result = await c.ExecuteAsync(() => ScopedAccessOperations.GetGroup(owner.OrganizationId, group.Id), selectedRole, ct);
             return allowed ? result.IsSuccess && result.Value.Id == group.Id &&
-                result.Value.Name == group.Name && result.Value.Slug == group.Slug : result.Status == SecretStatus.Denied;
+                result.Value.Name == group.Name && result.Value.Slug == group.Slug : result.Error?.Category == SecretErrorCategory.Denied;
         }
         c.Probe.Contract(await GroupAccess(NativeIdentityRole.Runtime, false, token) &&
             await GroupAccess(NativeIdentityRole.Denied, false, token), NativeFailure.MissingPrerequisite);
@@ -147,9 +147,10 @@ internal static class TemporalOrganizationGroupEffects
             arm.StartsAt - arm.ArmedAt == TimeSpan.FromSeconds(lead) &&
             arm.EndsAt - arm.StartsAt == TimeSpan.FromMinutes(1), NativeFailure.ContractMismatch);
         bool Temporary(ProjectMembershipRole row, string? id) =>
-            (id is null || row.Id == id) && row.Role == "custom" && row.CustomRoleId == role.Id &&
-            row.CustomRoleSlug == role.Slug && row.IsTemporary == true && row.Mode == "relative" &&
-            row.Range == "1m" && Time(row.StartsAt, arm.StartsAt) && Time(row.EndsAt, arm.EndsAt);
+            (id is null || row.Id == id) && row.Role == "custom" && ProjectedText(row.CustomRoleId) == role.Id &&
+            ProjectedText(row.CustomRoleSlug) == role.Slug && row.IsTemporary == true && ProjectedText(row.Mode) == "relative" &&
+            ProjectedText(row.Range) == "1m" && Time(ProjectedText(row.StartsAt), arm.StartsAt) &&
+            Time(ProjectedText(row.EndsAt), arm.EndsAt);
         bool Match(MembershipSummary row)
         {
             bool matches = OrganizationGroupOwner.Parent(row, group.Id, owner.OrganizationId) &&
@@ -246,11 +247,16 @@ internal static class TemporalOrganizationGroupEffects
     }
 
     private static bool NoAccess(ProjectMembershipRole row) => row.Role == "no-access" && row.IsTemporary == false &&
-        row.CustomRoleId is null && row.Mode is null && row.Range is null && row.StartsAt is null && row.EndsAt is null;
+        ProjectedText(row.CustomRoleId) is null && ProjectedText(row.Mode) is null && ProjectedText(row.Range) is null &&
+        ProjectedText(row.StartsAt) is null && ProjectedText(row.EndsAt) is null;
     private static bool SameRoles(IReadOnlyList<ProjectMembershipRole> a, IReadOnlyList<ProjectMembershipRole> b) =>
         a.Count == b.Count && a.All(x => b.Count(y => x.Id == y.Id && x.Role == y.Role &&
-            x.CustomRoleId == y.CustomRoleId && x.CustomRoleSlug == y.CustomRoleSlug && x.IsTemporary == y.IsTemporary &&
-            x.Mode == y.Mode && x.Range == y.Range && x.StartsAt == y.StartsAt && x.EndsAt == y.EndsAt) == 1);
+            ProjectedText(x.CustomRoleId) == ProjectedText(y.CustomRoleId) &&
+            ProjectedText(x.CustomRoleSlug) == ProjectedText(y.CustomRoleSlug) && x.IsTemporary == y.IsTemporary &&
+            ProjectedText(x.Mode) == ProjectedText(y.Mode) && ProjectedText(x.Range) == ProjectedText(y.Range) &&
+            ProjectedText(x.StartsAt) == ProjectedText(y.StartsAt) && ProjectedText(x.EndsAt) == ProjectedText(y.EndsAt)) == 1);
+    private static string? ProjectedText(ProjectField<string> field) =>
+        field is { IsPresent: true, IsNull: false } ? field.Value : null;
     private static bool Time(string? value, DateTimeOffset expected) =>
         DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) && parsed == expected;
     private static bool Text(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 512 && !value.Any(char.IsControl);

@@ -53,28 +53,28 @@ internal static class IdentityPermissionClient
                     try { material = System.Text.Encoding.UTF8.GetBytes(characters); } finally { Array.Clear(characters); }
                     try { await ProbeAsync(env, org, project, issued.Id(row.Canary), material, token); }
                     finally { CryptographicOperations.ZeroMemory(material); }
-                    return Result(result.Outcome.Status, result.Receipt, request, identity, value: creation.Metadata.Id);
+                    return Result(result.Outcome.Error?.Category, result.Receipt, request, identity, value: creation.Metadata.Id);
                 }
-                return Result(result.Outcome.Status, result.Receipt, request, "");
+                return Result(result.Outcome.Error?.Category, result.Receipt, request, "");
             }
             if (row.Action == IdentityPermissionAction.GetToken)
             {
                 using var request = IdentityAuthenticationOperations.ListTokens(org, identity); var result = await Send(request);
-                attempt = Result(result.Outcome.Status, result.Receipt, request, identity,
+                attempt = Result(result.Outcome.Error?.Category, result.Receipt, request, identity,
                     value: result.Outcome.IsSuccess && result.Outcome.Value.Items.Count == 1 ? result.Outcome.Value.Items[0].Id : "",
                     complete: !result.Outcome.IsSuccess || result.Outcome.Value.IsComplete);
             }
             else if (row.Action == IdentityPermissionAction.DeleteToken)
             {
                 using var request = IdentityAuthenticationOperations.RevokeToken(org, issued.Id(row.Token)); var result = await Send(request);
-                attempt = Result(result.Outcome.Status, result.Receipt, request, identity);
+                attempt = Result(result.Outcome.Error?.Category, result.Receipt, request, identity);
             }
             else
             {
                 using var request = row.Action == IdentityPermissionAction.EditAuth ?
                     IdentityAuthenticationOperations.UpdateTokenAuth(org, identity, new(accessTokenTTL: 900)) :
                     IdentityAuthenticationOperations.DeleteTokenAuth(org, identity);
-                var result = await Send(request); attempt = Result(result.Outcome.Status, result.Receipt, request, identity);
+                var result = await Send(request); attempt = Result(result.Outcome.Error?.Category, result.Receipt, request, identity);
             }
             IdentityPermissionContract.Require(held is not null);
             await ProbeAsync(env, org, project, issued.Id(row.Canary), held!.Material, token);
@@ -86,12 +86,12 @@ internal static class IdentityPermissionClient
             var change = new ProjectPrivilegeChange([new(row.Control == "subject" ? ProjectRoleSubject.Groups : ProjectRoleSubject.Identity,
                 row.Control == "action" ? ProjectRoleAction.Delete : ProjectRoleAction.Read)], PrivilegeLifetime.Permanent(), row.Name);
             using var request = IdentityPrivilegeChangeOperations.CreateProjectPrivilege(selection, change); var result = await Send(request);
-            return Result(result.Outcome.Status, result.Receipt, request, identity, value: result.Outcome.IsSuccess ? result.Outcome.Value.Id : "");
+            return Result(result.Outcome.Error?.Category, result.Receipt, request, identity, value: result.Outcome.IsSuccess ? result.Outcome.Value.Id : "");
         }
         if (scoped && row.Action == IdentityPermissionAction.Read)
         {
             using var request = MembershipOperations.GetProjectIdentityMembership(org, project, identity); var result = await Send(request);
-            return Result(result.Outcome.Status, result.Receipt, request, result.Outcome.IsSuccess ? result.Outcome.Value.IdentityId : "",
+            return Result(result.Outcome.Error?.Category, result.Receipt, request, result.Outcome.IsSuccess ? result.Outcome.Value.IdentityId : "",
                 result.Outcome.IsSuccess ? result.Outcome.Value.Id : "", result.Outcome.IsSuccess ? result.Outcome.Value.Identity.Name : "");
         }
         if (scoped && row.Action != IdentityPermissionAction.Edit)
@@ -104,7 +104,7 @@ internal static class IdentityPermissionClient
                 _ => throw new NativeCaseFailureException("observer-unavailable")
             };
             var result = await Send(request);
-            return Result(result.Outcome.Status, result.Receipt, request, result.Outcome.IsSuccess ? result.Outcome.Value.PrincipalId : "",
+            return Result(result.Outcome.Error?.Category, result.Receipt, request, result.Outcome.IsSuccess ? result.Outcome.Value.PrincipalId : "",
                 result.Outcome.IsSuccess ? result.Outcome.Value.Id : "");
         }
         using var native = scoped ? IdentityOperations.UpdateProjectIdentity(org, project, identity, name: row.Name + "-edited") : row.Action switch
@@ -117,9 +117,9 @@ internal static class IdentityPermissionClient
             _ => throw new NativeCaseFailureException("observer-unavailable")
         };
         var response = await Send(native);
-        return Result(response.Outcome.Status, response.Receipt, native, response.Outcome.IsSuccess ? response.Outcome.Value.Id : "",
+        return Result(response.Outcome.Error?.Category, response.Receipt, native, response.Outcome.IsSuccess ? response.Outcome.Value.Id : "",
             name: response.Outcome.IsSuccess ? response.Outcome.Value.Name : "");
-        IdentityPermissionAttempt Result<T>(SecretStatus status, ManagementReceipt? receipt, ManagementRequest<T> request, string id,
+        IdentityPermissionAttempt Result<T>(SecretErrorCategory? status, ManagementReceipt? receipt, ManagementRequest<T> request, string id,
             string member = "", string name = "", string value = "", bool complete = true) where T : notnull =>
             new(row, tokens.Hash, status, receipt?.Evidence, id, member, name, value, complete, request.Target.SecondaryId ?? "");
         async ValueTask<(SecretOutcome<T> Outcome, ManagementReceipt? Receipt)> Send<T>(ManagementRequest<T> request) where T : notnull
@@ -137,7 +137,7 @@ internal static class IdentityPermissionClient
         using var request = project.Length == 0 ? IdentityOperations.GetOrganizationIdentity(org, canary) : IdentityOperations.GetProjectIdentity(org, project, canary);
         var authority = new ManagementAuthority(client.Authority, tokens, org, request.Target.ProjectId);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), cancellationToken: token);
-        IdentityPermissionContract.Require(result.Status is SecretStatus.Success or SecretStatus.Denied);
+        IdentityPermissionContract.Require(result.Error?.Category is null or SecretErrorCategory.Denied);
         if (result.IsSuccess) IdentityPermissionContract.Require(result.Value.Id == canary);
         // 401 and 403 can share the SDK's bounded status. Only the independent
         // authentication journal distinguishes them; never infer validity here.

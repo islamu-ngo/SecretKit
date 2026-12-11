@@ -117,7 +117,7 @@ internal static class RotationPermissionEffects
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested)
             { cancelled = true; }
             RotationPermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-            return new(original, outcome?.Status, cancelled, request.Target.SecondaryId ?? "", selectedTokens.Hash);
+            return new(original, outcome?.Error?.Category, cancelled, request.Target.SecondaryId ?? "", selectedTokens.Hash);
         }
         finally
         {
@@ -140,7 +140,7 @@ internal static class RotationPermissionEffects
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                 receipt, token);
             RotationPermissionContract.Require(result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied, "effect-mismatch");
-            trial.Activated(new(receipt, result.Status, false, request.Target.SecondaryId ?? ""));
+            trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
         }
         else if (RotationPermissionContract.Template(root.Operation))
         {
@@ -151,7 +151,7 @@ internal static class RotationPermissionEffects
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, token);
             RotationPermissionContract.Require(result.IsSuccess && result.Value.Id == issued.CopyProject &&
                 receipt.Evidence == DispatchEvidence.Applied, "effect-mismatch");
-            trial.Activated(new(receipt, result.Status, false, request.Target.SecondaryId ?? ""));
+            trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
         }
     }
 }

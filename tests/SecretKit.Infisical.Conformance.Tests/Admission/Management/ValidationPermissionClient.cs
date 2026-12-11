@@ -46,7 +46,7 @@ internal static class ValidationPermissionClient
             _ => await clientPolicy.DeleteValidationRuleAsync(target, authority, receipt, token)
         };
         var after = await WritesAsync(env, root, issued, row, true, token);
-        return new(row, tokens.Hash, result.Status, row.Action == ValidationPermissionAction.Read ? null : receipt.Evidence,
+        return new(row, tokens.Hash, result.Error?.Category, row.Action == ValidationPermissionAction.Read ? null : receipt.Evidence,
             result.IsSuccess ? ValidationPermissionPlan.Snapshot(row, issued.Id(row.Organization), result.Value, row.Action == ValidationPermissionAction.Edit ? 2 : 1) : null, true, RuleInputHash(project, row), before, after);
     }
     internal static string RuleInputHash(string project, ValidationPermissionRow row)
@@ -106,7 +106,7 @@ internal static class ValidationPermissionClient
             }
             ValidationPermissionContract.Require(!result.IsSuccess || result.Value.Disposition == InfisicalChangeDisposition.Applied, "effect-mismatch");
             bool absent = await AbsenceWitness.SecretAbsentAsync(observer, fetched, address, token);
-            results.Add(new(p, input, result.Status, receipt, receipt.Evidence, result.IsSuccess ? result.Value.Version : null, fetched.Status, hash, version, absent));
+            results.Add(new(p, input, result.Error?.Category, receipt, receipt.Evidence, result.IsSuccess ? result.Value.Version : null, fetched.Error?.Category, hash, version, absent));
         }
         return results.ToArray();
     }

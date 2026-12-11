@@ -86,7 +86,7 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     receipt, timeout.Token);
                 await Assert.That(result.IsSuccess).IsTrue();
-                trial.Activated(new(receipt, result.Status, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
             }
             if (applied && operation.Contains(".ProjectTemplateOperations.", StringComparison.Ordinal))
             {
@@ -98,7 +98,7 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                     receipt, timeout.Token);
                 await Assert.That(result.IsSuccess && result.Value.Id == issued.CopyProject).IsTrue();
-                trial.Activated(new(receipt, result.Status, false, request.Target.SecondaryId ?? ""));
+                trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
             }
             await Witness(true);
 
@@ -125,7 +125,7 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !timeout.IsCancellationRequested)
                     { cancelled = true; }
                     await Assert.That(loss is null || loss.Reached).IsTrue();
-                    return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                    return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
                 }
                 finally
                 {
@@ -155,12 +155,12 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
                         definition = result.Value;
                     }
                     tokens.Seal();
-                    SecretStatus status; InfisicalDynamicMutationReceipt? receipt = null;
+                    SecretErrorCategory? status; InfisicalDynamicMutationReceipt? receipt = null;
                     Guid? leaseId = null; string? hash = null;
                     switch (row.Action)
                     {
                         case DynamicPermissionAction.Read:
-                            status = (await client.InspectDefinitionAsync(target, timeout.Token)).Status; break;
+                            status = (await client.InspectDefinitionAsync(target, timeout.Token)).Error?.Category; break;
                         case DynamicPermissionAction.Create:
                             var sql = trial.Issued.Sql;
                             using (var profile = new NativeSqlDefinitionProfile(sql.Engine, sql.Host, sql.Port, sql.Username,
@@ -168,20 +168,20 @@ public sealed class InfisicalDynamicPermissionCalibrationTests
                             {
                                 receipt = new(target, InfisicalDynamicOperation.CreateDefinition);
                                 status = (await client.CreateDefinitionAsync(target, profile, new(TimeSpan.FromSeconds(300)),
-                                    new(TimeSpan.FromSeconds(600)), receipt, cancellationToken: timeout.Token)).Status;
+                                    new(TimeSpan.FromSeconds(600)), receipt, cancellationToken: timeout.Token)).Error?.Category;
                             }
                             break;
                         case DynamicPermissionAction.Edit:
                             receipt = new(target, InfisicalDynamicOperation.UpdateDefinition);
                             status = (await client.UpdateDefinitionAsync(definition!, new(defaultTtl: new(TimeSpan.FromSeconds(240))),
-                                receipt, timeout.Token)).Status; break;
+                                receipt, timeout.Token)).Error?.Category; break;
                         case DynamicPermissionAction.Delete:
                             receipt = new(target, InfisicalDynamicOperation.DeleteDefinition);
-                            status = (await client.DeleteDefinitionAsync(definition!, receipt, cancellationToken: timeout.Token)).Status; break;
+                            status = (await client.DeleteDefinitionAsync(definition!, receipt, cancellationToken: timeout.Token)).Error?.Category; break;
                         default:
                             receipt = new(target, InfisicalDynamicOperation.Acquire);
                             var acquired = await client.AcquireDatabaseAsync(definition!, receipt, cancellationToken: timeout.Token);
-                            status = acquired.Status;
+                            status = acquired.Error?.Category;
                             using (var lease = acquired.IsSuccess ? acquired.Value : null)
                             {
                                 if (lease is not null)

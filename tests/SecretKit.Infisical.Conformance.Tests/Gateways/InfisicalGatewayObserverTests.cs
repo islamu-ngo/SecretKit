@@ -132,9 +132,9 @@ public sealed class InfisicalGatewayObserverTests
         await Assert.That(after.EnrolledAgents).IsEqualTo(before.EnrolledAgents + 1);
         await Assert.That(after.IssuedTokens).IsEqualTo(before.IssuedTokens);
         await Assert.That(await observer.RemoveOwnedAsync("org", "owned", Gateway, setup, CancellationToken.None))
-            .IsEqualTo(SecretStatus.Success);
-        await Assert.That((await observer.FindOwnedAsync("org", "owned", measured, CancellationToken.None)).Status)
-            .IsEqualTo(SecretStatus.Absent);
+            .IsNull();
+        await Assert.That((await observer.FindOwnedAsync("org", "owned", measured, CancellationToken.None)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Absent);
         foreach (SecretMaterial copy in new[] { measured, runtime, setup }.SelectMany(s => s.Issued))
             await Assert.That(() => copy.Reveal()).Throws<ObjectDisposedException>();
         await Assert.That(authenticated.ToString()).IsEqualTo("[GatewayAgentFacts]");
@@ -194,7 +194,7 @@ public sealed class InfisicalGatewayObserverTests
                 case "cleanup-gateways": facts["remainingGateways"] = 1; break;
                 case "cleanup-agents": facts["remainingAgents"] = 1; break;
                 case "cleanup-tokens": facts["remainingEnrollmentTokens"] = 1; break;
-                case "cleanup-status": facts["status"] = (int)SecretStatus.Denied; break;
+                case "cleanup-status": facts["status"] = (int)SecretErrorCategory.Denied; break;
                 case "cleanup-missing": facts.Remove("remainingAgents"); break;
             }
             return Reply(body, facts);
@@ -234,7 +234,7 @@ public sealed class InfisicalGatewayObserverTests
             {
                 organizationId = mode == "organization" ? "other" : "org",
                 ownedName = mode == "name" ? "other" : "owned",
-                status = mode == "absent-id" ? SecretStatus.Absent : mode == "status" ? SecretStatus.Denied : SecretStatus.Success,
+                status = mode == "absent-id" ? SecretErrorCategory.Absent : mode == "status" ? SecretErrorCategory.Denied : (SecretErrorCategory?)null,
                 gatewayId = mode == "id" ? "invalid" : Gateway
             });
         });
@@ -252,7 +252,7 @@ public sealed class InfisicalGatewayObserverTests
     {
         organizationId = "org",
         ownedName = "owned",
-        status = exists ? SecretStatus.Success : SecretStatus.Absent,
+        status = exists ? (SecretErrorCategory?)null : SecretErrorCategory.Absent,
         gatewayId = exists ? Gateway : null
     };
     private static object Agent(DateTimeOffset heartbeat, string? fingerprint) => new
@@ -290,7 +290,7 @@ public sealed class InfisicalGatewayObserverTests
         var observer = new InfisicalGatewayObserver(new(Settings, handler), new(transport));
 
         await Assert.That(await observer.RemoveOwnedAsync("org", "owned", Gateway, source, CancellationToken.None))
-            .IsEqualTo(SecretStatus.Unavailable);
+            .IsEqualTo(SecretErrorCategory.Unavailable);
         await Assert.That(routes.Single()).IsEqualTo("cleanup-capability");
         await Assert.That(source.Issued).IsEmpty();
     }
@@ -301,7 +301,7 @@ public sealed class InfisicalGatewayObserverTests
         organizationId = "org",
         ownedName = "owned",
         gatewayId = Gateway,
-        status = SecretStatus.Success,
+        status = (SecretErrorCategory?)null,
         remainingGateways = 0,
         remainingAgents = 0,
         remainingEnrollmentTokens = 0

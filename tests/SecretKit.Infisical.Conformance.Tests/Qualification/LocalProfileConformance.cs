@@ -204,7 +204,7 @@ internal static partial class LocalProfileConformance
             new InfisicalSecretAddress(settings.ProjectId, settings.Environment, settings.Folder, key));
         var before = await clientSecrets.ReadNativeAsync(Select(settings.WriteKey), token);
         if (before.IsSuccess) before.Value.Dispose();
-        NativeWorkflow.Require(before.Status == SecretStatus.Absent);
+        NativeWorkflow.Require(before.Error?.Code == SecretErrorCode.Absent);
         return await ObserveSuppliedWriteAsync(input, initial, Path.Combine(output, "supplied-write-ledger.jsonl"),
             async (ledger, observe) =>
             {

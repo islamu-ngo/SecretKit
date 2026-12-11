@@ -709,7 +709,7 @@ public sealed class InfisicalSqlInputEffectTests
                 var absent = await fixture.MeasureAsync(captured.Coordinate, captured.User, captured.Password, token);
                 await Assert.That(absent.Authentication).IsEqualTo(BackendAuthentication.Rejected);
                 await Assert.That(await fixture.QueryAsync(captured.Coordinate, captured.User, captured.Password,
-                    "select", token)).IsEqualTo(SecretStatus.Denied);
+                    "select", token)).IsEqualTo(SecretErrorCategory.Denied);
                 captured.User.Dispose();
                 captured.Password.Dispose();
             }
@@ -747,9 +747,9 @@ public sealed class InfisicalSqlInputEffectTests
             var password = credentials.UsePasswordUtf8(SecretMaterial.FromUtf8);
             retained.Add((coordinate, user, password));
             await Assert.That(await fixture.QueryAsync(coordinate, user, password, "select", token))
-                .IsEqualTo(SecretStatus.Success);
+                .IsNull();
             await Assert.That(await fixture.QueryAsync(coordinate, user, password, "write", token))
-                .IsEqualTo(SecretStatus.Denied);
+                .IsEqualTo(SecretErrorCategory.Denied);
             var measured = await fixture.MeasureAsync(coordinate, user, password, token);
             await Assert.That(measured.Authentication).IsEqualTo(BackendAuthentication.Accepted);
             await Assert.That(measured.AllowedActions).IsEquivalentTo(new[] { "select" });
@@ -757,7 +757,7 @@ public sealed class InfisicalSqlInputEffectTests
             await Assert.That(measured.ExpiresAt).IsEqualTo(lease.Observation.ExpiresAt);
             using var wrong = SecretMaterial.FromText("wrong-issued-password");
             await Assert.That(await fixture.QueryAsync(coordinate, user, wrong, "select", token))
-                .IsEqualTo(SecretStatus.Denied);
+                .IsEqualTo(SecretErrorCategory.Denied);
             var rejected = await fixture.MeasureAsync(coordinate, user, wrong, token);
             await Assert.That(rejected.Authentication).IsEqualTo(BackendAuthentication.Rejected);
             var acceptedAgain = await fixture.MeasureAsync(coordinate, user, password, token);

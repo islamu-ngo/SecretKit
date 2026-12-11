@@ -81,7 +81,7 @@ internal static class ValidationPoliciesEffects
                 SupplySecretPath ? f.Folder : null, ClearDescription, ClearEnvironment, ClearKeyConstraints, ClearValueConstraints);
         public override string ToString() => "[RuleInput]";
     }
-    internal sealed record Trial(string Key, string BaselineValue, string Value, bool Update, SecretStatus ExpectedStatus)
+    internal sealed record Trial(string Key, string BaselineValue, string Value, bool Update, SecretErrorCategory? ExpectedStatus)
     {
         public override string ToString() => "[Trial]";
     }
@@ -225,8 +225,8 @@ internal static class ValidationPoliciesEffects
                     NativeFailure.ObserverUnavailable);
                 if (i.Kind == InfisicalValidationKind.StaticSecrets)
                 {
-                    p.Contract(i.Before.Any(t => t.ExpectedStatus == SecretStatus.Success) &&
-                        i.Before.Any(t => t.ExpectedStatus is SecretStatus.Invalid or SecretStatus.Conflict),
+                    p.Contract(i.Before.Any(t => t.ExpectedStatus == null) &&
+                        i.Before.Any(t => t.ExpectedStatus is SecretErrorCategory.Invalid or SecretErrorCategory.Conflict),
                         NativeFailure.MissingInput);
                     await TrialsAsync(f, i.Before, p, token);
                 }
@@ -269,7 +269,7 @@ internal static class ValidationPoliciesEffects
             {
                 var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "GET",
                     ct => new InfisicalPolicyClient(c).ListValidationRulesAsync(target, i.MaximumItems, i.AllKinds, ct), token);
-                InfisicalImportPolicyFamilies.Result(dispatch, null, denied ? SecretStatus.Denied : SecretStatus.Success, default, p);
+                InfisicalImportPolicyFamilies.Result(dispatch, null, denied ? SecretErrorCategory.Denied : null, default, p);
                 if (dispatch.Outcome is { IsSuccess: true } result)
                     p.Contract(result.Value.Items.Any(rule => rule.Id == id && Matches(rule, i.Seed, name, f, null)),
                         NativeFailure.ObserverUnavailable);
@@ -284,7 +284,7 @@ internal static class ValidationPoliciesEffects
                 if (create && receipt.Evidence == DispatchEvidence.Applied && dispatch.Outcome is { IsSuccess: true } result)
                     id = result.Value.Id;
                 InfisicalImportPolicyFamilies.Result(dispatch, create || update || delete ? receipt : null,
-                    denied ? SecretStatus.Denied : SecretStatus.Success,
+                    denied ? SecretErrorCategory.Denied : null,
                     InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
                         denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, p);
                 if (!create && !update && !delete && dispatch.Outcome is { IsSuccess: true } read)
@@ -340,10 +340,10 @@ internal static class ValidationPoliciesEffects
             if (!absent && selected!.IsActive is null) p.Effect(NativeObservation.Unavailable);
             bool active = !absent && (hasKey || hasValue) && selected!.IsActive == true;
             if (active)
-                p.Contract(i.After.Any(t => t.ExpectedStatus == SecretStatus.Success) &&
-                    i.After.Any(t => t.ExpectedStatus is SecretStatus.Invalid or SecretStatus.Conflict),
+                p.Contract(i.After.Any(t => t.ExpectedStatus == null) &&
+                    i.After.Any(t => t.ExpectedStatus is SecretErrorCategory.Invalid or SecretErrorCategory.Conflict),
                     NativeFailure.MissingInput);
-            else p.Contract(i.After.All(t => t.ExpectedStatus == SecretStatus.Success), NativeFailure.MissingInput);
+            else p.Contract(i.After.All(t => t.ExpectedStatus == null), NativeFailure.MissingInput);
             await TrialsAsync(f, i.After, p, token);
             env.ConfirmPrerequisite(d.Key.Scope, "validation-feature-entitlement", NativeObservation.Matched);
             env.ConfirmPrerequisite(d.Key.Scope, "validation-backend-observer", NativeObservation.Matched);
@@ -415,7 +415,7 @@ internal static class ValidationPoliciesEffects
         foreach (Trial trial in trials)
         {
             p.Contract(!string.IsNullOrWhiteSpace(trial.Key) &&
-                trial.ExpectedStatus is SecretStatus.Success or SecretStatus.Invalid or SecretStatus.Conflict &&
+                trial.ExpectedStatus is null or SecretErrorCategory.Invalid or SecretErrorCategory.Conflict &&
                 !f.Input.Seeds.Any(seed => seed.Key == trial.Key), NativeFailure.MissingInput);
             var target = f.Secret(f.Runtime, trial.Key);
             var r = f.Runtime.CreateReceipt(target);
@@ -423,7 +423,7 @@ internal static class ValidationPoliciesEffects
             var created = await new InfisicalSecretClient(f.Runtime).CreateAsync(target, material, r, token);
             p.Contract(created.IsSuccess && created.Value.Disposition == InfisicalChangeDisposition.Applied &&
                 r.Evidence == DispatchEvidence.Applied, NativeFailure.MissingPrerequisite);
-            await f.ObserveAsync([new(trial.Key, SecretStatus.Success, trial.BaselineValue, null)], token, recordEffect: false);
+            await f.ObserveAsync([new(trial.Key, null, trial.BaselineValue, null)], token, recordEffect: false);
             if (!trial.Update)
             {
                 var bulk = new SecretReference(f.Runtime.Authority, new InfisicalBulkAddress(f.Input.ProjectId,
@@ -433,7 +433,7 @@ internal static class ValidationPoliciesEffects
                 var deleted = await new InfisicalSecretClient(f.Runtime).DeleteSecretsAsync(bulk, items,
                     f.Authority(f.Runtime, NativeIdentityRole.Runtime), receipt, token);
                 p.Contract(deleted.IsSuccess && deleted.Value.AllApplied, NativeFailure.MissingPrerequisite);
-                await f.ObserveAsync([new(trial.Key, SecretStatus.Absent, null, null)], token, recordEffect: false);
+                await f.ObserveAsync([new(trial.Key, SecretErrorCategory.Absent, null, null)], token, recordEffect: false);
             }
         }
     }
@@ -448,12 +448,12 @@ internal static class ValidationPoliciesEffects
             using var material = SecretMaterial.FromText(trial.Value);
             var attempted = trial.Update ? await new InfisicalSecretClient(f.Runtime).UpdateValueAsync(target, material, receipt, token) :
                 await new InfisicalSecretClient(f.Runtime).CreateAsync(target, material, receipt, token);
-            p.Contract(attempted.Status == trial.ExpectedStatus && receipt.Evidence ==
-                (trial.ExpectedStatus == SecretStatus.Success ? DispatchEvidence.Applied :
-                    trial.ExpectedStatus == SecretStatus.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected),
+            p.Contract(attempted.Error?.Category == trial.ExpectedStatus && receipt.Evidence ==
+                (trial.ExpectedStatus == null ? DispatchEvidence.Applied :
+                    trial.ExpectedStatus == SecretErrorCategory.Conflict ? DispatchEvidence.Conflict : DispatchEvidence.Rejected),
                 NativeFailure.ContractMismatch);
-            bool applied = trial.ExpectedStatus == SecretStatus.Success;
-            await f.ObserveAsync([new(trial.Key, applied || trial.Update ? SecretStatus.Success : SecretStatus.Absent,
+            bool applied = trial.ExpectedStatus == null;
+            await f.ObserveAsync([new(trial.Key, applied || trial.Update ? null : SecretErrorCategory.Absent,
                 applied ? trial.Value : trial.Update ? trial.BaselineValue : null, null)], token);
         }
     }

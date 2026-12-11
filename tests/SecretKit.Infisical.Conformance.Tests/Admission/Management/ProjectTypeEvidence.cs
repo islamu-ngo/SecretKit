@@ -99,7 +99,7 @@ internal sealed record ProjectTypeArm(
     [property: JsonRequired] ProjectTypeStamp Stamp, [property: JsonRequired] bool ExactQuery,
     [property: JsonRequired] bool ExclusiveIngress, [property: JsonRequired] int MaximumOriginalRequests);
 // GET has status/cancellation only; there is deliberately no DispatchEvidence.
-internal sealed record ProjectTypeReadResult(SecretStatus? Status, bool Cancelled);
+internal sealed record ProjectTypeReadResult(SecretErrorCategory? Status, bool Cancelled);
 internal sealed record ProjectTypeOriginal(string RequestId, string Actor, string OrganizationId,
     string Method, string Path, ProjectTypeQuery Query);
 internal sealed record ProjectTypeFence(

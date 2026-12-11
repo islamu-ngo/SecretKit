@@ -387,7 +387,7 @@ internal static class InfisicalDynamicClientEffects
             transport.Arm();
             using InfisicalDynamicProfile profile = CreateProfile(variant);
             InfisicalLeaseDuration? ttl = variant == "ttl.omitted" ? null : new(TimeSpan.FromSeconds(input.TtlSeconds));
-            SecretStatus status = SecretStatus.Unknown;
+            SecretErrorCategory? status = SecretErrorCategory.Unknown;
             try
             {
                 switch (method)
@@ -400,7 +400,7 @@ internal static class InfisicalDynamicClientEffects
                             variant == "maximumTtl.omitted" ? null :
                                 new(TimeSpan.FromSeconds(input.MaximumSeconds)),
                             receipt, Options(input, variant), cancellation.Token);
-                        status = created.Status;
+                        status = created.Error?.Category;
                         if (created.IsSuccess)
                         {
                             definition = created.Value;
@@ -425,18 +425,18 @@ internal static class InfisicalDynamicClientEffects
                                 newName: renamedName,
                                 options: Options(input, variant),
                                 clearUsernameTemplate: variant == "usernameTemplate.null"), receipt, cancellation.Token);
-                        status = updated.Status;
+                        status = updated.Error?.Category;
                         if (updated.IsSuccess) definition = updated.Value;
                         break;
                     case "InspectDefinitionAsync":
                         var inspected = await client.InspectDefinitionAsync(target, cancellation.Token);
-                        status = inspected.Status;
+                        status = inspected.Error?.Category;
                         if (inspected.IsSuccess) probe.Contract(inspected.Value.Id == definition!.Id,
                             NativeFailure.ContractMismatch);
                         break;
                     case "ListDefinitionsAsync":
                         var definitions = await client.ListDefinitionsAsync(cancellation.Token);
-                        status = definitions.Status;
+                        status = definitions.Error?.Category;
                         if (definitions.IsSuccess) probe.Contract(definitions.Value.IsComplete &&
                             definitions.Value.Items.Count == 1 && definitions.Value.Items[0].Id == definition!.Id,
                             NativeFailure.ContractMismatch);
@@ -444,7 +444,7 @@ internal static class InfisicalDynamicClientEffects
                     case "AcquireDatabaseAsync":
                         receipt = new(target, InfisicalDynamicOperation.Acquire);
                         var acquired = await client.AcquireDatabaseAsync(definition!, receipt, ttl, cancellation.Token);
-                        status = acquired.Status;
+                        status = acquired.Error?.Category;
                         if (acquired.IsSuccess)
                         {
                             lease = acquired.Value;
@@ -455,13 +455,13 @@ internal static class InfisicalDynamicClientEffects
                         break;
                     case "InspectLeaseAsync":
                         var inspectedLease = await client.InspectLeaseAsync(lease!.Reference, cancellation.Token);
-                        status = inspectedLease.Status;
+                        status = inspectedLease.Error?.Category;
                         if (inspectedLease.IsSuccess) probe.Contract(inspectedLease.Value.Reference.Id ==
                             lease.Reference.Id, NativeFailure.ContractMismatch);
                         break;
                     case "ListLeasesAsync":
                         var leases = await client.ListLeasesAsync(definition!, cancellation.Token);
-                        status = leases.Status;
+                        status = leases.Error?.Category;
                         if (leases.IsSuccess) probe.Contract(leases.Value.IsComplete && leases.Value.Items.Count == 1 &&
                             leases.Value.Items[0].Reference.Id == lease!.Reference.Id, NativeFailure.ContractMismatch);
                         break;
@@ -471,7 +471,7 @@ internal static class InfisicalDynamicClientEffects
                         var renewed = method == "RenewAsync" ?
                             await client.RenewAsync(lease, receipt, ttl, cancellation.Token) :
                             await client.RenewLeaseAsync(lease.Observation, receipt, ttl, cancellation.Token);
-                        status = renewed.Status;
+                        status = renewed.Error?.Category;
                         if (renewed.IsSuccess) returnedRenewal = renewed.Value;
                         if (renewed.IsSuccess) probe.Contract(renewed.Value.Reference.Id == lease.Reference.Id &&
                             renewed.Value.CreatedAt == priorLease!.CreatedAt &&
@@ -483,13 +483,13 @@ internal static class InfisicalDynamicClientEffects
                         var revoked = method == "RevokeAsync" ?
                             await client.RevokeAsync(lease, receipt, force, cancellation.Token) :
                             await client.RevokeLeaseAsync(lease.Reference, receipt, force, cancellation.Token);
-                        status = revoked.Status;
+                        status = revoked.Error?.Category;
                         if (revoked.IsSuccess) probe.Contract(revoked.Value.ForcedRecordRemoval == force, NativeFailure.ContractMismatch);
                         break;
                     case "DeleteDefinitionAsync":
                         receipt = new(target, InfisicalDynamicOperation.DeleteDefinition);
                         var deleted = await client.DeleteDefinitionAsync(definition!, receipt, force, cancellation.Token);
-                        status = deleted.Status;
+                        status = deleted.Error?.Category;
                         if (deleted.IsSuccess) probe.Contract(deleted.Value.ForcedRecordRemoval == force, NativeFailure.ContractMismatch);
                         break;
                     default:
@@ -499,11 +499,11 @@ internal static class InfisicalDynamicClientEffects
             }
             catch (OperationCanceledException) when (cancel && boundary.IsCompletedSuccessfully && !token.IsCancellationRequested)
             {
-                status = SecretStatus.Unknown;
+                status = SecretErrorCategory.Unknown;
             }
             if (cancellationTask is not null) await cancellationTask.WaitAsync(token);
-            probe.Contract(status == (cancel || lost ? SecretStatus.Unknown :
-                denied ? SecretStatus.Denied : SecretStatus.Success), NativeFailure.ContractMismatch);
+            probe.Contract(status == (cancel || lost ? SecretErrorCategory.Unknown :
+                denied ? SecretErrorCategory.Denied : null), NativeFailure.ContractMismatch);
             if (cancel || lost) probe.Contract(boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
             if (receipt is not null)
                 probe.Contract(receipt.Evidence == (cancel || lost ? DispatchEvidence.PossiblyDispatched :

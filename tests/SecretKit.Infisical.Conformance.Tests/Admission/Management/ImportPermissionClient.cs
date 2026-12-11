@@ -46,11 +46,11 @@ internal static class ImportPermissionClient
         var mutationTokens = new ImportPermissionTokens(env.Tokens(role));
         var authority = new InfisicalNativeAuthority(client.Authority, mutationTokens, row.Project, row.Environment, row.Path);
         MutationReceipt? receipt = row.Action == ImportPermissionAction.Read ? null : client.CreateReceipt(target);
-        SecretStatus status; InfisicalImport[] values = []; bool complete = true;
+        SecretErrorCategory? status; InfisicalImport[] values = []; bool complete = true;
         if (row.List)
         {
             var result = await clientImports.ListImportsAsync(target, maximumItems: 1000, cancellationToken: token);
-            status = result.Status;
+            status = result.Error?.Category;
             if (result.IsSuccess) { values = result.Value.Items.ToArray(); complete = result.Value.IsComplete; }
         }
         else
@@ -63,7 +63,7 @@ internal static class ImportPermissionClient
                 ImportPermissionAction.Delete => await clientImports.DeleteImportAsync(target, authority, receipt!, cancellationToken: token),
                 _ => throw new NativeCaseFailureException("contract-mismatch")
             };
-            status = result.Status;
+            status = result.Error?.Category;
             if (result.IsSuccess) values = [result.Value];
         }
         return new(row, row.Action == ImportPermissionAction.Read ? tokens.Hash : mutationTokens.Hash, null,

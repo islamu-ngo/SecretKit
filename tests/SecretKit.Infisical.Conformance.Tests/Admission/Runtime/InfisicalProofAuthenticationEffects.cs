@@ -123,7 +123,7 @@ internal static class InfisicalProofAuthenticationEffects
             }
             SecretOutcome<InfisicalProofLogin> outcome = dispatch.Outcome!;
             using InfisicalProofLogin? issued = outcome.IsSuccess ? outcome.Value : null;
-            probe.Contract(outcome.Status == (denied ? SecretStatus.Denied : SecretStatus.Success) &&
+            probe.Contract(outcome.Error?.Category == (denied ? SecretErrorCategory.Denied : null) &&
                 receipt.Evidence == (denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied),
                 NativeFailure.ContractMismatch);
             if (denied)

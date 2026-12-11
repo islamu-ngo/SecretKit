@@ -318,7 +318,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
             var reference = new SecretReference(consumer.Authority, new InfisicalSecretAddress(address.ProjectId,
                 input.Sandbox.Environment, address.Folder!, key));
             var read = await secrets.ReadAsync(reference, token);
-            await Assert.That(read.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(read.IsSuccess).IsTrue();
             return read.Value;
         }
 
@@ -346,7 +346,7 @@ public sealed class InfisicalRotationCredentialHistoryTests
             await using var subscription = await store.SubscribeAsync(input.Backend, token);
             var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
             var result = await rotation.RotateSecretsAsync(target, receipt, cancellationToken: token);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(receipt.Dispatch).IsEqualTo(InfisicalRotationDispatch.ResponseObserved);
             await Assert.That(receipt.Effect).IsEqualTo(InfisicalRotationEffect.AcceptedPending);
             var observed = await subscription.Observed.WaitAsync(token);

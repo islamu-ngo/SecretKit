@@ -111,13 +111,13 @@ internal sealed record RotationPermissionPacket(RotationPermissionSigned<Rotatio
     RotationPermissionSigned<RotationPermissionStoreInventory> IssuanceInventory,
     RotationPermissionSigned<RotationPermissionStoreInventory> BackendInventory,
     RotationPermissionSigned<RotationPermissionSeal>[] Seals);
-internal sealed record RotationPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled,
+internal sealed record RotationPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled,
     string IntentHash, string TokenHash = "")
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[RotationPermissionReceipt]";
 }
-internal sealed record RotationPermissionAttempt(RotationPermissionRow Row, string TokenHash, SecretStatus Status,
+internal sealed record RotationPermissionAttempt(RotationPermissionRow Row, string TokenHash, SecretErrorCategory? Status,
     DispatchEvidence? Evidence, InfisicalRotationDispatch? RotationDispatch,
     RotationPermissionConfiguration[] Values, bool Complete, string[] MaterialHashes);
 internal interface IRotationPermissionSource

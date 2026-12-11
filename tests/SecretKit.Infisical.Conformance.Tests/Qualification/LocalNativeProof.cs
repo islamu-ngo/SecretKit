@@ -171,7 +171,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         var foreign = await readerSecrets.ReadNativeAsync(new(reader.Authority, new InfisicalSecretAddress(
             issued.ForeignProjectId, issued.ForeignEnvironment, issued.ForeignFolder, issued.ForeignKey)), token);
         if (foreign.IsSuccess) foreign.Value.Dispose();
-        return readable && exists && foreign.Status == SecretStatus.Denied;
+        return readable && exists && foreign.Error?.Category == SecretErrorCategory.Denied;
     }
 
     internal async Task<LocalTrialExchange> ExchangeAsync(string id, string operation, CancellationToken token)
@@ -186,7 +186,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
             var actor = await Actor(id, "viewer", produced.ProjectId, null, 10, 20, id == "Q02" ? 60 : 0,
                 id == "Q05" ? 1 : 0, id is "Q04" or "Q06" ? 1 : 0, token);
             trials.Add(id, actor);
-            return new(SecretStatus.Success, DispatchEvidence.Applied, actor.Issued);
+            return new(null, DispatchEvidence.Applied, actor.Issued);
         }
         NativeWorkflow.Require(trials.TryGetValue(id, out TrialActor? selected) && selected is not null);
         if (id == "Q04" && operation == "second-bootstrap")
@@ -194,7 +194,8 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
             NativeWorkflow.Require(!selected!.Exchanged);
             selected.Exchanged = true;
             var result = await Login(selected, token);
-            selected.SecondBootstrapRejected = result.Status == SecretStatus.Denied &&
+            selected.SecondBootstrapRejected = (result.ErrorCode is SecretErrorCode.Denied or
+                SecretErrorCode.AuthenticationRejected or SecretErrorCode.PermissionDenied) &&
                 result.Effect == DispatchEvidence.Rejected && result.Issued is null;
             return result;
         }
@@ -204,7 +205,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         await Bootstrap(selected, 1, token);
         NativeWorkflow.Require(selected.SecretId != previous);
         var recovery = await Login(selected, token);
-        selected.RecoveryIssued = recovery.Status == SecretStatus.Success && recovery.Effect == DispatchEvidence.Applied &&
+        selected.RecoveryIssued = recovery.IsSuccess && recovery.Effect == DispatchEvidence.Applied &&
             recovery.Issued?.ActorId == selected.Identity && recovery.Issued.Token != selected.Issued.Token;
         return recovery;
     }
@@ -282,7 +283,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
             var membershipObserved = await Read(inspect, token);
             NativeWorkflow.Require(membershipObserved.Roles.Count == 1 &&
                 membershipObserved.Roles[0].Role == role && membershipObserved.Roles[0].IsTemporary == false &&
-                membershipObserved.Roles[0].CustomRoleId is null);
+                (!membershipObserved.Roles[0].CustomRoleId.IsPresent || membershipObserved.Roles[0].CustomRoleId.IsNull));
             using var privileges = IdentityPrivilegeOperations.ListProjectPrivileges(org, target, identity.Id);
             var additional = await Read(privileges, token);
             NativeWorkflow.Require(additional.IsComplete && additional.Items.Count == 0);
@@ -303,7 +304,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
             ttl, maximum, period, uses, bootstrapUses);
         await Bootstrap(actor, bootstrapUses, token);
         var login = await Login(actor, token);
-        NativeWorkflow.Require(login.Status == SecretStatus.Success && login.Effect == DispatchEvidence.Applied);
+        NativeWorkflow.Require(login.IsSuccess && login.Effect == DispatchEvidence.Applied);
         actor.Issued = login.Issued!;
         NativeWorkflow.Require(actor.Issued.ExpiresIn == (period > 0 ? period : ttl) &&
             actor.Issued.MaximumTtl == (period > 0 ? 0 : maximum));
@@ -339,7 +340,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         {
             var result = await authentication.LoginAsync(actor.ClientId, credentials["bootstrap:" + actor.SecretId],
                 receipt, cancellationToken: token);
-            if (!result.IsSuccess) return new(result.Status, receipt.Evidence, null);
+            if (!result.IsSuccess) return new(result.Error?.Code, receipt.Evidence, null);
             using var issued = result.Value;
             RetainToken(issued.Token.Material.Reveal(), "bootstrap:" + actor.SecretId);
             Ledger.Acknowledged(operation);
@@ -347,7 +348,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
                 issued.RequestStartedAt, time.GetUtcNow(), issued.ExpiresIn.TotalSeconds, issued.AccessTokenMaxTtl.TotalSeconds,
                 actor.Ttl, actor.Maximum, actor.Period, actor.Uses, actor.BootstrapUses,
                 new(RunId, binding.RecordSha256, selection.ProjectId, selection.Environment, selection.Folder));
-            return new(SecretStatus.Success, receipt.Evidence, trial);
+            return new(null, receipt.Evidence, trial);
         }
         finally { Ledger.Effect(operation, receipt.Evidence); }
     }
@@ -368,7 +369,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
             Ledger.Effect(operation, DispatchEvidence.PossiblyDispatched);
             try
             {
-                return (await proof.RevokeTokenAsync(credentials[key], receipt, token)).Status == SecretStatus.Success &&
+                return (await proof.RevokeTokenAsync(credentials[key], receipt, token)).Error?.Category == null &&
                     receipt.Evidence == DispatchEvidence.Applied;
             }
             finally { Ledger.Effect(operation, receipt.Evidence, acknowledged: true); }
@@ -390,7 +391,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         {
             var result = await management.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt, token);
             if (!result.IsSuccess || receipt.Evidence != DispatchEvidence.Applied)
-                throw new InvalidOperationException("local-proof-mutation-" + kind + "-" + result.Status);
+                throw new InvalidOperationException("local-proof-mutation-" + kind + "-" + result.Error?.Category);
             string id = handle(result.Value);
             string key = kind + ":" + id;
             using var cleanupSelection = remove(id);
@@ -424,7 +425,7 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         var authority = new ManagementAuthority(management.Authority, setup, selection.OrganizationId, request.Target.ProjectId);
         var result = await management.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, request.Target), cancellationToken: token);
-        if (!result.IsSuccess) throw new InvalidOperationException("local-proof-observation-" + request.OperationId + "-" + result.Status);
+        if (!result.IsSuccess) throw new InvalidOperationException("local-proof-observation-" + request.OperationId + "-" + result.Error?.Category);
         return result.Value;
     }
 
@@ -439,8 +440,8 @@ internal sealed partial class LocalNativeProof : IAsyncDisposable
         if (prior.IsSuccess) prior.Value.Dispose();
         // This is not absence proof. Only the explicit create-only operation
         // below may establish a new fixture in this owner/run-specific namespace.
-        NativeWorkflow.Require(prior.Status == SecretStatus.Unknown &&
-            prior.Reason == SecretFailureReason.NotFoundOrInaccessible);
+        NativeWorkflow.Require(prior.Error?.Category == SecretErrorCategory.Unknown &&
+            prior.Error?.Code == SecretErrorCode.NotFoundOrInaccessible);
         var receipt = client.CreateReceipt(reference);
         int operation = Ledger.Begin("fixture", parent, [selection.OrganizationId, project, environment, folder, key]);
         Ledger.Effect(operation, DispatchEvidence.PossiblyDispatched);

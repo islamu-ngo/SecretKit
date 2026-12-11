@@ -105,7 +105,7 @@ internal static class PeriodicRenewalEffects
         }
         await trial.ArmAsync(token);
         InfisicalAccessToken? actual = null;
-        SecretStatus status = SecretStatus.Unknown;
+        SecretErrorCategory? status = SecretErrorCategory.Unknown;
         try
         {
             using var waiter = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -126,7 +126,7 @@ internal static class PeriodicRenewalEffects
                     await session.StopAsync();
                     try
                     {
-                        status = (await execution).Status;
+                        status = (await execution).Error?.Category;
                         trial.RecordStatus(status);
                     }
                     catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
@@ -145,7 +145,7 @@ internal static class PeriodicRenewalEffects
                             try
                             {
                                 var outcome = await execution;
-                                trial.RecordStatus(outcome.Status);
+                                trial.RecordStatus(outcome.Error?.Category);
                             }
                             catch (Exception) { }
                         }
@@ -157,15 +157,15 @@ internal static class PeriodicRenewalEffects
                     }
                 }
                 probe.Contract(session.LastRenewal?.Evidence == InfisicalRenewalEvidence.PossiblyDispatched &&
-                    status == SecretStatus.Unknown, NativeFailure.ContractMismatch);
+                    status == SecretErrorCategory.Unknown, NativeFailure.ContractMismatch);
             }
             else if (renew)
             {
-                status = (await session.RenewAsync(token)).Status;
+                status = (await session.RenewAsync(token)).Error?.Category;
                 trial.RecordStatus(status);
-                probe.Contract(status == (recovery || expired ? SecretStatus.RecoveryRequired :
-                    denied ? SecretStatus.Denied : SecretStatus.Success), NativeFailure.ContractMismatch);
-                if (status == SecretStatus.Success)
+                probe.Contract(status == (recovery || expired ? SecretErrorCategory.RecoveryRequired :
+                    denied ? SecretErrorCategory.Denied : null), NativeFailure.ContractMismatch);
+                if (status == null)
                 {
                     var renewed = await session.GetTokenAsync(token);
                     probe.Contract(renewed.IsSuccess, NativeFailure.ContractMismatch);
@@ -193,10 +193,10 @@ internal static class PeriodicRenewalEffects
             else
             {
                 var result = await session.GetTokenAsync(token);
-                status = result.Status;
+                status = result.Error?.Category;
                 trial.RecordStatus(status);
                 if (result.IsSuccess) actual = result.Value;
-                probe.Contract(status == (recovery || expired ? SecretStatus.RecoveryRequired : SecretStatus.Success),
+                probe.Contract(status == (recovery || expired ? SecretErrorCategory.RecoveryRequired : null),
                     NativeFailure.ContractMismatch);
                 if (actual is not null)
                 {
@@ -238,11 +238,11 @@ internal static class PeriodicRenewalEffects
         PeriodicRenewalTrial.Require(observerToken.IsSuccess, "missing-prerequisite");
         using var observerMaterial = observerToken.Value;
         var independent = await ReadAsync(observerMaterial.Material, witness.AllowedKey);
-        PeriodicRenewalTrial.Require(first == (denied ? SecretStatus.Denied : SecretStatus.Success) &&
-            recheck == first && negative == SecretStatus.Denied && action == SecretStatus.Denied &&
-            deniedRead == SecretStatus.Denied && independent == SecretStatus.Success, "effect-mismatch");
+        PeriodicRenewalTrial.Require(first == (denied ? SecretErrorCategory.Denied : null) &&
+            recheck == first && negative == SecretErrorCategory.Denied && action == SecretErrorCategory.Denied &&
+            deniedRead == SecretErrorCategory.Denied && independent == null, "effect-mismatch");
 
-        async ValueTask<SecretStatus> ReadAsync(SecretMaterial material, string key)
+        async ValueTask<SecretErrorCategory?> ReadAsync(SecretMaterial material, string key)
         {
             using var tokens = new PeriodicRenewalConsumerTokens(material);
             await using var client = new InfisicalConnection(env.Origin, tokens,
@@ -256,7 +256,7 @@ internal static class PeriodicRenewalEffects
                     CryptographicOperations.FixedTimeEquals(MemoryMarshal.AsBytes(value),
                         MemoryMarshal.AsBytes(expected.AsSpan()))), "effect-mismatch");
             }
-            return result.Status;
+            return result.Error?.Category;
         }
     }
 

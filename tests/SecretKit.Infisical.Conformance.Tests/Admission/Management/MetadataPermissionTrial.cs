@@ -98,7 +98,7 @@ internal sealed class MetadataPermissionTrial : IAsyncDisposable
     internal void Activated(MetadataPermissionReceipt receipt)
     {
         Require(stage == (int)MetadataPermissionStep.After && !failed && activation is null &&
-            receipt.Evidence == DispatchEvidence.Applied && receipt.Status == SecretStatus.Success && !receipt.Cancelled,
+            receipt.Evidence == DispatchEvidence.Applied && receipt.Status == null && !receipt.Cancelled,
             "effect-mismatch");
         activation = receipt;
     }
@@ -116,7 +116,7 @@ internal sealed class MetadataPermissionTrial : IAsyncDisposable
         Require(receipt.Evidence == (cancel ? DispatchEvidence.NotDispatched : lost ? DispatchEvidence.PossiblyDispatched :
             denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied) &&
             receipt.Cancelled == (cancel || lost) && (receipt.Cancelled ? receipt.Status is null :
-                receipt.Status == (denied ? SecretStatus.Denied : SecretStatus.Success)), "effect-mismatch");
+                receipt.Status == (denied ? SecretErrorCategory.Denied : null)), "effect-mismatch");
         foreach (var signed in packet.Requests)
         {
             var ingress = Verify(signed, MetadataPermissionJournal.Ingress, "original");

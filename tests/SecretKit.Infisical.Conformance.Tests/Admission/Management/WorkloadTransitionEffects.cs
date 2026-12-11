@@ -151,7 +151,7 @@ internal static class WorkloadTransitionEffects
                 WorkloadTransitionContract.Require(config.IdentityId == request.Target.ResourceId, "effect-mismatch");
             // Immutable snapshot of the actual original, never rewritten from
             // source settlement, even when a lost response was actually Applied.
-            return new(receipt.Evidence, result?.Status, cancelled, request.Target.SecondaryId);
+            return new(receipt.Evidence, result?.Error?.Category, cancelled, request.Target.SecondaryId);
         }
         finally
         {
@@ -189,7 +189,7 @@ internal static class WorkloadTransitionEffects
             using var login = result.IsSuccess ? result.Value : null;
             WorkloadTransitionContract.Require(allowed ? result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied &&
                 login!.ExpiresIn == TimeSpan.FromSeconds(600) && login.AccessTokenMaxTtl == TimeSpan.FromSeconds(1800) :
-                result.Status == SecretStatus.Denied && receipt.Evidence == DispatchEvidence.Rejected, "effect-mismatch");
+                result.Error?.Category == SecretErrorCategory.Denied && receipt.Evidence == DispatchEvidence.Rejected, "effect-mismatch");
             var reads = new List<WorkloadTransitionRead>();
             string? hash = null;
             if (login is not null)
@@ -229,7 +229,7 @@ internal static class WorkloadTransitionEffects
         using var read = result.IsSuccess ? result.Value : null;
         WorkloadTransitionContract.Require(allowed ? read is not null &&
             WorkloadTransitionContract.SameMaterial(read.Material, canary.CanaryValue) :
-            result.Status == SecretStatus.Denied, "effect-mismatch");
+            result.Error?.Category == SecretErrorCategory.Denied, "effect-mismatch");
     }
     private sealed class Tokens(SecretMaterial material) : IInfisicalTokenSource
     {

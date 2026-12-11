@@ -95,7 +95,7 @@ internal sealed class AuthTemplatePermissionTrial : IAsyncDisposable
         var entries = verifier.Requests.Skip(requestStart).ToArray(); var commits = verifier.PolicyChanges.Skip(policyStart).ToArray();
         Require(entries.Length == (cancel ? 0 : 1) && commits.Length <= 1 && (!(cancel || denied) || commits.Length == 0) &&
             receipt.Evidence == (cancel ? DispatchEvidence.NotDispatched : denied ? DispatchEvidence.Rejected : lost ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied) &&
-            receipt.Cancelled == (cancel || lost) && (receipt.Cancelled ? receipt.Status is null : receipt.Status == (denied ? SecretStatus.Denied : SecretStatus.Success)), "effect-mismatch");
+            receipt.Cancelled == (cancel || lost) && (receipt.Cancelled ? receipt.Status is null : receipt.Status == (denied ? SecretErrorCategory.Denied : null)), "effect-mismatch");
         foreach (var e in entries)
             Require(e.Phase == "original" && e.Actor == (denied ? Root.Authorities.Denied : Root.Authorities.Administrative) &&
                 e.IntentHash == receipt.IntentHash && e.Path == AuthTemplatePermissionEffects.OriginalPath(Root, Issued), "effect-mismatch");
@@ -113,7 +113,7 @@ internal sealed class AuthTemplatePermissionTrial : IAsyncDisposable
     }
     internal void Activated(AuthTemplatePermissionReceipt receipt)
     {
-        Require(stage == 6 && activation is null && receipt.Status == SecretStatus.Success && !receipt.Cancelled &&
+        Require(stage == 6 && activation is null && receipt.Status == null && !receipt.Cancelled &&
             receipt.Evidence == DispatchEvidence.Applied && receipt.Native.Evidence == receipt.Evidence, "effect-mismatch");
         activation = receipt;
     }
@@ -130,7 +130,7 @@ internal sealed class AuthTemplatePermissionTrial : IAsyncDisposable
         {
             var attempt = attempts[i]; var r = requests[i]; var actor = Issued.Actors[attempt.Row.Actor].Identity;
             bool allowed = applied && attempt.Row.Control == "selected";
-            Require(attempt.Status == (allowed ? SecretStatus.Success : SecretStatus.Denied) && attempt.Complete &&
+            Require(attempt.Status == (allowed ? null : SecretErrorCategory.Denied) && attempt.Complete &&
                 attempt.CredentialHash == actor.Hash && r.Actor == actor.Principal && r.Kind == actor.Kind &&
                 r.Organization == actor.Organization && r.CredentialId == actor.Id && r.CredentialHash == actor.Hash &&
                 r.Path == Plan.RequestPath(attempt.Row.Action, Issued.Id) && r.IntentHash == attempt.IntentHash, "effect-mismatch");

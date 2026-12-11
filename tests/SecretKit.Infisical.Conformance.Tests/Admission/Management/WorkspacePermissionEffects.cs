@@ -100,7 +100,7 @@ internal static class WorkspacePermissionEffects
                 try { result = await execution; }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested) { cancelled = true; }
                 WorkspacePermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-                return new(receipt, result?.Status, cancelled, request.Target.SecondaryId ?? "");
+                return new(receipt, result?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
             }
             finally
             {
@@ -151,7 +151,7 @@ internal static class WorkspacePermissionClient
         var authority = new ManagementAuthority(client.Authority, tokens, issued.Id(row.Organization), request.Target.ProjectId);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, token);
-        return new(row, tokens.Hash, result.Status, receipt.Evidence,
+        return new(row, tokens.Hash, result.Error?.Category, receipt.Evidence,
             result.IsSuccess ? plan.Snapshot(row, issued, result.Value, row.Action == WorkspacePermissionAction.Edit ? 2 : 1) : null,
             true, request.Target.SecondaryId ?? WorkspacePermissionContract.RawHash([]));
     }

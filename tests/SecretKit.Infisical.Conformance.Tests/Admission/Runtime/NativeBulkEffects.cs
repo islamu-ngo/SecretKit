@@ -48,12 +48,12 @@ internal static class NativeBulkEffects
             seeds.All(seed => seed is not null && !string.IsNullOrWhiteSpace(seed.Key)) &&
             seeds.Select(seed => seed.Key).Distinct(StringComparer.Ordinal).Count() == seeds.Length &&
             input.Items is { Length: > 0 and <= 128 } && input.ExpectedState is { Length: > 0 } &&
-            Enum.IsDefined(input.Mode) && Enum.IsDefined(input.ExpectedStatus) &&
+            Enum.IsDefined(input.Mode) && (input.ExpectedStatus is not { } expectedCategory || Enum.IsDefined(expectedCategory)) &&
             input.Items.Select(i => (i.NewName ?? i.Key, i.Type)).Distinct().Count() == input.Items.Length &&
             input.Items.All(i => input.ExpectedState.Any(s => s.Key == (i.NewName ?? i.Key))) &&
             input.Items.Where(i => i.NewName is not null).All(i =>
-                input.ExpectedState.Any(s => s.Key == i.Key && s.Status == SecretStatus.Absent)) &&
-            (!denied || input.ExpectedStatus == (rejectedPersonal ? SecretStatus.Invalid : SecretStatus.Denied)) &&
+                input.ExpectedState.Any(s => s.Key == i.Key && s.Status == SecretErrorCategory.Absent)) &&
+            (!denied || input.ExpectedStatus == (rejectedPersonal ? SecretErrorCategory.Invalid : SecretErrorCategory.Denied)) &&
             input.ExpectedReceipt == (interrupted && !rejectedPersonal ? DispatchEvidence.PossiblyDispatched :
                 rejectedPersonal ? DispatchEvidence.NotDispatched : denied ? DispatchEvidence.Rejected : input.ExpectedReceipt),
             NativeFailure.MissingInput);
@@ -75,7 +75,7 @@ internal static class NativeBulkEffects
             unselected.Any(seed => seed.Key == s.Key)).ToArray(), unselected), NativeFailure.MissingInput);
         StaticExpectedSecret[] expectedState = [.. input.ExpectedState, .. unselected
             .Where(seed => !explicitlyExpected.Contains(seed.Key))
-            .Select(seed => new StaticExpectedSecret(seed.Key, SecretStatus.Success, seed.Value, null))];
+            .Select(seed => new StaticExpectedSecret(seed.Key, null, seed.Value, null))];
         probe.Contract(expectedState.Length <= 128, NativeFailure.MissingInput);
         if (rejectedPersonal && interrupted)
         {
@@ -125,7 +125,7 @@ internal static class NativeBulkEffects
             if (!dispatch.Cancelled)
             {
                 SecretOutcome<InfisicalBulkObservation> result = dispatch.Outcome!;
-                probe.Contract(result.Status == input.ExpectedStatus, NativeFailure.ContractMismatch);
+                probe.Contract(result.Error?.Category == input.ExpectedStatus, NativeFailure.ContractMismatch);
                 if (result.IsSuccess)
                 {
                     probe.Contract(result.Value.AllApplied == input.ExpectedAllApplied &&
@@ -159,17 +159,17 @@ internal static class NativeBulkEffects
 
     private static bool StateMatchesIntent(string operation, BulkInput input)
     {
-        if (input.ExpectedStatus != SecretStatus.Success)
+        if (input.ExpectedStatus != null)
             return InfisicalStaticFamilies.Unchanged(input.ExpectedState, input.Fixture.Seeds);
         return input.Items.All(item =>
         {
             StaticExpectedSecret state = input.ExpectedState.Single(s => s.Key == (item.NewName ?? item.Key));
-            if (operation == Delete) return state.Status == SecretStatus.Absent && state.Value is null;
+            if (operation == Delete) return state.Status == SecretErrorCategory.Absent && state.Value is null;
             StaticSeed? seed = input.Fixture.Seeds.SingleOrDefault(s => s.Key == item.Key);
             if (operation == Update && seed is null && input.Mode == InfisicalBulkUpdateMode.Ignore)
-                return state.Status == SecretStatus.Absent && state.Value is null;
+                return state.Status == SecretErrorCategory.Absent && state.Value is null;
             string? intended = item.Value ?? seed?.Value;
-            return intended is not null && state.Status == SecretStatus.Success && state.Value == intended;
+            return intended is not null && state.Status == null && state.Value == intended;
         });
     }
 
@@ -237,7 +237,7 @@ internal static class NativeBulkEffects
             result &= items.Any(i => input.Fixture.Seeds.Any(s => s.Key == i.Key)) &&
                 items.Any(i => !input.Fixture.Seeds.Any(s => s.Key == i.Key));
         if (create && variant == "type.Personal")
-            result &= input.ExpectedStatus == SecretStatus.Invalid &&
+            result &= input.ExpectedStatus == SecretErrorCategory.Invalid &&
                 input.ExpectedReceipt == DispatchEvidence.NotDispatched;
         return result;
     }
@@ -254,7 +254,7 @@ internal static class NativeBulkEffects
             i.ClearReminderNote || i.ClearReminderRepeatDays || i.SkipMultilineEncoding is not null);
 
     internal sealed record BulkInput(StaticFixtureInput Fixture, BulkSecretInput[] Items,
-        InfisicalBulkUpdateMode Mode, SecretStatus ExpectedStatus, DispatchEvidence ExpectedReceipt,
+        InfisicalBulkUpdateMode Mode, SecretErrorCategory? ExpectedStatus, DispatchEvidence ExpectedReceipt,
         bool ExpectedAllApplied, bool ExpectedApprovalPending, DispatchEvidence[] ExpectedItems,
         StaticExpectedSecret[] ExpectedState, BulkExpectedDetail[] ExpectedDetails)
     {

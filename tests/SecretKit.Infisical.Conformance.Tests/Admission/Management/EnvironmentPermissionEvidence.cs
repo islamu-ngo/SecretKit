@@ -86,12 +86,12 @@ internal sealed record EnvironmentPermissionPacket(EnvironmentPermissionSigned<E
     EnvironmentPermissionSigned<EnvironmentPermissionStorage> Storage, EnvironmentPermissionSigned<EnvironmentPermissionIssuance> Issuer,
     EnvironmentPermissionSigned<EnvironmentPermissionJoin[]> Membership, EnvironmentPermissionSigned<EnvironmentPermissionAccess[]> Access,
     EnvironmentPermissionSigned<MemberPermissionSeal>[] Seals);
-internal sealed record EnvironmentPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record EnvironmentPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[EnvironmentPermissionReceipt]";
 }
-internal sealed record EnvironmentPermissionAttempt(EnvironmentPermissionRow Row, string CredentialHash, SecretStatus Status,
+internal sealed record EnvironmentPermissionAttempt(EnvironmentPermissionRow Row, string CredentialHash, SecretErrorCategory? Status,
     DispatchEvidence? Evidence, EnvironmentPermissionState? Value, bool Complete);
 internal interface IEnvironmentPermissionSource
 {

@@ -106,12 +106,12 @@ internal sealed record AuditPermissionPacket(AuditPermissionSigned<AuditPermissi
     AuditPermissionSigned<AuditPermissionJoin[]> Membership, AuditPermissionSigned<AuditPermissionAccess[]> Access,
     AuditPermissionSigned<AuditPermissionPublication> Publisher,
     AuditPermissionSigned<MemberPermissionSeal>[] Seals);
-internal sealed record AuditPermissionReceipt(ManagementReceipt Native, SecretStatus? Status, bool Cancelled, string IntentHash)
+internal sealed record AuditPermissionReceipt(ManagementReceipt Native, SecretErrorCategory? Status, bool Cancelled, string IntentHash)
 {
     internal DispatchEvidence Evidence { get; } = Native.Evidence;
     public override string ToString() => "[AuditPermissionReceipt]";
 }
-internal sealed record AuditPermissionPage(int Offset, int Limit, string QueryHash, SecretStatus Status, AuditPermissionView[] Values, bool Complete);
+internal sealed record AuditPermissionPage(int Offset, int Limit, string QueryHash, SecretErrorCategory? Status, AuditPermissionView[] Values, bool Complete);
 internal sealed record AuditPermissionAttempt(AuditPermissionRow Row, string CredentialHash, AuditPermissionPage[] Pages);
 internal class AuditPermissionWriteAttempt(string phase, string actor, string organization, string method,
     string path, string input, ManagementReceipt receipt)

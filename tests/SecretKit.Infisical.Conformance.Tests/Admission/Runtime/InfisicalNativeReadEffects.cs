@@ -48,13 +48,13 @@ internal static class InfisicalNativeReadEffects
         using var read = selected is { IsSuccess: true } ? selected.Value : null;
         if (!dispatch.Cancelled)
         {
-            if (denied) probe.Contract(selected?.Status == SecretStatus.Denied, NativeFailure.ContractMismatch);
+            if (denied) probe.Contract(selected?.Error?.Category == SecretErrorCategory.Denied, NativeFailure.ContractMismatch);
             else if (missing)
             {
                 if (read is not null)
                     probe.Contract(false, Matches(read, target, originalValue, 1)
                         ? NativeFailure.MissingPrerequisite : NativeFailure.ContractMismatch);
-                probe.Contract(selected is { Status: SecretStatus.Unknown, Reason: SecretFailureReason.InvalidResponse },
+                probe.Contract(selected?.Error?.Code == SecretErrorCode.UncertainResponse,
                     NativeFailure.ContractMismatch);
                 // Differentiates revision refusal from a generally unreadable payload or wrong selected scope.
                 var contrast = await reader.ReadAsync(target, token);
@@ -123,7 +123,7 @@ internal static class InfisicalNativeReadEffects
             fixture.Authority(setup, NativeIdentityRole.Setup), receipt, token);
         probe.Contract(deleted.IsSuccess && deleted.Value.AllApplied && receipt.Evidence == DispatchEvidence.Applied,
             NativeFailure.MissingPrerequisite);
-        await fixture.ObserveAsync([new(key, SecretStatus.Absent, null, null)], token, recordEffect: false);
+        await fixture.ObserveAsync([new(key, SecretErrorCategory.Absent, null, null)], token, recordEffect: false);
         await fixture.SeedAsync(key, value, fixture.Folder, token);
     }
 

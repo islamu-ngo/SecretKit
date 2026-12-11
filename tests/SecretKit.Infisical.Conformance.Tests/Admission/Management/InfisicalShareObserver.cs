@@ -24,10 +24,10 @@ internal sealed class InfisicalShareObserver(InfisicalLifecycleObservers channel
             selected.Material.Use(value => writer.WriteString("observerToken", value));
         }, token);
         if (facts.OrganizationId != organizationId || facts.OwnedName != name ||
-            facts.Status is not (SecretStatus.Success or SecretStatus.Absent) ||
-            (facts.Status == SecretStatus.Absent ? facts.ShareId is not null : string.IsNullOrWhiteSpace(facts.ShareId)))
+            facts.Status is not (null or SecretErrorCategory.Absent) ||
+            (facts.Status == SecretErrorCategory.Absent ? facts.ShareId is not null : string.IsNullOrWhiteSpace(facts.ShareId)))
             throw new NativeCaseFailureException("observer-unavailable");
-        if (facts.Status == SecretStatus.Absent) return SecretOutcome<SharedSecretMetadata>.Failure(SecretStatus.Absent);
+        if (facts.Status == SecretErrorCategory.Absent) return SecretOutcome<SharedSecretMetadata>.Failure(new SecretError(SecretErrorCode.Absent));
         using var request = SharingOperations.GetShare(organizationId, facts.ShareId!);
         var authority = new ManagementAuthority(client.Authority, observer, organizationId);
         var result = await client.ExecuteAsync(request, authority,
@@ -67,10 +67,10 @@ internal sealed class InfisicalShareObserver(InfisicalLifecycleObservers channel
             rejected.Material.Use(value => writer.WriteString("deniedToken", value));
         }, token);
         if (facts.OrganizationId != organizationId || facts.ShareId != shareId || !Enum.IsDefined(facts.Audience) ||
-            facts.RecipientStatus != SecretStatus.Success || facts.DeniedStatus != SecretStatus.Denied ||
+            facts.RecipientStatus != null || facts.DeniedStatus != SecretErrorCategory.Denied ||
             facts.Material is null || facts.ViewsBefore < 0 || (long)facts.ViewsAfter != (long)facts.ViewsBefore + 1 ||
             facts.ExpiresAt == default || facts.ExpiredObservationTime < facts.ExpiresAt ||
-            facts.ExpiredStatus is not (SecretStatus.Denied or SecretStatus.Absent))
+            facts.ExpiredStatus is not (SecretErrorCategory.Denied or SecretErrorCategory.Absent))
             throw new NativeCaseFailureException("observer-unavailable");
         if (!ShareViewLimitFacts.MatchesDelivery(facts.MaximumViews, facts.ViewsAfter, facts.ExpiresAt, facts.ViewLimit))
             throw new NativeCaseFailureException("observer-unavailable");
@@ -85,7 +85,7 @@ internal sealed class InfisicalShareObserver(InfisicalLifecycleObservers channel
         if (!selected.IsSuccess) throw new NativeCaseFailureException("missing-input");
         return selected.Value;
     }
-    private sealed record LookupFacts(string OrganizationId, string OwnedName, SecretStatus Status, string? ShareId)
+    private sealed record LookupFacts(string OrganizationId, string OwnedName, SecretErrorCategory? Status, string? ShareId)
     {
         public override string ToString() => "[ShareLookupFacts]";
     }
@@ -93,9 +93,9 @@ internal sealed class InfisicalShareObserver(InfisicalLifecycleObservers channel
     {
         public override string ToString() => "[ShareViewFacts]";
     }
-    private sealed record DeliveryFacts(string OrganizationId, string ShareId, SecretStatus RecipientStatus,
-        SecretStatus DeniedStatus, int ViewsBefore, int ViewsAfter, DateTimeOffset ExpiresAt,
-        DateTimeOffset ExpiredObservationTime, SecretStatus ExpiredStatus, string? Material, ShareAudience Audience,
+    private sealed record DeliveryFacts(string OrganizationId, string ShareId, SecretErrorCategory? RecipientStatus,
+        SecretErrorCategory? DeniedStatus, int ViewsBefore, int ViewsAfter, DateTimeOffset ExpiresAt,
+        DateTimeOffset ExpiredObservationTime, SecretErrorCategory? ExpiredStatus, string? Material, ShareAudience Audience,
         int? MaximumViews, bool? AllowExternalEmails, string[]? AuthorizedEmails, ShareViewLimitFacts? ViewLimit = null)
     {
         public override string ToString() => "[ShareDeliveryMeasurement]";

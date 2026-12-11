@@ -68,7 +68,7 @@ internal static class ImportsEffects
             if (seedImport) ImportId = await CreateAsync(Source, token);
             if (Input.TwoGroups) await CreateAsync(Replacement, token);
             foreach (StaticSeed seed in Input.Source.Seeds)
-                await Destination.ObserveAsync([new(seed.Key, seedImport ? SecretStatus.Success : SecretStatus.Absent,
+                await Destination.ObserveAsync([new(seed.Key, seedImport ? null : SecretErrorCategory.Absent,
                     seedImport ? seed.Value : null, null)], token, imports: true, recordEffect: false);
         }
         internal SecretReference Target(InfisicalConnection c, string? id = null) => new(c.Authority,
@@ -174,7 +174,7 @@ internal static class ImportsEffects
         {
             var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "GET",
                 ct => new InfisicalImportClient(c).ListImportsAsync(target, i.MaximumItems, ct), token);
-            InfisicalImportPolicyFamilies.Result(dispatch, null, denied ? SecretStatus.Denied : SecretStatus.Success, default, p);
+            InfisicalImportPolicyFamilies.Result(dispatch, null, denied ? SecretErrorCategory.Denied : null, default, p);
             if (dispatch.Outcome is { IsSuccess: true } result)
                 p.Contract(result.Value.IsComplete && result.Value.Items.Count == 1 &&
                     result.Value.Items[0].Id == f.ImportId &&
@@ -184,7 +184,7 @@ internal static class ImportsEffects
         {
             var dispatch = await InfisicalImportPolicyFamilies.DispatchAsync(env, d, p, path, "GET",
                 ct => new InfisicalImportClient(c).ReadImportedSecretsAsync(target, i.MaximumItems, ct), token);
-            InfisicalImportPolicyFamilies.Result(dispatch, null, denied ? SecretStatus.Denied : SecretStatus.Success, default, p);
+            InfisicalImportPolicyFamilies.Result(dispatch, null, denied ? SecretErrorCategory.Denied : null, default, p);
             if (dispatch.Outcome is { IsSuccess: true } result)
             {
                 using InfisicalImportedSecrets secrets = result.Value;
@@ -216,7 +216,7 @@ internal static class ImportsEffects
                         i.SupplySourcePath ? f.Replacement.Folder : null, i.Position, ct) :
                     delete ? new InfisicalImportClient(c).DeleteImportAsync(target, authority, receipt, ct) : new InfisicalImportClient(c).GetImportAsync(target, ct), token);
             InfisicalImportPolicyFamilies.Result(dispatch, create || update || delete ? receipt : null,
-                denied ? SecretStatus.Denied : SecretStatus.Success,
+                denied ? SecretErrorCategory.Denied : null,
                 InfisicalImportPolicyFamilies.Interrupted(d) ? DispatchEvidence.PossiblyDispatched :
                     denied ? DispatchEvidence.Rejected : DispatchEvidence.Applied, p);
             if (create && dispatch.Outcome is { IsSuccess: true } result) selectedId = result.Value.Id;
@@ -256,7 +256,7 @@ internal static class ImportsEffects
                         ItemIdentity(item) == SeedIdentity(source, seed) && item.Material.Reveal() == seed.Value)) ?
                         NativeObservation.Matched : NativeObservation.Mismatched);
                 foreach (StaticSeed seed in source.Input.Seeds)
-                    await source.ObserveAsync([new(seed.Key, SecretStatus.Success, seed.Value, null)], token);
+                    await source.ObserveAsync([new(seed.Key, null, seed.Value, null)], token);
             }
         }
         if (delete && i.ExpectedApplied)
@@ -279,8 +279,8 @@ internal static class ImportsEffects
         // acknowledgement or replication status string substitutes for these reads.
         foreach (StaticSeed seed in expectedSource.Input.Seeds)
         {
-            await expectedSource.ObserveAsync([new(seed.Key, SecretStatus.Success, seed.Value, null)], token);
-            await f.Destination.ObserveAsync([new(seed.Key, absent ? SecretStatus.Absent : SecretStatus.Success,
+            await expectedSource.ObserveAsync([new(seed.Key, null, seed.Value, null)], token);
+            await f.Destination.ObserveAsync([new(seed.Key, absent ? SecretErrorCategory.Absent : null,
                 absent ? null : seed.Value, null)], token, imports: true);
         }
         if (i.Replication) p.Effect(NativeObservation.Unavailable);

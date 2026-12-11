@@ -392,26 +392,26 @@ internal sealed class InfisicalGatewayPatchEffectFixture : IAsyncDisposable, IGa
                 ReplacementId = id;
             }
         }
-        if (id is null) return SecretOutcome<GatewaySummary>.Failure(SecretStatus.Absent);
+        if (id is null) return SecretOutcome<GatewaySummary>.Failure(new SecretError(SecretErrorCode.Absent));
         using var request = GatewayAdministrationOperations.Get(organizationId, id);
         var authority = new ManagementAuthority(Client.Authority, observer, organizationId);
         return await Client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
             cancellationToken: token);
     }
-    public async ValueTask<SecretStatus> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
+    public async ValueTask<SecretErrorCategory?> RemoveOwnedAsync(string organizationId, string name, string expectedGatewayId,
         IInfisicalTokenSource setup, CancellationToken token)
     {
         using var identity = (await setup.GetTokenAsync(token)).Value;
-        if (identity.Material.Reveal() != "setup-token") return SecretStatus.Denied;
+        if (identity.Material.Reveal() != "setup-token") return SecretErrorCategory.Denied;
         lock (Gate)
         {
             RemovalRequests++;
             string? id = gateways.Keys.SingleOrDefault(k => Text(gateways[k], "name") == name);
-            if (id is null) return SecretStatus.Absent;
-            if (id != expectedGatewayId) return SecretStatus.Conflict;
+            if (id is null) return SecretErrorCategory.Absent;
+            if (id != expectedGatewayId) return SecretErrorCategory.Conflict;
             gateways.Remove(id);
             Tick();
-            return SecretStatus.Success;
+            return null;
         }
     }
     public ValueTask<GatewayAgentFacts> AuthenticateAsync(string organizationId, GatewaySummary gateway,

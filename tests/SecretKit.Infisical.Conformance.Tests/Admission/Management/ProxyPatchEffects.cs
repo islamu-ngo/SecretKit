@@ -38,7 +38,7 @@ internal static class ProxyPatchEffects
                 try
                 {
                     removed = await backend.RemoveFixtureAsync(c.ProjectId, owned,
-                        c.Environment.Tokens(NativeIdentityRole.Setup), ct) is SecretStatus.Success or SecretStatus.Absent;
+                        c.Environment.Tokens(NativeIdentityRole.Setup), ct) is null or SecretErrorCategory.Absent;
                     return removed;
                 }
                 finally { referencesCleared &= removed; }
@@ -93,8 +93,10 @@ internal static class ProxyPatchEffects
             c.OrganizationId, creation), NativeIdentityRole.Setup, token);
         id = original.Id;
         await trial.CompleteAsync(DispatchEvidence.Applied, token);
-        c.Probe.Contract(trial.Fence!.ServiceId == id && original.Credentials.Count == 2 &&
-            original.Credentials.Select(row => row.SecretKey).Order().SequenceEqual(
+        c.Probe.Contract(trial.Fence!.ServiceId == id && original.Credentials is { IsPresent: true, IsNull: false } &&
+            original.Credentials.Value.Count == 2 &&
+            original.Credentials.Value.Select(row => row.SecretKey is { IsPresent: true, IsNull: false } key ?
+                key.Value : null).Order().SequenceEqual(
                 new[] { first.SecretKey, second.SecretKey }.Order()), NativeFailure.EffectMismatch);
         await trial.ObserveAsync(token);
         string variant = c.Variant;
@@ -147,8 +149,10 @@ internal static class ProxyPatchEffects
                 string currentName = applied && rename ? renamed : name;
                 using var current = await c.NeedAsync(() => ProxiedServiceAdministrationOperations.Get(
                     c.OrganizationId, c.ProjectId, id), NativeIdentityRole.Observer, ct);
-                if (current.Name != currentName || current.IsEnabled != (applied ? enabled ?? true : true) ||
-                    current.Credentials.Count != (applied && !retained ? 1 : 2)) return false;
+                if (current.Name != currentName || current.IsEnabled is not { IsPresent: true, IsNull: false } ||
+                    current.IsEnabled.Value != (applied ? enabled ?? true : true) ||
+                    current.Credentials is not { IsPresent: true, IsNull: false } ||
+                    current.Credentials.Value.Count != (applied && !retained ? 1 : 2)) return false;
                 await trial.ObserveAsync(ct);
                 if (!applied || retained)
                 {
@@ -172,12 +176,12 @@ internal static class ProxyPatchEffects
                 c.Environment.Tokens(NativeIdentityRole.Runtime), ct);
             using var denied = await backend.SendThroughAsync(id, challenge, selectedRole, selectedSurface,
                 c.Environment.Tokens(NativeIdentityRole.Denied), ct);
-            if (denied.ServiceId != id || denied.Challenge != challenge || denied.Status != SecretStatus.Denied ||
+            if (denied.ServiceId != id || denied.Challenge != challenge || denied.Status != SecretErrorCategory.Denied ||
                 denied.BackendRequests != 0 || denied.SubstitutedValue is not null ||
                 accepted.ServiceId != id || accepted.Challenge != challenge) return false;
-            if (!allowed) return accepted.Status is SecretStatus.Denied or SecretStatus.Absent &&
+            if (!allowed) return accepted.Status is SecretErrorCategory.Denied or SecretErrorCategory.Absent &&
                 accepted.BackendRequests == 0 && accepted.SubstitutedValue is null;
-            return accepted.Status == SecretStatus.Success && accepted.BackendRequests == 1 &&
+            return accepted.Status == null && accepted.BackendRequests == 1 &&
                 accepted.ObservedRole == selectedRole && accepted.ObservedSurface == selectedSurface &&
                 (selectedSurface != ProxiedServiceSubstitutionSurface.Header || selectedHeader is null ||
                     accepted.HeaderName == selectedHeader) &&

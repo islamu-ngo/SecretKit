@@ -101,7 +101,7 @@ internal sealed class SettingsPermissionTrial : IAsyncDisposable
         var entries = verifier.Requests.Skip(requestStart).ToArray(); var commits = verifier.PolicyChanges.Skip(policyStart).ToArray();
         Require(entries.Length == (cancel ? 0 : 1) && commits.Length <= 1 && (!(cancel || denied) || commits.Length == 0) &&
             receipt.Evidence == (cancel ? DispatchEvidence.NotDispatched : denied ? DispatchEvidence.Rejected : lost ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied) &&
-            receipt.Cancelled == (cancel || lost) && (receipt.Cancelled ? receipt.Status is null : receipt.Status == (denied ? SecretStatus.Denied : SecretStatus.Success)), "effect-mismatch");
+            receipt.Cancelled == (cancel || lost) && (receipt.Cancelled ? receipt.Status is null : receipt.Status == (denied ? SecretErrorCategory.Denied : null)), "effect-mismatch");
         foreach (var e in entries)
             Require(e.Phase == "original" && e.Actor == (denied ? Root.Authorities.Denied : Root.Authorities.Administrative) &&
                 e.Kind == MemberPermissionActorKind.Machine && e.IntentHash == receipt.IntentHash &&
@@ -120,7 +120,7 @@ internal sealed class SettingsPermissionTrial : IAsyncDisposable
     }
     internal void Activated(SettingsPermissionReceipt receipt)
     {
-        Require(stage == 6 && activation is null && receipt.Status == SecretStatus.Success && !receipt.Cancelled &&
+        Require(stage == 6 && activation is null && receipt.Status == null && !receipt.Cancelled &&
             receipt.Evidence == DispatchEvidence.Applied && receipt.Native.Evidence == receipt.Evidence, "effect-mismatch");
         activation = receipt;
     }
@@ -140,7 +140,7 @@ internal sealed class SettingsPermissionTrial : IAsyncDisposable
             var a = attempts[i]; var actor = Issued.Actors[a.Row.Actor].Identity; var entry = reads[i];
             bool allowed = after && Outcome == SettingsPermissionOutcome.Applied && a.Row.Control == "selected";
             var change = verifier.Changes.Single(c => c.Request == entry.Id);
-            Require(a.Status == (allowed ? SecretStatus.Success : SecretStatus.Denied) &&
+            Require(a.Status == (allowed ? null : SecretErrorCategory.Denied) &&
                 a.Evidence == (allowed ? DispatchEvidence.Applied : DispatchEvidence.Rejected) && a.Receipt.Evidence == a.Evidence &&
                 a.InputHash == Plan.PatchHash && entry.BodyHash == a.InputHash && entry.IntentHash == a.InputHash &&
                 a.CredentialHash == actor.Hash && entry.Actor == actor.Principal && entry.Kind == actor.Kind &&

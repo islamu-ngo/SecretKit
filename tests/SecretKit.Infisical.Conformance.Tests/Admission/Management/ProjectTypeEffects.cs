@@ -53,7 +53,7 @@ internal static class ProjectTypeEffects
                 var authority = c.Environment.CreateManagementAuthority(fresh, role, c.OrganizationId);
                 var result = await fresh.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, request.Target), cancellationToken: token);
-                c.Probe.Contract(allowed ? result.IsSuccess : result.Status == SecretStatus.Denied, NativeFailure.EffectMismatch);
+                c.Probe.Contract(allowed ? result.IsSuccess : result.Error?.Category == SecretErrorCategory.Denied, NativeFailure.EffectMismatch);
                 string actor = role switch
                 {
                     NativeIdentityRole.Observer => authorities.Observer,
@@ -92,9 +92,9 @@ internal static class ProjectTypeEffects
             catch (OperationCanceledException) when (!token.IsCancellationRequested && cancellation.IsCancellationRequested)
             { cancelled = true; }
             c.Probe.Contract(cancelled == presend && (cancelled ||
-                (role == NativeIdentityRole.Denied ? result?.Status == SecretStatus.Denied :
+                (role == NativeIdentityRole.Denied ? result?.Error?.Category == SecretErrorCategory.Denied :
                     result is { IsSuccess: true } success && matches(success.Value))), NativeFailure.ContractMismatch);
-            return new(result?.Status, cancelled);
+            return new(result?.Error?.Category, cancelled);
         }
         finally
         {

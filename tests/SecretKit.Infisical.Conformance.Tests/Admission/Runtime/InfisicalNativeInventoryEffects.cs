@@ -53,7 +53,7 @@ internal static class InfisicalNativeInventoryEffects
         if (!dispatch.Cancelled)
         {
             var outcome = dispatch.Outcome!;
-            probe.Contract(outcome.Status == (denied ? SecretStatus.Denied : SecretStatus.Success), NativeFailure.ContractMismatch);
+            probe.Contract(outcome.Error?.Category == (denied ? SecretErrorCategory.Denied : null), NativeFailure.ContractMismatch);
             if (outcome.IsSuccess)
             {
                 selected = outcome.Value;

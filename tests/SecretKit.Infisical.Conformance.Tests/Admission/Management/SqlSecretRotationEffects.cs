@@ -258,13 +258,16 @@ internal sealed class SqlSecretRotationEffects(SqlRotationDialect dialect)
         s.RotateAtUtc.Hours == (creation.RotateAtUtc?.Hours ?? defaults.Hours) &&
         s.RotateAtUtc.Minutes == (creation.RotateAtUtc?.Minutes ?? defaults.Minutes) &&
         s.IsAutoRotationEnabled == (creation.IsAutoRotationEnabled ?? defaults.Enabled) &&
-        s.HasDescription == (creation.Description is not null || defaults.HasDescription) &&
-        s.Description == (creation.Description is not null ? creation.Description.Value : defaults.Description);
+        s.Description.IsPresent == (creation.Description is not null || defaults.HasDescription) &&
+        ProjectedText(s.Description) == (creation.Description is not null ? creation.Description.Value : defaults.Description);
 
     internal static DatabaseConfiguration Configuration(SqlSecretRotationSummary s) => new(s.Name, s.ConnectionId,
         s.Environment, s.SecretPath, s.Parameters.Username1, s.Parameters.Username2, s.SecretsMapping.Username,
         s.SecretsMapping.Password, s.RotationInterval, s.RotateAtUtc.Hours, s.RotateAtUtc.Minutes,
-        s.IsAutoRotationEnabled, s.HasDescription, s.Description, Requirements(s.Parameters.PasswordRequirements));
+        s.IsAutoRotationEnabled, s.Description.IsPresent, ProjectedText(s.Description), Requirements(s.Parameters.PasswordRequirements));
+
+    private static string? ProjectedText(ProjectField<string> field) =>
+        field is { IsPresent: true, IsNull: false } ? field.Value : null;
 
     private static DatabasePasswordRequirements? Requirements(SqlRotationPasswordRequirements? r) => r is null ? null :
         new(r.Length, r.Digits, r.Lowercase, r.Symbols, r.Uppercase, r.AllowedSymbols);
@@ -273,10 +276,9 @@ internal sealed class SqlSecretRotationEffects(SqlRotationDialect dialect)
         a.EnvironmentId == b.EnvironmentId && a.FolderId == b.FolderId && Configuration(a) == Configuration(b) &&
         InfisicalDatabaseFamilies.SameMaterial(a.Parameters.RotationStatement, b.Parameters.RotationStatement) &&
         a.RotationStatus == b.RotationStatus && a.ActiveIndex == b.ActiveIndex && a.LastRotatedAt == b.LastRotatedAt &&
-        a.LastRotationAttemptedAt == b.LastRotationAttemptedAt && a.HasLastRotationJobId == b.HasLastRotationJobId &&
-        a.LastRotationJobId == b.LastRotationJobId && a.IsLastRotationManual == b.IsLastRotationManual &&
-        a.HasNextRotationAt == b.HasNextRotationAt && a.NextRotationAt == b.NextRotationAt &&
-        a.HasLastRotationMessage == b.HasLastRotationMessage && a.LastRotationMessage == b.LastRotationMessage;
+        a.LastRotationAttemptedAt == b.LastRotationAttemptedAt && a.LastRotationJobId.Equals(b.LastRotationJobId) &&
+        a.IsLastRotationManual == b.IsLastRotationManual && a.NextRotationAt.Equals(b.NextRotationAt) &&
+        a.LastRotationMessage.Equals(b.LastRotationMessage);
 
     private static bool SameCredentials(SqlGeneratedCredentials a, SqlGeneratedCredentials b) =>
         a.RotationId == b.RotationId && a.ActiveIndex == b.ActiveIndex && a.Items.Count == b.Items.Count &&

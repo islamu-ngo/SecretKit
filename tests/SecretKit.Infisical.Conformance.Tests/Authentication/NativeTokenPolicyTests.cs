@@ -39,7 +39,7 @@ public sealed class NativeTokenPolicyTests
             DateTimeOffset sentAt = DateTimeOffset.UtcNow;
             var login = await authentication.LoginAsync(configuration.ClientId!, secret.ClientSecret,
                 loginReceipt, cancellationToken: cancellationToken);
-            Require(login.Status, loginReceipt.Evidence);
+            Require(login.Error?.Category, loginReceipt.Evidence);
             await Assert.That(loginReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             using var issued = login.Value;
             await Assert.That(issued.ExpiresIn).IsEqualTo(TimeSpan.FromSeconds(periodic ? 60 : 10));
@@ -56,12 +56,12 @@ public sealed class NativeTokenPolicyTests
                     Period = periodic ? TimeSpan.FromSeconds(60) : null
                 }, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10), network);
             await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.Ready);
-            await Assert.That((await session.RenewAsync(cancellationToken)).Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That((await session.RenewAsync(cancellationToken)).IsSuccess).IsTrue();
             await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.Applied);
             await using var reader = new InfisicalConnection(origin, session, network);
             var result = await new InfisicalSecretClient(reader).ReadAsync(new SecretReference(reader.Authority,
                 new InfisicalSecretAddress(project, "dev", "/", key)), cancellationToken);
-            Require(result.Status, DispatchEvidence.NotDispatched);
+            Require(result.Error?.Category, DispatchEvidence.NotDispatched);
             using var value = result.Value;
             await Assert.That(value.Material.Reveal() == expected.Reveal()).IsTrue();
             await session.StopAsync();
@@ -76,15 +76,15 @@ public sealed class NativeTokenPolicyTests
             var receipt = management.CreateReceipt(request);
             var result = await management.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, target), receipt, cancellationToken);
-            Require(result.Status, receipt.Evidence);
+            Require(result.Error?.Category, receipt.Evidence);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             return result.Value;
         }
     }
 
-    private static void Require(SecretStatus status, DispatchEvidence evidence)
+    private static void Require(SecretErrorCategory? status, DispatchEvidence evidence)
     {
-        if (status != SecretStatus.Success)
+        if (status != null)
             throw new InvalidOperationException($"Owned native token policy: {status}; evidence: {evidence}.");
     }
 }

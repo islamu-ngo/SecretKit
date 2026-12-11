@@ -131,11 +131,11 @@ public sealed class InfisicalTemplatePrincipalEffectTests
                 await trial.ArmAsync(original.Target.SecondaryId!, timeout.Token);
             await trial.SettleAsync(await TemplatePrincipalEffects.DispatchAsync(env, root, trial.Issued, timeout.Token), timeout.Token);
             var replay = await TemplatePrincipalEffects.DispatchAsync(env, root, trial.Issued, timeout.Token);
-            await Assert.That(replay.Status == SecretStatus.Success).IsFalse();
+            await Assert.That(replay.Status == null).IsFalse();
             await Assert.That(fixture.Originals).IsEqualTo(1);
             await trial.DisposeAsync();
             var late = await TemplatePrincipalEffects.DispatchAsync(env, root, trial.Issued, timeout.Token);
-            await Assert.That(late.Status == SecretStatus.Success).IsFalse();
+            await Assert.That(late.Status == null).IsFalse();
             await Assert.That(fixture.Originals).IsEqualTo(1);
         }
         finally { if (retained is not null) await retained.DisposeAsync(); }

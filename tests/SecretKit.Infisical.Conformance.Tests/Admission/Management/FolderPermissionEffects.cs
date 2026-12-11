@@ -118,7 +118,7 @@ internal static class FolderPermissionEffects
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested && !token.IsCancellationRequested)
             { cancelled = true; }
             FolderPermissionContract.Require(loss is null || loss.Reached, "effect-mismatch");
-            return new(original, outcome?.Status, cancelled, request.Target.SecondaryId ?? "");
+            return new(original, outcome?.Error?.Category, cancelled, request.Target.SecondaryId ?? "");
         }
         finally
         {
@@ -141,7 +141,7 @@ internal static class FolderPermissionEffects
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target),
                 receipt, token);
             FolderPermissionContract.Require(result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied, "effect-mismatch");
-            trial.Activated(new(receipt, result.Status, false, request.Target.SecondaryId ?? ""));
+            trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
         }
         else if (FolderPermissionContract.Template(root.Operation))
         {
@@ -152,7 +152,7 @@ internal static class FolderPermissionEffects
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, request.Target), receipt, token);
             FolderPermissionContract.Require(result.IsSuccess && result.Value.Id == issued.CopyProject &&
                 receipt.Evidence == DispatchEvidence.Applied, "effect-mismatch");
-            trial.Activated(new(receipt, result.Status, false, request.Target.SecondaryId ?? ""));
+            trial.Activated(new(receipt, result.Error?.Category, false, request.Target.SecondaryId ?? ""));
         }
     }
     internal static string ActionBodyHash(FolderPermissionRow row)
