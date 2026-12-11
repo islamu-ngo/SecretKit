@@ -24,10 +24,10 @@ public sealed class AuditPartialResultTests
 
         var result = await client.QueryAsync(Query());
 
-        await Assert.That(result.Status).IsEqualTo(expiresAtEof ? SecretStatus.Unavailable : SecretStatus.Success);
+        await Assert.That(result.Error?.Category).IsEqualTo(expiresAtEof ? SecretErrorCategory.Unavailable : null);
         await Assert.That(result.Complete).IsEqualTo(!expiresAtEof);
         await Assert.That(result.Events).IsEmpty();
-        if (expiresAtEof) await Assert.That(result.Error).IsEqualTo(AuditError.Deadline);
+        if (expiresAtEof) await Assert.That(result.CollectionDetail).IsEqualTo(AuditError.Deadline);
     }
 
     private static readonly DateTimeOffset Start = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
@@ -81,8 +81,8 @@ public sealed class AuditPartialResultTests
         else row[fault] = null;
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200, body.ToJsonString())));
         var result = await new AuditDiagnostics(new Credential(), backend).QueryAsync(Query(rows: 1));
-        await Assert.That(result.Error).IsEqualTo(AuditError.InvalidResponse);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.CollectionDetail).IsEqualTo(AuditError.InvalidResponse);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Events.Count).IsEqualTo(0);
         await Assert.That(result.Complete).IsFalse();
     }
@@ -159,11 +159,11 @@ public sealed class AuditPartialResultTests
         });
         _ = new VaultAdministration(administrative, backend);
         var result = await new AuditDiagnostics(monitoring, backend, cloud: cloud).QueryAsync(Query(workspace ? workspaceId : null));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Complete).IsTrue();
         await Assert.That(result.Events.Count).IsEqualTo(1);
         await Assert.That(result.Events[0].Operation).IsEqualTo(AuditOperation.SecretGet);
-        await Assert.That(result.Error).IsEqualTo(AuditError.None);
+        await Assert.That(result.CollectionDetail).IsEqualTo(AuditError.None);
         await Assert.That(queryScoped).IsTrue();
         await Assert.That(administrative.Audiences.Count).IsEqualTo(0);
         await Assert.That(monitoring.Audiences.Single()).IsEqualTo(directCredential.Audiences.Single());
@@ -195,12 +195,12 @@ public sealed class AuditPartialResultTests
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var denied = await client.QueryAsync(Query());
-            await Assert.That(denied.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(denied.Events).IsEmpty();
         }
         finally { release.TrySetResult(); }
         var result = await held;
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Events.Single().Operation).IsEqualTo(AuditOperation.SecretGet);
     }
 
@@ -230,10 +230,10 @@ public sealed class AuditPartialResultTests
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
             Rows(ScopeAuthorityTests.Id, partial: true))));
         var result = await new AuditDiagnostics(new Credential(), backend).QueryAsync(Query());
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Events.Count).IsEqualTo(1);
         await Assert.That(result.Complete).IsFalse();
-        await Assert.That(result.Error).IsEqualTo(AuditError.PartialFailure);
+        await Assert.That(result.CollectionDetail).IsEqualTo(AuditError.PartialFailure);
         await Assert.That(JsonSerializer.Serialize(result).Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -244,7 +244,7 @@ public sealed class AuditPartialResultTests
         var result = await new AuditDiagnostics(new Credential(), backend).QueryAsync(Query(rows: 2));
         await Assert.That(result.Events.Count).IsEqualTo(2);
         await Assert.That(result.Complete).IsFalse();
-        await Assert.That(result.Error).IsEqualTo(AuditError.RowLimit);
+        await Assert.That(result.CollectionDetail).IsEqualTo(AuditError.RowLimit);
     }
 
     [Test]
@@ -256,7 +256,7 @@ public sealed class AuditPartialResultTests
             Rows(extraColumn ? ScopeAuthorityTests.Id : ScopeAuthorityTests.Id.Replace("group-canary", "other-group"),
                 extraColumn: extraColumn))));
         var result = await new AuditDiagnostics(new Credential(), backend).QueryAsync(Query());
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Events.Count).IsEqualTo(0);
         await Assert.That(result.Complete).IsFalse();
     }
@@ -279,9 +279,9 @@ public sealed class AuditPartialResultTests
         var progress = new AuditBatchProgress(3);
         await new AuditDiagnostics(new Credential(), backend).QueryBatchAsync(
             [Query(), Query(failedWorkspace), Query()], progress, TimeSpan.FromSeconds(10));
-        await Assert.That(progress.Results[0]!.Status).IsEqualTo(SecretStatus.Success);
-        await Assert.That(progress.Results[1]!.Status).IsEqualTo(SecretStatus.Denied);
-        await Assert.That(progress.Results[2]!.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(progress.Results[0]!.IsSuccess).IsTrue();
+        await Assert.That(progress.Results[1]!.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That(progress.Results[2]!.IsSuccess).IsTrue();
     }
 
     [Test]
@@ -330,7 +330,7 @@ public sealed class AuditPartialResultTests
     {
         var backend = new WireBackend((_, _) => throw new HttpRequestException("audit-transport-canary"));
         var result = await new AuditDiagnostics(new Credential(), backend).QueryAsync(Query());
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
         await Assert.That(result.Complete).IsFalse();
         await Assert.That(JsonSerializer.Serialize(result).Contains("canary", StringComparison.Ordinal)).IsFalse();
     }

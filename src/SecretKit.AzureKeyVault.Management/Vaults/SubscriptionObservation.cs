@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Azure.Core;
 using Azure.ResourceManager.Resources;
+using SecretKit.AzureKeyVault.Management.Internal;
 
 namespace SecretKit.AzureKeyVault.Management;
 

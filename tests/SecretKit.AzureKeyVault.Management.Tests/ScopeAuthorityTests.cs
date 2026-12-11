@@ -15,7 +15,7 @@ public sealed class ScopeAuthorityTests
             WireBackend.Json(200, VaultJson(Id.Replace("group-canary", "other-group")))));
         var client = new VaultAdministration(new Credential(), backend);
         var returned = await client.GetVaultAsync(Scope());
-        await Assert.That(returned.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(returned.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     internal static VaultScope Scope() => new(new ResourceGroupScope(

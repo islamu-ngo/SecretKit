@@ -1,30 +1,4 @@
 #nullable enable
-override SecretKit.AzureKeyVault.Management.AccessPolicyObservation.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.AuditBatchProgress.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.AuditEvent.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.AuditQuery.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.AuditQueryResult.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.DeletedVaultObservation.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.ManagementInventory<T>.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.ManagementOperation.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.ManagementReceipt.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.NotificationConfiguration.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.NotificationDeliveryAttribute.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.NotificationFullUrl.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.NotificationObservation.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.NotificationWebhookAuthentication.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.OperationSupport.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.PrivateConnectionObservation.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.PrivateLinkObservation.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.RoleAssignmentObservation.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.RoleDefinitionObservation.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.RolePermissionObservation.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.SecretAccessPolicy.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.SubscriptionObservation.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.VaultConfiguration.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.VaultNameAvailability.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.VaultObservation.ToString() -> string!
-override SecretKit.AzureKeyVault.Management.VaultSettingsPatch.ToString() -> string!
 SecretKit.AzureKeyVault.Management.AccessPolicyChange
 SecretKit.AzureKeyVault.Management.AccessPolicyChange.Add = 0 -> SecretKit.AzureKeyVault.Management.AccessPolicyChange
 SecretKit.AzureKeyVault.Management.AccessPolicyChange.Remove = 2 -> SecretKit.AzureKeyVault.Management.AccessPolicyChange
@@ -75,11 +49,12 @@ SecretKit.AzureKeyVault.Management.AuditQuery.Timeout.get -> System.TimeSpan
 SecretKit.AzureKeyVault.Management.AuditQuery.Vault.get -> SecretKit.AzureKeyVault.Management.VaultScope!
 SecretKit.AzureKeyVault.Management.AuditQuery.WorkspaceId.get -> System.Guid?
 SecretKit.AzureKeyVault.Management.AuditQueryResult
+SecretKit.AzureKeyVault.Management.AuditQueryResult.CollectionDetail.get -> SecretKit.AzureKeyVault.Management.AuditError
 SecretKit.AzureKeyVault.Management.AuditQueryResult.Complete.get -> bool
-SecretKit.AzureKeyVault.Management.AuditQueryResult.Error.get -> SecretKit.AzureKeyVault.Management.AuditError
+SecretKit.AzureKeyVault.Management.AuditQueryResult.Error.get -> SecretKit.Core.SecretError?
 SecretKit.AzureKeyVault.Management.AuditQueryResult.Events.get -> System.Collections.Generic.IReadOnlyList<SecretKit.AzureKeyVault.Management.AuditEvent!>!
+SecretKit.AzureKeyVault.Management.AuditQueryResult.IsSuccess.get -> bool
 SecretKit.AzureKeyVault.Management.AuditQueryResult.Pages.get -> int
-SecretKit.AzureKeyVault.Management.AuditQueryResult.Status.get -> SecretKit.Core.SecretStatus
 SecretKit.AzureKeyVault.Management.AuditResultKind
 SecretKit.AzureKeyVault.Management.AuditResultKind.Failure = 2 -> SecretKit.AzureKeyVault.Management.AuditResultKind
 SecretKit.AzureKeyVault.Management.AuditResultKind.Success = 1 -> SecretKit.AzureKeyVault.Management.AuditResultKind
@@ -102,9 +77,10 @@ SecretKit.AzureKeyVault.Management.DeletedVaultScope.Subscription.get -> SecretK
 SecretKit.AzureKeyVault.Management.DeletedVaultScope.VaultName.get -> string!
 SecretKit.AzureKeyVault.Management.ManagementInventory<T>
 SecretKit.AzureKeyVault.Management.ManagementInventory<T>.Complete.get -> bool
+SecretKit.AzureKeyVault.Management.ManagementInventory<T>.Error.get -> SecretKit.Core.SecretError?
+SecretKit.AzureKeyVault.Management.ManagementInventory<T>.IsSuccess.get -> bool
 SecretKit.AzureKeyVault.Management.ManagementInventory<T>.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
-SecretKit.AzureKeyVault.Management.ManagementInventory<T>.ManagementInventory(System.Collections.Generic.IReadOnlyList<T>! items, bool complete, SecretKit.Core.SecretStatus status) -> void
-SecretKit.AzureKeyVault.Management.ManagementInventory<T>.Status.get -> SecretKit.Core.SecretStatus
+SecretKit.AzureKeyVault.Management.ManagementInventory<T>.ManagementInventory(System.Collections.Generic.IReadOnlyList<T>! items, bool complete, SecretKit.Core.SecretError? error) -> void
 SecretKit.AzureKeyVault.Management.ManagementMutation
 SecretKit.AzureKeyVault.Management.ManagementMutation.AddAccessPolicy = 5 -> SecretKit.AzureKeyVault.Management.ManagementMutation
 SecretKit.AzureKeyVault.Management.ManagementMutation.CreateOrUpdateNotification = 12 -> SecretKit.AzureKeyVault.Management.ManagementMutation
@@ -122,7 +98,7 @@ SecretKit.AzureKeyVault.Management.ManagementMutation.UpdateNotification = 13 ->
 SecretKit.AzureKeyVault.Management.ManagementMutation.UpdatePrivateConnection = 8 -> SecretKit.AzureKeyVault.Management.ManagementMutation
 SecretKit.AzureKeyVault.Management.ManagementMutation.UpdateVault = 2 -> SecretKit.AzureKeyVault.Management.ManagementMutation
 SecretKit.AzureKeyVault.Management.ManagementOperation
-SecretKit.AzureKeyVault.Management.ManagementOperation.CheckStatusAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretStatus>
+SecretKit.AzureKeyVault.Management.ManagementOperation.CheckStatusAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<SecretKit.Core.SecretOutcome<SecretKit.AzureKeyVault.Management.NativeProvisioningState>!>
 SecretKit.AzureKeyVault.Management.ManagementOperation.Dispose() -> void
 SecretKit.AzureKeyVault.Management.ManagementOperation.State.get -> SecretKit.AzureKeyVault.Management.NativeProvisioningState
 SecretKit.AzureKeyVault.Management.ManagementOperationFamily
@@ -363,4 +339,30 @@ SecretKit.AzureKeyVault.Management.VaultSettingsPatch.VaultSettingsPatch(bool? e
 SecretKit.AzureKeyVault.Management.VaultSku
 SecretKit.AzureKeyVault.Management.VaultSku.Premium = 1 -> SecretKit.AzureKeyVault.Management.VaultSku
 SecretKit.AzureKeyVault.Management.VaultSku.Standard = 0 -> SecretKit.AzureKeyVault.Management.VaultSku
+override SecretKit.AzureKeyVault.Management.AccessPolicyObservation.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.AuditBatchProgress.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.AuditEvent.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.AuditQuery.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.AuditQueryResult.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.DeletedVaultObservation.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.ManagementInventory<T>.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.ManagementOperation.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.ManagementReceipt.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.NotificationConfiguration.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.NotificationDeliveryAttribute.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.NotificationFullUrl.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.NotificationObservation.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.NotificationWebhookAuthentication.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.OperationSupport.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.PrivateConnectionObservation.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.PrivateLinkObservation.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.RoleAssignmentObservation.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.RoleDefinitionObservation.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.RolePermissionObservation.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.SecretAccessPolicy.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.SubscriptionObservation.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.VaultConfiguration.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.VaultNameAvailability.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.VaultObservation.ToString() -> string!
+override SecretKit.AzureKeyVault.Management.VaultSettingsPatch.ToString() -> string!
 static SecretKit.AzureKeyVault.Management.OperationSupport.Inventory.get -> System.Collections.Generic.IReadOnlyList<SecretKit.AzureKeyVault.Management.OperationSupport!>!

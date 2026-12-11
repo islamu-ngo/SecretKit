@@ -22,7 +22,7 @@ public sealed class AzureManagementDiagnosticsTests
 
         var result = await client.GetVaultAsync(ScopeAuthorityTests.Scope());
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
     }
 
     [Test]
@@ -35,7 +35,7 @@ public sealed class AzureManagementDiagnosticsTests
             DateTimeOffset.UnixEpoch.AddHours(1));
         var progress = new AuditBatchProgress(2);
         bool published = false;
-        probe.OnStop = () => published = progress.Results.All(r => r?.Status == SecretStatus.Denied);
+        probe.OnStop = () => published = progress.Results.All(r => r?.Error?.Category == SecretErrorCategory.Denied);
         await new AuditDiagnostics(new Credential(), backend).QueryBatchAsync([query, query], progress,
             TimeSpan.FromSeconds(30));
         await Assert.That(published).IsTrue();
@@ -61,9 +61,9 @@ public sealed class AzureManagementDiagnosticsTests
             .GetVaultAsync(ScopeAuthorityTests.Scope()).AsTask();
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         time.Expire();
-        await Assert.That((await pending).Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That((await pending).Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
         await Assert.That(probe.Spans.Count).IsEqualTo(1);
-        await CheckTags(probe.Spans[0], "Unavailable", "DeadlineExceeded");
+        await CheckTags(probe.Spans[0], "Unavailable", "DeadlineExceeded", "DeadlineExceeded");
     }
 
     [Test]
@@ -93,7 +93,7 @@ public sealed class AzureManagementDiagnosticsTests
         time.Ticks = elapsedTicks;
         probe.OnStop = () => time.Ticks += TimeSpan.FromSeconds(100).Ticks;
         release.SetResult();
-        await Assert.That((await pending).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await pending).IsSuccess).IsTrue();
         await Assert.That(probe.Spans.Count).IsEqualTo(1);
         var span = probe.Spans[0];
         await Assert.That(span.ParentSpanId).IsEqualTo(caller.SpanId);
@@ -122,7 +122,7 @@ public sealed class AzureManagementDiagnosticsTests
         if (callerCanceled)
             await Assert.That(async () => await client.GetVaultAsync(ScopeAuthorityTests.Scope(), cancellation.Token)).Throws<OperationCanceledException>();
         else
-            await Assert.That((await client.GetVaultAsync(ScopeAuthorityTests.Scope())).Status).IsEqualTo(SecretStatus.Unavailable);
+            await Assert.That((await client.GetVaultAsync(ScopeAuthorityTests.Scope())).Error?.Code).IsEqualTo(SecretErrorCode.Unavailable);
         await Assert.That(probe.Spans.Count).IsEqualTo(1);
         await CheckTags(probe.Spans[0], callerCanceled ? "Unknown" : "Unavailable", callerCanceled ? "CallerCanceled" : "DependencyCanceled");
     }
@@ -134,10 +134,10 @@ public sealed class AzureManagementDiagnosticsTests
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(403, """{"error":{"code":"protected-canary","message":"protected-body-canary"}}""")));
         var client = new VaultAdministration(new Credential(), backend);
         var vault = ScopeAuthorityTests.Scope();
-        await Assert.That((await client.GetRoleAssignmentAsync(new RoleAssignmentScope(vault, Guid.Parse("33333333-3333-3333-3333-333333333333")))).Status).IsEqualTo(SecretStatus.Denied);
-        await Assert.That((await client.GetNotificationAsync(new NotificationScope(vault, "notification-canary"))).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await client.GetRoleAssignmentAsync(new RoleAssignmentScope(vault, Guid.Parse("33333333-3333-3333-3333-333333333333")))).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        await Assert.That((await client.GetNotificationAsync(new NotificationScope(vault, "notification-canary"))).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         var query = new AuditQuery(vault, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddHours(1));
-        await Assert.That((await new AuditDiagnostics(new Credential(), backend).QueryAsync(query)).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await new AuditDiagnostics(new Credential(), backend).QueryAsync(query)).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(probe.Spans.Count).IsEqualTo(3);
         foreach (var span in probe.Spans) await CheckTags(span, "Denied", "Completed");
     }
@@ -171,9 +171,9 @@ public sealed class AzureManagementDiagnosticsTests
         using var probe = new Probe { Hostile = hostile };
         probe.Reenter = () =>
         {
-            probe.Reentered = result.Value.CheckStatusAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult() == SecretStatus.Pending;
+            probe.Reentered = result.Value.CheckStatusAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult() is { IsSuccess: true, Value: NativeProvisioningState.Pending };
         };
-        await Assert.That(await result.Value.CheckStatusAsync()).IsEqualTo(SecretStatus.Pending);
+        await Assert.That((await result.Value.CheckStatusAsync()).Value).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(probe.Reentered).IsTrue();
         await Assert.That(probe.Seconds.Count).IsEqualTo(1);
         await Assert.That(result.Value.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -181,12 +181,13 @@ public sealed class AzureManagementDiagnosticsTests
         await Assert.That(ReferenceEquals(Activity.Current, caller)).IsTrue();
     }
 
-    private static async Task CheckTags(Activity span, string outcome, string termination)
+    private static async Task CheckTags(Activity span, string outcome, string termination, string reason = "None")
     {
         var tags = span.TagObjects.ToDictionary(p => p.Key, p => p.Value?.ToString());
         await Assert.That(tags.Keys.Order().ToArray()).IsEquivalentTo(new[] { "operation", "outcome", "reason", "dispatch", "termination" });
         await Assert.That(tags["outcome"]).IsEqualTo(outcome);
         await Assert.That(tags["termination"]).IsEqualTo(termination);
+        await Assert.That(tags["reason"]).IsEqualTo(reason);
         await Assert.That(string.Join(" ", tags.Values).Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
 

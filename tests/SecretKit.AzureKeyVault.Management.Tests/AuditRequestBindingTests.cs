@@ -34,7 +34,7 @@ public sealed class AuditRequestBindingTests
 
         AuditQueryResult result = await new AuditDiagnostics(credential, backend).QueryAsync(query);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Complete).IsFalse();
         await Assert.That(sent).IsFalse();
     }

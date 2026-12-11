@@ -214,16 +214,18 @@ public sealed class CollectionLimits
 /// <typeparam name="T">The native observation type.</typeparam>
 /// <param name="items">Observations to copy into a read-only collection.</param>
 /// <param name="complete">Whether enumeration established completion within its bounds.</param>
-/// <param name="status">The bounded outcome of enumeration.</param>
-public sealed class ManagementInventory<T>(IReadOnlyList<T> items, bool complete, SecretStatus status) where T : notnull
+/// <param name="error">Closed failure evidence, or null for a successful observation.</param>
+public sealed class ManagementInventory<T>(IReadOnlyList<T> items, bool complete, SecretError? error) where T : notnull
 {
-    /// <summary>Gets retained observations, including any partial results identified by the status.</summary>
+    /// <summary>Gets retained observations, including any partial results from incomplete enumeration.</summary>
     [JsonIgnore]
     public IReadOnlyList<T> Items { get; } = Array.AsReadOnly(items.ToArray());
     /// <summary>Gets whether collection completed; false means callers must not assume exhaustive coverage.</summary>
     public bool Complete { get; } = complete;
-    /// <summary>Gets the bounded enumeration status.</summary>
-    public SecretStatus Status { get; } = status;
+    /// <summary>Gets whether enumeration returned a successful observation, independently of completeness.</summary>
+    public bool IsSuccess => Error is null;
+    /// <summary>Gets closed failure evidence, or null for a successful observation.</summary>
+    public SecretError? Error { get; } = error;
     /// <summary>Returns status and completeness without observation contents.</summary>
-    public override string ToString() => $"[ManagementInventory:{Status}:{Complete}]";
+    public override string ToString() => $"[ManagementInventory:{Error?.Category.ToString() ?? "Success"}:{Complete}]";
 }

@@ -2,6 +2,7 @@ using Azure;
 using Azure.Core;
 using Azure.ResourceManager.EventGrid;
 using Azure.ResourceManager.EventGrid.Models;
+using SecretKit.AzureKeyVault.Management.Internal;
 using SecretKit.Core;
 
 namespace SecretKit.AzureKeyVault.Management;

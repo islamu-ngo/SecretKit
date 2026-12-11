@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Azure.ResourceManager;
+using SecretKit.AzureKeyVault.Management.Internal;
 using SecretKit.Core;
 
 namespace SecretKit.AzureKeyVault.Management;
@@ -67,10 +68,10 @@ public sealed class ManagementOperation : IDisposable
 
     /// <summary>One explicit SDK status update, at most two reads including a final resource fetch. No waiting loop.</summary>
     /// <param name="cancellationToken">Cancels this local check, not the underlying administrative operation.</param>
-    /// <returns>Success, Pending or a bounded failure. Deadline expiry is Unavailable; receipt evidence is not rewritten.</returns>
+    /// <returns>A successful native state (Succeeded or Pending), or a closed failure. Deadline expiry is DeadlineExceeded; receipt evidence is not rewritten.</returns>
     /// <exception cref="OperationCanceledException">Caller cancellation was observed.</exception>
     /// <exception cref="ObjectDisposedException">This handle was closed before the check was admitted.</exception>
-    public async ValueTask<SecretStatus> CheckStatusAsync(CancellationToken cancellationToken = default)
+    public async ValueTask<SecretOutcome<NativeProvisioningState>> CheckStatusAsync(CancellationToken cancellationToken = default)
     {
         lock (_lifetime)
         {
@@ -90,91 +91,96 @@ public sealed class ManagementOperation : IDisposable
         }
     }
 
-    private async ValueTask<SecretStatus> CheckAdmittedAsync(CancellationToken cancellationToken)
+    private async ValueTask<SecretOutcome<NativeProvisioningState>> CheckAdmittedAsync(CancellationToken cancellationToken)
     {
         using var observation = new AzureManagementDiagnostics.Observation(AzureDiagnosticOperation.StatusCheck, _time, cancellationToken);
-        using var deadline = new CancellationTokenSource(_timeout, _time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        bool entered = false;
-        ControlledTransport.StatusCheckScope? statusCheck = null;
-        try
+        return await ManagementDeadline.RunAsync<NativeProvisioningState>(_timeout, _time, async deadline =>
         {
-            await _gate.WaitAsync(linked.Token).ConfigureAwait(false);
-            entered = true;
-            if (_validatedSuccess || State is NativeProvisioningState.Failed or NativeProvisioningState.Canceled)
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+            bool entered = false;
+            ControlledTransport.StatusCheckScope? statusCheck = null;
+            try
             {
+                await _gate.WaitAsync(linked.Token).ConfigureAwait(false);
+                entered = true;
+                if (_validatedSuccess || State is NativeProvisioningState.Failed or NativeProvisioningState.Canceled)
+                {
+                    linked.Token.ThrowIfCancellationRequested();
+                    return observation.Record(_validatedSuccess ? SecretOutcome<NativeProvisioningState>.Success(NativeProvisioningState.Succeeded) : SecretOutcome<NativeProvisioningState>.Failure(new SecretError(SecretErrorCode.Unknown)));
+                }
+
+                statusCheck = _transport.BeginStatusCheck();
+                using (AzureCallPipeline.Bind(_transport))
+                    await _update(linked.Token).ConfigureAwait(false);
+                NativeProvisioningState observedState = statusCheck.OperationState;
                 linked.Token.ThrowIfCancellationRequested();
-                return observation.Record(_validatedSuccess ? SecretStatus.Success : SecretStatus.Unknown);
-            }
+                if (observedState is NativeProvisioningState.Failed or NativeProvisioningState.Canceled or NativeProvisioningState.Pending)
+                {
+                    State = observedState;
+                }
+                if (observedState is NativeProvisioningState.Failed or NativeProvisioningState.Canceled)
+                {
+                    return observation.Record(SecretOutcome<NativeProvisioningState>.Failure(new SecretError(SecretErrorCode.Unknown)));
+                }
 
-            statusCheck = _transport.BeginStatusCheck();
-            using (AzureCallPipeline.Bind(_transport))
-                await _update(linked.Token).ConfigureAwait(false);
-            NativeProvisioningState observedState = statusCheck.OperationState;
-            linked.Token.ThrowIfCancellationRequested();
-            if (observedState is NativeProvisioningState.Failed or NativeProvisioningState.Canceled or NativeProvisioningState.Pending)
-            {
-                State = observedState;
-            }
-            if (observedState is NativeProvisioningState.Failed or NativeProvisioningState.Canceled)
-            {
-                return observation.Record(SecretStatus.Unknown);
-            }
+                if (!_hasCompleted())
+                {
+                    return observation.RecordPending(SecretOutcome<NativeProvisioningState>.Success(NativeProvisioningState.Pending));
+                }
 
-            if (!_hasCompleted())
-            {
-                return observation.Record(SecretStatus.Pending);
-            }
+                if (observedState == NativeProvisioningState.Succeeded)
+                {
+                    State = NativeProvisioningState.Succeeded;
+                }
 
-            if (observedState == NativeProvisioningState.Succeeded)
-            {
+                if (_validateValue is not null && !_validateValue())
+                {
+                    return observation.Record(SecretOutcome<NativeProvisioningState>.Failure(new SecretError(SecretErrorCode.Unknown)));
+                }
+
+                linked.Token.ThrowIfCancellationRequested();
                 State = NativeProvisioningState.Succeeded;
+                _validatedSuccess = true;
+                return observation.Record(SecretOutcome<NativeProvisioningState>.Success(NativeProvisioningState.Succeeded));
             }
-
-            if (_validateValue is not null && !_validateValue())
+            catch (OperationCanceledException exception) when (!ContainsFatal(exception))
             {
-                return observation.Record(SecretStatus.Unknown);
-            }
+                observation.Cancel(deadline.IsCancellationRequested);
+                if (statusCheck?.OperationState is NativeProvisioningState.Failed or NativeProvisioningState.Canceled or NativeProvisioningState.Pending)
+                {
+                    State = statusCheck.OperationState;
+                }
 
-            linked.Token.ThrowIfCancellationRequested();
-            State = NativeProvisioningState.Succeeded;
-            _validatedSuccess = true;
-            return observation.Record(SecretStatus.Success);
-        }
-        catch (OperationCanceledException exception) when (!ContainsFatal(exception))
-        {
-            observation.Cancel(deadline.IsCancellationRequested);
-            if (statusCheck?.OperationState is NativeProvisioningState.Failed or NativeProvisioningState.Canceled or NativeProvisioningState.Pending)
-            {
-                State = statusCheck.OperationState;
+                cancellationToken.ThrowIfCancellationRequested();
+                return observation.Record(SecretOutcome<NativeProvisioningState>.Failure(new SecretError(deadline.IsCancellationRequested
+                    ? SecretErrorCode.DeadlineExceeded : SecretErrorCode.TransportFailure)));
             }
+            catch (Exception exception) when (exception is (Azure.RequestFailedException or HttpRequestException or
+                IOException or JsonException or ArgumentException or FormatException) && !ContainsFatal(exception))
+            {
+                if (deadline.IsCancellationRequested) observation.Cancel(true);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!deadline.IsCancellationRequested && statusCheck is not null &&
+                    statusCheck.OperationState != NativeProvisioningState.Unknown &&
+                    (statusCheck.OperationState != NativeProvisioningState.Succeeded ||
+                        exception is ControlledTransport.ObservationException))
+                {
+                    State = statusCheck.OperationState;
+                }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            return observation.Record(SecretStatus.Unavailable);
-        }
-        catch (Exception exception) when (exception is (Azure.RequestFailedException or HttpRequestException or
-            IOException or JsonException or ArgumentException or FormatException) && !ContainsFatal(exception))
-        {
-            if (deadline.IsCancellationRequested) observation.Cancel(true);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!deadline.IsCancellationRequested && statusCheck is not null &&
-                statusCheck.OperationState != NativeProvisioningState.Unknown &&
-                (statusCheck.OperationState != NativeProvisioningState.Succeeded ||
-                    exception is ControlledTransport.ObservationException))
-            {
-                State = statusCheck.OperationState;
+                return observation.Record(SecretOutcome<NativeProvisioningState>.Failure(deadline.IsCancellationRequested
+                    ? new SecretError(SecretErrorCode.DeadlineExceeded) : statusCheck?.Rejection is { } rejection
+                        ? new SecretError(rejection) : ControlledTransport.Error(exception)));
             }
-
-            return observation.Record(deadline.IsCancellationRequested ? SecretStatus.Unavailable : ControlledTransport.Failure(exception));
-        }
-        finally
-        {
-            statusCheck?.Dispose();
-            if (entered)
+            finally
             {
-                _gate.Release();
+                statusCheck?.Dispose();
+                if (entered)
+                {
+                    _gate.Release();
+                }
             }
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private static bool ContainsFatal(Exception error) => error switch

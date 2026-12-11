@@ -1,3 +1,4 @@
+using SecretKit.AzureKeyVault.Management.Internal;
 namespace SecretKit.AzureKeyVault.Management;
 
 public sealed partial class VaultAdministration

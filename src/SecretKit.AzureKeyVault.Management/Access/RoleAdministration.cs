@@ -4,6 +4,7 @@ using Azure.Core;
 using Azure.ResourceManager;
 using Azure.ResourceManager.Authorization;
 using Azure.ResourceManager.Authorization.Models;
+using SecretKit.AzureKeyVault.Management.Internal;
 using SecretKit.Core;
 
 namespace SecretKit.AzureKeyVault.Management;
@@ -240,7 +241,7 @@ public sealed partial class VaultAdministration
         if (scope.Parent is not VaultScope vault || principalId == Guid.Empty ||
             definition.Subscription.SubscriptionId != vault.ResourceGroup.Subscription.SubscriptionId)
         {
-            return ValueTask.FromResult(SecretOutcome<RoleAssignmentObservation>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<RoleAssignmentObservation>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
 
         return Mutate(scope, ManagementMutation.CreateRoleAssignment, receipt, ArmCallTarget.At(ArmMethodContracts.RoleAssignmentCreate, scope), RequestMethod.Put,
@@ -270,7 +271,7 @@ public sealed partial class VaultAdministration
     {
         ArgumentNullException.ThrowIfNull(scope);
         if (scope.Parent is not VaultScope)
-            return ValueTask.FromResult(SecretOutcome<ManagementOperation>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<ManagementOperation>.Failure(new SecretError(SecretErrorCode.Invalid)));
         var target = ArmCallTarget.At(ArmMethodContracts.RoleAssignmentDelete, scope);
         return Mutate(scope, ManagementMutation.DeleteRoleAssignment, receipt, target, RequestMethod.Delete,
             [200, 204], async (client, transport, token) =>

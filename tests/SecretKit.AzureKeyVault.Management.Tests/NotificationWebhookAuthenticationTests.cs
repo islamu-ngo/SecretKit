@@ -46,7 +46,7 @@ public sealed class NotificationWebhookAuthenticationTests
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200, Resource(tenant, audience))));
         var result = await new VaultAdministration(new Credential(), backend).GetNotificationAsync(Scope());
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -118,7 +118,7 @@ public sealed class NotificationWebhookAuthenticationTests
             absent ? Resource(null, null) : Resource(Tenant, returnedAudience))));
         var result = await new VaultAdministration(new Credential(), backend).GetNotificationAsync(Scope());
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.WebhookAuthentication?.TenantId).IsEqualTo(absent ? (Guid?)null : Guid.Parse(Tenant));
         await Assert.That(result.Value.WebhookAuthentication?.ApplicationIdOrUri).IsEqualTo(absent ? null : returnedAudience);
         await Assert.That(result.Value.ProvisioningState).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -159,7 +159,7 @@ public sealed class NotificationWebhookAuthenticationTests
             await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
         using var handle = result.Value;
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(destinationWritten).IsTrue();
         await Assert.That(sentTenant).IsEqualTo(authenticated ? Tenant : null);
         await Assert.That(sentAudience).IsEqualTo(authenticated ? Audience : null);

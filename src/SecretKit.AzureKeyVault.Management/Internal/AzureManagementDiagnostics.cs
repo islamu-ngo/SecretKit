@@ -1,7 +1,8 @@
 using System.Diagnostics;
+using SecretKit.Core;
 using SecretKit.Telemetry.Internal;
 
-namespace SecretKit.AzureKeyVault.Management;
+namespace SecretKit.AzureKeyVault.Management.Internal;
 
 internal enum AzureDiagnosticOperation
 {
@@ -11,8 +12,6 @@ internal enum AzureDiagnosticTermination
 {
     Completed, CallerCanceled, ShutdownCanceled, DeadlineExceeded, DependencyCanceled, Faulted
 }
-internal readonly record struct AzureDiagnosticCompletion(SecretKit.Core.SecretStatus Status,
-    SecretKit.Core.SecretFailureReason Reason, SecretKit.Core.DispatchEvidence Dispatch, AzureDiagnosticTermination Termination);
 internal readonly record struct AzureDiagnosticInterval(DateTime StartUtc, TimeSpan Duration, ActivityContext Parent);
 
 
@@ -21,14 +20,16 @@ internal static class AzureManagementDiagnostics
     private static readonly SecretKitTelemetry Telemetry = new("SecretKit.AzureKeyVault.Management",
         "azure.management.operation", "azure.management.operations", "azure.management.duration");
 
-    internal static void Emit(string operation, AzureDiagnosticCompletion completion,
+    internal static void Emit(string operation, SecretErrorCode? failureCode, DispatchEvidence dispatch,
+        AzureDiagnosticTermination termination, bool detailOverflow, bool pending,
         AzureDiagnosticInterval interval)
     {
         TagList tags = new()
         {
-            { "operation", operation }, { "outcome", completion.Status.ToString() },
-            { "reason", completion.Reason.ToString() }, { "dispatch", completion.Dispatch.ToString() },
-            { "termination", completion.Termination.ToString() }
+            { "operation", operation }, { "outcome", pending ? "Pending" : OperationFailureTags.Outcome(failureCode) },
+            { "reason", termination == AzureDiagnosticTermination.DeadlineExceeded
+                ? "DeadlineExceeded" : OperationFailureTags.Reason(failureCode, detailOverflow) }, { "dispatch", dispatch.ToString() },
+            { "termination", termination.ToString() }
         };
         Telemetry.Emit(tags, interval.StartUtc, interval.Duration, interval.Parent);
     }
@@ -43,8 +44,9 @@ internal static class AzureManagementDiagnostics
         private readonly ActivityContext _parent;
         private readonly bool _timed;
         private readonly ManagementReceipt? _receipt;
-        private SecretKit.Core.SecretStatus _status = SecretKit.Core.SecretStatus.Unknown;
-        private SecretKit.Core.SecretFailureReason _reason;
+        private SecretErrorCode? _failureCode = SecretErrorCode.Unknown;
+        private bool _detailOverflow;
+        private bool _pending;
         private AzureDiagnosticTermination _termination;
         private bool _settled;
 
@@ -67,26 +69,32 @@ internal static class AzureManagementDiagnostics
 
         internal SecretKit.Core.SecretOutcome<T> Record<T>(SecretKit.Core.SecretOutcome<T> result) where T : notnull
         {
-            _status = result.Status;
-            if (_reason == SecretKit.Core.SecretFailureReason.None) _reason = result.Reason;
+            _failureCode = result.Error?.Code;
+            _detailOverflow = result.Error?.ResponseDetailLimitExceeded == true;
             _settled = true;
             return result;
         }
-        internal SecretKit.Core.SecretStatus Record(SecretKit.Core.SecretStatus status)
+        internal SecretOutcome<NativeProvisioningState> RecordPending(SecretOutcome<NativeProvisioningState> result)
         {
-            _status = status;
+            _pending = true;
+            return Record(result);
+        }
+        internal void Record(SecretErrorCode? failureCode)
+        {
+            _failureCode = failureCode;
             _settled = true;
-            return status;
         }
 
         internal ManagementInventory<T> Record<T>(ManagementInventory<T> result) where T : notnull
         {
-            Record(result.Status);
+            Record(result.Error?.Code);
+            _detailOverflow = result.Error?.ResponseDetailLimitExceeded == true;
             return result;
         }
         internal AuditQueryResult Record(AuditQueryResult result)
         {
-            Record(result.Status);
+            Record(result.Error?.Code);
+            _detailOverflow = result.Error?.ResponseDetailLimitExceeded == true;
             return result;
         }
 
@@ -94,8 +102,6 @@ internal static class AzureManagementDiagnostics
         {
             _termination = _caller.IsCancellationRequested ? AzureDiagnosticTermination.CallerCanceled :
                 deadline ? AzureDiagnosticTermination.DeadlineExceeded : AzureDiagnosticTermination.DependencyCanceled;
-            if (_termination == AzureDiagnosticTermination.DeadlineExceeded)
-                _reason = SecretKit.Core.SecretFailureReason.DeadlineExceeded;
         }
         public void Dispose()
         {
@@ -110,7 +116,7 @@ internal static class AzureManagementDiagnostics
                 ? _caller.IsCancellationRequested ? AzureDiagnosticTermination.CallerCanceled : AzureDiagnosticTermination.Faulted
                 : _termination;
             AzureManagementDiagnostics.Emit(_operation.ToString(),
-                new(_status, _reason, _receipt?.Evidence ?? SecretKit.Core.DispatchEvidence.NotDispatched, termination),
+                _failureCode, _receipt?.Evidence ?? DispatchEvidence.NotDispatched, termination, _detailOverflow, _pending,
                 new(_utc, duration, _parent));
         }
     }

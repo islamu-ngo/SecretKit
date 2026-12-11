@@ -26,7 +26,7 @@ public sealed class RoleAdministrationTests
 
         var result = await client.DeleteRoleAssignmentAsync(target, receipt);
 
-        await Assert.That(result.Status).IsEqualTo(actualRejection ? SecretStatus.Denied : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(actualRejection ? SecretErrorCategory.Denied : SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(actualRejection ?
             DispatchEvidence.Rejected : DispatchEvidence.PossiblyDispatched);
         await Assert.That(assignmentExists).IsEqualTo(actualRejection);
@@ -63,7 +63,7 @@ public sealed class RoleAdministrationTests
         {
             await roleEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var denied = await client.DeleteVaultAsync(vault, vaultReceipt);
-            await Assert.That(denied.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(vaultReceipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
             await Assert.That(roleReceipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         }
@@ -93,7 +93,7 @@ public sealed class RoleAdministrationTests
         var scope = Assignment();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteRoleAssignment);
         var deleted = await client.DeleteRoleAssignmentAsync(scope, receipt);
-        await Assert.That(deleted.Status).IsEqualTo(matched ? SecretStatus.Success : SecretStatus.Unknown);
+        await Assert.That(deleted.Error?.Category).IsEqualTo(matched ? null : SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(matched ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
     }
 
@@ -108,7 +108,7 @@ public sealed class RoleAdministrationTests
         var scope = Assignment();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteRoleAssignment);
         var deleted = await client.DeleteRoleAssignmentAsync(scope, receipt);
-        await Assert.That(deleted.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(deleted.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -198,7 +198,7 @@ public sealed class RoleAdministrationTests
             "{\"value\":[" + AssignmentJson() + "," + AssignmentJson(group) + "," + AssignmentJson(subscription) + "]}")));
         var client = new VaultAdministration(new Credential(), backend);
         var rows = await client.ListRoleAssignmentsAsync(vault, new CollectionLimits());
-        await Assert.That(rows.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(rows.IsSuccess).IsTrue();
         await Assert.That(rows.Complete).IsTrue();
         await Assert.That(rows.Items.Count).IsEqualTo(3);
         bool denied = false;
@@ -248,19 +248,19 @@ public sealed class RoleAdministrationTests
         var definition = Definition();
         var create = client.PrepareReceipt(scope, ManagementMutation.CreateRoleAssignment);
         var created = await client.CreateRoleAssignmentAsync(scope, definition, PrincipalId, create);
-        await Assert.That(created.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(created.IsSuccess).IsTrue();
         await Assert.That(create.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That((await client.GetRoleAssignmentAsync(scope)).Value.PrincipalId).IsEqualTo(PrincipalId);
         var assignments = await client.ListRoleAssignmentsAsync(ScopeAuthorityTests.Scope(), new CollectionLimits());
         await Assert.That(assignments.Complete).IsTrue();
         await Assert.That(assignments.Items.Count).IsEqualTo(1);
         var role = await client.GetRoleDefinitionAsync(definition);
-        await Assert.That(role.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(role.IsSuccess).IsTrue();
         await Assert.That(role.Value.Permissions[0].Actions[0]).IsEqualTo("Microsoft.KeyVault/vaults/read");
         await Assert.That((await client.ListRoleDefinitionsAsync(definition.Subscription, new CollectionLimits())).Complete)
             .IsTrue();
         var delete = client.PrepareReceipt(scope, ManagementMutation.DeleteRoleAssignment);
-        await Assert.That((await client.DeleteRoleAssignmentAsync(scope, delete)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await client.DeleteRoleAssignmentAsync(scope, delete)).IsSuccess).IsTrue();
         await Assert.That(delete.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(JsonSerializer.Serialize(created.Value)).IsEqualTo("{}");
         await Assert.That(JsonSerializer.Serialize(role.Value)).IsEqualTo("{}");
@@ -276,12 +276,12 @@ public sealed class RoleAdministrationTests
         var scope = Assignment();
         var foreign = new VaultAdministration(new Credential(), backend)
             .PrepareReceipt(scope, ManagementMutation.CreateRoleAssignment);
-        await Assert.That((await client.CreateRoleAssignmentAsync(scope, Definition(), PrincipalId, foreign)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.CreateRoleAssignmentAsync(scope, Definition(), PrincipalId, foreign)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateRoleAssignment);
         var definition = new RoleDefinitionScope(new SubscriptionScope(Guid.NewGuid()), DefinitionId);
-        await Assert.That((await client.CreateRoleAssignmentAsync(scope, definition, PrincipalId, receipt)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.CreateRoleAssignmentAsync(scope, definition, PrincipalId, receipt)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(credential.Audiences.Count).IsEqualTo(0);
     }
@@ -292,7 +292,7 @@ public sealed class RoleAdministrationTests
         var backend = new WireBackend((_, _) =>
             Task.FromResult(WireBackend.Json(200, AssignmentJson(ScopeAuthorityTests.Id + "-other"))));
         var result = await new VaultAdministration(new Credential(), backend).GetRoleAssignmentAsync(Assignment());
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -308,11 +308,11 @@ public sealed class RoleAdministrationTests
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Assignment();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateRoleAssignment);
-        await Assert.That((await client.CreateRoleAssignmentAsync(scope, Definition(), PrincipalId, receipt)).Status)
-            .IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.CreateRoleAssignmentAsync(scope, Definition(), PrincipalId, receipt)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await client.CreateRoleAssignmentAsync(scope, Definition(), PrincipalId, receipt)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.CreateRoleAssignmentAsync(scope, Definition(), PrincipalId, receipt)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(exists).IsTrue();
     }
 }

@@ -1,7 +1,7 @@
 using Azure.Core;
 using Azure.Core.Pipeline;
 
-namespace SecretKit.AzureKeyVault.Management;
+namespace SecretKit.AzureKeyVault.Management.Internal;
 
 // The SDK pipeline is shared. A ControlledTransport, including its set of issued status
 // URLs, belongs to exactly one logical call and any original operation handle it returns.

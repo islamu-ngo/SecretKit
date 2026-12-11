@@ -5,6 +5,7 @@ using Azure.ResourceManager;
 using Azure.ResourceManager.KeyVault;
 using Azure.ResourceManager.KeyVault.Models;
 using Azure.ResourceManager.Resources;
+using SecretKit.AzureKeyVault.Management.Internal;
 using SecretKit.Core;
 using SecretKit.Internal;
 
@@ -106,41 +107,44 @@ public sealed partial class VaultAdministration
         RequestMethod? method = null) where T : notnull
     {
         using var observation = new AzureManagementDiagnostics.Observation(AzureDiagnosticOperation.AdministrativeRead, _time, cancellationToken);
-        using var deadline = new CancellationTokenSource(_timeout, _time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        cancellationToken.ThrowIfCancellationRequested();
-        var transport = Route(target, method ?? RequestMethod.Get, statuses ?? [200]);
-        T? value = default;
-        try
+        return await ManagementDeadline.RunAsync<T>(_timeout, _time, async deadline =>
         {
-            using (AzureCallPipeline.Bind(transport))
-                value = await read(_client, linked.Token).ConfigureAwait(false);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
             cancellationToken.ThrowIfCancellationRequested();
-            if (transport.LastStatus == 204)
+            var transport = Route(target, method ?? RequestMethod.Get, statuses ?? [200]);
+            T? value = default;
+            try
             {
-                return observation.Record(SecretOutcome<T>.Failure(SecretStatus.Absent));
-            }
+                using (AzureCallPipeline.Bind(transport))
+                    value = await read(_client, linked.Token).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (transport.LastStatus == 204)
+                {
+                    return observation.Record(SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Absent)));
+                }
 
-            return observation.Record(SecretOutcome<T>.Success(value));
-        }
-        catch (OperationCanceledException)
-        {
-            observation.Cancel(deadline.IsCancellationRequested);
-            if (value is NotificationFullUrl fullUrl) fullUrl.Dispose();
-            cancellationToken.ThrowIfCancellationRequested();
-            return observation.Record(SecretOutcome<T>.Failure(SecretStatus.Unavailable));
-        }
-        catch (Exception exception)
-        {
-            if (deadline.IsCancellationRequested) observation.Cancel(true);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (transport.LastStatus == 204)
+                return observation.Record(SecretOutcome<T>.Success(value));
+            }
+            catch (OperationCanceledException error) when (SecretKit.AzureKeyVault.Internal.AzureFailureClassification.CanTranslate(error))
             {
-                return observation.Record(SecretOutcome<T>.Failure(SecretStatus.Absent));
+                observation.Cancel(deadline.IsCancellationRequested);
+                if (value is NotificationFullUrl fullUrl) fullUrl.Dispose();
+                cancellationToken.ThrowIfCancellationRequested();
+                return observation.Record(SecretOutcome<T>.Failure(new SecretError(deadline.IsCancellationRequested
+                    ? SecretErrorCode.DeadlineExceeded : SecretErrorCode.Unavailable)));
             }
+            catch (Exception exception) when (SecretKit.AzureKeyVault.Internal.AzureFailureClassification.CanTranslate(exception))
+            {
+                if (deadline.IsCancellationRequested) observation.Cancel(true);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (transport.LastStatus == 204)
+                {
+                    return observation.Record(SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Absent)));
+                }
 
-            return observation.Record(SecretOutcome<T>.Failure(ControlledTransport.Failure(exception)));
-        }
+                return observation.Record(SecretOutcome<T>.Failure(ControlledTransport.Error(exception)));
+            }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Reads selected vault control-plane metadata without acquiring secret values.</summary>
@@ -187,30 +191,33 @@ public sealed partial class VaultAdministration
         using var observation = new AzureManagementDiagnostics.Observation(AzureDiagnosticOperation.NameAvailability, _time, cancellationToken);
         ArgumentNullException.ThrowIfNull(subscription);
         VaultScope.ValidateName(vaultName);
-        using var deadline = new CancellationTokenSource(_timeout, _time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        cancellationToken.ThrowIfCancellationRequested();
-        try
+        return await ManagementDeadline.RunAsync<VaultNameAvailability>(_timeout, _time, async deadline =>
         {
-            using var call = AzureCallPipeline.Bind(Route(ArmCallTarget.Below(ArmMethodContracts.VaultCheckNameAvailability, subscription),
-                RequestMethod.Post, [200]));
-            var response = await _client.GetSubscriptionResource(new ResourceIdentifier(subscription.ResourceId))
-                .CheckKeyVaultNameAvailabilityAsync(new KeyVaultNameAvailabilityContent(vaultName), linked.Token)
-                .ConfigureAwait(false);
-            return observation.Record(SecretOutcome<VaultNameAvailability>.Success(new(response.Value.NameAvailable)));
-        }
-        catch (OperationCanceledException)
-        {
-            observation.Cancel(deadline.IsCancellationRequested);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
             cancellationToken.ThrowIfCancellationRequested();
-            return observation.Record(SecretOutcome<VaultNameAvailability>.Failure(SecretStatus.Unavailable));
-        }
-        catch (Exception exception)
-        {
-            if (deadline.IsCancellationRequested) observation.Cancel(true);
-            cancellationToken.ThrowIfCancellationRequested();
-            return observation.Record(SecretOutcome<VaultNameAvailability>.Failure(ControlledTransport.Failure(exception)));
-        }
+            try
+            {
+                using var call = AzureCallPipeline.Bind(Route(ArmCallTarget.Below(ArmMethodContracts.VaultCheckNameAvailability, subscription),
+                    RequestMethod.Post, [200]));
+                var response = await _client.GetSubscriptionResource(new ResourceIdentifier(subscription.ResourceId))
+                    .CheckKeyVaultNameAvailabilityAsync(new KeyVaultNameAvailabilityContent(vaultName), linked.Token)
+                    .ConfigureAwait(false);
+                return observation.Record(SecretOutcome<VaultNameAvailability>.Success(new(response.Value.NameAvailable)));
+            }
+            catch (OperationCanceledException error) when (SecretKit.AzureKeyVault.Internal.AzureFailureClassification.CanTranslate(error))
+            {
+                observation.Cancel(deadline.IsCancellationRequested);
+                cancellationToken.ThrowIfCancellationRequested();
+                return observation.Record(SecretOutcome<VaultNameAvailability>.Failure(new SecretError(deadline.IsCancellationRequested
+                    ? SecretErrorCode.DeadlineExceeded : SecretErrorCode.Unavailable)));
+            }
+            catch (Exception exception) when (SecretKit.AzureKeyVault.Internal.AzureFailureClassification.CanTranslate(exception))
+            {
+                if (deadline.IsCancellationRequested) observation.Cancel(true);
+                cancellationToken.ThrowIfCancellationRequested();
+                return observation.Record(SecretOutcome<VaultNameAvailability>.Failure(ControlledTransport.Error(exception)));
+            }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Explicit create/update, not conditional create. Recover uses native createMode, not empty creation.</summary>
@@ -333,7 +340,7 @@ public sealed partial class VaultAdministration
         if (!Enum.IsDefined(change) || selected.Length is < 1 or > 16 || selected.Any(p => p is null) ||
             selected.Select(p => (p.TenantId, p.ObjectId, p.ApplicationId)).Distinct().Count() != selected.Length)
         {
-            return ValueTask.FromResult(SecretOutcome<AccessPolicyObservation>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<AccessPolicyObservation>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
 
         var operation = change switch
@@ -387,69 +394,72 @@ public sealed partial class VaultAdministration
         if (!ReferenceEquals(receipt.Authority, _authority) || !ReferenceEquals(receipt.Scope, scope) ||
             receipt.Operation != operation || Interlocked.Exchange(ref receipt.Used, 1) != 0)
         {
-            return observation.Record(SecretOutcome<T>.Failure(SecretStatus.Invalid));
+            return observation.Record(SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        using var deadline = new CancellationTokenSource(_timeout, _time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        ControlledTransport? transport = null;
-        IDisposable? unpublished = null;
-        try
+        return await ManagementDeadline.RunAsync<T>(_timeout, _time, async deadline =>
         {
-            transport = Route(target, method, statuses, receipt);
-            T value;
-            using (AzureCallPipeline.Bind(transport))
-                value = await dispatch(_client, transport, linked.Token).ConfigureAwait(false);
-            unpublished = value as IDisposable;
-            if (receipt.Evidence != DispatchEvidence.PossiblyDispatched)
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+            ControlledTransport? transport = null;
+            IDisposable? unpublished = null;
+            try
             {
-                return observation.Record(SecretOutcome<T>.Failure(SecretStatus.Unknown));
-            }
-
-            if (value is VaultObservation
+                transport = Route(target, method, statuses, receipt);
+                T value;
+                using (AzureCallPipeline.Bind(transport))
+                    value = await dispatch(_client, transport, linked.Token).ConfigureAwait(false);
+                unpublished = value as IDisposable;
+                if (receipt.Evidence != DispatchEvidence.PossiblyDispatched)
                 {
-                    ProvisioningState: NativeProvisioningState.Unknown or NativeProvisioningState.Failed or
-                        NativeProvisioningState.Canceled
-                })
-            {
-                return observation.Record(SecretOutcome<T>.Failure(SecretStatus.Unknown));
-            }
+                    return observation.Record(SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Unknown)));
+                }
 
-            var evidence = value is ManagementOperation { State: NativeProvisioningState.Pending } ||
-                value is VaultObservation { ProvisioningState: NativeProvisioningState.Pending }
-                ? DispatchEvidence.Pending : DispatchEvidence.Applied;
-            receipt.Record(evidence);
-            cancellationToken.ThrowIfCancellationRequested();
-            var result = observation.Record(SecretOutcome<T>.Success(value));
-            unpublished = null;
-            return result;
-        }
-        catch (OperationCanceledException)
-        {
-            observation.Cancel(deadline.IsCancellationRequested);
-            cancellationToken.ThrowIfCancellationRequested();
-            return observation.Record(SecretOutcome<T>.Failure(receipt.Evidence == DispatchEvidence.PossiblyDispatched
-                ? SecretStatus.Unknown : SecretStatus.Unavailable));
-        }
-        catch (Exception exception)
-        {
-            if (deadline.IsCancellationRequested) observation.Cancel(true);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (receipt.Evidence == DispatchEvidence.PossiblyDispatched)
-            {
-                return observation.Record(SecretOutcome<T>.Failure(SecretStatus.Unknown));
-            }
+                if (value is VaultObservation
+                    {
+                        ProvisioningState: NativeProvisioningState.Unknown or NativeProvisioningState.Failed or
+                            NativeProvisioningState.Canceled
+                    })
+                {
+                    return observation.Record(SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Unknown)));
+                }
 
-            return observation.Record(SecretOutcome<T>.Failure(
-                transport?.DefinitiveMutationStatus is { } observed
-                    ? SecretKit.AzureKeyVault.AzureFailureClassification.Status(observed)
-                    : ControlledTransport.Failure(exception)));
-        }
-        finally
-        {
-            unpublished?.Dispose();
-        }
+                var evidence = value is ManagementOperation { State: NativeProvisioningState.Pending } ||
+                    value is VaultObservation { ProvisioningState: NativeProvisioningState.Pending }
+                    ? DispatchEvidence.Pending : DispatchEvidence.Applied;
+                receipt.Record(evidence);
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = observation.Record(SecretOutcome<T>.Success(value));
+                unpublished = null;
+                return result;
+            }
+            catch (OperationCanceledException error) when (SecretKit.AzureKeyVault.Internal.AzureFailureClassification.CanTranslate(error))
+            {
+                observation.Cancel(deadline.IsCancellationRequested);
+                cancellationToken.ThrowIfCancellationRequested();
+                return observation.Record(SecretOutcome<T>.Failure(new SecretError(receipt.Evidence == DispatchEvidence.PossiblyDispatched
+                    ? (deadline.IsCancellationRequested ? SecretErrorCode.DispatchDeadlineExceeded : SecretErrorCode.Unknown)
+                    : (deadline.IsCancellationRequested ? SecretErrorCode.DeadlineExceeded : SecretErrorCode.Unavailable))));
+            }
+            catch (Exception exception) when (SecretKit.AzureKeyVault.Internal.AzureFailureClassification.CanTranslate(exception))
+            {
+                if (deadline.IsCancellationRequested) observation.Cancel(true);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (receipt.Evidence == DispatchEvidence.PossiblyDispatched)
+                {
+                    return observation.Record(SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Unknown)));
+                }
+
+                return observation.Record(SecretOutcome<T>.Failure(
+                    transport?.DefinitiveMutationStatus is { } observed
+                        ? new SecretError(SecretKit.AzureKeyVault.Internal.AzureFailureClassification.Code(observed))
+                        : ControlledTransport.Error(exception)));
+            }
+            finally
+            {
+                unpublished?.Dispose();
+            }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Collects bounded vault metadata in one resource group, without testing secret access.</summary>
@@ -590,7 +600,7 @@ public sealed partial class VaultAdministration
         ArgumentNullException.ThrowIfNull(scope);
         if (state is not (PrivateConnectionState.Approved or PrivateConnectionState.Rejected))
         {
-            return ValueTask.FromResult(SecretOutcome<ManagementOperation>.Failure(SecretStatus.Invalid));
+            return ValueTask.FromResult(SecretOutcome<ManagementOperation>.Failure(new SecretError(SecretErrorCode.Invalid)));
         }
 
         return Mutate(scope, ManagementMutation.UpdatePrivateConnection, receipt, ArmCallTarget.At(ArmMethodContracts.PrivateConnectionUpdate, scope), RequestMethod.Put,
@@ -641,74 +651,77 @@ public sealed partial class VaultAdministration
     {
         using var observation = new AzureManagementDiagnostics.Observation(AzureDiagnosticOperation.AdministrativeInventory, _time, cancellationToken);
         ArgumentNullException.ThrowIfNull(limits);
-        using var deadline = new CancellationTokenSource(limits.Timeout, _time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        var items = new List<T>();
-        int pages = 0;
-        var transport = Route(target, method ?? RequestMethod.Get, [200]);
-        try
+        return await ManagementDeadline.InventoryAsync<T>(limits.Timeout, _time, async deadline =>
         {
-            var iterator = getPages(_client, linked.Token)
-                .AsPages(pageSizeHint: Math.Min(100, limits.MaximumItems)).GetAsyncEnumerator(linked.Token);
-            await using var iteratorLifetime = iterator.ConfigureAwait(false);
-            while (true)
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+            var items = new List<T>();
+            int pages = 0;
+            var transport = Route(target, method ?? RequestMethod.Get, [200]);
+            try
             {
-                using (AzureCallPipeline.Bind(transport))
-                    if (!await iterator.MoveNextAsync().ConfigureAwait(false)) break;
-                var page = iterator.Current;
-                pages++;
-                int remaining = limits.MaximumItems - items.Count;
-                // Validate even overflow rows before publishing a partial page.
-                foreach (var resource in page.Values)
+                var iterator = getPages(_client, linked.Token)
+                    .AsPages(pageSizeHint: Math.Min(100, limits.MaximumItems)).GetAsyncEnumerator(linked.Token);
+                await using var iteratorLifetime = iterator.ConfigureAwait(false);
+                while (true)
                 {
-                    linked.Token.ThrowIfCancellationRequested();
-                    var value = project(resource);
-                    if (items.Count < limits.MaximumItems)
+                    using (AzureCallPipeline.Bind(transport))
+                        if (!await iterator.MoveNextAsync().ConfigureAwait(false)) break;
+                    var page = iterator.Current;
+                    pages++;
+                    int remaining = limits.MaximumItems - items.Count;
+                    // Validate even overflow rows before publishing a partial page.
+                    foreach (var resource in page.Values)
                     {
-                        items.Add(value);
+                        linked.Token.ThrowIfCancellationRequested();
+                        var value = project(resource);
+                        if (items.Count < limits.MaximumItems)
+                        {
+                            items.Add(value);
+                        }
+                        else if (value is NotificationDeliveryAttribute attribute)
+                        {
+                            attribute.Dispose();
+                        }
                     }
-                    else if (value is NotificationDeliveryAttribute attribute)
+
+                    bool complete = page.ContinuationToken is null && !transport.HasContinuation &&
+                        page.Values.Count <= remaining;
+                    if (page.ContinuationToken is null && transport.HasContinuation)
                     {
-                        attribute.Dispose();
+                        return observation.Record(new ManagementInventory<T>(items, false, new SecretError(SecretErrorCode.Unsupported)));
+                    }
+
+                    if (complete || pages >= limits.MaximumPages || items.Count >= limits.MaximumItems)
+                    {
+                        return observation.Record(new ManagementInventory<T>(items, complete, null));
                     }
                 }
 
-                bool complete = page.ContinuationToken is null && !transport.HasContinuation &&
-                    page.Values.Count <= remaining;
-                if (page.ContinuationToken is null && transport.HasContinuation)
-                {
-                    return observation.Record(new ManagementInventory<T>(items, false, SecretStatus.Unsupported));
-                }
-
-                if (complete || pages >= limits.MaximumPages || items.Count >= limits.MaximumItems)
-                {
-                    return observation.Record(new ManagementInventory<T>(items, complete, SecretStatus.Success));
-                }
+                return observation.Record(transport.HasContinuation ? new ManagementInventory<T>(items, false, new SecretError(SecretErrorCode.Unsupported)) :
+                    new ManagementInventory<T>(items, true, null));
             }
-
-            return observation.Record(transport.HasContinuation ? new ManagementInventory<T>(items, false, SecretStatus.Unsupported) :
-                new ManagementInventory<T>(items, true, SecretStatus.Success));
-        }
-        catch (OperationCanceledException)
-        {
-            observation.Cancel(deadline.IsCancellationRequested);
-            if (cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException error) when (SecretKit.AzureKeyVault.Internal.AzureFailureClassification.CanTranslate(error))
             {
-                foreach (var attribute in items.OfType<NotificationDeliveryAttribute>()) attribute.Dispose();
+                observation.Cancel(deadline.IsCancellationRequested);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    foreach (var attribute in items.OfType<NotificationDeliveryAttribute>()) attribute.Dispose();
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                return observation.Record(new ManagementInventory<T>(items, false, new SecretError(deadline.IsCancellationRequested
+                    ? SecretErrorCode.DeadlineExceeded : SecretErrorCode.TransportFailure)));
             }
-            cancellationToken.ThrowIfCancellationRequested();
-            return observation.Record(new ManagementInventory<T>(items, false, SecretStatus.Unavailable));
-        }
-        catch (Exception exception)
-        {
-            if (deadline.IsCancellationRequested) observation.Cancel(true);
-            if (cancellationToken.IsCancellationRequested)
+            catch (Exception exception) when (SecretKit.AzureKeyVault.Internal.AzureFailureClassification.CanTranslate(exception))
             {
-                foreach (var attribute in items.OfType<NotificationDeliveryAttribute>()) attribute.Dispose();
+                if (deadline.IsCancellationRequested) observation.Cancel(true);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    foreach (var attribute in items.OfType<NotificationDeliveryAttribute>()) attribute.Dispose();
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                return observation.Record(new ManagementInventory<T>(items, false, ControlledTransport.Error(exception)));
             }
-            cancellationToken.ThrowIfCancellationRequested();
-            return observation.Record(new ManagementInventory<T>(items, false, ControlledTransport.Failure(exception)));
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private static bool Same(ResourceIdentifier? actual, string expected) =>

@@ -5,8 +5,9 @@ using Azure;
 using Azure.Core;
 using Azure.Core.Pipeline;
 using SecretKit.Core;
+using SecretKit.Telemetry.Internal;
 
-namespace SecretKit.AzureKeyVault.Management;
+namespace SecretKit.AzureKeyVault.Management.Internal;
 
 /// <summary>Last controlled SDK send boundary. Host transport internals remain host responsibility.</summary>
 internal sealed class ControlledTransport(HttpPipelineTransport inner, Uri origin, string? path,
@@ -69,6 +70,10 @@ internal sealed class ControlledTransport(HttpPipelineTransport inner, Uri origi
         private NativeProvisioningState _operationState = NativeProvisioningState.Unknown;
 
         internal StatusCheckScope(ControlledTransport transport) => _transport = transport;
+
+        internal SecretErrorCode? Rejection { get; private set; }
+
+        internal void RecordRejection(SecretErrorCode code) => Rejection ??= code;
 
         internal NativeProvisioningState OperationState
         {
@@ -149,7 +154,7 @@ internal sealed class ControlledTransport(HttpPipelineTransport inner, Uri origi
         {
             _lastStatus = responseStatus;
             if (!checkingStatus && receipt?.Evidence == DispatchEvidence.PossiblyDispatched &&
-                SecretKit.AzureKeyVault.AzureFailureClassification.IsDefinitiveMutationRejection(responseStatus))
+                SecretKit.AzureKeyVault.Internal.AzureFailureClassification.IsDefinitiveMutationRejection(responseStatus))
             {
                 _definitiveMutationStatus = responseStatus;
                 receipt.Record(responseStatus == (int)System.Net.HttpStatusCode.Conflict ?
@@ -160,15 +165,16 @@ internal sealed class ControlledTransport(HttpPipelineTransport inner, Uri origi
         {
             // Do not let the original ARM handle cache an observation failure as its
             // terminal operation exception. A later explicit check uses this same handle.
-            var failure = Failure(new RequestFailedException(responseStatus, "Status observation failed."));
-            message.Response.Dispose();
+            var failure = SecretKit.AzureKeyVault.Internal.AzureFailureClassification.Code(responseStatus);
+            statusCheck!.RecordRejection(failure); // The SDK may dispose this same response again while unwinding.
+            DisposeRejectedResponse(message.Response);
             throw new ObservationException(failure);
         }
         if (responseStatus < 400 && (checkingStatus
                 ? responseStatus is not (200 or 201 or 202 or 204)
                 : !statuses.Contains(responseStatus)))
         {
-            message.Response.Dispose();
+            DisposeRejectedResponse(message.Response);
             throw new BoundaryException();
         }
 
@@ -187,7 +193,7 @@ internal sealed class ControlledTransport(HttpPipelineTransport inner, Uri origi
                                 header != "Operation-Location" && IsNotificationOperationTarget(next, value)
                             : IsOperationPath(next.AbsolutePath)))
                     {
-                        message.Response.Dispose();
+                        DisposeRejectedResponse(message.Response);
                         throw new BoundaryException();
                     }
 
@@ -199,7 +205,7 @@ internal sealed class ControlledTransport(HttpPipelineTransport inner, Uri origi
                     }
                     if (checkingStatus && !originallyIssued)
                     {
-                        message.Response.Dispose();
+                        DisposeRejectedResponse(message.Response);
                         throw new BoundaryException();
                     }
                 }
@@ -209,7 +215,7 @@ internal sealed class ControlledTransport(HttpPipelineTransport inner, Uri origi
         if (message.Response.Headers.TryGetValue("Content-Length", out var declared) &&
             long.TryParse(declared, out var bytes) && bytes > maximumBytes)
         {
-            message.Response.Dispose();
+            DisposeRejectedResponse(message.Response);
             throw new BoundaryException();
         }
 
@@ -302,13 +308,22 @@ internal sealed class ControlledTransport(HttpPipelineTransport inner, Uri origi
 
                 message.Response.ContentStream = buffer;
             }
-            catch
+            catch (Exception primary)
             {
                 buffer.Dispose();
-                message.Response.Dispose();
+                DisposeRejectedResponse(message.Response, primary);
                 throw;
             }
         }
+    }
+
+    // A response was already rejected. Only a fatal disposal failure may supersede that diagnosis.
+    private static void DisposeRejectedResponse(Response response, Exception? primary = null)
+    {
+        try { response.Dispose(); }
+        catch (Exception cleanup) when (FatalException.Find(cleanup) is null ||
+            (primary is not null && FatalException.Find(primary) is not null))
+        { }
     }
 
     private bool Trusted(Uri uri) => uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps &&
@@ -423,16 +438,17 @@ internal sealed class ControlledTransport(HttpPipelineTransport inner, Uri origi
         }
     }
 
-    internal static SecretStatus Failure(Exception exception) => exception switch
+    // Projection for status-only poll, audit, and inventory observations until their public migration.
+    internal static SecretError Error(Exception exception) => new(exception switch
     {
-        ObservationException observation => observation.Status,
-        RequestFailedException { InnerException: BoundaryException } => SecretStatus.Invalid,
-        BoundaryException or ArgumentException or FormatException => SecretStatus.Invalid,
-        _ => SecretKit.AzureKeyVault.AzureFailureClassification.Status(exception)
-    };
+        ObservationException observation => observation.Code,
+        RequestFailedException { InnerException: BoundaryException } => SecretErrorCode.Invalid,
+        BoundaryException or ArgumentException or FormatException => SecretErrorCode.Invalid,
+        _ => SecretKit.AzureKeyVault.Internal.AzureFailureClassification.Code(exception)
+    });
 
-    internal sealed class ObservationException(SecretStatus status) : IOException("Status observation failed.")
+    internal sealed class ObservationException(SecretErrorCode code) : IOException("Status observation failed.")
     {
-        internal SecretStatus Status { get; } = status;
+        internal SecretErrorCode Code { get; } = code;
     }
 }

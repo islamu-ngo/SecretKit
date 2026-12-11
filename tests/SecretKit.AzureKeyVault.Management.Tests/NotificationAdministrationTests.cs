@@ -42,8 +42,9 @@ public sealed class NotificationAdministrationTests
         var firstCheck = await started.Value.CheckStatusAsync();
         var secondCheck = await started.Value.CheckStatusAsync();
 
-        await Assert.That(firstCheck).IsEqualTo(substitution == "original" ? SecretStatus.Pending : SecretStatus.Invalid);
-        await Assert.That(secondCheck).IsEqualTo(SecretStatus.Success);
+        if (substitution == "original") await Assert.That(firstCheck.Value).IsEqualTo(NativeProvisioningState.Pending);
+        else await Assert.That(firstCheck.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((secondCheck).Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(started.Value.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(observed.SequenceEqual(new[] { first, first })).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -129,25 +130,25 @@ public sealed class NotificationAdministrationTests
         var create = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
         var created = await client.CreateOrUpdateNotificationAsync(scope, configuration, create);
         using var createdHandle = created.Value;
-        await Assert.That(created.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(created.IsSuccess).IsTrue();
         await Assert.That(created.Value.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(create.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(exists).IsTrue();
         await Assert.That(deliveredEndpoint).IsEqualTo(Endpoint);
-        await Assert.That(await created.Value.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await created.Value.CheckStatusAsync()).Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(created.Value.State).IsEqualTo(NativeProvisioningState.Succeeded);
         var update = await client.UpdateNotificationAsync(scope, configuration,
             client.PrepareReceipt(scope, ManagementMutation.UpdateNotification));
         using var updatedHandle = update.Value;
-        await Assert.That(update.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(update.IsSuccess).IsTrue();
         var get = await client.GetNotificationAsync(scope);
-        await Assert.That(get.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(get.IsSuccess).IsTrue();
         await Assert.That(JsonSerializer.Serialize(get.Value).Contains("canary", StringComparison.Ordinal)).IsFalse();
         var list = await client.ListNotificationsAsync(scope.Vault, new CollectionLimits());
         await Assert.That(list.Complete).IsTrue();
         await Assert.That(list.Items.Count).IsEqualTo(1);
         var full = await client.GetNotificationFullUrlAsync(scope);
-        await Assert.That(full.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(full.IsSuccess).IsTrue();
         using var url = full.Value;
         await Assert.That(url.Endpoint.Reveal()).IsEqualTo(Endpoint);
         await Assert.That(JsonSerializer.Serialize(url)).IsEqualTo("{}");
@@ -162,10 +163,10 @@ public sealed class NotificationAdministrationTests
         var delete = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
         var deleted = await client.DeleteNotificationAsync(scope, delete);
         using var deletedHandle = deleted.Value;
-        await Assert.That(deleted.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(deleted.IsSuccess).IsTrue();
         await Assert.That(delete.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(exists).IsFalse();
-        await Assert.That((await client.GetNotificationAsync(scope)).Status).IsEqualTo(SecretStatus.Absent);
+        await Assert.That((await client.GetNotificationAsync(scope)).Error?.Category).IsEqualTo(SecretErrorCategory.Absent);
         await Assert.That(credential.Audiences.All(a => a == Azure.ResourceManager.ArmEnvironment.AzurePublicCloud.DefaultScope)).IsTrue();
     }
 
@@ -178,7 +179,7 @@ public sealed class NotificationAdministrationTests
             wrongTopic ? Resource(topic: ScopeAuthorityTests.Id.Replace("vault-canary", "other-vault")) :
                 Resource(id: Path.Replace("notification-canary", "other-name")))));
         var result = await new VaultAdministration(new Credential(), backend).GetNotificationAsync(Scope());
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -196,11 +197,11 @@ public sealed class NotificationAdministrationTests
         using var configuration = Configuration();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
         var result = await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(exists).IsTrue();
-        await Assert.That((await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -212,10 +213,10 @@ public sealed class NotificationAdministrationTests
         var scope = Scope();
         using var configuration = Configuration();
         var foreign = new VaultAdministration(credential, backend).PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
-        await Assert.That((await client.CreateOrUpdateNotificationAsync(scope, configuration, foreign)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.CreateOrUpdateNotificationAsync(scope, configuration, foreign)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
-        await Assert.That((await client.CreateOrUpdateNotificationAsync(Scope(), configuration, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That((await client.UpdateNotificationAsync(scope, configuration, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.CreateOrUpdateNotificationAsync(Scope(), configuration, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That((await client.UpdateNotificationAsync(scope, configuration, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(credential.Audiences.Count).IsEqualTo(0);
     }
@@ -240,13 +241,13 @@ public sealed class NotificationAdministrationTests
         using var configuration = Configuration();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
         var result = await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         using var handle = result.Value;
         await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(completed).IsFalse();
         allowStatus = true;
-        await Assert.That(await handle.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await handle.CheckStatusAsync()).Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(completed).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -272,7 +273,7 @@ public sealed class NotificationAdministrationTests
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
         var result = await client.DeleteNotificationAsync(scope, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         using var handle = result.Value;
         await Assert.That(result.Value.State).IsEqualTo(status == 202 ? NativeProvisioningState.Pending : NativeProvisioningState.Succeeded);
         await Assert.That(deleted).IsEqualTo(status != 202);
@@ -302,12 +303,12 @@ public sealed class NotificationAdministrationTests
         var client = new VaultAdministration(new Credential(), backend);
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
         var result = await client.DeleteNotificationAsync(scope, receipt);
-        await Assert.That(result.Status).IsEqualTo(accepted ? SecretStatus.Success : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(accepted ? null : SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(accepted ? DispatchEvidence.Pending : DispatchEvidence.PossiblyDispatched);
         if (accepted)
         {
             using var handle = result.Value;
-            await Assert.That(await handle.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
+            await Assert.That((await handle.CheckStatusAsync()).Value).IsEqualTo(NativeProvisioningState.Succeeded);
         }
     }
 
@@ -328,7 +329,7 @@ public sealed class NotificationAdministrationTests
         var client = new VaultAdministration(new Credential(), backend);
         var scope = Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
-        await Assert.That((await client.DeleteNotificationAsync(scope, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.DeleteNotificationAsync(scope, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(requested).IsTrue();
     }
@@ -345,7 +346,7 @@ public sealed class NotificationAdministrationTests
         var forged = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(200,
             "{\"value\":[" + Resource() + "],\"nextLink\":\"https://attacker.example.test/list?api-version=2025-02-15\"}")));
         var rejected = await new VaultAdministration(new Credential(), forged).ListNotificationsAsync(Scope().Vault, new CollectionLimits());
-        await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(rejected.Items.Count).IsEqualTo(0);
     }
 
@@ -362,7 +363,7 @@ public sealed class NotificationAdministrationTests
             """{"value":[{"name":"x-one","type":"Static","properties":{"value":"credential-canary","isSecret":true}},{"name":"x-two","type":"Dynamic","properties":{"sourceField":"eventType"}}]}""")));
         var inventory = await new VaultAdministration(new Credential(), backend)
             .GetNotificationDeliveryAttributesAsync(Scope(), new CollectionLimits(maximumItems: 1));
-        await Assert.That(inventory.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(inventory.IsSuccess).IsTrue();
         await Assert.That(inventory.Items.Count).IsEqualTo(1);
         await Assert.That(inventory.Complete).IsFalse();
         inventory.Items[0].Dispose();
@@ -375,7 +376,7 @@ public sealed class NotificationAdministrationTests
             JsonSerializer.Serialize(new { endpointUrl = "https://delivery.example.test/" + new string('x', 2000) }))));
         var result = await new VaultAdministration(new Credential(), backend, maximumResponseBytes: 1024)
             .GetNotificationFullUrlAsync(Scope());
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -417,7 +418,7 @@ public sealed class NotificationAdministrationTests
         using var configuration = Configuration();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.CreateOrUpdateNotification);
         var result = await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -440,7 +441,7 @@ public sealed class NotificationAdministrationTests
         await Assert.That(credential.Audiences.Count).IsEqualTo(0);
         var failing = new VaultAdministration(new Credential { Fail = true }, backend);
         var failingReceipt = failing.PrepareReceipt(scope, ManagementMutation.UpdateNotification);
-        await Assert.That((await failing.UpdateNotificationAsync(scope, configuration, failingReceipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await failing.UpdateNotificationAsync(scope, configuration, failingReceipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(failingReceipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
 
@@ -466,7 +467,7 @@ public sealed class NotificationAdministrationTests
         await Assert.That(bounded.Complete).IsFalse();
         await Assert.That(secondPage).IsFalse();
         var complete = await client.ListNotificationsAsync(Scope().Vault, new CollectionLimits(maximumPages: 2));
-        await Assert.That(complete.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(complete.IsSuccess).IsTrue();
         await Assert.That(complete.Complete).IsTrue();
         await Assert.That(secondPage).IsTrue();
     }
@@ -478,7 +479,7 @@ public sealed class NotificationAdministrationTests
             """{"value":[{"name":"Authorization","type":"Unknown","properties":{"value":"credential-canary"}}]}""")));
         var result = await new VaultAdministration(new Credential(), backend)
             .GetNotificationDeliveryAttributesAsync(Scope(), new CollectionLimits());
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Items.Count).IsEqualTo(0);
     }
 

@@ -1,4 +1,4 @@
-namespace SecretKit.AzureKeyVault.Management;
+namespace SecretKit.AzureKeyVault.Management.Internal;
 
 internal readonly record struct ArmCallTarget(string Path, ArmMethodContract Contract)
 {

@@ -51,7 +51,7 @@ public sealed class SubscriptionAdministrationTests
 
         var result = await new VaultAdministration(credential, backend).ListSubscriptionsAsync();
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Complete).IsTrue();
         await Assert.That(result.Items.Select(item => item.SubscriptionId)
             .SequenceEqual([Guid.Parse(First), Guid.Parse(Second)])).IsTrue();
@@ -81,7 +81,7 @@ public sealed class SubscriptionAdministrationTests
 
         var result = await new VaultAdministration(new Credential(), backend).ListSubscriptionsAsync(limits);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Complete).IsFalse();
         await Assert.That(result.Items.Select(item => item.SubscriptionId).ToArray()).IsEquivalentTo([Guid.Parse(First)]);
     }
@@ -95,7 +95,7 @@ public sealed class SubscriptionAdministrationTests
         var result = await new VaultAdministration(new Credential(), backend)
             .ListSubscriptionsAsync(new CollectionLimits(maximumItems: 1));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Complete).IsFalse();
         await Assert.That(result.Items.Select(item => item.SubscriptionId).ToArray()).IsEquivalentTo([Guid.Parse(First)]);
     }
@@ -132,7 +132,7 @@ public sealed class SubscriptionAdministrationTests
 
         var result = await new VaultAdministration(new Credential(), backend).ListSubscriptionsAsync();
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Complete).IsFalse();
         await Assert.That(result.Items.Count).IsEqualTo(0);
     }
@@ -148,7 +148,7 @@ public sealed class SubscriptionAdministrationTests
         var result = await new VaultAdministration(new Credential(), backend)
             .ListSubscriptionsAsync(new CollectionLimits(maximumItems: 1));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Complete).IsFalse();
         await Assert.That(result.Items.Count).IsEqualTo(1);
     }
@@ -163,7 +163,7 @@ public sealed class SubscriptionAdministrationTests
 
         var result = await new VaultAdministration(new Credential(), backend).ListSubscriptionsAsync();
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Items.Single().TenantId).IsNull();
         await Assert.That(result.Items.Single().State).IsNull();
     }
@@ -179,7 +179,7 @@ public sealed class SubscriptionAdministrationTests
 
         var result = await new VaultAdministration(new Credential(), backend).ListSubscriptionsAsync();
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(result.Complete).IsFalse();
         await Assert.That(result.Items.Count).IsEqualTo(0);
     }
@@ -211,23 +211,23 @@ public sealed class SubscriptionAdministrationTests
         var result = await new VaultAdministration(new Credential(), backend, timeProvider: time)
             .ListSubscriptionsAsync(new CollectionLimits(timeout: TimeSpan.FromSeconds(1)));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
         await Assert.That(result.Complete).IsFalse();
         await Assert.That(result.Items.Count).IsEqualTo(0);
     }
 
     [Test]
-    [Arguments(403, SecretStatus.Denied)]
-    [Arguments(429, SecretStatus.Throttled)]
-    [Arguments(500, SecretStatus.Unavailable)]
-    public async Task SubscriptionFailuresUseEstablishedInventoryOutcomes(int status, SecretStatus expected)
+    [Arguments(403, SecretErrorCategory.Denied)]
+    [Arguments(429, SecretErrorCategory.Throttled)]
+    [Arguments(500, SecretErrorCategory.Unavailable)]
+    public async Task SubscriptionFailuresUseEstablishedInventoryOutcomes(int status, SecretErrorCategory? expected)
     {
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(status,
             """{"error":{"code":"Rejected","message":"provider-canary"}}""")));
 
         var result = await new VaultAdministration(new Credential(), backend).ListSubscriptionsAsync();
 
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
         await Assert.That(result.Complete).IsFalse();
         await Assert.That(result.Items.Count).IsEqualTo(0);
     }

@@ -5,6 +5,79 @@ namespace SecretKit.AzureKeyVault.Management.Tests;
 
 public sealed class BoundaryBudgetTests
 {
+    private sealed class CleanupClock : TimeProvider
+    {
+        internal int Releases;
+        internal Action? OnRelease { get; init; }
+        internal bool Fail = true;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) => new FaultTimer(this);
+        private sealed class FaultTimer(CleanupClock clock) : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose() { clock.Releases++; clock.OnRelease?.Invoke(); if (clock.Fail) throw new IOException("timer-cleanup-canary"); }
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+        }
+    }
+
+    [Test]
+    [Arguments("direct")]
+    [Arguments("aggregate")]
+    [Arguments("cancel")]
+    public async Task PublicReadPreservesFatalIdentity(string shape)
+    {
+        using var caller = new CancellationTokenSource();
+        var time = new CleanupClock { OnRelease = caller.Cancel };
+        var fatal = new OutOfMemoryException("synthetic-fatal");
+        Exception failure = shape switch
+        {
+            "direct" => fatal,
+            "aggregate" => new AggregateException(new IOException(), fatal),
+            _ => new OperationCanceledException("synthetic-cancel", fatal, caller.Token)
+        };
+        var wire = new WireBackend((_, _) => throw failure);
+        var client = new VaultAdministration(new Credential(), wire, timeProvider: time);
+        var observed = await Assert.That(async () => await client.GetVaultAsync(ScopeAuthorityTests.Scope(), caller.Token)).Throws<OutOfMemoryException>();
+        await Assert.That(ReferenceEquals(observed, fatal)).IsTrue();
+        await Assert.That(time.Releases).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task PublicReadChecksCallerAfterRetirement(bool cleanupFails)
+    {
+        using var caller = new CancellationTokenSource();
+        var time = new CleanupClock { OnRelease = caller.Cancel, Fail = cleanupFails };
+        var wire = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(403, "{}")));
+        var client = new VaultAdministration(new Credential(), wire, timeProvider: time);
+        var observed = await Assert.That(async () => await client.GetVaultAsync(ScopeAuthorityTests.Scope(), caller.Token)).Throws<OperationCanceledException>();
+        await Assert.That(observed!.CancellationToken).IsEqualTo(caller.Token);
+        await Assert.That(time.Releases).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task BudgetRetirementPreservesManagementReadPrimary(bool cancel)
+    {
+        var time = new CleanupClock();
+        using var caller = new CancellationTokenSource();
+        var wire = new WireBackend((_, _) =>
+        {
+            if (cancel) caller.Cancel();
+            caller.Token.ThrowIfCancellationRequested();
+            return Task.FromResult(WireBackend.Json(403, "{}"));
+        });
+        var client = new VaultAdministration(new Credential(), wire, timeProvider: time);
+        if (cancel)
+        {
+            var error = await Assert.That(async () => await client.GetVaultAsync(ScopeAuthorityTests.Scope(), caller.Token)).Throws<OperationCanceledException>();
+            await Assert.That(error!.CancellationToken).IsEqualTo(caller.Token);
+        }
+        else await Assert.That((await client.GetVaultAsync(ScopeAuthorityTests.Scope())).Error?.Code).IsEqualTo(SecretErrorCode.Denied);
+        await Assert.That(time.Releases).IsEqualTo(1);
+    }
+
     [Test]
     [Arguments("success")]
     [Arguments("overflow")]
@@ -29,7 +102,7 @@ public sealed class BoundaryBudgetTests
         else
         {
             var result = await client.GetVaultAsync(ScopeAuthorityTests.Scope());
-            await Assert.That(result.Status == SecretStatus.Success).IsEqualTo(scenario == "success");
+            await Assert.That(result.IsSuccess).IsEqualTo(scenario == "success");
         }
         await Assert.That(body.Destination.IsEmpty).IsFalse();
         await Assert.That(body.Destination.Span.ContainsAnyExcept((byte)0)).IsFalse();
@@ -62,7 +135,7 @@ public sealed class BoundaryBudgetTests
             : new Azure.RequestFailedException(0, "protected-canary")));
         var result = await new VaultAdministration(new Credential(), backend)
             .GetVaultAsync(ScopeAuthorityTests.Scope());
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
         await Assert.That(result.ToString().Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -99,11 +172,142 @@ public sealed class BoundaryBudgetTests
         if (deadline) time.FireDeadline(); else cancellation.Cancel();
         release.SetResult();
         if (deadline)
-            await Assert.That(await check).IsEqualTo(SecretStatus.Unavailable);
+            await Assert.That((await check).Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
         else
             await Assert.That(async () => await check).Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
+    }
+
+    [Test]
+    public async Task DeniedPollSurvivesTimerCleanupWithoutRewritingReceipt()
+    {
+        var time = new CleanupClock();
+        const string url = "https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/operations/55555555-5555-5555-5555-555555555555?api-version=2026-02-01";
+        int polls = 0;
+        var backend = new WireBackend((request, _) =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                var accepted = WireBackend.Json(202, "");
+                accepted.Headers.TryAddWithoutValidation("Location", url);
+                accepted.Headers.TryAddWithoutValidation("Azure-AsyncOperation", url);
+                return Task.FromResult(accepted);
+            }
+            polls++;
+            return Task.FromResult(WireBackend.Json(403, "{}"));
+        });
+        time.Fail = false;
+        var admin = new VaultAdministration(new Credential(), backend, timeProvider: time);
+        var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, "eastus", "vault-canary");
+        var receipt = admin.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
+        using var handle = (await admin.PurgeDeletedVaultAsync(scope, receipt)).Value;
+        time.Fail = true;
+        await Assert.That((await handle.CheckStatusAsync()).Error?.Code).IsEqualTo(SecretErrorCode.Denied);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
+        await Assert.That(polls).IsEqualTo(1);
+    }
+
+    private sealed class ThrowOnDeniedDisposeTransport(WireBackend inner) : Azure.Core.Pipeline.HttpPipelineTransport
+    {
+        internal int Disposals;
+        public override Azure.Core.Request CreateRequest() => inner.CreateRequest();
+        public override void Process(Azure.Core.HttpMessage message) => throw new InvalidOperationException("Async only.");
+        public override async ValueTask ProcessAsync(Azure.Core.HttpMessage message)
+        {
+            await inner.ProcessAsync(message);
+            if (message.Response.Status == 403) message.Response = new DeniedResponse(message.Response, this);
+        }
+
+        private sealed class DeniedResponse(Azure.Response response, ThrowOnDeniedDisposeTransport owner) : Azure.Response
+        {
+            public override int Status => response.Status;
+            public override string ReasonPhrase => response.ReasonPhrase;
+            public override Stream? ContentStream { get => response.ContentStream; set => response.ContentStream = value; }
+            public override string ClientRequestId { get => response.ClientRequestId; set => response.ClientRequestId = value; }
+            protected override bool ContainsHeader(string name) => response.Headers.Contains(name);
+            protected override bool TryGetHeader(string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value) => response.Headers.TryGetValue(name, out value);
+            protected override bool TryGetHeaderValues(string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IEnumerable<string>? values) => response.Headers.TryGetValues(name, out values);
+            protected override IEnumerable<Azure.Core.HttpHeader> EnumerateHeaders() => response.Headers;
+            public override void Dispose()
+            {
+                response.Dispose();
+                owner.Disposals++;
+                throw new IOException("response-cleanup-canary");
+            }
+        }
+    }
+
+    [Test]
+    public async Task DeniedPollSurvivesResponseCleanupWithoutRewritingReceipt()
+    {
+        var time = new CleanupClock();
+        const string url = "https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.KeyVault/locations/eastus/operations/55555555-5555-5555-5555-555555555555?api-version=2026-02-01";
+        int polls = 0;
+        var backend = new WireBackend((request, _) =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                var accepted = WireBackend.Json(202, "");
+                accepted.Headers.TryAddWithoutValidation("Location", url);
+                accepted.Headers.TryAddWithoutValidation("Azure-AsyncOperation", url);
+                return Task.FromResult(accepted);
+            }
+            polls++;
+            return Task.FromResult(WireBackend.Json(403, "{}"));
+        });
+        time.Fail = false;
+        var transport = new ThrowOnDeniedDisposeTransport(backend);
+        var admin = new VaultAdministration(new Credential(), transport, timeProvider: time);
+        var scope = new DeletedVaultScope(ScopeAuthorityTests.Scope().ResourceGroup.Subscription, "eastus", "vault-canary");
+        var receipt = admin.PrepareReceipt(scope, ManagementMutation.PurgeDeletedVault);
+        using var handle = (await admin.PurgeDeletedVaultAsync(scope, receipt)).Value;
+        time.Fail = false;
+        await Assert.That((await handle.CheckStatusAsync()).Error?.Code).IsEqualTo(SecretErrorCode.Denied);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
+        await Assert.That(polls).IsEqualTo(1);
+        await Assert.That(transport.Disposals).IsGreaterThan(0);
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task RetirementCancellationDisposesUnpublishedInventory(bool partialFailure, bool cleanupFails)
+    {
+        using var caller = new CancellationTokenSource();
+        var time = new CleanupClock { OnRelease = caller.Cancel, Fail = cleanupFails };
+        using var first = SecretMaterial.FromText("first");
+        using var second = SecretMaterial.FromText("second");
+        var inventory = new ManagementInventory<SecretMaterial>([first, second], !partialFailure,
+            partialFailure ? new SecretError(SecretErrorCode.Denied) : null);
+        // Retain the otherwise unobservable rows to check the actual inventory publication owner's disposal.
+        var owner = typeof(VaultAdministration).Assembly.GetType("SecretKit.AzureKeyVault.Management.Internal.ManagementDeadline", true)!;
+        var method = owner.GetMethod("InventoryAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .MakeGenericMethod(typeof(SecretMaterial));
+        Func<CancellationTokenSource, ValueTask<ManagementInventory<SecretMaterial>>> collect = _ => ValueTask.FromResult(inventory);
+        var pending = (ValueTask<ManagementInventory<SecretMaterial>>)method.Invoke(null, [TimeSpan.FromMinutes(1), time, collect, caller.Token])!;
+        var canceled = await Assert.That(async () => await pending).Throws<OperationCanceledException>();
+        await Assert.That(canceled!.CancellationToken).IsEqualTo(caller.Token);
+        await Assert.That(() => first.Reveal()).Throws<ObjectDisposedException>();
+        await Assert.That(() => second.Reveal()).Throws<ObjectDisposedException>();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RetirementCancellationDoesNotUndoAcceptedDispatch(bool cleanupFails)
+    {
+        using var caller = new CancellationTokenSource();
+        var time = new CleanupClock { OnRelease = caller.Cancel, Fail = cleanupFails };
+        var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(204, "")));
+        var client = new VaultAdministration(new Credential(), backend, timeProvider: time);
+        var scope = ScopeAuthorityTests.Scope();
+        var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteVault);
+        var canceled = await Assert.That(async () => await client.DeleteVaultAsync(scope, receipt, caller.Token)).Throws<OperationCanceledException>();
+        await Assert.That(canceled!.CancellationToken).IsEqualTo(caller.Token);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
     }
 
     [Test]
@@ -119,18 +323,18 @@ public sealed class BoundaryBudgetTests
         var scope = ScopeAuthorityTests.Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteVault);
         var result = await client.DeleteVaultAsync(scope, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(changed).IsFalse();
         await Assert.That(result.ToString().Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
 
     [Test]
-    [Arguments(403, DispatchEvidence.Rejected, SecretStatus.Denied)]
-    [Arguments(409, DispatchEvidence.Conflict, SecretStatus.Conflict)]
-    [Arguments(429, DispatchEvidence.PossiblyDispatched, SecretStatus.Unknown)]
+    [Arguments(403, DispatchEvidence.Rejected, SecretErrorCategory.Denied)]
+    [Arguments(409, DispatchEvidence.Conflict, SecretErrorCategory.Conflict)]
+    [Arguments(429, DispatchEvidence.PossiblyDispatched, SecretErrorCategory.Unknown)]
     public async Task MutationResponseEvidenceRemainsConservative(int status,
-        DispatchEvidence evidence, SecretStatus outcome)
+        DispatchEvidence evidence, SecretErrorCategory? outcome)
     {
         bool exists = true;
         var backend = new WireBackend((_, _) =>
@@ -146,7 +350,7 @@ public sealed class BoundaryBudgetTests
         var scope = ScopeAuthorityTests.Scope();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteVault);
         var result = await client.DeleteVaultAsync(scope, receipt);
-        await Assert.That(result.Status).IsEqualTo(outcome);
+        await Assert.That(result.Error?.Category).IsEqualTo(outcome);
         await Assert.That(receipt.Evidence).IsEqualTo(evidence);
         await Assert.That(exists).IsTrue();
     }
@@ -160,7 +364,7 @@ public sealed class BoundaryBudgetTests
         }));
         var result = await new VaultAdministration(new Credential(), backend, maximumResponseBytes: 1024)
             .GetVaultAsync(ScopeAuthorityTests.Scope());
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -174,7 +378,7 @@ public sealed class BoundaryBudgetTests
         var configuration = new VaultConfiguration("eastus",
             Guid.Parse("22222222-2222-2222-2222-222222222222"), VaultSku.Standard, true, true, 7, false);
         var result = await client.CreateOrUpdateVaultAsync(scope, configuration, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -184,7 +388,8 @@ public sealed class BoundaryBudgetTests
         var backend = new WireBackend((_, _) => Task.FromResult(WireBackend.Json(204, "")));
         var result = await new VaultAdministration(new Credential(), backend)
             .GetPrivateConnectionAsync(new PrivateConnectionScope(ScopeAuthorityTests.Scope(), "connection-canary"));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.Absent);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Absent);
     }
 
     [Test]
@@ -205,7 +410,8 @@ public sealed class BoundaryBudgetTests
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         time.FireDeadline();
         var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
     }
 
     internal sealed class ManualTime : TimeProvider
