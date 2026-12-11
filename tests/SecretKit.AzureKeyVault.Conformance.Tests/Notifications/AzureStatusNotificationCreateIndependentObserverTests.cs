@@ -156,7 +156,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(tap.Checks.Count).IsEqualTo(1);
         await Assert.That(tap.Checks[0].Canceled).IsFalse();
-        await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Success);
+        await Assert.That((tap.Checks[0].Task.Result)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.OriginalStatusReads).IsEqualTo(1);
         await Assert.That(f.IndependentStatusReads).IsEqualTo(1);
         await Assert.That(f.SelectedUpdates).IsEqualTo(1);
@@ -540,7 +540,6 @@ public sealed partial class AzureVaultFixtureProvisionerTests
 
     private static async Task FinishNotificationCreateIndependent(PurgeServiceFixture f, ManagementOperation handle)
     {
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, default))
-            .IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
     }
 }

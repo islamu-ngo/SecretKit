@@ -15,7 +15,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var f = new Fixture("DeletePrivateConnection", boundary: "cancellation-boundary");
         Task? start = null, canceled = null, later = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         var initialState = f.Handle!.State;
         await Assert.That(initialState is NativeProvisioningState.Pending or NativeProvisioningState.Succeeded).IsTrue();
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -36,15 +36,15 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Source.OwnsPrivateConnectionDeleteCanceledStatusAttempt(f.Window, f.Binding, f.Client,
             (PrivateConnectionScope)f.Scope, f.Receipt, start!, f.Handle!, canceled)).IsTrue();
         await Assert.That(f.Source.OwnsPrivateConnectionDeleteCanceledStatusAttempt(f.Window, f.Binding, f.Client,
-            (PrivateConnectionScope)f.Scope, f.Receipt, start!, f.Handle!, Task.FromCanceled<SecretStatus>(stop.Token))).IsFalse();
-        await Assert.That(await f.Check(retained: t => later = t)).IsEqualTo(SecretStatus.Success);
+            (PrivateConnectionScope)f.Scope, f.Receipt, start!, f.Handle!, Task.FromCanceled<ProvisioningCheck>(stop.Token))).IsFalse();
+        await Assert.That((await f.Check(retained: t => later = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(ReferenceEquals(canceled, later)).IsFalse();
         await Assert.That(f.Source.OwnsStatusPrivateConnectionDeleteCancellationCompletion(f.Window, f.Binding, f.Client,
             (PrivateConnectionScope)f.Scope, f.Receipt, start!, f.Handle!, canceled, later!)).IsTrue();
-        var foreign = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        foreign.SetResult(SecretStatus.Success);
+        var foreign = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        foreign.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(ReferenceEquals(foreign.Task, later)).IsFalse();
         await Assert.That(f.Source.OwnsStatusPrivateConnectionDeleteCancellationCompletion(f.Window, f.Binding, f.Client,
             (PrivateConnectionScope)f.Scope, f.Receipt, start!, f.Handle!, canceled, foreign.Task)).IsFalse();
@@ -146,7 +146,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await other.Start();
         using var stop = new CancellationTokenSource();
         stop.Cancel();
-        Task<SecretStatus> Invoke() => f.Source.CheckCanceledStatusAsync(f.Window, f.Binding.Selector,
+        Task<ProvisioningCheck> Invoke() => f.Source.CheckCanceledStatusAsync(f.Window, f.Binding.Selector,
             fault == "foreign-handle" ? other.Handle! : f.Handle!, fault == "uncanceled" ? default : stop.Token, t =>
             {
                 canceled = t;

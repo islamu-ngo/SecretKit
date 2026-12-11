@@ -117,7 +117,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
         internal override ManagementMutation Operation => ManagementMutation.RecoverVault;
         internal override DateTimeOffset BaselineFinishedAt => Baseline!.Witness.FinishedAt;
         internal override int? HttpStatus => Native?.HttpStatus;
-        internal override SecretStatus? NativeOutcome => Native?.Outcome;
+        internal override ObservedCall? NativeOutcome => Native?.Outcome;
         internal override C.StatusTarget? Target => Native?.Target;
         internal override V.Configuration SelectedConfiguration => source.RecoverSelectedConfiguration();
         internal override bool ParentMatchesSelected => ParentTask is not null && Parent?.Result.VaultPresent == true &&
@@ -335,7 +335,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
         return RunConfigurationVault(session, client, originalScope, configuration, receipt, cancellationToken);
     }
 
-    public ValueTask<SecretStatus> CompleteRecoverVaultAsync(FixtureSelector selector,
+    public ValueTask<ProvisioningCheck> CompleteRecoverVaultAsync(FixtureSelector selector,
         ManagementOperation originalHandle, CancellationToken cancellationToken)
     {
         Require(profile == Profile.OriginalVaultRecover);
@@ -384,10 +384,10 @@ internal sealed partial class ManagementOperationFixtureObserverService
 
     private V.Measurement ProjectRecoverVault(RecoverVaultSession session, P.RecoverVaultWitness witness) =>
         new(session.Plan!.LeaseId, session.Selector.Nonce, observerIdentity, witness.FinishedAt, session.Plan.VaultId,
-            witness.Result.VaultPresent == true ? SecretStatus.Success : SecretStatus.Absent,
-            witness.Result.DeletedVaultPresent == true ? SecretStatus.Success : SecretStatus.Absent,
+            witness.Result.VaultPresent == true ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent),
+            witness.Result.DeletedVaultPresent == true ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent),
             witness.Result.Configuration, witness.Result.Configuration?.Policies ?? [],
-            PrivateConnectionState.Unknown, SecretStatus.Absent, [], null, [], [], [], [], null);
+            PrivateConnectionState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Absent), [], null, [], [], [], [], null);
 
     private async Task<HttpResponseMessage> ReleaseRecoverVault(FixtureSelector selector, CancellationToken token)
     {

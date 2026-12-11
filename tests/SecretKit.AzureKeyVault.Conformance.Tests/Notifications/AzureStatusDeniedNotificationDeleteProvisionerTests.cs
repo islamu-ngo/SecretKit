@@ -15,8 +15,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
         int childReads = f.NotificationDeleteCleanupReads;
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
@@ -82,8 +81,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         if (settled)
         {
             await f.Observe(lease);
-            await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-                .IsEqualTo(SecretStatus.Denied);
+            await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         await f.Source.DisposeAsync();
         await f.DrainParentAsync();
@@ -129,8 +127,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var original = f.NotificationRow!.DeepClone().AsObject();
         var started = await f.Start(lease);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         f.NotificationRow = original;
         if (malformed) f.NotificationRow["properties"] = null;
         await Assert.That(async () => RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts))
@@ -151,8 +148,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         f.NotificationDeleteCleanup404Body = body;
         await Assert.That(async () => RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts))
             .Throws<NativeCaseFailureException>();

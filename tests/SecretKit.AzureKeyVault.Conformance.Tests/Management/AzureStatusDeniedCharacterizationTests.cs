@@ -42,14 +42,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         f.Backend.StatusStatus = denied;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-status-denial"}}""";
         Task? start = null, check = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         var handle = f.Handle!;
         if (operation == "DeleteVault")
         {
             // Actual HTTP200 plus a continuation and InProgress body is still
             // cached complete in this installed adapter, just like HTTP204.
             await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Succeeded);
-            await Assert.That(await f.Check(retained: task => check = task)).IsEqualTo(SecretStatus.Success);
+            await Assert.That((await f.Check(retained: task => check = task))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
             var cached = await f.Source.SealAsync(f.Window);
             await Assert.That(start!.IsCompletedSuccessfully && check!.IsCompletedSuccessfully).IsTrue();
             await Assert.That(ReferenceEquals(cached.Start!.SdkTask, start)).IsTrue();
@@ -61,7 +61,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         }
         await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
-        await Assert.That(await f.Check(retained: task => check = task)).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Check(retained: task => check = task))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(start!.IsCompletedSuccessfully && check!.IsCompletedSuccessfully).IsTrue();
         await Assert.That(ReferenceEquals(handle, f.Handle)).IsTrue();
         await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -94,9 +94,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = new Fixture(operation, boundary: "denied-authority");
         f.Backend.StatusStatus = 403;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed"}}""";
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         var captured = await f.Source.SealAsync(f.Window);
         await Assert.That(captured.Status!.Attempts.Count).IsEqualTo(0);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);

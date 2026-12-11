@@ -54,10 +54,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             }
         }
         Task? original = null, completion = null;
-        await Assert.That(await f.Start(retained: task => original = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => original = task)).IsEqualTo(ObservedCall.Accepted);
         var result = await f.Check(retained: task => completion = task);
-        await Assert.That(result).IsEqualTo(name == "UpdatePrivateConnection" ? SecretStatus.Success :
-            status == 202 ? SecretStatus.Invalid : SecretStatus.Unknown);
+        if (name == "UpdatePrivateConnection") await Assert.That(result.Value).IsEqualTo(NativeProvisioningState.Succeeded);
+        else await Assert.That(result.Error?.Category).IsEqualTo(status == 202 ? SecretErrorCategory.Invalid : SecretErrorCategory.Unknown);
         await Assert.That(original!.IsCompletedSuccessfully && completion!.IsCompletedSuccessfully).IsTrue();
         await Assert.That(f.Handle!.State).IsEqualTo(name == "UpdatePrivateConnection" ?
             NativeProvisioningState.Succeeded : NativeProvisioningState.Pending);
@@ -91,10 +91,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var client = new VaultAdministration(f.Credential, f.Backend);
         var receipt = client.PrepareReceipt(f.Scope, ManagementMutation.DeletePrivateConnection);
         var started = await client.DeletePrivateConnectionAsync((PrivateConnectionScope)f.Scope, receipt);
-        await Assert.That(started.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(started.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         var result = await started.Value!.CheckStatusAsync();
-        await Assert.That(result).IsEqualTo(status == 202 ? SecretStatus.Invalid : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(status == 202 ? SecretErrorCategory.Invalid : SecretErrorCategory.Unknown);
         await Assert.That(started.Value.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(status == 202 ? 2 : 1);
@@ -120,9 +120,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var client = new VaultAdministration(f.Credential, f.Backend);
         var receipt = client.PrepareReceipt(f.Scope, ManagementMutation.DeletePrivateConnection);
         var started = await client.DeletePrivateConnectionAsync((PrivateConnectionScope)f.Scope, receipt);
-        await Assert.That(started.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(started.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
-        await Assert.That(await started.Value!.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await started.Value!.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(started.Value.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.Backend.Requests.Single()).IsEqualTo(("DELETE", Connection, "?api-version=2026-02-01"));
@@ -135,10 +135,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         f.Backend.StartStatus = 204;
         f.Backend.StartBody = "";
         Task? actual = null;
-        await Assert.That(await f.Start(retained: task => actual = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => actual = task)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(actual!.IsCompletedSuccessfully).IsTrue();
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Backend.Requests.Single()).IsEqualTo(("DELETE", Role, "?api-version=2022-04-01"));
         await Assert.That(f.Window.Status!.Attempts.Count).IsEqualTo(0);
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding, out _)).IsFalse();
@@ -150,7 +150,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task QualifiedOriginalRoleDeletionRequiresItsOwnSynchronousProof()
     {
         using var f = new Fixture("DeleteRoleAssignment");
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetSynchronousDeleteProof(f.Window, f.Binding, out var issued)).IsTrue();
         var proof = issued ?? throw new InvalidOperationException("missing-role-delete-proof");
         await Assert.That(f.Source.OwnsSynchronousDeleteProof(proof, f.Binding, f.Client, f.Scope, f.Receipt, f.Handle!)).IsTrue();
@@ -197,7 +197,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         if (fault == "lost") f.Backend.LoseStart = true;
         _ = await f.Start();
         await f.Source.SealAsync(f.Window);
-        f.Window.Start!.Outcome = SecretStatus.Success;
+        f.Window.Start!.Outcome = ObservedCall.Accepted;
         f.Window.Start.WrapperState = NativeProvisioningState.Succeeded;
         foreach (var attempt in f.Window.Start.Attempts)
         {
@@ -334,7 +334,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         f.Backend.StartStatus = status;
         await Assert.That(f.Source.TryGetSynchronousDeleteProof(f.Window, f.Binding, out _)).IsFalse();
         Task? originalTask = null;
-        await Assert.That(await f.Start(retained: task => originalTask = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => originalTask = task)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetSynchronousDeleteProof(f.Window, f.Binding, out var issued)).IsTrue();
         var proof = issued ?? throw new InvalidOperationException("missing-synchronous-proof");
         await Assert.That(f.Source.OwnsSynchronousDeleteProof(proof, f.Binding, f.Client,
@@ -346,7 +346,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Backend.RequestBytes.Length).IsEqualTo(0);
         await Assert.That(f.Backend.Requests.Single()).IsEqualTo(("DELETE", Notification, "?api-version=2025-02-15"));
         await Assert.That(originalTask!.IsCompletedSuccessfully).IsTrue();
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Window.Status!.Attempts.Count).IsEqualTo(0);
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsFalse();
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding, out _)).IsFalse();
@@ -396,7 +396,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await f.Source.SealAsync(f.Window);
         // Public diagnostic mutation cannot turn cached success or unknown wire
         // outcome into source-owned terminal response authority.
-        f.Window.Start!.Outcome = SecretStatus.Success;
+        f.Window.Start!.Outcome = ObservedCall.Accepted;
         f.Window.Start.WrapperState = NativeProvisioningState.Succeeded;
         f.Window.Start.HasNativeHandle = true;
         f.Window.Start.Canceled = false;
@@ -558,7 +558,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         {
             try { await starting.WaitAsync(TimeSpan.FromSeconds(10)); } catch (OperationCanceledException) { }
         }
-        else await Assert.That(await starting.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(SecretStatus.Success);
+        else await Assert.That(await starting.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(ObservedCall.Accepted);
         await sealing!.WaitAsync(TimeSpan.FromSeconds(10));
         await Assert.That(f.Source.TryGetSynchronousDeleteProof(f.Window, f.Binding, out _)).IsEqualTo(!cancel);
         await Assert.That(f.Window.Start!.Owned.All(b => b.All(v => v == 0))).IsTrue();
@@ -597,7 +597,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         {
             await sdk.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             var invocation = f.Window.Start!;
-            invocation.Outcome = SecretStatus.Success;
+            invocation.Outcome = ObservedCall.Accepted;
             invocation.WrapperState = NativeProvisioningState.Succeeded;
             invocation.HasNativeHandle = true;
             invocation.Terminated = true;
@@ -639,7 +639,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             await Assert.That(snapshots.Length > 0).IsTrue();
             var diagnostic = f.Window.Start;
             diagnostic.SdkTask = Task.CompletedTask;
-            diagnostic.Outcome = SecretStatus.Success;
+            diagnostic.Outcome = ObservedCall.Accepted;
             diagnostic.WrapperState = NativeProvisioningState.Succeeded;
             diagnostic.Terminated = true;
             diagnostic.Snapshots.Clear();
@@ -652,7 +652,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             await Assert.That(f.Source.TryGetSynchronousDeleteProof(f.Window, f.Binding, out _)).IsFalse();
         }
         finally { sdk.Release.TrySetResult(); }
-        await Assert.That(await starting.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await starting.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(ObservedCall.Accepted);
         await sealing!.WaitAsync(TimeSpan.FromSeconds(10));
         await Assert.That(snapshots.All(s => !s.CanRead)).IsTrue();
         await Assert.That(f.Source.TryGetSynchronousDeleteProof(f.Window, f.Binding, out _)).IsTrue();
@@ -681,7 +681,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         }
         else fixture.AsyncStart();
         await Assert.That(fixture.Source.TryGetStatusTarget(fixture.Window, fixture.Binding, out _)).IsFalse();
-        await Assert.That(await fixture.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await fixture.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(fixture.Source.TryGetStatusTarget(fixture.Window, fixture.Binding, out var issued)).IsTrue();
         var target = issued ?? throw new InvalidOperationException("missing-issued-target");
         await Assert.That(fixture.Source.OwnsStatusTarget(target, fixture.Binding)).IsTrue();
@@ -769,7 +769,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var binding = fixture.Binding with { Selector = selector, LeaseId = Guid.NewGuid() };
         var window = fixture.Source.Arm(binding);
         await Assert.That((await fixture.Source.StartAsync(window, selector, fixture.Client, fixture.Scope,
-            fixture.Input, fixture.Receipt)).Status).IsEqualTo(SecretStatus.Success);
+            fixture.Input, fixture.Receipt)).IsSuccess).IsTrue();
         await Assert.That((await fixture.Source.SealAsync(window)).Binding.Selector).IsEqualTo(selector);
     }
 
@@ -788,9 +788,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var fixture = new Fixture(name);
         Task? native = null;
-        SecretStatus result = await fixture.Start(retained: task => native = task);
+        var result = await fixture.Start(retained: task => native = task);
         var capture = await fixture.Source.SealAsync(fixture.Window);
-        await Assert.That(result).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(ReferenceEquals(native, capture.Start!.SdkTask)).IsTrue();
         await Assert.That(native!.IsCompleted).IsTrue();
         await Assert.That(capture.Start.Terminated).IsTrue();
@@ -836,8 +836,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         fixture.Backend.StartStatus = name == "UpdatePrivateConnection" ? 200 : 201;
         fixture.Backend.StartBody = fixture.Backend.FinalBody!.Replace("Succeeded", "Updating", StringComparison.Ordinal);
         fixture.Backend.StatusBody = """{"status":"Succeeded"}""";
-        await Assert.That(await fixture.Start()).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await fixture.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await fixture.Start()).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That((await fixture.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         var capture = await fixture.Source.SealAsync(fixture.Window);
         if (name == "UpdatePrivateConnection")
         {
@@ -879,8 +879,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
                     State = Capture.WireState.Succeeded
                 });
         }
-        await Assert.That(await fixture.Check(retained: _ => { if (duringRetainedCallback) Forge(); }))
-            .IsEqualTo(SecretStatus.Success);
+        await Assert.That((await fixture.Check(retained: _ => { if (duringRetainedCallback) Forge(); })).Value)
+            .IsEqualTo(NativeProvisioningState.Succeeded);
         if (!duringRetainedCallback) Forge();
         await Assert.That(fixture.Backend.Requests.Count).IsEqualTo(1);
         await Assert.That(fixture.Source.OwnsNativeStatusCompletion(fixture.Window, fixture.Binding)).IsFalse();
@@ -894,7 +894,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var fixture = new Fixture(name);
         await fixture.Start();
-        await Assert.That(await fixture.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await fixture.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         var capture = await fixture.Source.SealAsync(fixture.Window);
         await Assert.That(capture.Start!.Attempts.Single().HttpStatus).IsEqualTo(204);
         await Assert.That(capture.Status!.Evidence).IsEqualTo(Capture.WireState.Unavailable);
@@ -915,7 +915,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             await fixture.Backend.RequestEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             content.Alias.Span.Fill((byte)'x');
             fixture.Backend.AllowRequestRead.TrySetResult();
-            await Assert.That(await invocation).IsEqualTo(SecretStatus.Success);
+            await Assert.That(await invocation).IsEqualTo(ObservedCall.Accepted);
             var capture = await fixture.Source.SealAsync(fixture.Window);
             await Assert.That(content.Writes).IsEqualTo(1);
             using var json = JsonDocument.Parse(fixture.Backend.RequestBytes);
@@ -978,7 +978,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var fixture = new Fixture(name);
         fixture.Backend.StartStatus = 403;
         fixture.Backend.StartBody = """{"error":{"code":"Forbidden","message":"private-native-error"}}""";
-        await Assert.That(await fixture.Start()).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(await fixture.Start()).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
         await Assert.That(async () => await fixture.Check()).Throws<InvalidOperationException>();
         var capture = await fixture.Source.SealAsync(fixture.Window);
         await Assert.That(capture.Start!.Attempts.Single().State).IsEqualTo(Capture.WireState.Denied);
@@ -1005,7 +1005,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             status = state,
             error = new { code = "private-code", message = "private-native-error" }
         });
-        await Assert.That(await fixture.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await fixture.Start()).IsEqualTo(ObservedCall.Accepted);
         Task? actualStatus = null;
         _ = await fixture.Check(retained: task => actualStatus = task);
         var capture = await fixture.Source.SealAsync(fixture.Window);
@@ -1048,7 +1048,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var fixture = new Fixture(name);
         fixture.AsyncStart();
         var result = await fixture.Start();
-        await Assert.That(result).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result).IsEqualTo(ObservedCall.Accepted);
         _ = await fixture.Check();
         var capture = await fixture.Source.SealAsync(fixture.Window);
         await Assert.That(capture.Start!.Attempts.Single().HttpStatus).IsEqualTo(202);
@@ -1075,7 +1075,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var fixture = new Fixture("PurgeDeletedVault");
         fixture.Backend.StartStatus = status;
         fixture.Backend.Targets.Add(("Location", StatusUrl));
-        await Assert.That(await fixture.Start() == SecretStatus.Success).IsFalse();
+        await Assert.That(await fixture.Start() == ObservedCall.Accepted).IsFalse();
         await Assert.That(async () => await fixture.Check()).Throws<InvalidOperationException>();
         var capture = await fixture.Source.SealAsync(fixture.Window);
         await Assert.That(capture.Start!.Attempts.Single().HttpStatus).IsEqualTo(status);
@@ -1109,7 +1109,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         fixture.Backend.StartStatus = 202;
         fixture.Backend.StartBody = "";
         var outcome = await fixture.Start();
-        if (outcome == SecretStatus.Success) _ = await fixture.Check();
+        if (outcome == ObservedCall.Accepted) _ = await fixture.Check();
         var capture = await fixture.Source.SealAsync(fixture.Window);
         var attempt = capture.Start!.Attempts.Single();
         await Assert.That(attempt.State).IsEqualTo(Capture.WireState.Pending);
@@ -1123,7 +1123,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var fixture = new Fixture("PurgeDeletedVault");
         fixture.Backend.LoseStart = true;
-        await Assert.That(await fixture.Start() == SecretStatus.Success).IsFalse();
+        await Assert.That(await fixture.Start() == ObservedCall.Accepted).IsFalse();
         await Assert.That(async () => await fixture.Check()).Throws<InvalidOperationException>();
         var capture = await fixture.Source.SealAsync(fixture.Window);
         await Assert.That(capture.Start!.Attempts.Single().State).IsEqualTo(Capture.WireState.Lost);
@@ -1174,7 +1174,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         if (fault == "duplicate") fixture.Backend.Targets.Add(("Azure-AsyncOperation", url));
         if (fault == "mismatch") fixture.Backend.Targets.Add(("Location",
             StatusUrl.Replace(OperationId, Assignment, StringComparison.Ordinal)));
-        await Assert.That(await fixture.Start() == SecretStatus.Success).IsFalse();
+        await Assert.That(await fixture.Start() == ObservedCall.Accepted).IsFalse();
         await Assert.That(async () => await fixture.Check()).Throws<InvalidOperationException>();
         var capture = await fixture.Source.SealAsync(fixture.Window);
         await Assert.That(capture.Start!.Attempts.Single().Valid).IsFalse();
@@ -1283,7 +1283,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
                 request.Uri.Reset(new Uri(uri));
             }
         };
-        await Assert.That(await fixture.Start() == SecretStatus.Success).IsFalse();
+        await Assert.That(await fixture.Start() == ObservedCall.Accepted).IsFalse();
         var capture = await fixture.Source.SealAsync(fixture.Window);
         await Assert.That(fixture.Backend.Requests.Count).IsEqualTo(0);
         await Assert.That(capture.Start!.Attempts.Count).IsEqualTo(0);
@@ -1315,7 +1315,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         else if (fault == "depth") fixture.Backend.StartBody = new string('[', 18) + "0" + new string(']', 18);
         else if (fault == "duplicates") fixture.Backend.StartBody = """{"status":"Succeeded","status":"Failed"}""";
         else fixture.Backend.StartBody = """{"nextLink":"https://attacker.example.test/private"}""";
-        await Assert.That(await fixture.Start() == SecretStatus.Success).IsFalse();
+        await Assert.That(await fixture.Start() == ObservedCall.Accepted).IsFalse();
         var capture = await fixture.Source.SealAsync(fixture.Window);
         await Assert.That(capture.Start!.Terminated).IsTrue();
         await Assert.That(capture.Start.Attempts.All(a => !a.Valid)).IsTrue();
@@ -1338,7 +1338,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         fixture.Backend.BlockAfterCapture = true;
         using var cancellation = new CancellationTokenSource();
         Task? native = null;
-        Task<SecretStatus> invocation = status
+        Task invocation = status
             ? fixture.Check(cancellation.Token, task => native = task)
             : fixture.Start(cancellation.Token, task => native = task);
         try
@@ -1446,7 +1446,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             var status = await fixture.Source.CheckStatusAsync(fixture.Window, fixture.Binding.Selector,
                 result.Value, retained: task => statusTask = task);
             await Assert.That(ReferenceEquals(statusTask, fixture.Window.Status!.SdkTask)).IsTrue();
-            await Assert.That(status).IsEqualTo(await ((Task<SecretStatus>)statusTask!));
+            await Assert.That(status).IsEqualTo(await ((Task<ProvisioningCheck>)statusTask!));
             await Assert.That(fixture.Backend.Requests.Count).IsEqualTo(2);
             await fixture.Source.SealAsync(fixture.Window);
         }
@@ -1481,7 +1481,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             if (cancel)
                 await Assert.That(async () => await task.WaitAsync(TimeSpan.FromSeconds(10))).Throws<OperationCanceledException>();
             else
-                await Assert.That(await task.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(SecretStatus.Success);
+                await Assert.That(await task.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(ObservedCall.Accepted);
             await seal.WaitAsync(TimeSpan.FromSeconds(10));
             await Assert.That(fixture.Window.Start!.Terminated).IsTrue();
             await Assert.That(fixture.Backend.Requests.Count).IsEqualTo(cancel ? 0 : 1);
@@ -1513,12 +1513,12 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             var secondReceipt = secondClient.PrepareReceipt(fixture.Scope, binding.Operation);
             var second = await fixture.Source.StartAsync(secondWindow, binding.Selector, secondClient,
                 fixture.Scope, fixture.Input, secondReceipt);
-            await Assert.That(second.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(second.IsSuccess).IsTrue();
             await Assert.That(first.IsCompleted).IsFalse();
             await Assert.That(fixture.Window.Start!.Attempts.Count).IsEqualTo(0);
             await Assert.That(secondWindow.Start!.Attempts.Count).IsEqualTo(1);
             fixture.Credential.Release.TrySetResult();
-            await Assert.That(await first.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(SecretStatus.Success);
+            await Assert.That(await first.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(ObservedCall.Accepted);
             await Assert.That(fixture.Window.Start.Attempts.Single().Dispatch !=
                 secondWindow.Start.Attempts.Single().Dispatch).IsTrue();
             await Assert.That(ReferenceEquals(fixture.Handle, second.Value)).IsFalse();
@@ -1544,7 +1544,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(ReferenceEquals(originalScope, fixture.Binding.Resource)).IsFalse();
         var result = await fixture.Source.StartAsync(fixture.Window, fixture.Binding.Selector, fixture.Client,
             originalScope, fixture.Input, originalReceipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(originalReceipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(fixture.Receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(fixture.Backend.Requests.Count).IsEqualTo(1);
@@ -1566,7 +1566,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             ? fixture.Client.PrepareReceipt(fixture.Scope, ManagementMutation.CreateOrUpdateVault) : fixture.Receipt;
         if (fault == "used")
         {
-            await Assert.That(await fixture.Start()).IsEqualTo(SecretStatus.Success);
+            await Assert.That(await fixture.Start()).IsEqualTo(ObservedCall.Accepted);
             var binding = fixture.Binding with
             {
                 Selector = fixture.Binding.Selector with { Nonce = Guid.NewGuid() },
@@ -1574,7 +1574,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             };
             var window = fixture.Source.Arm(binding);
             var replay = await fixture.Source.StartAsync(window, binding.Selector, client, scope, fixture.Input, receipt);
-            await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(window.Start!.Attempts.Count).IsEqualTo(0);
             await fixture.Source.SealAsync(window);
         }
@@ -1582,7 +1582,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         {
             var rejected = await fixture.Source.StartAsync(fixture.Window, fixture.Binding.Selector,
                 client, scope, fixture.Input, receipt);
-            await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(fixture.Window.Start!.Attempts.Count).IsEqualTo(0);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         }
@@ -1606,7 +1606,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var fixture = new Fixture(name);
         var result = await fixture.Source.StartAsync(fixture.Window, fixture.Binding.Selector, fixture.Client,
             fixture.Scope, fixture.Input with { StatusOperation = ManagementMutation.UpdateVault }, fixture.Receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(fixture.Backend.Requests.Single().Method).IsEqualTo(fixture.Backend.ExpectedMethod);
         await fixture.Source.SealAsync(fixture.Window);
     }
@@ -1651,7 +1651,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             other.Handle!)).Throws<InvalidOperationException>();
         await Assert.That(fixture.Window.Status).IsNull();
         fixture.Window.Continuation = StatusUrl.Replace(OperationId, Assignment, StringComparison.Ordinal);
-        await Assert.That(await fixture.Check()).IsEqualTo(SecretStatus.Pending);
+        await Assert.That((await fixture.Check())?.Value).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(fixture.Backend.Requests.Last().Path).IsEqualTo(new Uri(StatusUrl).AbsolutePath);
         await Assert.That(other.Backend.Requests.Count).IsEqualTo(1);
         await fixture.Source.SealAsync(fixture.Window);
@@ -1679,7 +1679,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var fixture = new Fixture(status ? "PurgeDeletedVault" : "CreateOrUpdateVault");
         if (status) { fixture.AsyncStart(); await fixture.Start(); }
         fixture.Backend.BlockBody = true;
-        Task<SecretStatus> task = status ? fixture.Check() : fixture.Start();
+        Task task = status ? fixture.Check() : fixture.Start();
         var first = new DisposalProbe(true);
         var second = new DisposalProbe(false);
         try
@@ -1771,7 +1771,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             var actual = await retained.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await Assert.That(actual.IsCompleted).IsFalse();
             if (originalReceipt)
-                await Assert.That((await nested!.WaitAsync(TimeSpan.FromSeconds(10))).Status).IsEqualTo(SecretStatus.Invalid);
+                await Assert.That((await nested!.WaitAsync(TimeSpan.FromSeconds(10))).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             sealing = fixture.Source.SealAsync(fixture.Window);
             await Assert.That(sealing.IsCompleted).IsFalse();
             await Assert.That(fixture.Backend.Requests.Count).IsEqualTo(1);
@@ -1798,14 +1798,14 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         fixture.Backend.StartStatus = 200;
         fixture.Backend.StartBody = """{"status":"InProgress"}""";
         fixture.Backend.StatusBody = """{"status":"Succeeded"}""";
-        await Assert.That(await fixture.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await fixture.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(fixture.Source.TryGetStatusTarget(fixture.Window, fixture.Binding, out var target)).IsTrue();
         Task? originalStatusTask = null;
         var status = await fixture.Check(retained: task => originalStatusTask = task);
         var captured = await fixture.Source.SealAsync(fixture.Window);
         var reads = trace!.Requests.Where(r => r.Method == RequestMethod.Get).ToArray();
         await Assert.That(fixture.Source.OwnsStatusTarget(target!, fixture.Binding)).IsTrue();
-        await Assert.That(status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((status)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(fixture.Handle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(captured.Start!.Attempts.Single().State).IsEqualTo(Capture.WireState.Pending);
         await Assert.That(reads.Length).IsEqualTo(0);
@@ -2050,7 +2050,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             if (Binding.Resource is not NotificationScope) Backend.Targets.Add(("Azure-AsyncOperation", target));
             Backend.StatusPath = new Uri(target).AbsolutePath;
         }
-        internal async Task<SecretStatus> Start(CancellationToken token = default, Action<Task>? retained = null)
+        internal async Task<ObservedCall> Start(CancellationToken token = default, Action<Task>? retained = null)
         {
             if (statusFailedPurgeCancellation)
                 PendingClock ??= Source.EnrollStatusFailedPurgeCancellation(Window, Binding, Client, (DeletedVaultScope)Scope,
@@ -2152,9 +2152,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
                 : await Source.StartAsync(Window, Binding.Selector, Client, Scope, Input, Receipt, token, retained,
                     statusPrivateDeleteSelectedProfile: statusPrivateDeleteSelected);
             if (result.IsSuccess) Handle = result.Value;
-            return result.Status;
+            return result.ToObservation();
         }
-        internal Task<SecretStatus> Check(CancellationToken token = default, Action<Task>? retained = null) =>
+        internal Task<ProvisioningCheck> Check(CancellationToken token = default, Action<Task>? retained = null) =>
             statusDeniedVaultRecover
                 ? Source.CheckStatusDeniedVaultRecoverAsync(Window, Binding.Selector, Handle!, token, retained)
                 : statusDeniedVaultUpdate
@@ -2182,7 +2182,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
                 : statusFailedPurge
                 ? Source.CheckStatusFailedPurgeAsync(Window, Binding.Selector, Handle!, token, retained).AsTask()
                 : Source.CheckStatusAsync(Window, Binding.Selector, Handle!, token, retained);
-        private async Task<SecretStatus> CheckUnknownCancellation(CancellationToken token, Action<Task>? retained)
+        private async Task<ProvisioningCheck> CheckUnknownCancellation(CancellationToken token, Action<Task>? retained)
         {
             if (UnknownCanceledTask is null && !token.IsCancellationRequested) await CancelUnknownCheck();
             return await Source.CheckStatusAsync(Window, Binding.Selector, Handle!, token, retained).ConfigureAwait(false);

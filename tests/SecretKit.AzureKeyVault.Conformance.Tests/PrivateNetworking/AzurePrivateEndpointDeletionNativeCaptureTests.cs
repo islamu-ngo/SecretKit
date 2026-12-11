@@ -23,9 +23,9 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
     public async Task OriginalEndpointDeletionNeedsItsActualExplicitNativeCompletion(int status, bool asynchronous)
     {
         await using var f = new Fixture(status, asynchronous);
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetDeletionProof(f.Window, f.Binding, out _)).IsFalse();
-        await Assert.That(await f.Source.CheckDeleteStatusAsync(f.Window, f.Binding)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Source.CheckDeleteStatusAsync(f.Window, f.Binding)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetDeletionProof(f.Window, f.Binding, out var proof)).IsTrue();
         await Assert.That(f.Source.OwnsDeletionProof(proof!, f.Window, f.Binding, f.Dispatch)).IsTrue();
         await Assert.That(f.Source.OwnsDeletionProof(proof!, f.Window, f.Binding, Guid.NewGuid())).IsFalse();
@@ -53,8 +53,8 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
             if (f.Admissions != 1) throw new InvalidOperationException("controlled-premature-send");
             return Task.CompletedTask;
         };
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await f.Source.CheckDeleteStatusAsync(f.Window, f.Binding)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That(await f.Source.CheckDeleteStatusAsync(f.Window, f.Binding)).IsEqualTo(ObservedCall.Accepted);
     }
 
     [Test]
@@ -81,8 +81,8 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
             .Throws<InvalidOperationException>();
         await Assert.That(async () => await f.Source.StartDeleteAsync(f.Window, f.Binding with { }, () => f.Dispatch))
             .Throws<InvalidOperationException>();
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await f.Source.CheckDeleteStatusAsync(f.Window, f.Binding)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That(await f.Source.CheckDeleteStatusAsync(f.Window, f.Binding)).IsEqualTo(ObservedCall.Accepted);
         var forged = C.DeletionProof.Create(f.Binding, f.Dispatch);
         await Assert.That(f.Source.OwnsDeletionProof(forged, f.Window, f.Binding, f.Dispatch)).IsFalse();
         await Assert.That(f.Source.TryGetDeletionProof(f.Window, f.Binding, out var original)).IsTrue();
@@ -96,8 +96,8 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
         await using var other = new Fixture();
         await Assert.That(async () => await f.Source.StartDeleteAsync(other.Window, other.Binding, () => f.Dispatch))
             .Throws<InvalidOperationException>();
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await f.Source.CheckDeleteStatusAsync(f.Window, f.Binding)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That(await f.Source.CheckDeleteStatusAsync(f.Window, f.Binding)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetDeletionProof(f.Window, f.Binding, out var proof)).IsTrue();
         await Assert.That(other.Source.OwnsDeletionProof(proof!, other.Window, other.Binding, f.Dispatch)).IsFalse();
         await Assert.That(other.Native.Requests.Count).IsEqualTo(0);
@@ -143,8 +143,8 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
             return Task.CompletedTask;
         };
         var start = await f.Start();
-        if (start == SecretStatus.Success)
-            await Assert.That(await f.Source.CheckDeleteStatusAsync(f.Window, f.Binding)).IsNotEqualTo(SecretStatus.Success);
+        if (start == ObservedCall.Accepted)
+            await Assert.That(await f.Source.CheckDeleteStatusAsync(f.Window, f.Binding)).IsNotEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetDeletionProof(f.Window, f.Binding, out _)).IsFalse();
         await Assert.That(f.Native.Requests.Count(r => r.Method == "DELETE")).IsLessThanOrEqualTo(1);
     }
@@ -188,7 +188,7 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
             await Assert.That(close.IsCompleted || start.IsCompleted).IsFalse();
         }
         finally { resume.TrySetResult(); }
-        await Assert.That(await start.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(await start.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await close!.WaitAsync(TimeSpan.FromSeconds(10));
         await Assert.That(f.Source.TryGetDeletionProof(f.Window, f.Binding, out _)).IsFalse();
     }
@@ -200,7 +200,7 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
     public async Task InterruptedDeletionStatusWaitsForTheOriginalUncooperativeStatusTask(string kind)
     {
         await using var f = new Fixture(202, true);
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -227,7 +227,7 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
             await Assert.That(async () => await status.WaitAsync(TimeSpan.FromSeconds(10))).Throws<OperationCanceledException>();
         else
         {
-            await Assert.That(await status.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(SecretStatus.Unavailable);
+            await Assert.That(await status.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
             await close!.WaitAsync(TimeSpan.FromSeconds(10));
         }
         await Assert.That(f.Source.TryGetDeletionProof(f.Window, f.Binding, out _)).IsFalse();
@@ -250,7 +250,7 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
             await Assert.That(f.Native.Requests.Count).IsEqualTo(0);
         }
         finally { credential.Resume.TrySetResult(); }
-        await Assert.That(await start.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(await start.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await close!.WaitAsync(TimeSpan.FromSeconds(10));
         await Assert.That(f.Native.Requests.Count).IsEqualTo(0);
     }
@@ -278,7 +278,7 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
             await Assert.That(body.Buffer!.Any(b => b != 0)).IsTrue();
         }
         finally { body.Resume.TrySetResult(); }
-        await Assert.That(await status.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(await status.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await close!.WaitAsync(TimeSpan.FromSeconds(10));
         await Assert.That(body.Buffer!.All(b => b == 0)).IsTrue();
         await Assert.That(f.Source.TryGetDeletionProof(f.Window, f.Binding, out _)).IsFalse();
@@ -344,7 +344,7 @@ public sealed class AzurePrivateEndpointDeletionNativeCaptureTests
             Source = new(new("endpoint-cleanup", credential ?? Native.Credential, Native.Transport), Bounds, Clock);
             Window = Source.ArmDelete(Binding);
         }
-        internal ValueTask<SecretStatus> Start() =>
+        internal ValueTask<ObservedCall> Start() =>
             Source.StartDeleteAsync(Window, Binding, () => { Admissions++; return Dispatch; });
         public async ValueTask DisposeAsync()
         {

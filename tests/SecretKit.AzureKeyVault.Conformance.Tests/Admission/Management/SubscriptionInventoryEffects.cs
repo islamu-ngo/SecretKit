@@ -121,9 +121,9 @@ internal static class SubscriptionInventoryEffects
         ManagementAdmission.Require(!transport.Invalid && receipts.Count > 0 && (scenario switch
         {
             "denied-authority" => receipts is [{ Status: 403 }] &&
-                result is { Status: SecretStatus.Denied, Complete: false, Items.Count: 0 },
+                result is { Error.Category: SecretErrorCategory.Denied, Complete: false, Items.Count: 0 },
             "cancellation-boundary" => receipts is [{ Status: 200 }] && canceled && result is null,
-            _ => receipts.All(r => r.Status == 200) && result is { Status: SecretStatus.Success, Complete: true }
+            _ => receipts.All(r => r.Status == 200) && result is { IsSuccess: true, Complete: true }
         }), NativeFailure.ContractMismatch);
 
         var completed = selection.Time.GetUtcNow();

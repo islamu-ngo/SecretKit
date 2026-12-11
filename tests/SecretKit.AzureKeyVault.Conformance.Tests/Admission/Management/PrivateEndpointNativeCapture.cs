@@ -167,7 +167,7 @@ internal sealed class PrivateEndpointNativeCapture : IAsyncDisposable
         }
     }
 
-    internal async ValueTask<SecretStatus> StartDeleteAsync(DeleteWindow window, Binding binding,
+    internal async ValueTask<ObservedCall> StartDeleteAsync(DeleteWindow window, Binding binding,
         Func<Guid> admitBeforeStart, CancellationToken cancellationToken = default)
     {
         DeleteRegistration registration;
@@ -238,10 +238,10 @@ internal sealed class PrivateEndpointNativeCapture : IAsyncDisposable
             registration.Accepted = accepted;
         }
         if (!accepted) ClearInitial(registration);
-        return accepted ? SecretStatus.Success : SecretStatus.Unavailable;
+        return accepted ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Unavailable);
     }
 
-    internal async ValueTask<SecretStatus> CheckDeleteStatusAsync(DeleteWindow window, Binding binding,
+    internal async ValueTask<ObservedCall> CheckDeleteStatusAsync(DeleteWindow window, Binding binding,
         CancellationToken cancellationToken = default)
     {
         DeleteRegistration registration;
@@ -291,7 +291,7 @@ internal sealed class PrivateEndpointNativeCapture : IAsyncDisposable
             succeeded &= Eligible(registration) && invocation.Drained.Task.IsCompletedSuccessfully;
             if (succeeded) registration.DeleteProof = DeletionProof.Create(binding, registration.Dispatch);
         }
-        return succeeded ? SecretStatus.Success : SecretStatus.Unavailable;
+        return succeeded ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Unavailable);
     }
 
     internal bool TryGetDeletionProof(DeleteWindow window, Binding binding,
@@ -318,7 +318,7 @@ internal sealed class PrivateEndpointNativeCapture : IAsyncDisposable
         proof is not null && originalDispatch != Guid.Empty && TryGetDeletionProof(window, binding, out var original) &&
         ReferenceEquals(original, proof) && original.Dispatch == originalDispatch;
 
-    internal async ValueTask<SecretStatus> StartAsync(Window window, Binding binding,
+    internal async ValueTask<ObservedCall> StartAsync(Window window, Binding binding,
         Func<Guid> admitBeforeStart, CancellationToken cancellationToken = default)
     {
         Registration registration;
@@ -409,10 +409,10 @@ internal sealed class PrivateEndpointNativeCapture : IAsyncDisposable
             registration.Accepted = accepted;
         }
         if (!accepted) ClearInitial(registration);
-        return accepted ? SecretStatus.Success : SecretStatus.Unavailable;
+        return accepted ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Unavailable);
     }
 
-    internal async ValueTask<SecretStatus> CheckStatusAsync(Window window, Binding binding,
+    internal async ValueTask<ObservedCall> CheckStatusAsync(Window window, Binding binding,
         CancellationToken cancellationToken = default)
     {
         Registration registration;
@@ -472,7 +472,7 @@ internal sealed class PrivateEndpointNativeCapture : IAsyncDisposable
             succeeded &= Eligible(registration) && invocation.Drained.Task.IsCompletedSuccessfully;
             if (succeeded) registration.Proof = CreationProof.Create(binding, registration.Dispatch);
         }
-        return succeeded ? SecretStatus.Success : SecretStatus.Unavailable;
+        return succeeded ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Unavailable);
     }
 
     internal bool TryGetCreationProof(Window window, Binding binding,

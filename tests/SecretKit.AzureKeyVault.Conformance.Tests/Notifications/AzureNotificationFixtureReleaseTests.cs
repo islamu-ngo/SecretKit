@@ -490,7 +490,7 @@ public sealed class AzureNotificationFixtureReleaseTests
                             fault == "denied-read-foreign-baseline" ? Guid.Empty : Original!.Nonce,
                             subscriptionId, "source", preparedAt.AddSeconds(3), preparedAt.AddSeconds(3),
                             [new("owned-notification", NotificationDestinationKind.WebHook, NativeProvisioningState.Succeeded,
-                                SecretStatus.Success, IsDeniedRead ? configuration :
+                                ObservedCall.Accepted, IsDeniedRead ? configuration :
                                     configuration with { EndpointUrl = "https://owned.invalid/baseline" })],
                             [], [], [], [], [], []));
                     }
@@ -507,7 +507,7 @@ public sealed class AzureNotificationFixtureReleaseTests
                         }),
                         [new("owned-notification", NotificationDestinationKind.WebHook,
                             fault == "denied-read-changed" ? NativeProvisioningState.Failed : NativeProvisioningState.Succeeded,
-                            SecretStatus.Success, configuration)], [],
+                            ObservedCall.Accepted, configuration)], [],
                         [new("selected-event", "selected", "owned-notification", Vault,
                             configuration.Events.Single(),
                             preparedAt.AddSeconds(fault switch
@@ -637,7 +637,7 @@ public sealed class AzureNotificationFixtureReleaseTests
             }
             return new(leaseId, Original!.Nonce, subscriptionId, "source", preparedAt.AddSeconds(7), preparedAt.AddSeconds(6),
                 [new("owned-notification", NotificationDestinationKind.Unknown, NativeProvisioningState.Unknown,
-                    SecretStatus.Absent, null)], [], [], ["wrong", "selected"],
+                    ObservedCall.Rejected(SecretErrorCategory.Absent), null)], [], [], ["wrong", "selected"],
                 attempts.Select(attempt => attempt.NativeRequestId).ToArray(), [], exclusions.ToArray());
         }
 

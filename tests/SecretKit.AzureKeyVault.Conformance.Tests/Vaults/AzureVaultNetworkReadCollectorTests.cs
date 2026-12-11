@@ -56,8 +56,8 @@ public sealed class AzureVaultNetworkReadCollectorTests
             binding = binding with { Original = binding.Original with { Selector = binding.Original.Selector with { Variant = variant } } };
             var result = await f.Collect(binding);
             await Assert.That(result.Binding).IsEqualTo(binding);
-            await Assert.That(result.PrivateRead.Status).IsEqualTo(SecretStatus.Success);
-            await Assert.That(result.PublicRead.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.PrivateRead.Status).IsEqualTo(ObservedCall.Accepted);
+            await Assert.That(result.PublicRead.Status).IsEqualTo(ObservedCall.Accepted);
             await Assert.That(result.PrivateRead.CanarySha256).IsEqualTo(Digest);
             await Assert.That(result.PublicRead.CanarySha256).IsEqualTo(Digest);
             await Assert.That(result.PrivateRead.NativeRequestIds.Single()).IsEqualTo("private-request");
@@ -103,8 +103,8 @@ public sealed class AzureVaultNetworkReadCollectorTests
 
         static async Task Check(C.Read read, int status, string request)
         {
-            await Assert.That(read.Status).IsEqualTo(status == 200 ? SecretStatus.Success :
-                status == 403 ? SecretStatus.Denied : SecretStatus.Absent);
+            await Assert.That(read.Status).IsEqualTo(status == 200 ? ObservedCall.Accepted :
+                status == 403 ? ObservedCall.Rejected(SecretErrorCategory.Denied) : ObservedCall.Rejected(SecretErrorCategory.Absent));
             await Assert.That(read.CanarySha256).IsEqualTo(status == 200 ? Digest : null);
             await Assert.That(read.NativeRequestIds.Single()).IsEqualTo(request);
             await Assert.That(read.Failure).IsEqualTo(C.Failure.None);
@@ -157,7 +157,7 @@ public sealed class AzureVaultNetworkReadCollectorTests
         };
         await Assert.That(async () => await f.Source.CollectAsync(window, changed)).Throws<InvalidOperationException>();
         await Assert.That(f.Private.Requests.Count + f.Public.Requests.Count).IsEqualTo(0);
-        await Assert.That((await f.Source.CollectAsync(window, b)).PrivateRead.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.CollectAsync(window, b)).PrivateRead.Status).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(async () => await f.Source.CollectAsync(window, b)).Throws<InvalidOperationException>();
     }
 
@@ -278,10 +278,10 @@ public sealed class AzureVaultNetworkReadCollectorTests
         using var f = new Fixture();
         f.Private.Fault = fault;
         var result = await f.Collect(Binding());
-        await Assert.That(result.PrivateRead.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.PrivateRead.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(result.PrivateRead.CanarySha256).IsNull();
         await Assert.That(result.PrivateRead.NativeRequestIds.Count).IsEqualTo(0);
-        await Assert.That(result.PublicRead.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.PublicRead.Status).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.PublicRead.CanarySha256).IsEqualTo(Digest);
         await Assert.That(f.Private.Requests.Count).IsEqualTo(1);
         await Assert.That(f.Private.LastStream is null || f.Private.LastStream.Disposed).IsTrue();
@@ -305,10 +305,10 @@ public sealed class AzureVaultNetworkReadCollectorTests
         f.Private.Status = status;
         f.Private.Fault = fault;
         var result = await f.Collect(Binding());
-        await Assert.That(result.PrivateRead.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.PrivateRead.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(result.PrivateRead.NativeRequestIds.Count).IsEqualTo(0);
         await Assert.That(result.PrivateRead.CanarySha256).IsNull();
-        await Assert.That(result.PublicRead.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.PublicRead.Status).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Private.Requests.Count).IsEqualTo(1);
     }
 
@@ -320,10 +320,10 @@ public sealed class AzureVaultNetworkReadCollectorTests
         using var f = new Fixture(sharedCredential);
         f.Public.Throw = true;
         var result = await f.Collect(Binding());
-        await Assert.That(result.PrivateRead.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.PrivateRead.Status).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.PrivateRead.CanarySha256).IsEqualTo(Digest);
         await Assert.That(result.PrivateRead.NativeRequestIds.Single()).IsEqualTo("private-request");
-        await Assert.That(result.PublicRead.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.PublicRead.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(result.PublicRead.CanarySha256).IsNull();
         await Assert.That(result.PublicRead.NativeRequestIds.Count).IsEqualTo(0);
         await Assert.That(f.Private.Disposed || f.Public.Disposed || f.PrivateCredential.Disposed || f.PublicCredential.Disposed).IsFalse();
@@ -344,8 +344,8 @@ public sealed class AzureVaultNetworkReadCollectorTests
         var window = f.Source.Arm(b);
         Move(f.Clock, mode);
         var result = await f.Source.CollectAsync(window, b);
-        await Assert.That(result.PrivateRead.Status).IsEqualTo(SecretStatus.Unavailable);
-        await Assert.That(result.PublicRead.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.PrivateRead.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
+        await Assert.That(result.PublicRead.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(f.PrivateCredential.Calls + f.PublicCredential.Calls).IsEqualTo(0);
         await Assert.That(f.Private.Requests.Count + f.Public.Requests.Count).IsEqualTo(0);
     }
@@ -360,8 +360,8 @@ public sealed class AzureVaultNetworkReadCollectorTests
         using var f = new Fixture();
         f.PrivateCredential.BeforeReturn = () => Move(f.Clock, mode);
         var result = await f.Collect(Binding());
-        await Assert.That(result.PrivateRead.Status).IsEqualTo(SecretStatus.Unavailable);
-        await Assert.That(result.PublicRead.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.PrivateRead.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
+        await Assert.That(result.PublicRead.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(f.PrivateCredential.Calls).IsEqualTo(1);
         await Assert.That(f.Private.Requests.Count + f.Public.Requests.Count).IsEqualTo(0);
     }
@@ -409,7 +409,7 @@ public sealed class AzureVaultNetworkReadCollectorTests
         if (deadline)
         {
             var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
-            await Assert.That(result!.PrivateRead.Status).IsEqualTo(SecretStatus.Unavailable);
+            await Assert.That(result!.PrivateRead.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         }
         else await Assert.That(async () => await pending.WaitAsync(TimeSpan.FromSeconds(5))).Throws<OperationCanceledException>();
         await gate.Exited.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -484,7 +484,7 @@ public sealed class AzureVaultNetworkReadCollectorTests
         await Check(actual!);
         f.Private.Throw = true;
         var unavailable = await f.Collect(Binding());
-        await Assert.That(unavailable.PrivateRead.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(unavailable.PrivateRead.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(JsonSerializer.Serialize(unavailable)).IsEqualTo("{}");
 
         static async Task Check(Exception error)
@@ -510,8 +510,8 @@ public sealed class AzureVaultNetworkReadCollectorTests
         await Assert.That(warmer.Private.Requests.Count).IsEqualTo(2);
         using var f = new Fixture();
         var result = await f.Collect(Binding());
-        await Assert.That(result.PrivateRead.Status).IsEqualTo(SecretStatus.Success);
-        await Assert.That(result.PublicRead.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.PrivateRead.Status).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That(result.PublicRead.Status).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.PrivateCredential.Calls).IsEqualTo(1);
         await Assert.That(f.PublicCredential.Calls).IsEqualTo(1);
         await Assert.That(f.PrivateCredential.LastTenant).IsNull();

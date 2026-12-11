@@ -157,7 +157,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         await using var f = new ReadServiceFixture();
         var lease = await f.PrepareAndBaseline();
-        await Assert.That((await f.Start(lease)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Start(lease)).IsSuccess).IsTrue();
         await Assert.That(async () => await f.Start(lease)).Throws<InvalidOperationException>();
         await Assert.That(f.SelectedGets).IsEqualTo(1);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
@@ -173,7 +173,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             new(new(new(Subscription), "fixture-group"), "foreign-read-vault"), default))
             .Throws<InvalidOperationException>();
         await Assert.That(f.SelectedGets).IsEqualTo(0);
-        await Assert.That((await f.Start(lease)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Start(lease)).IsSuccess).IsTrue();
         await Assert.That(f.SelectedGets).IsEqualTo(1);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
     }

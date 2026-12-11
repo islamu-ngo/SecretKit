@@ -43,7 +43,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(async () => await f.Source.CheckStatusAsync(f.Window, f.Binding.Selector,
             other.Handle!, default, t => foreign = t)).Throws<InvalidOperationException>();
         await Assert.That(foreign is null).IsTrue();
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
         await f.Source.SealAsync(f.Window);
         await other.Source.SealAsync(other.Window);
@@ -54,18 +54,18 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var f = new Fixture("UpdatePrivateConnection", boundary: "independent-effect", statusPrivateUpdateIndependent: true);
         Task? start = null, check = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(f.Source.TryGetStatusPrivateConnectionUpdateIndependentStart(f.Window, f.Binding, f.Client,
             (PrivateConnectionScope)f.Scope, f.Receipt, start!, f.Handle, out _)).IsTrue();
-        await Assert.That(await f.Check(retained: t => check = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check(retained: t => check = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Source.TryGetStatusPrivateConnectionUpdateIndependentCompletion(f.Window, f.Binding, f.Client,
             (PrivateConnectionScope)f.Scope, f.Receipt, start!, f.Handle, check!, out var proof)).IsTrue();
         await Assert.That(f.Source.OwnsStatusPrivateConnectionUpdateIndependentCompletion(proof!, f.Window, f.Binding, f.Client,
             (PrivateConnectionScope)f.Scope, f.Receipt, start!, f.Handle, check!)).IsTrue();
-        var foreign = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        foreign.SetResult(SecretStatus.Success);
+        var foreign = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        foreign.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(ReferenceEquals(check, foreign.Task)).IsFalse();
         await Assert.That(f.Source.TryGetStatusPrivateConnectionUpdateIndependentCompletion(f.Window, f.Binding, f.Client,
             (PrivateConnectionScope)f.Scope, f.Receipt, start!, f.Handle, foreign.Task, out _)).IsFalse();

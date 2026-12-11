@@ -48,7 +48,7 @@ internal sealed class ManagementOperationStatusCollector
         internal required string Identity { get; init; }
         internal string ApiRevision => Binding.ApiRevision;
         internal required Failure Failure { get; init; }
-        internal required SecretStatus Status { get; init; }
+        internal required ObservedCall Status { get; init; }
         internal required NativeProvisioningState OperationState { get; init; }
         internal required int? HttpStatus { get; init; }
         internal required string? NativeRequestId { get; init; }
@@ -285,9 +285,8 @@ internal sealed class ManagementOperationStatusCollector
                 HttpStatus = httpStatus,
                 NativeRequestId = requestId,
                 OperationState = state,
-                Status = failure == Failure.Denied ? SecretStatus.Denied : failure != Failure.None ? SecretStatus.Unavailable :
-                    state == NativeProvisioningState.Succeeded ? SecretStatus.Success :
-                    state == NativeProvisioningState.Pending ? SecretStatus.Pending : SecretStatus.Unknown
+                Status = failure == Failure.Denied ? ObservedCall.Rejected(SecretErrorCategory.Denied) : failure != Failure.None ? ObservedCall.Rejected(SecretErrorCategory.Unavailable) :
+                    state is NativeProvisioningState.Succeeded or NativeProvisioningState.Pending ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Unknown)
             };
         }
     }

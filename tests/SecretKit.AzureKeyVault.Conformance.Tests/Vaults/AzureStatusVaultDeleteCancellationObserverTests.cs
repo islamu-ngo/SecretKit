@@ -20,7 +20,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(tap.Checks.Count).IsEqualTo(2);
         await Assert.That(tap.Checks[0].Canceled && tap.Checks[0].Task.IsCanceled).IsTrue();
         await Assert.That(tap.Checks[1].Canceled).IsFalse();
-        await Assert.That(tap.Checks[1].Task.Result).IsEqualTo(SecretStatus.Success);
+        await Assert.That((tap.Checks[1].Task.Result)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(ReferenceEquals(tap.Checks[0].Task, tap.Checks[1].Task)).IsFalse();
         await Assert.That(tap.Checks.All(c => ReferenceEquals(c.Handle, tap.Start.Result.Value))).IsTrue();
         await Assert.That(tap.StartReceipt).IsEqualTo(DispatchEvidence.Applied);
@@ -156,8 +156,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             lease.Facts.LeaseId, row.ActiveDispatch, new Service.StatusVaultDeleteCancellationSettlement(f.Source, row.ActiveDispatch)))
             .Throws<InvalidOperationException>();
         await Assert.That(f.Native.Read().Resources.Single(r => r.Id == row.Id).ActiveDispatch).IsEqualTo(row.ActiveDispatch);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Native.Read().Idle).IsTrue();
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
         await Assert.That(f.SelectedDeletes).IsEqualTo(1);
@@ -192,7 +191,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         internal Task<SecretOutcome<ManagementOperation>>? Start;
         internal ManagementReceipt? Receipt;
         internal DispatchEvidence? StartReceipt;
-        internal readonly List<(ManagementOperation Handle, Task<SecretStatus> Task, bool Canceled)> Checks = [];
+        internal readonly List<(ManagementOperation Handle, Task<ProvisioningCheck> Task, bool Canceled)> Checks = [];
         public async ValueTask<SecretOutcome<ManagementOperation>> RunStartAsync(FixtureSelector selector,
             VaultAdministration client, ManagementScope scope, ManagementMutation operation, Op.Input input,
             ManagementReceipt receipt, CancellationToken token)
@@ -203,7 +202,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             StartReceipt = receipt.Evidence;
             return result;
         }
-        public ValueTask<SecretStatus> RunCheckStatusAsync(FixtureSelector selector, ManagementOperation handle,
+        public ValueTask<ProvisioningCheck> RunCheckStatusAsync(FixtureSelector selector, ManagementOperation handle,
             CancellationToken token)
         {
             var task = source.RunCheckStatusAsync(selector, handle, token).AsTask();

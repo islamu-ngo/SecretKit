@@ -106,14 +106,13 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await using var f = new OriginalPrivateUpdateFixture(variant);
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
-        await Assert.That(started.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(started.IsSuccess).IsTrue();
         await Assert.That(started.Value!.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await f.Post(lease);
         int reads = f.PrivateReads + f.PublicReads;
         await f.Post(lease);
         await Assert.That(f.PrivateReads + f.PublicReads).IsEqualTo(reads);
-        await Assert.That(await f.Source.CompleteUpdatePrivateConnectionAsync(f.Native.Selector, started.Value, default))
-            .IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.CompleteUpdatePrivateConnectionAsync(f.Native.Selector, started.Value, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.SelectedGets).IsEqualTo(0);
         await Assert.That(f.SelectedPuts).IsEqualTo(1);
         await Assert.That(f.SelectedCredentialCalls).IsEqualTo(1);
@@ -130,7 +129,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await using var f = new OriginalPrivateUpdateFixture(variant);
         var lease = await f.PrepareAndBaseline();
         var result = await f.Start(lease);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(f.Tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(f.SelectedCredentialCalls).IsEqualTo(0);
         await Assert.That(f.SelectedPuts + f.SelectedGets).IsEqualTo(0);
@@ -255,8 +254,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         int reads = f.PrivateReads + f.PublicReads, requests = f.Endpoint!.Requests.Count;
         if (mode == "retry")
         {
-            await Assert.That(await f.Source.CompleteUpdatePrivateConnectionAsync(f.Native.Selector, started.Value!, default))
-                .IsEqualTo(SecretStatus.Success);
+            await Assert.That((await f.Source.CompleteUpdatePrivateConnectionAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
             await Assert.That(f.PrivateReads + f.PublicReads).IsEqualTo(reads);
             await Assert.That(f.Endpoint.Requests.Count).IsEqualTo(requests);
             RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
@@ -830,7 +828,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         {
             internal ManagementReceipt? Receipt;
             internal int Completions;
-            internal SecretStatus? DeleteStart, DeleteCompletion;
+            internal ObservedCall? DeleteStart, DeleteCompletion;
             internal ManagementOperation? DeleteHandle;
             public ValueTask<SecretOutcome<ManagementOperation>> RunUpdatePrivateConnectionAsync(FixtureSelector selector,
                 VaultAdministration client, PrivateConnectionScope scope, PrivateConnectionState state, ManagementReceipt receipt,
@@ -839,7 +837,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 Receipt = receipt;
                 return source.RunUpdatePrivateConnectionAsync(selector, client, scope, state, receipt, cancellationToken);
             }
-            public ValueTask<SecretStatus> CompleteUpdatePrivateConnectionAsync(FixtureSelector selector,
+            public ValueTask<ProvisioningCheck> CompleteUpdatePrivateConnectionAsync(FixtureSelector selector,
                 ManagementOperation originalHandle, CancellationToken cancellationToken)
             {
                 Completions++;
@@ -850,16 +848,16 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             {
                 Receipt = receipt;
                 var result = await source.RunDeletePrivateConnectionAsync(selector, client, scope, receipt, cancellationToken);
-                DeleteStart = result.Status;
+                DeleteStart = result.ToObservation();
                 DeleteHandle = result.IsSuccess ? result.Value : null;
                 return result;
             }
-            public async ValueTask<SecretStatus> CompleteDeletePrivateConnectionAsync(FixtureSelector selector,
+            public async ValueTask<ProvisioningCheck> CompleteDeletePrivateConnectionAsync(FixtureSelector selector,
                 ManagementOperation originalHandle, CancellationToken cancellationToken)
             {
                 Completions++;
                 var result = await source.CompleteDeletePrivateConnectionAsync(selector, originalHandle, cancellationToken);
-                DeleteCompletion = result;
+                DeleteCompletion = result.ToObservation();
                 return result;
             }
         }

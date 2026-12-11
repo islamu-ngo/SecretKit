@@ -144,7 +144,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That((await f.RunOriginal(tap)).Passed).IsTrue();
         await Assert.That(tap.Checks.Count).IsEqualTo(1);
         await Assert.That(tap.Checks[0].Canceled).IsFalse();
-        await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Success);
+        await Assert.That((tap.Checks[0].Task.Result)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(tap.Checks.All(c => ReferenceEquals(c.Handle, tap.Start!.Result.Value))).IsTrue();
         await Assert.That(tap.StartReceipt).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -452,8 +452,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
 
     private static async Task FinishPrivateUpdateIndependent(PurgeServiceFixture f, ManagementOperation handle)
     {
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, default))
-            .IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
     }
 
     [Test]

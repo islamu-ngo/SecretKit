@@ -47,7 +47,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
     public async Task ActualInstalledStartsKeepOperationAndRevisionWithoutInventingTargets(string operation, bool eligible)
     {
         using var f = new Fixture(operation);
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         bool issued = f.Source.TryGetStatusTarget(f.NativeWindow, f.Binding, out var target);
         await Assert.That(issued).IsEqualTo(eligible);
         if (!eligible)
@@ -102,9 +102,9 @@ public sealed class AzureManagementOperationStatusCollectorTests
         await Assert.That(result.OperationState).IsEqualTo(native);
         await Assert.That(result.Status).IsEqualTo(native switch
         {
-            NativeProvisioningState.Succeeded => SecretStatus.Success,
-            NativeProvisioningState.Pending => SecretStatus.Pending,
-            _ => SecretStatus.Unknown
+            NativeProvisioningState.Succeeded => ObservedCall.Accepted,
+            NativeProvisioningState.Pending => ObservedCall.Accepted,
+            _ => ObservedCall.Rejected(SecretErrorCategory.Unknown)
         });
         await Assert.That(result.Terminal).IsEqualTo(native is NativeProvisioningState.Succeeded or
             NativeProvisioningState.Failed or NativeProvisioningState.Canceled);
@@ -169,7 +169,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
         f.ReadState.Body = NotificationBody("Succeeded");
         var result = await f.Read(target);
         await Assert.That(result.OperationState).IsEqualTo(NativeProvisioningState.Unknown);
-        await Assert.That(result.Status == SecretStatus.Success || result.Terminal).IsFalse();
+        await Assert.That(result.Status == ObservedCall.Accepted || result.Terminal).IsFalse();
     }
 
     [Test]
@@ -178,9 +178,9 @@ public sealed class AzureManagementOperationStatusCollectorTests
         using var f = new Fixture("CreateOrUpdateVault");
         f.StartState.Status = 202;
         f.StartState.Body = "";
-        await Assert.That(await f.Start() == SecretStatus.Success).IsFalse();
+        await Assert.That(await f.Start() == ObservedCall.Accepted).IsFalse();
         var invocation = f.NativeWindow.Start ?? throw new InvalidOperationException("missing-native-invocation");
-        invocation.Outcome = SecretStatus.Success;
+        invocation.Outcome = ObservedCall.Accepted;
         invocation.HasNativeHandle = true;
         await Assert.That(f.Source.TryGetStatusTarget(f.NativeWindow, f.Binding, out _)).IsFalse();
     }
@@ -190,7 +190,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
     {
         using var f = new Fixture("UpdatePrivateConnection");
         var target = await f.Target();
-        await Assert.That(await f.Source.CheckStatusAsync(f.NativeWindow, f.Binding.Selector, f.Handle!)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.CheckStatusAsync(f.NativeWindow, f.Binding.Selector, f.Handle!))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Native.Requests.Count).IsEqualTo(1);
         await Assert.That(f.NativeWindow.Status!.Attempts.Count).IsEqualTo(0);
         await Assert.That(f.NativeWindow.Start!.Attempts.Single().State).IsEqualTo(Capture.WireState.Pending);
@@ -385,7 +385,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
         await Assert.That(result.OperationState).IsEqualTo(NativeProvisioningState.Unknown);
         await Assert.That(result.ResponseComplete).IsFalse();
         await Assert.That(result.Terminal).IsFalse();
-        await Assert.That(result.Status == SecretStatus.Success || result.Status == SecretStatus.Absent).IsFalse();
+        await Assert.That(result.Status == ObservedCall.Accepted || result.Status == ObservedCall.Rejected(SecretErrorCategory.Absent)).IsFalse();
         await Assert.That(f.Reader.Requests.Count).IsEqualTo(1);
         await ClearedAndBorrowed(f);
     }
@@ -458,7 +458,7 @@ public sealed class AzureManagementOperationStatusCollectorTests
         var result = await f.Read(target);
         await Assert.That(result.ResponseComplete).IsTrue();
         await Assert.That(result.OperationState).IsEqualTo(Enum.Parse<NativeProvisioningState>(state));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unknown));
         await Assert.That(result.Terminal).IsTrue();
         await ClearedAndBorrowed(f);
     }
@@ -967,15 +967,15 @@ public sealed class AzureManagementOperationStatusCollectorTests
             Receipt = Client.PrepareReceipt(resource, mutation);
             Collector = new(Source, new("host-reader", ReaderCredential, Reader), Limits, Clock, PayloadPool);
         }
-        internal async Task<SecretStatus> Start(CancellationToken token = default)
+        internal async Task<ObservedCall> Start(CancellationToken token = default)
         {
             var result = await Source.StartAsync(NativeWindow, Binding.Selector, Client, Binding.Resource, Input, Receipt, token);
             if (result.IsSuccess) Handle = result.Value;
-            return result.Status;
+            return result.ToObservation();
         }
         internal async Task<Capture.StatusTarget> Target()
         {
-            await Assert.That(await Start()).IsEqualTo(SecretStatus.Success);
+            await Assert.That(await Start()).IsEqualTo(ObservedCall.Accepted);
             if (!Source.TryGetStatusTarget(NativeWindow, Binding, out var target))
                 throw new InvalidOperationException("test-no-actual-native-target");
             return target;

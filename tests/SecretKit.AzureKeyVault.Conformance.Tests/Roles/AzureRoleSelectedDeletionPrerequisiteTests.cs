@@ -50,7 +50,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         await Assert.That(before.Attempted && !before.Terminated && !before.RemoteSettled).IsTrue();
         var started = await f.Start();
         await Assert.That(f.SelectedRequests.Count).IsEqualTo(1);
-        await Assert.That(started.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(started.IsSuccess).IsTrue();
         await Assert.That(ReferenceEquals(before, f.ObservedReceipt)).IsTrue();
         f.End(true);
         await Assert.That(ReferenceEquals(before, f.Plan.Receipts.Single(r => r.Dispatch == f.Dispatch))).IsTrue();

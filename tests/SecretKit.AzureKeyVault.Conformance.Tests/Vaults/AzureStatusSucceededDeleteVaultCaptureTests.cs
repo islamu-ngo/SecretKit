@@ -12,7 +12,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = new Fixture("DeleteVault", "status.Succeeded", statusSucceededDeleteVault: true);
         ConfigureSucceededDelete(f);
         Task? start = null, check = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(f.Source.TryGetStatusSucceededDeleteVaultStart(f.Window, f.Binding, f.Client,
@@ -26,12 +26,12 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             (VaultScope)f.Scope, f.Receipt, Task.CompletedTask, f.Handle!, out _)).IsFalse();
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding, out var target)).IsTrue();
         await Assert.That(target).IsNotNull();
-        await Assert.That(await f.Check(retained: t => check = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check(retained: t => check = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Source.TryGetStatusSucceededDeleteVaultCompletion(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle!, check!, out var completed)).IsTrue();
         await Assert.That(completed).IsNotNull();
-        var copied = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        copied.SetResult(SecretStatus.Success);
+        var copied = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        copied.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(ReferenceEquals(check, copied.Task)).IsFalse();
         await Assert.That(f.Source.TryGetStatusSucceededDeleteVaultCompletion(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle!, copied.Task, out _)).IsFalse();
@@ -49,7 +49,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = new Fixture("DeleteVault", "status.Succeeded");
         ConfigureSucceededDelete(f);
         Task? start = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusSucceededDeleteVaultStart(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle!, out _)).IsFalse();
         await f.Source.SealAsync(f.Window);
@@ -122,7 +122,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(async () => await f.Source.CheckStatusAsync(f.Window, f.Binding.Selector, other.Handle!,
             default, t => check = t)).Throws<InvalidOperationException>();
         await Assert.That(check is null).IsTrue();
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
         await f.Source.SealAsync(f.Window);
         await other.Source.SealAsync(other.Window);

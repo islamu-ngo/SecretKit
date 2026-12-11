@@ -75,7 +75,7 @@ internal sealed class VaultPolicyPermissionTrial : IAsyncDisposable
         internal required SecretPermission Permission { get; init; }
         internal required bool DeniedAuthority { get; init; }
         internal required string Identity { get; init; }
-        internal required SecretStatus Status { get; init; }
+        internal required ObservedCall Status { get; init; }
         internal required Failure Failure { get; init; }
         internal bool Attempted { get; init; }
         internal bool Accepted { get; init; }
@@ -278,7 +278,7 @@ internal sealed class VaultPolicyPermissionTrial : IAsyncDisposable
             Require(measurement.Observations.Count == 16 &&
                 measurement.Observations.Select(o => (o.Permission, o.DeniedAuthority)).Distinct().Count() == 16 &&
                 measurement.Observations.All(o => Enum.IsDefined(o.Permission) && o.Attempted &&
-                    o.Status is SecretStatus.Success or SecretStatus.Denied or SecretStatus.Absent &&
+                    o.Status is { IsSuccess: true, FailureCategory: null } or { IsSuccess: false, FailureCategory: SecretErrorCategory.Denied } or { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent } &&
                     o.Failure == Failure.None && o.RemoteSettled && Text(o.NativeRequestId, 128)));
             return Enum.GetValues<SecretPermission>().Select(permission =>
             {
@@ -420,8 +420,8 @@ internal sealed class VaultPolicyPermissionTrial : IAsyncDisposable
             Permission = permission,
             DeniedAuthority = deniedAuthority,
             Identity = authority.Label,
-            Status = !available ? SecretStatus.Unavailable :
-                status == 403 ? SecretStatus.Denied : status == 404 ? SecretStatus.Absent : SecretStatus.Success,
+            Status = !available ? ObservedCall.Rejected(SecretErrorCategory.Unavailable) :
+                status == 403 ? ObservedCall.Rejected(SecretErrorCategory.Denied) : status == 404 ? ObservedCall.Rejected(SecretErrorCategory.Absent) : ObservedCall.Accepted,
             Failure = available ? Failure.None : failure,
             Attempted = boundary is not null && boundary.Dispatch != Guid.Empty,
             Accepted = accepted,

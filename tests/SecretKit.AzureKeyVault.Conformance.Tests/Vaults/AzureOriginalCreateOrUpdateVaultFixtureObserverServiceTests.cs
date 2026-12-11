@@ -216,8 +216,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(started.Value!.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.SelectedPolls + f.SelectedFinals).IsEqualTo(0);
         await Assert.That(f.Native.Read().Idle).IsFalse();
-        await Assert.That(await f.Source.CompleteCreateOrUpdateVaultAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.CompleteCreateOrUpdateVaultAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         int reads = f.ParentReads;
         await f.Post(lease);
         await Assert.That(f.ParentReads).IsEqualTo(reads);
@@ -299,8 +298,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         int reads = f.ParentReads;
         if (mode == "retry")
         {
-            await Assert.That(await f.Source.CompleteCreateOrUpdateVaultAsync(f.Native.Selector, started.Value!, default))
-                .IsEqualTo(SecretStatus.Success);
+            await Assert.That((await f.Source.CompleteCreateOrUpdateVaultAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
             await Assert.That(f.ParentReads).IsEqualTo(reads);
             await Assert.That(f.Native.Read().Idle).IsTrue();
             RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
@@ -776,7 +774,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 Receipt = receipt;
                 return source.RunCreateOrUpdateVaultAsync(selector, client, scope, configuration, receipt, token);
             }
-            public ValueTask<SecretStatus> CompleteCreateOrUpdateVaultAsync(FixtureSelector selector,
+            public ValueTask<ProvisioningCheck> CompleteCreateOrUpdateVaultAsync(FixtureSelector selector,
                 ManagementOperation handle, CancellationToken token)
             {
                 Completions++;

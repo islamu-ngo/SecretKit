@@ -60,10 +60,10 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         await Assert.That(result.Definitions[0].Permissions[0].NotDataActions).IsEquivalentTo(["set"]);
         await Assert.That(result.Definitions[0].AssignableScopes).IsEquivalentTo([SubscriptionPath, SubscriptionPath]);
         await Assert.That(result.TargetPresent).IsTrue();
-        await Assert.That(result.Intended.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.Intended.Status).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.Intended.Sha256).IsEqualTo(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Material))));
         await Assert.That(result.Intended.NativeRequestId).IsEqualTo("intended-final");
-        await Assert.That(result.Denied.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Denied.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
         await Assert.That(result.Denied.Sha256).IsNull();
         await Assert.That(result.Denied.NativeRequestId).IsEqualTo("denied-final");
         await Assert.That(result.Observer.NativeRequestId).IsEqualTo("observer-final");

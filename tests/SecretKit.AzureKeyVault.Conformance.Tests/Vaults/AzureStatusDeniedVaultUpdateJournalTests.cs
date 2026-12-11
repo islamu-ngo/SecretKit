@@ -29,8 +29,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             .Throws<InvalidOperationException>();
         await Assert.That(f.Native.Read().Revision).IsEqualTo(before.Revision);
         await Assert.That(f.Native.Read().CreateOrUpdateVault!.SettledDispatch).IsEqualTo(Guid.Empty);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
     }
 

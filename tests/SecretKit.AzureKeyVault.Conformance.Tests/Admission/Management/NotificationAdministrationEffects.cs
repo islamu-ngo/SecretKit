@@ -106,7 +106,7 @@ internal static class NotificationAdministrationEffects
     internal sealed record SubscriptionState([property: JsonRequired] string Name,
         [property: JsonRequired] NotificationDestinationKind Destination,
         [property: JsonRequired] NativeProvisioningState ProvisioningState,
-        [property: JsonRequired] SecretStatus Status, [property: JsonRequired] Configuration? Configuration)
+        [property: JsonRequired] ObservedCall Status, [property: JsonRequired] Configuration? Configuration)
     {
         public override string ToString() => "[NotificationState]";
     }
@@ -117,7 +117,7 @@ internal static class NotificationAdministrationEffects
     {
         public override string ToString() => "[NotificationMeasurement]";
     }
-    internal sealed record Result(SecretStatus Status, ManagementOperation? Operation = null,
+    internal sealed record Result(ObservedCall Status, ManagementOperation? Operation = null,
         NotificationObservation? Notification = null, ManagementInventory<NotificationObservation>? Notifications = null,
         ManagementInventory<NotificationDeliveryAttribute>? Attributes = null, NotificationFullUrl? FullUrl = null);
 
@@ -232,9 +232,9 @@ internal static class NotificationAdministrationEffects
                 using var observer = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Observer), runtimeTransport);
                 using var deniedReader = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Denied), runtimeTransport);
                 await RoleAdministrationEffects.CheckReadAsync(observer,
-                    lease.RuntimeSecretName, digest, SecretStatus.Success, token, selectedVersion).ConfigureAwait(false);
+                    lease.RuntimeSecretName, digest, ObservedCall.Accepted, token, selectedVersion).ConfigureAwait(false);
                 await RoleAdministrationEffects.CheckReadAsync(deniedReader,
-                    lease.RuntimeSecretName, digest, SecretStatus.Denied, token, selectedVersion).ConfigureAwait(false);
+                    lease.RuntimeSecretName, digest, ObservedCall.Rejected(SecretErrorCategory.Denied), token, selectedVersion).ConfigureAwait(false);
             }
             TriggerReceipt triggered = await service.PostAsync<Trigger, TriggerReceipt>("notification/trigger",
                 new(lease.Facts.LeaseId, selector.Nonce, subscription.SubscriptionId,
@@ -265,31 +265,31 @@ internal static class NotificationAdministrationEffects
             if (definition.Key.Case == "cancellation-boundary")
                 ManagementAdmission.Require(canceled && boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
             else if (definition.Key.Case == "lost-response-no-replay")
-                ManagementAdmission.Require(result?.Status == SecretStatus.Unknown && boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
+                ManagementAdmission.Require(result?.Status == ObservedCall.Rejected(SecretErrorCategory.Unknown) && boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
             else if (unchanged)
-                ManagementAdmission.Require(result?.Status == SecretStatus.Denied, NativeFailure.ContractMismatch);
+                ManagementAdmission.Require(result?.Status == ObservedCall.Rejected(SecretErrorCategory.Denied), NativeFailure.ContractMismatch);
             else
             {
-                ManagementAdmission.Require(result?.Status == SecretStatus.Success, NativeFailure.ContractMismatch);
+                ManagementAdmission.Require(result?.Status == ObservedCall.Accepted, NativeFailure.ContractMismatch);
                 if (result!.Operation is { } handle)
                 {
                     if (definition.Key.Variant == "lro.started")
                         ManagementAdmission.Require(handle.State == NativeProvisioningState.Pending, NativeFailure.ContractMismatch);
                     if (definition.Key.Variant == "lro.completed")
-                        ManagementAdmission.Require(await handle.CheckStatusAsync(token).ConfigureAwait(false) == SecretStatus.Success,
+                        ManagementAdmission.Require(await handle.CheckStatusAsync(token).ConfigureAwait(false) is { IsSuccess: true, Value: NativeProvisioningState.Succeeded },
                             NativeFailure.ContractMismatch);
                 }
                 MatchResult(result, state, measured, definition.Key.Variant, input.MaximumItems);
             }
             if (receipt is not null) ManagementAdmission.Receipt(receipt, definition.Key.Case);
             bool deleted = operation == "DeleteNotificationAsync" && !unchanged;
-            bool absent = deleted || unchanged && baseline?.Status == SecretStatus.Absent;
+            bool absent = deleted || unchanged && baseline?.Status == ObservedCall.Rejected(SecretErrorCategory.Absent);
             if (unchanged)
                 ManagementAdmission.Require(baseline is not null && state.Status == baseline.Status &&
                     state.Destination == baseline.Destination && state.ProvisioningState == baseline.ProvisioningState &&
                     (baseline.Configuration is null ? state.Configuration is null :
                         state.Configuration is { } c && SameConfiguration(c, baseline.Configuration)), NativeFailure.EffectMismatch);
-            ManagementAdmission.Require(state.Status == (absent ? SecretStatus.Absent : SecretStatus.Success),
+            ManagementAdmission.Require(state.Status == (absent ? ObservedCall.Rejected(SecretErrorCategory.Absent) : ObservedCall.Accepted),
                 NativeFailure.EffectMismatch);
             if (!absent && state.Destination == NotificationDestinationKind.WebHook)
                 ManagementAdmission.Require(state.Configuration is { } observed && SameConfiguration(observed, effectConfiguration),
@@ -354,32 +354,32 @@ internal static class NotificationAdministrationEffects
                     var outcome = operation == "CreateOrUpdateNotificationAsync"
                         ? await client.CreateOrUpdateNotificationAsync(scope, native, receipt!, token).ConfigureAwait(false)
                         : await client.UpdateNotificationAsync(scope, native, receipt!, token).ConfigureAwait(false);
-                    return new(outcome.Status, outcome.IsSuccess ? outcome.Value : null);
+                    return new(outcome.ToObservation(), outcome.IsSuccess ? outcome.Value : null);
                 }
             case "DeleteNotificationAsync":
                 {
                     var outcome = await client.DeleteNotificationAsync(scope, receipt!, token).ConfigureAwait(false);
-                    return new(outcome.Status, outcome.IsSuccess ? outcome.Value : null);
+                    return new(outcome.ToObservation(), outcome.IsSuccess ? outcome.Value : null);
                 }
             case "GetNotificationAsync":
                 {
                     var outcome = await client.GetNotificationAsync(scope, token).ConfigureAwait(false);
-                    return new(outcome.Status, Notification: outcome.IsSuccess ? outcome.Value : null);
+                    return new(outcome.ToObservation(), Notification: outcome.IsSuccess ? outcome.Value : null);
                 }
             case "GetNotificationFullUrlAsync":
                 {
                     var outcome = await client.GetNotificationFullUrlAsync(scope, token).ConfigureAwait(false);
-                    return new(outcome.Status, FullUrl: outcome.IsSuccess ? outcome.Value : null);
+                    return new(outcome.ToObservation(), FullUrl: outcome.IsSuccess ? outcome.Value : null);
                 }
             case "GetNotificationDeliveryAttributesAsync":
                 {
                     var outcome = await client.GetNotificationDeliveryAttributesAsync(scope, limits, token).ConfigureAwait(false);
-                    return new(outcome.Status, Attributes: outcome);
+                    return new(outcome.ToObservation(), Attributes: outcome);
                 }
             case "ListNotificationsAsync":
                 {
                     var outcome = await client.ListNotificationsAsync(scope.Vault, limits, token).ConfigureAwait(false);
-                    return new(outcome.Status, Notifications: outcome);
+                    return new(outcome.ToObservation(), Notifications: outcome);
                 }
             default: throw new NativeCaseFailureException("contract-mismatch");
         }
@@ -403,12 +403,12 @@ internal static class NotificationAdministrationEffects
     internal static void RequireMutationBaseline(string operation, Configuration selected, SubscriptionState baseline) =>
         ManagementAdmission.Require(operation switch
         {
-            "CreateOrUpdateNotificationAsync" => baseline.Status == SecretStatus.Absent ||
-                baseline.Status == SecretStatus.Success && baseline.Configuration is { } existing &&
+            "CreateOrUpdateNotificationAsync" => baseline.Status == ObservedCall.Rejected(SecretErrorCategory.Absent) ||
+                baseline.Status == ObservedCall.Accepted && baseline.Configuration is { } existing &&
                 !SameConfiguration(existing, selected),
-            "UpdateNotificationAsync" => baseline.Status == SecretStatus.Success && baseline.Configuration is { } existing &&
+            "UpdateNotificationAsync" => baseline.Status == ObservedCall.Accepted && baseline.Configuration is { } existing &&
                 !SameConfiguration(existing, selected),
-            "DeleteNotificationAsync" => baseline.Status == SecretStatus.Success,
+            "DeleteNotificationAsync" => baseline.Status == ObservedCall.Accepted,
             _ => false
         }, NativeFailure.MissingPrerequisite);
 
@@ -422,7 +422,7 @@ internal static class NotificationAdministrationEffects
         if (result.Notifications is { } notifications)
         {
             VaultAdministrationEffects.MatchCollection(notifications.Items.Select(n => n.Scope.SubscriptionName).ToArray(),
-                measured.Subscriptions.Where(s => s.Status == SecretStatus.Success).Select(s => s.Name).ToArray(),
+                measured.Subscriptions.Where(s => s.Status == ObservedCall.Accepted).Select(s => s.Name).ToArray(),
                 maximum, notifications.Complete);
             foreach (var listed in notifications.Items)
             {

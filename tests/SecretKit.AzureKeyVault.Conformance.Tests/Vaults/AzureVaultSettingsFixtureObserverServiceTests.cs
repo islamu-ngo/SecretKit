@@ -67,7 +67,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await using var f = new SettingsFixture { ReplyStatus = status };
         var lease = await f.PrepareAndBaseline();
         var result = await f.Select(lease);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(ReferenceEquals(result.Value.Scope, f.OriginalScope)).IsTrue();
         await Assert.That(result.Value.EnableRbacAuthorization).IsTrue();
         await Assert.That(result.Value.ProvisioningState).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -111,7 +111,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await using var f = new SettingsFixture();
         var lease = await f.PrepareAndBaseline();
         var result = await f.Select(lease, denied: true);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         var post = await f.Post(lease);
         await Assert.That(post.Configuration!.Rbac).IsEqualTo(f.Baseline.Rbac);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
@@ -122,7 +122,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         await using var f = new SettingsFixture { Fault = "stateful-content" };
         var lease = await f.PrepareAndBaseline();
-        await Assert.That((await f.Select(lease)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Select(lease)).IsSuccess).IsTrue();
         await f.Post(lease);
         await Assert.That(f.ContentWrites).IsEqualTo(1);
         await Assert.That(f.LastPatch!["properties"]!["enableRbacAuthorization"]!.GetValue<bool>()).IsTrue();

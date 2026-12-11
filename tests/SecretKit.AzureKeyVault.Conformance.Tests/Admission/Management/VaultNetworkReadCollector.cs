@@ -49,7 +49,7 @@ internal sealed class VaultNetworkReadCollector
     }
     internal sealed class Read
     {
-        internal required SecretStatus Status { get; init; }
+        internal required ObservedCall Status { get; init; }
         internal required Failure Failure { get; init; }
         internal required string Identity { get; init; }
         internal required IReadOnlyList<string> NativeRequestIds { get; init; }
@@ -200,7 +200,7 @@ internal sealed class VaultNetworkReadCollector
                         Hash(secret.Value) == binding.CanarySha256 && secret.Properties.Enabled == true);
                     token.ThrowIfCancellationRequested();
                     budget.Check();
-                    return Valid(SecretStatus.Success, binding.CanarySha256);
+                    return Valid(ObservedCall.Accepted, binding.CanarySha256);
                 }
                 catch (RequestFailedException) when (boundary.Valid && boundary.Status is 403 or 404)
                 {
@@ -208,7 +208,7 @@ internal sealed class VaultNetworkReadCollector
                     if (token.IsCancellationRequested) return Unavailable(authority, Failure.Deadline);
                     budget.Check();
                     caller.ThrowIfCancellationRequested();
-                    return Valid(boundary.Status == 403 ? SecretStatus.Denied : SecretStatus.Absent, null);
+                    return Valid(boundary.Status == 403 ? ObservedCall.Rejected(SecretErrorCategory.Denied) : ObservedCall.Rejected(SecretErrorCategory.Absent), null);
                 }
             }
         }
@@ -219,7 +219,7 @@ internal sealed class VaultNetworkReadCollector
                 error is Boundary failure ? failure.Reason : Failure.Unavailable);
         }
 
-        Read Valid(SecretStatus status, string? hash) => new()
+        Read Valid(ObservedCall status, string? hash) => new()
         {
             Status = status,
             Failure = Failure.None,
@@ -231,7 +231,7 @@ internal sealed class VaultNetworkReadCollector
 
     private static Read Unavailable(Authority authority, Failure failure) => new()
     {
-        Status = SecretStatus.Unavailable,
+        Status = ObservedCall.Rejected(SecretErrorCategory.Unavailable),
         Failure = failure,
         Identity = authority.Label,
         NativeRequestIds = Array.Empty<string>()

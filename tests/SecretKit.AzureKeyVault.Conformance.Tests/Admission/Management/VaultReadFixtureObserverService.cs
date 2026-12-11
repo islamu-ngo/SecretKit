@@ -319,9 +319,9 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                     prepared.CanarySha256 ?? "", Snapshot(baseline),
                     IsPrivate(session.Selector) ? PrivateConnectionState.Pending : PrivateConnectionState.Unknown)
                 {
-                    BaselineVaultStatus = IsDeleted(session.Selector) ? SecretStatus.Absent : SecretStatus.Success,
-                    BaselineDeletedVaultStatus = IsDeleted(session.Selector) ? SecretStatus.Success : SecretStatus.Absent,
-                    BaselineConnectionStatus = IsPrivate(session.Selector) ? SecretStatus.Success : SecretStatus.Unknown
+                    BaselineVaultStatus = IsDeleted(session.Selector) ? ObservedCall.Rejected(SecretErrorCategory.Absent) : ObservedCall.Accepted,
+                    BaselineDeletedVaultStatus = IsDeleted(session.Selector) ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent),
+                    BaselineConnectionStatus = IsPrivate(session.Selector) ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Unknown)
                 };
                 return Reply(session.Lease);
             }
@@ -435,7 +435,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
             {
                 Require(measured.Binding == session.Binding && measured.WindowId == window.Id &&
                     measured.ArmedAt == window.ArmedAt && measured.ResponseComplete &&
-                    measured.Status == SecretStatus.Success && measured.NativeRequestIds.Count == 1 &&
+                    measured.Status == ObservedCall.Accepted && measured.NativeRequestIds.Count == 1 &&
                     measured.NameAvailable == false && measured.Vaults.Count == 0 &&
                     measured.DeletedVaults.Count == 0 && measured.Connections.Count == 0 &&
                     measured.PrivateLinks.Count == 0 && measured.StartedAt >= window.ArmedAt &&
@@ -468,8 +468,8 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                             Require(original.Available == measured.NameAvailable);
                     }
                     return Reply(new E.Measurement(session.Plan!.LeaseId, session.Selector.Nonce, observerIdentity,
-                        observedAt, session.Plan.VaultId, SecretStatus.Success, SecretStatus.Absent, nameConfiguration,
-                        nameConfiguration.Policies, PrivateConnectionState.Unknown, SecretStatus.Unknown, [], null,
+                        observedAt, session.Plan.VaultId, ObservedCall.Accepted, ObservedCall.Rejected(SecretErrorCategory.Absent), nameConfiguration,
+                        nameConfiguration.Policies, PrivateConnectionState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Unknown), [], null,
                         [], [], [], [], measured.NameAvailable));
                 }
             }
@@ -477,7 +477,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
             {
                 Require(measured.Binding == session.Binding && measured.WindowId == window.Id &&
                     measured.ArmedAt == window.ArmedAt && measured.ResponseComplete &&
-                    measured.Status == SecretStatus.Success && measured.NativeRequestIds.Count == 1 &&
+                    measured.Status == ObservedCall.Accepted && measured.NativeRequestIds.Count == 1 &&
                     measured.DeletedVaults.Count == 1 && measured.Vaults.Count == 0 &&
                     measured.Connections.Count == 0 && measured.PrivateLinks.Count == 0 && measured.NameAvailable is null &&
                     measured.StartedAt >= window.ArmedAt && window.ArmedAt >= session.ArmedAt &&
@@ -521,7 +521,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                         if (session.Selected.OriginalDeletedObservation is { } original)
                             Require(row.Matches(original) &&
                                 ReferenceEquals(original.Scope, session.Selected.Scope));
-                        if (session.Selected.OriginalDeletedVaults is { Status: SecretStatus.Success } inventory)
+                        if (session.Selected.OriginalDeletedVaults is { IsSuccess: true } inventory)
                         {
                             Require(IsDeletedList(session.Selector) && inventory.Complete && inventory.Items.Count == 1 &&
                                 session.Selected.Scope is SubscriptionScope);
@@ -530,12 +530,12 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                         }
                     }
                     return Reply(new E.Measurement(session.Plan!.LeaseId, session.Selector.Nonce, observerIdentity,
-                        observedAt, session.Plan.VaultId, SecretStatus.Absent, SecretStatus.Success, null, [],
-                        PrivateConnectionState.Unknown, SecretStatus.Unknown, [], null, [], [row], [], [], null));
+                        observedAt, session.Plan.VaultId, ObservedCall.Rejected(SecretErrorCategory.Absent), ObservedCall.Accepted, null, [],
+                        PrivateConnectionState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Unknown), [], null, [], [row], [], [], null));
                 }
             }
             Require(measured.Binding == session.Binding && measured.WindowId == window.Id &&
-                measured.ResponseComplete && measured.Status == SecretStatus.Success &&
+                measured.ResponseComplete && measured.Status == ObservedCall.Accepted &&
                 measured.NativeRequestIds.Count == 1 && measured.Vaults.Count == 1 &&
                 measured.StartedAt >= session.ArmedAt && measured.FinishedAt >= measured.StartedAt &&
                 prepared.State == P.State.Ready && prepared.VaultPresent == true &&
@@ -555,8 +555,8 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 Require(observedAt >= measured.FinishedAt && (before || observedAt >= session.BaselineAt));
                 if (before) { session.BaselineAt = observedAt; session.BaselineReady = true; }
                 return Reply(new E.Measurement(session.Plan.LeaseId, session.Selector.Nonce, observerIdentity,
-                    observedAt, session.Plan.VaultId, SecretStatus.Success, SecretStatus.Absent, configuration,
-                    configuration.Policies, PrivateConnectionState.Unknown, SecretStatus.Unknown, [], null,
+                    observedAt, session.Plan.VaultId, ObservedCall.Accepted, ObservedCall.Rejected(SecretErrorCategory.Absent), configuration,
+                    configuration.Policies, PrivateConnectionState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Unknown), [], null,
                     [new(native.Row.ResourceId, native.Row.ProvisioningState, native.Row.Rbac,
                         native.Row.PurgeProtection, native.Row.RetentionDays)], [], [], [], null));
             }
@@ -589,7 +589,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
             measured.WindowId == window.Id && measured.ArmedAt == window.ArmedAt &&
             measured.Identity == metadataIdentity && measured.ApiRevision == M.Revision &&
             measured.Failure == M.Failure.None && measured.ResponseComplete && measured.InventoryComplete &&
-            measured.Status == SecretStatus.Success && measured.NativeRequestIds.Count == 1 &&
+            measured.Status == ObservedCall.Accepted && measured.NativeRequestIds.Count == 1 &&
             measured.NativeRequestIds.Single() == session.RawGroupRequestId &&
             session.GroupRequest is not null && session.GroupSends == 1 && session.RawGroup is not null &&
             measured.Vaults.Count == 1 && measured.DeletedVaults.Count == 0 &&
@@ -627,7 +627,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
             {
                 Require(session.GroupBaseline is not null && SameGroup(raw, session.GroupBaseline));
                 if (session.Selected!.RawGroup is { } selectedRaw) Require(SameGroup(raw, selectedRaw));
-                if (session.Selected.OriginalVaults is { Status: SecretStatus.Success } inventory)
+                if (session.Selected.OriginalVaults is { IsSuccess: true } inventory)
                 {
                     Require(inventory.Complete && inventory.Items.Count == 1);
                     if (IsVaultSubscriptionList(session.Selector))
@@ -643,8 +643,8 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 }
             }
             return Reply(new E.Measurement(session.Plan.LeaseId, session.Selector.Nonce, observerIdentity,
-                observedAt, session.Plan.VaultId, SecretStatus.Success, SecretStatus.Absent, configuration,
-                configuration.Policies, PrivateConnectionState.Unknown, SecretStatus.Unknown, [], null,
+                observedAt, session.Plan.VaultId, ObservedCall.Accepted, ObservedCall.Rejected(SecretErrorCategory.Absent), configuration,
+                configuration.Policies, PrivateConnectionState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Unknown), [], null,
                 [raw.Row], [], [], [], null));
         }
     }
@@ -687,17 +687,17 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
             linked.Token.ThrowIfCancellationRequested();
             Require(call.Request is not null && call.Attempted && call.Sends == 1 &&
                 ReferenceEquals(call.Scope, originalScope) && ReferenceEquals(call.OriginalCollectionLimits, originalLimits));
-            if (result.Status == SecretStatus.Success)
+            if (result.IsSuccess)
             {
                 Require(call.ValidReply && call.NativeStatus == 200 && Text(call.NativeRequestId, 128) &&
                     result.Complete && result.Items.Count == 1 && call.RawGroup is not null &&
                     call.Session.GroupBaseline is not null && SameGroup(call.RawGroup, call.Session.GroupBaseline));
                 MatchGroupItem(result.Items.Single(), originalScope, call.RawGroup);
             }
-            else if (result.Status == SecretStatus.Denied)
+            else if (result.Error?.Category == SecretErrorCategory.Denied)
                 Require(call.ValidReply && call.NativeStatus is 401 or 403 && !result.Complete && result.Items.Count == 0);
             else
-                Require(selector.Case == "lost-response-no-replay" && result.Status == SecretStatus.Unknown &&
+                Require(selector.Case == "lost-response-no-replay" && result.Error?.Category == SecretErrorCategory.Unknown &&
                     call.ValidReply && call.NativeStatus == 200 && !result.Complete && result.Items.Count == 0);
             return result;
         }
@@ -773,17 +773,17 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
             Require(call.Request is not null && call.Attempted && call.Sends == 1 &&
                 ReferenceEquals(call.Client, originalClient) && ReferenceEquals(call.Scope, originalSubscriptionScope) &&
                 ReferenceEquals(call.OriginalCollectionLimits, originalLimits));
-            if (result.Status == SecretStatus.Success)
+            if (result.IsSuccess)
             {
                 Require(call.ValidReply && call.NativeStatus == 200 && Text(call.NativeRequestId, 128) &&
                     result.Complete && result.Items.Count == 1 && call.RawGroup is not null &&
                     call.Session.GroupBaseline is not null && SameGroup(call.RawGroup, call.Session.GroupBaseline));
                 MatchSubscriptionItem(result.Items.Single(), originalSubscriptionScope, call.RawGroup);
             }
-            else if (result.Status == SecretStatus.Denied)
+            else if (result.Error?.Category == SecretErrorCategory.Denied)
                 Require(call.ValidReply && call.NativeStatus is 401 or 403 && !result.Complete && result.Items.Count == 0);
             else
-                Require(selector.Case == "lost-response-no-replay" && result.Status == SecretStatus.Unknown &&
+                Require(selector.Case == "lost-response-no-replay" && result.Error?.Category == SecretErrorCategory.Unknown &&
                     call.ValidReply && call.NativeStatus == 200 && !result.Complete && result.Items.Count == 0);
             return result;
         }
@@ -858,17 +858,17 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
             Require(call.Request is not null && call.Attempted && call.Sends == 1 &&
                 ReferenceEquals(call.Client, originalClient) && ReferenceEquals(call.Scope, originalSubscriptionScope) &&
                 ReferenceEquals(call.OriginalCollectionLimits, originalLimits));
-            if (result.Status == SecretStatus.Success)
+            if (result.IsSuccess)
             {
                 Require(call.ValidReply && call.NativeStatus == 200 && Text(call.NativeRequestId, 128) &&
                     result.Complete && result.Items.Count == 1 && call.RawDeleted is not null &&
                     call.RawDeleted == call.Session.DeletedBaseline);
                 MatchDeletedSubscriptionItem(result.Items.Single(), originalSubscriptionScope, call.RawDeleted);
             }
-            else if (result.Status == SecretStatus.Denied)
+            else if (result.Error?.Category == SecretErrorCategory.Denied)
                 Require(call.ValidReply && call.NativeStatus is 401 or 403 && !result.Complete && result.Items.Count == 0);
             else
-                Require(selector.Case == "lost-response-no-replay" && result.Status == SecretStatus.Unknown &&
+                Require(selector.Case == "lost-response-no-replay" && result.Error?.Category == SecretErrorCategory.Unknown &&
                     call.ValidReply && call.NativeStatus == 200 && !result.Complete && result.Items.Count == 0);
             return result;
         }
@@ -969,7 +969,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
             measured.ArmedAt == childWindow.ArmedAt && measured.ResponseComplete &&
             measured.Identity == source.VaultConnectionReader.Label &&
             (!IsPrivateList(session.Selector) || measured.InventoryComplete) &&
-            measured.Status == SecretStatus.Success && measured.NativeRequestIds.Count == 1 &&
+            measured.Status == ObservedCall.Accepted && measured.NativeRequestIds.Count == 1 &&
             measured.NativeRequestIds.Single() == session.RawConnectionRequestId &&
             measured.Connections.Count == 1 && measured.Vaults.Count == 0 && measured.DeletedVaults.Count == 0 &&
             measured.PrivateLinks.Count == 0 && measured.NameAvailable is null &&
@@ -999,7 +999,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 linkRead.ArmedAt == linkWindow.ArmedAt && linkWindow.ArmedAt >= measured.FinishedAt &&
                 linkRead.StartedAt >= linkWindow.ArmedAt && linkRead.FinishedAt >= linkRead.StartedAt &&
                 linkRead.ResponseComplete && linkRead.InventoryComplete &&
-                linkRead.Identity == source.VaultConnectionReader.Label && linkRead.Status == SecretStatus.Success &&
+                linkRead.Identity == source.VaultConnectionReader.Label && linkRead.Status == ObservedCall.Accepted &&
                 linkRead.NativeRequestIds.Count == 1 && linkRead.NativeRequestIds.Single() == session.RawLinkRequestId &&
                 session.RawLinkRequestId != session.RawConnectionRequestId &&
                 linkRead.PrivateLinks.Count == 1 && linkRead.Connections.Count == 0 &&
@@ -1019,7 +1019,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
         var endpointRead = await endpoint.CollectAsync(endpointWindow, endpointBinding, token).ConfigureAwait(false);
         Require(ReferenceEquals(endpointRead.Binding, endpointBinding) && endpointRead.WindowId == endpointWindow.Id &&
             endpointRead.ArmedAt == endpointWindow.ArmedAt && endpointRead.Kind == Endpoint.ReadKind.Endpoint &&
-            endpointRead.ResponseComplete && endpointRead.ResourceStatus == SecretStatus.Success &&
+            endpointRead.ResponseComplete && endpointRead.ResourceStatus == ObservedCall.Accepted &&
             endpointRead.HttpStatus == 200 && Text(endpointRead.NativeRequestId, 128) &&
             endpointRead.MatchesDeclaration && endpointRead.NativeState == "Succeeded" &&
             endpointRead.ManualConnectionState == "Pending" && endpointWindow.ArmedAt >= session.ArmedAt &&
@@ -1040,8 +1040,8 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
         Require(ReferenceEquals(networkRead.Binding, networkBinding) && networkRead.WindowId == networkWindow.Id &&
             networkRead.ArmedAt == networkWindow.ArmedAt && networkWindow.ArmedAt >= session.ArmedAt &&
             networkRead.StartedAt >= networkWindow.ArmedAt && networkRead.FinishedAt >= networkRead.StartedAt &&
-            networkRead.PrivateRead is { Status: SecretStatus.Denied, Failure: N.Failure.None, CanarySha256: null } &&
-            networkRead.PublicRead is { Status: SecretStatus.Success, Failure: N.Failure.None } &&
+            networkRead.PrivateRead is { Status: { IsSuccess: false, FailureCategory: SecretErrorCategory.Denied }, Failure: N.Failure.None, CanarySha256: null } &&
+            networkRead.PublicRead is { Status: { IsSuccess: true, FailureCategory: null }, Failure: N.Failure.None } &&
             networkRead.PrivateRead.NativeRequestIds.Count == 1 && networkRead.PublicRead.NativeRequestIds.Count == 1 &&
             networkRead.PublicRead.CanarySha256 == plan.CanarySha256 &&
             networkRead.PrivateRead.Identity == source.PrivateRuntime.Label &&
@@ -1058,8 +1058,8 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                 observedAt >= networkRead.FinishedAt && (before || observedAt >= session.BaselineAt));
             var configuration = Snapshot(prepared.Configuration);
             var result = new E.Measurement(plan.LeaseId, session.Selector.Nonce, observerIdentity, observedAt,
-                plan.VaultId, prepared.VaultPresent == true ? SecretStatus.Success : SecretStatus.Absent,
-                prepared.DeletedVaultPresent == true ? SecretStatus.Success : SecretStatus.Absent, configuration,
+                plan.VaultId, prepared.VaultPresent == true ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent),
+                prepared.DeletedVaultPresent == true ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent), configuration,
                 configuration.Policies, row.State, measured.Status, [],
                 new(row.Name, networkRead.PrivateRead.Status, networkRead.PublicRead.Status,
                     networkRead.PrivateRead.NativeRequestIds.Single()), [], [],
@@ -1099,7 +1099,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                     Require(ReferenceEquals(selectedResult.Scope, session.Selected.Scope) &&
                         selectedResult.Scope.ConnectionName == row.Name && selectedResult.State == row.State &&
                         selectedResult.ProvisioningState == row.ProvisioningState);
-                if (session.Selected.OriginalConnections is { Status: SecretStatus.Success } inventory)
+                if (session.Selected.OriginalConnections is { IsSuccess: true } inventory)
                 {
                     Require(IsPrivateList(session.Selector) && inventory.Complete && inventory.Items.Count == 1);
                     var item = inventory.Items.Single();
@@ -1113,7 +1113,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                     Require(linkRow is not null && session.LinkBaseline is not null &&
                         SameLink(linkRow, session.LinkBaseline));
                     if (session.Selected.RawLink is { } rawLink) Require(SameLink(linkRow, rawLink));
-                    if (session.Selected.OriginalLinks is { Status: SecretStatus.Success } links)
+                    if (session.Selected.OriginalLinks is { IsSuccess: true } links)
                     {
                         Require(links.Complete && links.Items.Count == 1);
                         var item = links.Items.Single();
@@ -1170,7 +1170,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
             Require(call.Request is not null && call.Attempted && call.Sends == 1 &&
                 ReferenceEquals(call.Scope, originalVaultScope) &&
                 ReferenceEquals(call.OriginalCollectionLimits, originalLimits));
-            if (result.Status == SecretStatus.Success)
+            if (result.IsSuccess)
             {
                 Require(call.ValidReply && call.NativeStatus == 200 && Text(call.NativeRequestId, 128) &&
                     result.Complete && result.Items.Count == 1 && call.RawLink is not null &&
@@ -1180,10 +1180,10 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                     item.RequiredMembers.SequenceEqual(call.RawLink.RequiredMembers) &&
                     item.RequiredZoneNames.SequenceEqual(call.RawLink.RequiredZoneNames));
             }
-            else if (result.Status == SecretStatus.Denied)
+            else if (result.Error?.Category == SecretErrorCategory.Denied)
                 Require(call.ValidReply && call.NativeStatus is 401 or 403 && !result.Complete && result.Items.Count == 0);
             else
-                Require(selector.Case == "lost-response-no-replay" && result.Status == SecretStatus.Unknown &&
+                Require(selector.Case == "lost-response-no-replay" && result.Error?.Category == SecretErrorCategory.Unknown &&
                     call.ValidReply && call.NativeStatus == 200 && !result.Complete && result.Items.Count == 0);
             return result;
         }
@@ -1254,7 +1254,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
             linked.Token.ThrowIfCancellationRequested();
             Require(call.Request is not null && call.Attempted && call.Sends == 1 &&
                 ReferenceEquals(call.Scope, originalScope) && ReferenceEquals(call.OriginalCollectionLimits, originalLimits));
-            if (result.Status == SecretStatus.Success)
+            if (result.IsSuccess)
             {
                 Require(call.ValidReply && call.NativeStatus == 200 && Text(call.NativeRequestId, 128) &&
                     result.Complete && result.Items.Count == 1 && call.RawConnection is not null &&
@@ -1267,10 +1267,10 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                     item.State == call.RawConnection.State &&
                     item.ProvisioningState == call.RawConnection.ProvisioningState);
             }
-            else if (result.Status == SecretStatus.Denied)
+            else if (result.Error?.Category == SecretErrorCategory.Denied)
                 Require(call.ValidReply && call.NativeStatus is 401 or 403 && !result.Complete && result.Items.Count == 0);
             else
-                Require(selector.Case == "lost-response-no-replay" && result.Status == SecretStatus.Unknown &&
+                Require(selector.Case == "lost-response-no-replay" && result.Error?.Category == SecretErrorCategory.Unknown &&
                     call.ValidReply && call.NativeStatus == 200 && !result.Complete && result.Items.Count == 0);
             return result;
         }
@@ -1349,7 +1349,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                     result.Value.ProvisioningState == call.RawConnection.ProvisioningState);
                 call.OriginalConnectionObservation = result.Value;
             }
-            if (result.Status == SecretStatus.Denied)
+            if (result.Error?.Category == SecretErrorCategory.Denied)
                 Require(call.ValidReply && call.NativeStatus is 401 or 403);
             return result;
         }
@@ -1422,7 +1422,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
             Require(call.Request is not null && call.Attempted && call.Sends == 1);
             if (result.IsSuccess)
                 Require(call.ValidReply && call.NativeStatus == 200 && ReferenceEquals(result.Value.Scope, call.Scope));
-            if (result.Status == SecretStatus.Denied)
+            if (result.Error?.Category == SecretErrorCategory.Denied)
                 Require(call.ValidReply && call.NativeStatus is 401 or 403);
             return result;
         }
@@ -1499,7 +1499,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                     call.RawDeleted.Matches(result.Value));
                 call.OriginalDeletedObservation = result.Value;
             }
-            if (result.Status == SecretStatus.Denied)
+            if (result.Error?.Category == SecretErrorCategory.Denied)
                 Require(call.ValidReply && call.NativeStatus is 401 or 403);
             return result;
         }
@@ -1575,7 +1575,7 @@ internal sealed class VaultReadFixtureObserverService : E.ReadSelectedInvocation
                     result.Value.Available == call.Session.NameBaseline);
                 call.OriginalNameObservation = result.Value;
             }
-            if (result.Status == SecretStatus.Denied)
+            if (result.Error?.Category == SecretErrorCategory.Denied)
                 Require(call.ValidReply && call.NativeStatus is 401 or 403);
             return result;
         }

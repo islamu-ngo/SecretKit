@@ -21,7 +21,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         await Assert.That(tap.Checks.Count).IsEqualTo(2);
         await Assert.That(tap.Checks[0].Canceled && tap.Checks[0].Task.IsCanceled).IsTrue();
         await Assert.That(tap.Checks[1].Canceled).IsFalse();
-        await Assert.That(tap.Checks[1].Task.Result).IsEqualTo(SecretStatus.Success);
+        await Assert.That((tap.Checks[1].Task.Result)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(ReferenceEquals(tap.Checks[0].Task, tap.Checks[1].Task)).IsFalse();
         await Assert.That(tap.Checks.All(c => ReferenceEquals(c.Handle, tap.Start!.Result.Value))).IsTrue();
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -380,8 +380,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         stop.Cancel();
         await Assert.That(async () => await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, stop.Token))
             .Throws<OperationCanceledException>();
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, default))
-            .IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
     }
 
     [Test]
@@ -455,7 +454,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
     {
         internal Task<SecretOutcome<ManagementOperation>>? Start;
         internal ManagementReceipt? Receipt;
-        internal readonly List<(ManagementOperation Handle, Task<SecretStatus> Task, bool Canceled)> Checks = [];
+        internal readonly List<(ManagementOperation Handle, Task<ProvisioningCheck> Task, bool Canceled)> Checks = [];
         public async ValueTask<SecretOutcome<ManagementOperation>> RunStartAsync(FixtureSelector selector,
             VaultAdministration client, ManagementScope scope, ManagementMutation operation, Op.Input input,
             ManagementReceipt receipt, CancellationToken token)
@@ -464,7 +463,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             Start = source.RunStartAsync(selector, client, scope, operation, input, receipt, token).AsTask();
             return await Start;
         }
-        public ValueTask<SecretStatus> RunCheckStatusAsync(FixtureSelector selector, ManagementOperation handle,
+        public ValueTask<ProvisioningCheck> RunCheckStatusAsync(FixtureSelector selector, ManagementOperation handle,
             CancellationToken token)
         {
             var task = source.RunCheckStatusAsync(selector, handle, token).AsTask();

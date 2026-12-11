@@ -41,8 +41,8 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         var result = await f.Collect();
         var intended = result.Observations.Single(x => x.Permission == permission && !x.DeniedAuthority);
         var denied = result.Observations.Single(x => x.Permission == permission && x.DeniedAuthority);
-        await Assert.That(intended.Status).IsEqualTo(SecretStatus.Success);
-        await Assert.That(denied.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(intended.Status).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That(denied.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
         await Assert.That(intended.NativeRequestId).IsEqualTo("intended-request");
         await Assert.That(denied.NativeRequestId).IsEqualTo("denied-request");
         await Assert.That(intended.SdkSucceeded).IsTrue();
@@ -54,7 +54,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         await Assert.That(result.Binding).IsEqualTo(f.Binding);
         await Assert.That(result.Observations.Count).IsEqualTo(16);
         await Assert.That(result.Observations.Where(x => x.Permission != permission)
-            .All(x => !x.Attempted && x.Status == SecretStatus.Unavailable)).IsTrue();
+            .All(x => !x.Attempted && x.Status == ObservedCall.Rejected(SecretErrorCategory.Unavailable))).IsTrue();
         foreach (var backend in new[] { f.Intended, f.Denied })
         {
             var row = backend.Requests.Single();
@@ -104,9 +104,9 @@ public sealed class AzureVaultPolicyPermissionTrialTests
             f.Denied.Status = 200;
             var result = await f.Collect();
             await Assert.That(result.Observations.Single(x => x.Permission == SecretPermission.Get && !x.DeniedAuthority).Status)
-                .IsEqualTo(status == 403 ? SecretStatus.Denied : status == 404 ? SecretStatus.Absent : SecretStatus.Success);
+                .IsEqualTo(status == 403 ? ObservedCall.Rejected(SecretErrorCategory.Denied) : status == 404 ? ObservedCall.Rejected(SecretErrorCategory.Absent) : ObservedCall.Accepted);
             await Assert.That(result.Observations.Single(x => x.Permission == SecretPermission.Get && x.DeniedAuthority).Status)
-                .IsEqualTo(SecretStatus.Success);
+                .IsEqualTo(ObservedCall.Accepted);
         }
     }
 
@@ -124,7 +124,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
     {
         await using var f = new Fixture(SecretPermission.Set, fault);
         var result = await f.Collect();
-        await Assert.That(result.Observations.All(x => x.Status == SecretStatus.Unavailable)).IsTrue();
+        await Assert.That(result.Observations.All(x => x.Status == ObservedCall.Rejected(SecretErrorCategory.Unavailable))).IsTrue();
         await Assert.That(f.IntendedCredential.Calls + f.DeniedCredential.Calls).IsEqualTo(0);
         await Assert.That(f.Intended.Requests.Count + f.Denied.Requests.Count).IsEqualTo(0);
     }
@@ -155,7 +155,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         await Assert.That(async () => await f.Source.CollectAsync(window, changed)).Throws<InvalidOperationException>();
         await using var other = new Fixture(SecretPermission.Get);
         await Assert.That(async () => await other.Source.CollectAsync(window, b)).Throws<InvalidOperationException>();
-        await Assert.That((await f.Source.CollectAsync(window, b)).Observations.Any(x => x.Status == SecretStatus.Success)).IsTrue();
+        await Assert.That((await f.Source.CollectAsync(window, b)).Observations.Any(x => x.Status == ObservedCall.Accepted)).IsTrue();
         await Assert.That(async () => await f.Source.CollectAsync(window, b)).Throws<InvalidOperationException>();
         await Assert.That(() => f.Source.Arm(f.Manifest)).Throws<InvalidOperationException>();
     }
@@ -185,9 +185,9 @@ public sealed class AzureVaultPolicyPermissionTrialTests
             await Assert.That(result.Binding).IsEqualTo(f.Binding);
             await Assert.That(result.Observations.Count).IsEqualTo(16);
             await Assert.That(result.Observations.Single(o => o.Permission == SecretPermission.Get && !o.DeniedAuthority).Status)
-                .IsEqualTo(SecretStatus.Success);
+                .IsEqualTo(ObservedCall.Accepted);
             await Assert.That(result.Observations.Single(o => o.Permission == SecretPermission.Get && o.DeniedAuthority).Status)
-                .IsEqualTo(SecretStatus.Denied);
+                .IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
         }
         await Assert.That(f.Intended.Requests.Count).IsEqualTo(2);
         await Assert.That(f.Denied.Requests.Count).IsEqualTo(2);
@@ -208,9 +208,9 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         var result = await f.Collect();
         var first = result.Observations.Single(x => x.Permission == SecretPermission.Set && x.DeniedAuthority);
         var second = result.Observations.Single(x => x.Permission == SecretPermission.Set && !x.DeniedAuthority);
-        await Assert.That(first.Status).IsEqualTo(mode == "lost" ? SecretStatus.Unavailable : SecretStatus.Success);
+        await Assert.That(first.Status).IsEqualTo(mode == "lost" ? ObservedCall.Rejected(SecretErrorCategory.Unavailable) : ObservedCall.Accepted);
         await Assert.That(first.RemoteSettled).IsFalse();
-        await Assert.That(second.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(second.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(second.Attempted).IsFalse();
         await Assert.That(f.Denied.Requests.Count).IsEqualTo(1);
         await Assert.That(f.Intended.Requests.Count).IsEqualTo(0);
@@ -250,7 +250,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         f.Intended.Fault = fault;
         var result = await f.Collect();
         var observed = result.Observations.Single(x => x.Permission == SecretPermission.Get && !x.DeniedAuthority);
-        await Assert.That(observed.Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(observed.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(observed.SdkSucceeded).IsFalse();
         await Assert.That(f.Intended.Requests.Count).IsEqualTo(1);
         await Assert.That(f.Intended.Storage.All(b => b.All(v => v == 0))).IsTrue();
@@ -269,7 +269,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         f.Intended.Fault = validCode ? null : "wrong-code";
         var result = await f.Collect();
         await Assert.That(result.Observations.Single(x => x.Permission == SecretPermission.Get && !x.DeniedAuthority).Status)
-            .IsEqualTo(SecretStatus.Unavailable);
+            .IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(f.Intended.Requests.Count).IsEqualTo(1);
     }
 
@@ -289,7 +289,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         var result = await f.Source.CollectAsync(window, f.Binding);
         await Assert.That(f.Intended.Requests.Single().Uri).IsEqualTo(f.Intended.Route);
         await Assert.That(result.Observations.Single(x => x.Permission == permission && !x.DeniedAuthority).Status)
-            .IsEqualTo(SecretStatus.Unavailable);
+            .IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(f.Journal.Read(f.Owner, f.Binding.Selector).Resources.Any(r =>
             r.Id == f.Resource(f.Intended.Name) && r.ActiveDispatch != Guid.Empty)).IsTrue();
     }
@@ -308,7 +308,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         if (clock == "wall-rollback") f.Clock.Wall -= TimeSpan.FromTicks(1);
         if (clock == "monotonic-rollback") f.Clock.Stamp--;
         var result = await f.Source.CollectAsync(window, f.Binding);
-        await Assert.That(result.Observations.All(x => x.Status == SecretStatus.Unavailable)).IsTrue();
+        await Assert.That(result.Observations.All(x => x.Status == ObservedCall.Rejected(SecretErrorCategory.Unavailable))).IsTrue();
         await Assert.That(f.IntendedCredential.Calls + f.DeniedCredential.Calls).IsEqualTo(0);
     }
 
@@ -328,7 +328,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
             if (clock == "monotonic-rollback") f.Clock.Stamp--;
         };
         var result = await f.Collect();
-        await Assert.That(result.Observations.All(x => x.Status == SecretStatus.Unavailable)).IsTrue();
+        await Assert.That(result.Observations.All(x => x.Status == ObservedCall.Rejected(SecretErrorCategory.Unavailable))).IsTrue();
         await Assert.That(f.DeniedCredential.Calls).IsEqualTo(1);
         await Assert.That(f.IntendedCredential.Calls).IsEqualTo(0);
         await Assert.That(f.Intended.Requests.Count + f.Denied.Requests.Count).IsEqualTo(0);
@@ -370,7 +370,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
             gate.Release.TrySetResult();
             if (deadline)
                 await Assert.That((await pending.WaitAsync(TimeSpan.FromSeconds(5)))!.Observations
-                    .All(x => x.Status == SecretStatus.Unavailable)).IsTrue();
+                    .All(x => x.Status == ObservedCall.Rejected(SecretErrorCategory.Unavailable))).IsTrue();
             else
                 await Assert.That(async () => await pending.WaitAsync(TimeSpan.FromSeconds(5))).Throws<OperationCanceledException>();
             await Assert.That(bodyLive && sdkLive && gate.LiveAtExit).IsTrue();
@@ -463,7 +463,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
             }).ToArray()
         };
         var result = await f.Source.CollectAsync(f.Source.Arm(changed), f.Binding);
-        await Assert.That(result.Observations.All(x => x.Status == SecretStatus.Unavailable && !x.Attempted)).IsTrue();
+        await Assert.That(result.Observations.All(x => x.Status == ObservedCall.Rejected(SecretErrorCategory.Unavailable) && !x.Attempted)).IsTrue();
         await Assert.That(f.IntendedCredential.Calls + f.DeniedCredential.Calls).IsEqualTo(0);
         await Assert.That(Directory.GetFiles(f.Directory, "*.journal").Length).IsEqualTo(1);
     }
@@ -496,8 +496,8 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         await using var f = new Fixture(SecretPermission.Get, selectedCase: selectedCase);
         var result = await f.Collect();
         await Assert.That(result.Binding.Selector.Case).IsEqualTo(selectedCase);
-        await Assert.That(result.Observations.Count(x => x.Status == SecretStatus.Success)).IsEqualTo(1);
-        await Assert.That(result.Observations.Count(x => x.Status == SecretStatus.Denied)).IsEqualTo(1);
+        await Assert.That(result.Observations.Count(x => x.Status == ObservedCall.Accepted)).IsEqualTo(1);
+        await Assert.That(result.Observations.Count(x => x.Status == ObservedCall.Rejected(SecretErrorCategory.Denied))).IsEqualTo(1);
     }
 
     [Test]
@@ -547,7 +547,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         await Assert.That(body.RootElement.GetProperty("value").GetString())
             .IsEqualTo(permission == SecretPermission.Set ? Material : Encode(Backup));
         await Assert.That(result.Observations.Single(x => x.Permission == permission && x.DeniedAuthority).Status)
-            .IsEqualTo(SecretStatus.Denied);
+            .IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
     }
 
     [Test]
@@ -565,7 +565,7 @@ public sealed class AzureVaultPolicyPermissionTrialTests
         await native.GetSecretAsync(f.Intended.Name, Version);
         var result = await f.Collect();
         await Assert.That(result.Observations.Single(x => x.Permission == permission && !x.DeniedAuthority).Status)
-            .IsEqualTo(SecretStatus.Success);
+            .IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.IntendedCredential.Calls).IsEqualTo(1);
         await Assert.That(f.DeniedCredential.Calls).IsEqualTo(1);
         foreach (var backend in new[] { f.Intended, f.Denied })

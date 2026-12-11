@@ -19,7 +19,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(tap.Checks.Count).IsEqualTo(2);
         await Assert.That(tap.Checks[0].Canceled && tap.Checks[0].Task.IsCanceled).IsTrue();
         await Assert.That(tap.Checks[1].Canceled).IsFalse();
-        await Assert.That(tap.Checks[1].Task.Result).IsEqualTo(SecretStatus.Success);
+        await Assert.That((tap.Checks[1].Task.Result)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(ReferenceEquals(tap.Checks[0].Task, tap.Checks[1].Task)).IsFalse();
         await Assert.That(tap.Checks.All(c => ReferenceEquals(c.Handle, tap.Start!.Result.Value))).IsTrue();
         await Assert.That(tap.StartReceipt).IsEqualTo(DispatchEvidence.Pending);
@@ -153,7 +153,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             lease.Facts.LeaseId, row.ActiveDispatch, new Service.StatusVaultRecoverCancellationSettlement(f.Source, row.ActiveDispatch)))
             .Throws<InvalidOperationException>();
         await Assert.That(f.OriginalStatusReads + f.OriginalResourceReads).IsEqualTo(0);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Native.Read().Idle).IsTrue();
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
         await Assert.That(f.SelectedRecoveries).IsEqualTo(1);

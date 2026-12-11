@@ -98,7 +98,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var start = client.DeleteNotificationAsync(scope, receipt).AsTask();
         var result = await start;
         await Assert.That(start.IsCompletedSuccessfully).IsTrue();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         var handle = result.Value;
         await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -110,8 +110,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var outcome = await check;
         await Assert.That(check.IsCompletedSuccessfully).IsTrue();
         bool pending = status == 202 || asyncHeader && status == 200 && state != "Succeeded";
-        await Assert.That(outcome).IsEqualTo(status is 401 or 403 ? SecretStatus.Denied :
-            pending ? SecretStatus.Pending : SecretStatus.Success);
+        if (status is 401 or 403) await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
+        else await Assert.That(outcome.Value).IsEqualTo(pending ? NativeProvisioningState.Pending : NativeProvisioningState.Succeeded);
         await Assert.That(handle.State).IsEqualTo(status is 401 or 403 || pending
             ? NativeProvisioningState.Pending : NativeProvisioningState.Succeeded);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -166,7 +166,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             new VaultScope(new(new(Guid.Parse(Subscription)), "capture-group"), "capture-vault"), "capture-notification");
         var receipt = client.PrepareReceipt(scope, ManagementMutation.DeleteNotification);
         var result = await client.DeleteNotificationAsync(scope, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(transport.Requests.Count).IsEqualTo(1);
     }
@@ -187,7 +187,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var result = name == "UpdateNotification"
             ? await client.UpdateNotificationAsync(scope, configuration, receipt)
             : await client.CreateOrUpdateNotificationAsync(scope, configuration, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(backend.Requests.Count).IsEqualTo(1);
     }

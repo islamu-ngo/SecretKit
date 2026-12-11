@@ -50,7 +50,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         f.Body = body.ToJsonString();
         using var measured = await f.Read();
         await Assert.That(measured.ResponseComplete).IsEqualTo(eligible);
-        await Assert.That(measured.ResourceStatus).IsEqualTo(eligible ? SecretStatus.Success : SecretStatus.Unavailable);
+        await Assert.That(measured.ResourceStatus).IsEqualTo(eligible ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(measured.PersistedStateEligible).IsEqualTo(eligible);
         if (eligible) await Assert.That(measured.VaultConfiguration!.CreateMode).IsEqualTo(mode);
         else await Assert.That(measured.VaultConfiguration).IsNull();
@@ -95,7 +95,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         f.Body = body.ToJsonString();
         using var measured = await f.Read();
         await Assert.That(measured.PrivateEndpointId).IsNull();
-        await Assert.That(measured.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(measured.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(measured.ConnectionState).IsEqualTo(PrivateConnectionState.Approved);
     }
 
@@ -141,7 +141,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         f.Body = f.Body.Replace(Endpoint, foreign, StringComparison.Ordinal);
         using var measured = await f.Read();
         await Assert.That(measured.PrivateEndpointId).IsEqualTo(foreign);
-        await Assert.That(measured.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(measured.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(measured.AsyncSettlementProven || measured.PrincipalQualified).IsFalse();
     }
 
@@ -172,7 +172,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
     {
         using var f = new Fixture(operation);
         using var measured = await f.Read();
-        await Assert.That(measured.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(measured.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(measured.ResponseComplete).IsTrue();
         await Assert.That(measured.Binding).IsEqualTo(f.Binding);
         await Assert.That(measured.Binding.Selector.Scope).IsEqualTo("original-controlled-scope");
@@ -201,7 +201,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         f.Body = f.Body.Replace("Succeeded", "Updating", StringComparison.Ordinal);
         using var result = await f.Read();
         await Assert.That(result.NativeState).IsEqualTo("Updating");
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.PersistedStateEligible).IsFalse();
         await Assert.That(result.AsyncSettlementProven).IsFalse();
     }
@@ -220,7 +220,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         f.Body = body.ToJsonString();
         var binding = f.Binding with { Selector = f.Binding.Selector with { Case = selection } };
         using var result = await f.Collector.CollectAsync(f.Collector.Arm(binding), binding);
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.Binding.Selector.Case).IsEqualTo(selection);
         await Assert.That(result.PrincipalQualified || result.EgressQualified || result.AsyncSettlementProven).IsFalse();
     }
@@ -244,7 +244,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         f.Body = body.ToJsonString();
         var binding = f.Binding with { Selector = f.Binding.Selector with { Case = "cancellation-boundary" } };
         using var result = await f.Collector.CollectAsync(f.Collector.Arm(binding), binding);
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(result.PersistedStateEligible || result.PrincipalQualified ||
             result.EgressQualified || result.AsyncSettlementProven).IsFalse();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
@@ -341,7 +341,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         await Assert.That(result.PersistedStateEligible).IsFalse();
         if (change == "event")
         {
-            await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
             await Assert.That(result.EventTypes.Single()).IsEqualTo("Microsoft.KeyVault.CertificateNewVersionCreated");
         }
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
@@ -360,7 +360,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         f.Status = status;
         f.Body = """{"error":{"code":"ResourceNotFound","message":"resource-private-material"}}""";
         using var result = await f.Read();
-        await Assert.That(result.ResourceStatus).IsEqualTo(Enum.Parse<SecretStatus>(expected));
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(Enum.Parse<SecretErrorCategory>(expected)));
         await Assert.That(result.AsyncSettlementProven).IsFalse();
         await Assert.That(result.PersistedStateEligible).IsFalse();
         await Assert.That(result.VaultConfiguration).IsNull();
@@ -386,7 +386,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         using var result = await f.Read();
         await Assert.That(result.ResponseComplete).IsTrue();
         await Assert.That(result.ResourceAbsent).IsTrue();
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Absent));
         await Assert.That(result.AsyncSettlementProven).IsFalse();
         await Assert.That(result.ResourceId).IsNull();
         await Assert.That(result.Binding.Resource).IsEqualTo(f.Binding.Resource);
@@ -422,7 +422,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
             _ => f.Body.Replace("\"name\":\"resource-notification\"", "\"name\":\"foreign\"", StringComparison.Ordinal)
         };
         using var result = await f.Read();
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(result.PersistedStateEligible).IsFalse();
         await Assert.That(result.ResourceId).IsNull();
     }
@@ -445,7 +445,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         var binding = f.Binding with { Resource = new RoleAssignmentScope(parent, Guid.Parse(Assignment)) };
         f.Body = f.Body.Replace(Vault, parentId, StringComparison.Ordinal);
         using var result = await f.Collector.CollectAsync(f.Collector.Arm(binding), binding);
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.RoleAssignment!.Scope).IsEqualTo(parentId);
         await Assert.That(result.RoleAssignment.PrincipalId).IsEqualTo(Guid.Parse(Tenant));
         await Assert.That(result.RoleAssignment.PrincipalType).IsEqualTo("ServicePrincipal");
@@ -594,7 +594,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
             case "row": f.Body = f.Body.Insert(1, "\"padding\":\"" + new string('x', 33000) + "\","); break;
         }
         using var result = await f.Read();
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(result.ResponseComplete || result.PersistedStateEligible).IsFalse();
         await Assert.That(result.VaultConfiguration).IsNull();
         await Cleared(f);
@@ -630,7 +630,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         await Assert.That(async () => { using var ignored = await f.Collector.CollectAsync(window, forged); })
             .Throws<InvalidOperationException>();
         using var actual = await f.Collector.CollectAsync(window, b);
-        await Assert.That(actual.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(actual.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
     }
 
     [Test]
@@ -730,7 +730,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         await Assert.That(await completedAfterBorrower).IsTrue();
         await Assert.That(f.StorageRetainedAtBorrowerExit).IsTrue();
         await Assert.That(result.Failure).IsEqualTo(C.Failure.Deadline);
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Cleared(f);
     }
 
@@ -743,7 +743,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         using var f = new Fixture();
         f.Throw = phase;
         using var result = await f.Read();
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(result.VaultConfiguration).IsNull();
         await Assert.That(result.ToString().Contains(Protected, StringComparison.Ordinal)).IsFalse();
         await Cleared(f);
@@ -769,7 +769,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
             }
         };
         using var result = await f.Read();
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
     }
 
@@ -780,7 +780,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         f.Body = f.Body.Insert(1, "\"padding\":[" + string.Join(',', Enumerable.Repeat("{}", 257)) + "],");
         using var result = await f.Read();
         await Assert.That(result.Failure).IsEqualTo(C.Failure.Budget);
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Cleared(f);
     }
 
@@ -808,7 +808,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
         await Assert.That(() => f.Collector.Arm(binding)).Throws<ArgumentException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
         using var actual = await f.Read();
-        await Assert.That(actual.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(actual.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
     }
 
     [Test]
@@ -832,7 +832,7 @@ public sealed partial class AzureManagementOperationResourceCollectorTests
             case "send-expired": f.Backend.BeforeReturn = () => f.Clock.WallTicks = TimeSpan.FromSeconds(21).Ticks; break;
         }
         using var result = await f.Collector.CollectAsync(window, f.Binding);
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(result.PersistedStateEligible).IsFalse();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(change == "send-expired" ? 1 : 0);
         await Cleared(f);

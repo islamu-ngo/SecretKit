@@ -39,7 +39,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(async () => await f.Source.CheckStatusAsync(f.Window, f.Binding.Selector,
             other.Handle!, default, t => task = t)).Throws<InvalidOperationException>();
         await Assert.That(task is null).IsTrue();
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
         await f.Source.SealAsync(f.Window);
         await other.Source.SealAsync(other.Window);
@@ -70,7 +70,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = new Fixture("DeleteRoleAssignment", boundary: "independent-effect", statusRoleDeleteIndependent: true);
         f.Backend.NullResponseStream = nullIngress;
         Task? start = null, later = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(f.Source.TryGetStatusRoleDeleteIndependentStart(f.Window, f.Binding, f.Client,
@@ -81,11 +81,11 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Source.TryGetStatusRoleDeleteIndependentStart(f.Window, f.Binding, f.Client,
             (RoleAssignmentScope)f.Scope, f.Receipt, Task.CompletedTask, f.Handle!, out _)).IsFalse();
         await Assert.That(f.Source.TryGetSynchronousDeleteProof(f.Window, f.Binding, out _)).IsFalse();
-        await Assert.That(await f.Check(retained: t => later = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check(retained: t => later = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Source.TryGetStatusRoleDeleteIndependentCompletion(f.Window, f.Binding, f.Client,
             (RoleAssignmentScope)f.Scope, f.Receipt, start!, f.Handle!, later!, out _)).IsTrue();
-        var foreign = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        foreign.SetResult(SecretStatus.Success);
+        var foreign = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        foreign.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(ReferenceEquals(later, foreign.Task)).IsFalse();
         await Assert.That(f.Source.TryGetStatusRoleDeleteIndependentCompletion(f.Window, f.Binding, f.Client,
             (RoleAssignmentScope)f.Scope, f.Receipt, start!, f.Handle!, foreign.Task, out _)).IsFalse();

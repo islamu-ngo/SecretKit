@@ -78,7 +78,7 @@ internal sealed class NotificationRuntimeTriggerCapture :
         [JsonIgnore] internal string? Version { get; }
         [JsonIgnore] internal string? NativeRequestId { get; }
         [JsonIgnore] internal string MaterialSha256 { get; }
-        internal SecretStatus? Status { get; }
+        internal ObservedCall? Status { get; }
         internal bool TaskDrained { get; }
         internal bool NativeAcknowledged { get; }
         internal bool NativeSettled { get; }
@@ -106,7 +106,7 @@ internal sealed class NotificationRuntimeTriggerCapture :
         internal int Sends, Challenges;
         internal bool Claimed, Started, Finished, NativeProof, NativeRejected, PreDispatchRejected, EnteredTransport;
         internal DateTimeOffset StartedAt, FinishedAt;
-        internal SecretStatus? Status;
+        internal ObservedCall? Status;
         internal string? Version, NativeRequestId;
         internal Measurement? Measurement;
 
@@ -263,8 +263,8 @@ internal sealed class NotificationRuntimeTriggerCapture :
                 call.OriginalTask = client.SetSecretAsync(request, receipt, linked.Token).AsTask();
             }
             var result = await call.OriginalTask.ConfigureAwait(false);
-            call.Status = result.Status;
-            call.PreDispatchRejected = result.Status == SecretStatus.Invalid &&
+            call.Status = result.ToObservation();
+            call.PreDispatchRejected = result.Error?.Category == SecretErrorCategory.Invalid &&
                 receipt.Evidence == DispatchEvidence.NotDispatched && call.Sends == 0 && !call.EnteredTransport;
             return result;
         }

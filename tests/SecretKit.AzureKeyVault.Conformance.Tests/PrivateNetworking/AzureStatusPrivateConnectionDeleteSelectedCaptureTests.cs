@@ -13,7 +13,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     public async Task StatusPrivateDeleteSelectedCaptureJoinsOneActualCheckAndPendingReceipt()
     {
         using var f = new Fixture("DeletePrivateConnection", statusPrivateDeleteSelected: true);
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         var initial = f.Handle!.State;
         await Assert.That(initial is NativeProvisioningState.Pending or NativeProvisioningState.Succeeded).IsTrue();
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -31,7 +31,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Source.TryGetStatusPrivateConnectionDeleteCancellationStart(f.Window, f.Binding, f.Client,
             (PrivateConnectionScope)f.Scope, f.Receipt, original.SdkTask!, f.Handle, out _)).IsFalse();
         Task? actual = null;
-        await Assert.That(await f.Check(retained: t => actual = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check(retained: t => actual = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.Source.TryGetStatusPrivateConnectionDeleteSelectedCompletion(f.Window, f.Binding, f.Client,
@@ -41,8 +41,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var other = new Fixture("DeletePrivateConnection", statusPrivateDeleteSelected: true);
         await Assert.That(other.Source.OwnsStatusPrivateConnectionDeleteSelectedCompletion(completion!, f.Window,
             f.Binding, f.Client, (PrivateConnectionScope)f.Scope, f.Receipt, original.SdkTask!, f.Handle, actual!)).IsFalse();
-        var invented = new TaskCompletionSource<SecretStatus>();
-        invented.SetResult(SecretStatus.Success);
+        var invented = new TaskCompletionSource<ProvisioningCheck>();
+        invented.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(f.Source.TryGetStatusPrivateConnectionDeleteSelectedCompletion(f.Window, f.Binding, f.Client,
             (PrivateConnectionScope)f.Scope, f.Receipt, original.SdkTask!, f.Handle, invented.Task, out _)).IsFalse();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
@@ -119,7 +119,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             _ => location
         };
         f.Backend.ExtraHeaders.Add((header, value));
-        await Assert.That(await f.Start() == SecretStatus.Success).IsFalse();
+        await Assert.That(await f.Start() == ObservedCall.Accepted).IsFalse();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
     }
 

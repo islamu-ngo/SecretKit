@@ -1,5 +1,6 @@
 using SecretKit.AzureKeyVault.Conformance.Tests.Admission.Management;
 using SecretKit.Core;
+using SecretKit.AzureKeyVault.Management;
 using SecretKit.TestFixtures;
 using Service = SecretKit.AzureKeyVault.Conformance.Tests.Admission.Management.ManagementOperationFixtureObserverService;
 
@@ -17,7 +18,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(tap.Checks.Count).IsEqualTo(2);
         await Assert.That(tap.Checks[0].Canceled && tap.Checks[0].Task.IsCanceled).IsTrue();
         await Assert.That(tap.Checks[1].Canceled).IsFalse();
-        await Assert.That(tap.Checks[1].Task.Result).IsEqualTo(SecretStatus.Success);
+        await Assert.That((tap.Checks[1].Task.Result)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(ReferenceEquals(tap.Checks[0].Task, tap.Checks[1].Task)).IsFalse();
         await Assert.That(tap.Checks.All(c => ReferenceEquals(c.Handle, tap.Start!.Result.Value))).IsTrue();
         await Assert.That(tap.StartReceipt).IsEqualTo(DispatchEvidence.Pending);
@@ -145,7 +146,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             lease.Facts.LeaseId, row.ActiveDispatch, new Service.StatusVaultPurgeCancellationSettlement(f.Source, row.ActiveDispatch)))
             .Throws<InvalidOperationException>();
         await Assert.That(f.OriginalStatusReads).IsEqualTo(0);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Native.Read().Idle).IsTrue();
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
         await Assert.That(f.SelectedPurges).IsEqualTo(1);

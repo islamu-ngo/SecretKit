@@ -168,7 +168,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         await using var f = await SelectedNotificationFixture.Create();
         var status = await f.CheckOriginal();
-        await Assert.That(status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((status)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.StatusAttempts).IsEqualTo(1);
         await Assert.That(f.OwnsCompletion).IsTrue();
         await Assert.That(f.Native.Read().Resources.Single(r => r.Id == f.Child.ResourceId).ActiveDispatch).IsEqualTo(f.Dispatch);
@@ -178,7 +178,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task OriginalOwnedNotificationPutTerminalSequenceUsesActualCapturedHandle()
     {
         await using var f = await SelectedNotificationFixture.Create(operation: ManagementMutation.CreateOrUpdateNotification);
-        await Assert.That(await f.CheckOriginal()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.CheckOriginal())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.StatusAttempts).IsEqualTo(1);
         await Assert.That(f.OwnsCompletion).IsTrue();
         var body = f.Children.SelectedPatch ?? throw new InvalidOperationException("missing-selected-put");
@@ -193,8 +193,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task CachedOwnedNotificationPutCannotMintCompletionProof()
     {
         await using var f = await SelectedNotificationFixture.Create(operation: ManagementMutation.CreateOrUpdateNotification);
-        await Assert.That(await f.CompleteOutsideCapture()).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await f.CheckOriginal()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.CompleteOutsideCapture())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
+        await Assert.That((await f.CheckOriginal())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.StatusAttempts).IsEqualTo(0);
         await Assert.That(f.OwnsCompletion).IsFalse();
         await Assert.That(f.Native.Read().Resources.Single(r => r.Id == f.Child.ResourceId).ActiveDispatch).IsEqualTo(f.Dispatch);
@@ -219,8 +219,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     public async Task CachedNotificationUpdateCannotMintOriginalCompletionProof()
     {
         await using var f = await SelectedNotificationFixture.Create();
-        await Assert.That(await f.CompleteOutsideCapture()).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await f.CheckOriginal()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.CompleteOutsideCapture())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
+        await Assert.That((await f.CheckOriginal())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.StatusAttempts).IsEqualTo(0);
         await Assert.That(f.OwnsCompletion).IsFalse();
         await Assert.That(f.Native.Read().Resources.Single(r => r.Id == f.Child.ResourceId).ActiveDispatch).IsEqualTo(f.Dispatch);
@@ -422,8 +422,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             var started = await owned.Start(lease);
             await owned.Observe(lease);
             if (denied)
-                await Assert.That(await owned.Source.RunCheckStatusAsync(owned.Native.Selector, started.Value!, default))
-                    .IsEqualTo(SecretStatus.Denied);
+                await Assert.That((await owned.Source.RunCheckStatusAsync(owned.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             else await FinishNotificationUpdateIndependent(owned, started.Value!);
             RoleFixtureRelease.Validate(await owned.Release(), owned.Native.Selector, lease.Facts);
         }
@@ -443,9 +442,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         private bool bypassCapture;
         internal int StatusAttempts => window.Status?.Attempts.Count ?? 0;
         internal bool OwnsCompletion => capture.OwnsNativeStatusCompletion(window, window.Binding);
-        internal Task<SecretStatus> CheckOriginal() => capture.CheckStatusAsync(window, Native.Selector,
+        internal Task<ProvisioningCheck> CheckOriginal() => capture.CheckStatusAsync(window, Native.Selector,
             handle ?? throw new InvalidOperationException("missing-original-notification-handle"));
-        internal async Task<SecretStatus> CompleteOutsideCapture()
+        internal async Task<ProvisioningCheck> CompleteOutsideCapture()
         {
             bypassCapture = true;
             try { return await handle!.CheckStatusAsync(); }

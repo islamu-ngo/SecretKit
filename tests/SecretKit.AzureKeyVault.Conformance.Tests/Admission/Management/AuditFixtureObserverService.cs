@@ -323,7 +323,7 @@ internal sealed class AuditFixtureObserverService : AuditDiagnosticsEffects.Sele
                     original.SdkTask = client.SetSecretAsync(request, receipt, linked.Token).AsTask();
                 }
                 result = await ((Task<SecretOutcome<AzureSetSecretResult>>)original.SdkTask!).ConfigureAwait(false);
-                original.Succeeded = result.Status == SecretStatus.Success;
+                original.Succeeded = result.IsSuccess;
             }
             finally
             {
@@ -466,7 +466,7 @@ internal sealed class AuditFixtureObserverService : AuditDiagnosticsEffects.Sele
             }
             lock (gate) Require(!session.Closed);
             return Reply(new AuditDiagnosticsEffects.Measurement(session.LeaseRoot, session.Selector.Nonce,
-                observerIdentity, time.GetUtcNow(), events.ToArray(), SecretStatus.Success));
+                observerIdentity, time.GetUtcNow(), events.ToArray(), ObservedCall.Accepted));
         }
         finally { Leave(session); }
     }

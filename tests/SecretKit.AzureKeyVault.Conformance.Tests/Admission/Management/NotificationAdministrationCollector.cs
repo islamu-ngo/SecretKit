@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.ClientModel.Primitives;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -111,7 +112,7 @@ internal sealed class NotificationAdministrationCollector
         internal required Access Access { get; init; }
         internal string ApiRevision => Revision;
         internal required Failure Failure { get; init; }
-        internal required SecretStatus Status { get; init; }
+        internal required ObservedCall Status { get; init; }
         internal required int Pages { get; init; }
         internal required IReadOnlyList<string> NativeRequestIds { get; init; }
         internal required IReadOnlyList<NotificationRow> Notifications { get; init; }
@@ -120,8 +121,8 @@ internal sealed class NotificationAdministrationCollector
         internal bool ResponseComplete => Failure == Failure.None;
         // Enumeration completeness does not turn hidden attribute values or
         // nullable secret flags into complete protected configuration.
-        internal bool InventoryComplete => ResponseComplete && Status == SecretStatus.Success && IsInventory(Binding.Read);
-        internal bool ProtectedValuesComplete => ResponseComplete && Status == SecretStatus.Success && (Binding.Read switch
+        internal bool InventoryComplete => ResponseComplete && Status == ObservedCall.Accepted && IsInventory(Binding.Read);
+        internal bool ProtectedValuesComplete => ResponseComplete && Status == ObservedCall.Accepted && (Binding.Read switch
         {
             ReadKind.FullUrl => FullUrl is not null,
             ReadKind.Configuration => Notifications.Count == 1 && Notifications[0].Configuration is not null,
@@ -130,7 +131,7 @@ internal sealed class NotificationAdministrationCollector
                     a.SecretFlagPresence == Presence.Value && a.IsSecret is not null)),
             _ => false
         });
-        internal bool? ResourceAbsent => ResponseComplete && IsConcrete(Binding.Read) ? Status == SecretStatus.Absent : null;
+        internal bool? ResourceAbsent => ResponseComplete && IsConcrete(Binding.Read) ? Status == ObservedCall.Rejected(SecretErrorCategory.Absent) : null;
         internal bool PrincipalQualified => false;
         internal bool EgressQualified => false;
         internal bool AsyncSettlementProven => false;
@@ -153,12 +154,13 @@ internal sealed class NotificationAdministrationCollector
     private readonly Authority? protectedConfiguration;
     private readonly Limits limits;
     private readonly TimeProvider time;
+    private readonly ArrayPool<byte>? payloadPool;
     private readonly object gate = new();
     private readonly Dictionary<Window, Registration> windows = [];
     private readonly HashSet<Guid> nonces = [];
 
     internal NotificationAdministrationCollector(Authority metadata, Authority? protectedConfiguration,
-        Limits limits, TimeProvider? time = null)
+        Limits limits, TimeProvider? time = null, ArrayPool<byte>? payloadPool = null)
     {
         if (!ValidAuthority(metadata, Access.Metadata) ||
             protectedConfiguration is not null && !ValidAuthority(protectedConfiguration, Access.ProtectedConfiguration) ||
@@ -172,6 +174,7 @@ internal sealed class NotificationAdministrationCollector
         this.protectedConfiguration = protectedConfiguration;
         this.limits = limits;
         this.time = time ?? TimeProvider.System;
+        this.payloadPool = payloadPool;
     }
 
     internal Window Arm(Binding binding)
@@ -214,11 +217,11 @@ internal sealed class NotificationAdministrationCollector
         SecretMaterial? fullUrl = null;
         int pages = 0;
         try { budget.Check(); started = budget.ObservedAt; }
-        catch (Boundary failure) { return Finish(failure.Reason, SecretStatus.Unavailable); }
+        catch (Boundary failure) { return Finish(failure.Reason, ObservedCall.Rejected(SecretErrorCategory.Unavailable)); }
         using var deadline = new CancellationTokenSource(budget.Remaining, time);
         budget.Deadline = deadline;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        var payloadBuffer = new PooledPayloadBuffer(limits.MaximumResponseBytes + 1);
+        var payloadBuffer = new PooledPayloadBuffer(limits.MaximumResponseBytes + 1, payloadPool);
         byte[] storage = payloadBuffer.Array;
         try
         {
@@ -280,12 +283,12 @@ internal sealed class NotificationAdministrationCollector
                 if (response.Status != 200)
                 {
                     Require(response.Status >= 400 && error && root.EnumerateObject().All(p => p.Name == "error"));
-                    if (response.Status is 401 or 403) return Finish(Failure.Denied, SecretStatus.Denied);
+                    if (response.Status is 401 or 403) return Finish(Failure.Denied, ObservedCall.Rejected(SecretErrorCategory.Denied));
                     // A native resource GET 404 is absence only. It says nothing
                     // about settlement of an earlier asynchronous deletion.
                     if (response.Status == 404 && IsConcrete(binding.Read))
-                        return Finish(Failure.None, SecretStatus.Absent);
-                    return Finish(Failure.Unavailable, SecretStatus.Unavailable);
+                        return Finish(Failure.None, ObservedCall.Rejected(SecretErrorCategory.Absent));
+                    return Finish(Failure.Unavailable, ObservedCall.Rejected(SecretErrorCategory.Unavailable));
                 }
                 if (error || root.TryGetProperty("errors", out _)) throw new Boundary(Failure.ProviderError);
                 Require(!root.TryGetProperty("partial", out _));
@@ -340,7 +343,7 @@ internal sealed class NotificationAdministrationCollector
                 linked.Token.ThrowIfCancellationRequested();
                 if (continuation is null)
                     return Finish(Failure.None, notifications.Any(n => n.ProvisioningState == NativeProvisioningState.Unknown)
-                        ? SecretStatus.Unknown : SecretStatus.Success);
+                        ? ObservedCall.Rejected(SecretErrorCategory.Unknown) : ObservedCall.Accepted);
                 next = continuation;
             }
         }
@@ -353,7 +356,7 @@ internal sealed class NotificationAdministrationCollector
             }
             Failure failure = deadline.IsCancellationRequested ? Failure.Deadline :
                 exception is Boundary b ? b.Reason : Failure.Unavailable;
-            return Finish(failure, SecretStatus.Unavailable);
+            return Finish(failure, ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         }
         finally
         {
@@ -363,7 +366,7 @@ internal sealed class NotificationAdministrationCollector
             payloadBuffer.Dispose();
         }
 
-        Measurement Finish(Failure failure, SecretStatus status)
+        Measurement Finish(Failure failure, ObservedCall status)
         {
             if (cancellationToken.IsCancellationRequested)
             {
@@ -371,7 +374,7 @@ internal sealed class NotificationAdministrationCollector
                 throw new OperationCanceledException(cancellationToken);
             }
             try { budget.Check(); }
-            catch (Boundary boundary) { failure = boundary.Reason; status = SecretStatus.Unavailable; }
+            catch (Boundary boundary) { failure = boundary.Reason; status = ObservedCall.Rejected(SecretErrorCategory.Unavailable); }
             if (failure != Failure.None)
             {
                 fullUrl?.Dispose();

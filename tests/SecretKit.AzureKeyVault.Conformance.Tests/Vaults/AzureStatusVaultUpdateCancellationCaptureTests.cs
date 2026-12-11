@@ -12,7 +12,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = new Fixture("CreateOrUpdateVault", boundary: "cancellation-boundary");
         ConfigureCancellationUpdate(f);
         Task? start = null, canceled = null, later = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
         using var stop = new CancellationTokenSource();
         stop.Cancel();
@@ -29,8 +29,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Source.OwnsUpdateCanceledStatusAttempt(f.Window, f.Binding with { }, f.Client, scope,
             f.Receipt, start!, f.Handle!, canceled)).IsFalse();
         await Assert.That(f.Source.OwnsUpdateCanceledStatusAttempt(f.Window, f.Binding, f.Client, scope,
-            f.Receipt, start!, f.Handle!, Task.FromCanceled<SecretStatus>(stop.Token))).IsFalse();
-        await Assert.That(await f.Check(retained: t => later = t)).IsEqualTo(SecretStatus.Success);
+            f.Receipt, start!, f.Handle!, Task.FromCanceled<ProvisioningCheck>(stop.Token))).IsFalse();
+        await Assert.That((await f.Check(retained: t => later = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Source.OwnsStatusVaultUpdateCancellationCompletion(f.Window, f.Binding, f.Client,
             scope, f.Receipt, start!, f.Handle!, canceled, later!)).IsTrue();
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsTrue();
@@ -57,7 +57,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await other.Start();
         using var stop = new CancellationTokenSource();
         stop.Cancel();
-        Task<SecretStatus> Invoke() => f.Source.CheckCanceledStatusAsync(f.Window, f.Binding.Selector,
+        Task<ProvisioningCheck> Invoke() => f.Source.CheckCanceledStatusAsync(f.Window, f.Binding.Selector,
             fault == "foreign-handle" ? other.Handle! : f.Handle!, fault == "uncanceled" ? default : stop.Token, t =>
             {
                 canceled = t;
@@ -96,7 +96,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(async () => await f.Source.CheckCanceledStatusAsync(f.Window, f.Binding.Selector,
             f.Handle!, stop.Token)).Throws<InvalidOperationException>();
         await Assert.That(f.Window.Status).IsNull();
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(3);
         await f.Source.SealAsync(f.Window);
     }

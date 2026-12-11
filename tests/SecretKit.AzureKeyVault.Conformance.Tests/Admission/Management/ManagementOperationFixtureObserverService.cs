@@ -366,7 +366,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 Require(task.IsCompletedSuccessfully && transport.Valid && ReferenceEquals(status.Binding, session.Binding) &&
                     status.WindowId == window.Id && status.ArmedAt == window.ArmedAt && status.StartedAt >= session.StartedAt &&
                     status.FinishedAt >= status.StartedAt && status.ResponseComplete && status.Terminal && status.HttpStatus == 200 &&
-                    status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                    status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                     status.StartDispatch == start.StartDispatch && status.StartResponseSha256 == start.ResponseSha256 &&
                     status.TargetSha256 == start.Target.TargetSha256 && Text(status.NativeRequestId, 256));
                 run.Status = new(collector, window, task, start.Target, session.Binding!, transport, linked.Token);
@@ -383,8 +383,8 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(reader.TryGetStatusDeniedVaultRecoverRead(activeWindow, session.Binding!, activePhase, activeTask, out var activeProof) &&
                 activeProof.HttpStatus == (baseline ? 404 : 200) && activeProof.StartedAt >= earliest &&
                 activeProof.FinishedAt >= activeProof.StartedAt &&
-                (baseline ? activeProof.NativeTask.IsFaulted && activeResult.ResourceStatus == SecretStatus.Absent :
-                    activeResult.PersistedStateEligible && activeResult.ResourceStatus == SecretStatus.Success &&
+                (baseline ? activeProof.NativeTask.IsFaulted && activeResult.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) :
+                    activeResult.PersistedStateEligible && activeResult.ResourceStatus == ObservedCall.Accepted &&
                     activeResult.NativeState == "Succeeded" && activeResult.ResourceId == session.Plan!.VaultId) &&
                 VaultAdministrationEffects.SameConfiguration(activeProof.ExpectedConfiguration, expected));
             var deletedTask = deletedReader.CollectAsync(deletedWindow, session.CounterpartBinding!, linked.Token, caller).AsTask();
@@ -392,9 +392,9 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(deletedReader.TryGetStatusDeniedVaultRecoverRead(deletedWindow, session.CounterpartBinding!, deletedPhase, deletedTask, out var deletedProof) &&
                 deletedProof.HttpStatus == (baseline ? 200 : 404) && deletedProof.StartedAt >= activeProof.FinishedAt &&
                 deletedProof.FinishedAt >= deletedProof.StartedAt &&
-                (baseline ? deletedProof.NativeTask.IsCompletedSuccessfully && deletedResult.ResourceStatus == SecretStatus.Success &&
+                (baseline ? deletedProof.NativeTask.IsCompletedSuccessfully && deletedResult.ResourceStatus == ObservedCall.Accepted &&
                     deletedProof.DeletedVault is { } tombstone && tombstone.OriginalResourceId == session.Plan!.VaultId :
-                    deletedProof.NativeTask.IsFaulted && deletedResult.ResourceStatus == SecretStatus.Absent));
+                    deletedProof.NativeTask.IsFaulted && deletedResult.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent)));
             var parentTask = provisioner.ObserveAsync(owner, session.Selector, linked.Token).AsTask();
             var parent = await parentTask.ConfigureAwait(false);
             Require(parent.State == (baseline ? VaultFixtureProvisioner.State.Ready : VaultFixtureProvisioner.State.Pending) &&
@@ -415,7 +415,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             if (baseline) { run.Baseline = observation; session.BaselineAt = finished; session.BaselineReady = true; }
             else { run.Observed = observation; session.IndependentAt = finished; session.IndependentReady = true; }
             return Reply(Project(session, finished, baseline ? NativeProvisioningState.Unknown : NativeProvisioningState.Succeeded,
-                baseline ? SecretStatus.Absent : SecretStatus.Success, baseline ? null : expected));
+                baseline ? ObservedCall.Rejected(SecretErrorCategory.Absent) : ObservedCall.Accepted, baseline ? null : expected));
         }
         finally { LeaveSession(session); }
     }
@@ -488,7 +488,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             finally { Leave(session); }
         }
     }
-    private async ValueTask<SecretStatus> CheckDeniedVaultRecover(FixtureSelector selector, ManagementOperation handle, CancellationToken caller)
+    private async ValueTask<ProvisioningCheck> CheckDeniedVaultRecover(FixtureSelector selector, ManagementOperation handle, CancellationToken caller)
     {
         Session session;
         DeniedVaultRecoverRun run;
@@ -521,7 +521,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             TrackDeniedVaultRecover(session, linked.Token);
             var result = await capture.CheckStatusDeniedVaultRecoverAsync(session.Capture!, session.Selector, handle, linked.Token,
                 task => session.StatusTask = task, originalCallerToken: caller).ConfigureAwait(false);
-            Require(result == SecretStatus.Denied && handle.State == NativeProvisioningState.Pending && session.Receipt!.Evidence == DispatchEvidence.Pending);
+            Require(result is { Error.Category: SecretErrorCategory.Denied } && handle.State == NativeProvisioningState.Pending && session.Receipt!.Evidence == DispatchEvidence.Pending);
             Require(capture.TryGetStatusDeniedVaultRecoverDenied(session.Capture!, session.Binding!, session.Client!, session.ActualVaultScope!,
                 session.Receipt, session.StartTask!, handle, session.StatusTask!, out var proof) && ReferenceEquals(proof.Start, run.Start));
             RequireDeniedVaultRecoverImage(session, run.Read!);
@@ -1029,7 +1029,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 Require(task.IsCompletedSuccessfully && transport.Valid && ReferenceEquals(status.Binding, session.Binding) &&
                     status.WindowId == window.Id && status.ArmedAt == window.ArmedAt && status.StartedAt >= session.StartedAt &&
                     status.FinishedAt >= status.StartedAt && status.ResponseComplete && status.Terminal && status.HttpStatus == 200 &&
-                    status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                    status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                     status.StartDispatch == start.StartDispatch && status.StartResponseSha256 == start.ResponseSha256 &&
                     status.TargetSha256 == start.Target.TargetSha256 && Text(status.NativeRequestId, 256));
                 run.Status = new(collector, window, task, start.Target, session.Binding!, transport, linked.Token);
@@ -1045,14 +1045,14 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             using var activeResult = await activeTask.ConfigureAwait(false);
             Require(reader.TryGetStatusDeniedVaultUpdateRead(activeWindow, session.Binding!, activePhase, activeTask, out var activeProof) &&
                 activeProof.HttpStatus == 200 && activeProof.StartedAt >= earliest && activeProof.FinishedAt >= activeProof.StartedAt &&
-                activeResult.PersistedStateEligible && activeResult.ResourceStatus == SecretStatus.Success &&
+                activeResult.PersistedStateEligible && activeResult.ResourceStatus == ObservedCall.Accepted &&
                 activeResult.NativeState == "Succeeded" && activeResult.ResourceId == session.Plan!.VaultId &&
                 VaultAdministrationEffects.SameConfiguration(activeProof.ExpectedConfiguration, expected));
             var deletedTask = deletedReader.CollectAsync(deletedWindow, session.CounterpartBinding!, linked.Token, caller).AsTask();
             using var deletedResult = await deletedTask.ConfigureAwait(false);
             Require(deletedReader.TryGetStatusDeniedVaultUpdateRead(deletedWindow, session.CounterpartBinding!, deletedPhase, deletedTask, out var deletedProof) &&
                 deletedProof.HttpStatus == 404 && deletedProof.NativeTask.IsFaulted && deletedProof.StartedAt >= activeProof.FinishedAt &&
-                deletedProof.FinishedAt >= deletedProof.StartedAt && deletedResult.ResourceStatus == SecretStatus.Absent);
+                deletedProof.FinishedAt >= deletedProof.StartedAt && deletedResult.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent));
             var parentTask = provisioner.ObserveAsync(owner, session.Selector, linked.Token).AsTask();
             var parent = await parentTask.ConfigureAwait(false);
             Require(parent.State == (baseline ? VaultFixtureProvisioner.State.Ready : VaultFixtureProvisioner.State.Pending) &&
@@ -1066,7 +1066,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 session.CounterpartBinding!, deletedWindow, deletedTask, deletedProof, parentTask, session.Subscription, session.ArmedAt, finished);
             if (baseline) { run.Baseline = observation; session.BaselineAt = finished; session.BaselineReady = true; }
             else { run.Observed = observation; session.IndependentAt = finished; session.IndependentReady = true; }
-            return Reply(Project(session, finished, baseline ? NativeProvisioningState.Unknown : NativeProvisioningState.Succeeded, SecretStatus.Success, expected));
+            return Reply(Project(session, finished, baseline ? NativeProvisioningState.Unknown : NativeProvisioningState.Succeeded, ObservedCall.Accepted, expected));
         }
         finally { LeaveSession(session); }
     }
@@ -1138,7 +1138,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             finally { Leave(session); }
         }
     }
-    private async ValueTask<SecretStatus> CheckDeniedVaultUpdate(FixtureSelector selector, ManagementOperation handle, CancellationToken caller)
+    private async ValueTask<ProvisioningCheck> CheckDeniedVaultUpdate(FixtureSelector selector, ManagementOperation handle, CancellationToken caller)
     {
         Session session;
         DeniedVaultUpdateRun run;
@@ -1171,7 +1171,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             TrackDeniedVaultUpdate(session, linked.Token);
             var result = await capture.CheckStatusDeniedVaultUpdateAsync(session.Capture!, session.Selector, handle, linked.Token,
                 task => session.StatusTask = task, originalCallerToken: caller).ConfigureAwait(false);
-            Require(result == SecretStatus.Denied && handle.State == NativeProvisioningState.Pending && session.Receipt!.Evidence == DispatchEvidence.Pending);
+            Require(result is { Error.Category: SecretErrorCategory.Denied } && handle.State == NativeProvisioningState.Pending && session.Receipt!.Evidence == DispatchEvidence.Pending);
             Require(capture.TryGetStatusDeniedVaultUpdateDenied(session.Capture!, session.Binding!, session.Client!, session.ActualVaultScope!,
                 session.Receipt, session.StartTask!, handle, session.StatusTask!, out var proof) && ReferenceEquals(proof.Start, run.Start));
             RequireDeniedVaultUpdateImage(session, run.Read!);
@@ -1624,7 +1624,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 Require(statusTask.IsCompletedSuccessfully && transport.Valid && ReferenceEquals(status.Binding, session.Binding) &&
                     status.WindowId == statusWindow.Id && status.ArmedAt == statusWindow.ArmedAt &&
                     status.StartedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
-                    status.ResponseComplete && status.Terminal && status.HttpStatus == 200 && status.Status == SecretStatus.Success &&
+                    status.ResponseComplete && status.Terminal && status.HttpStatus == 200 && status.Status == ObservedCall.Accepted &&
                     status.OperationState == NativeProvisioningState.Succeeded && status.StartDispatch == start.StartDispatch &&
                     status.StartResponseSha256 == start.ResponseSha256 && status.TargetSha256 == target.TargetSha256 &&
                     Text(status.NativeRequestId, 256));
@@ -1645,7 +1645,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                     PrivateResourceMatches(session, result, session.Binding!, window, PrivateConnectionState.Pending));
             else Require(proof.HttpStatus == 404 && proof.Facts is null && proof.NativeTask.IsFaulted &&
                 proof.ErrorCode is "NotFound" or "ResourceNotFound" && result.ResponseComplete &&
-                result.ResourceStatus == SecretStatus.Absent && result.ResourceId is null);
+                result.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && result.ResourceId is null);
             var endpointReader = new PrivateEndpointResourceCollector(privateConnectionSource!.EndpointReader,
                 privateConnectionSource.ResourceLimits, time);
             var binding = provisioner.EndpointBinding(session.Plan!);
@@ -1655,7 +1655,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(endpointTask.IsCompletedSuccessfully && endpoint is
             {
                 ResponseComplete: true, HttpStatus: 200,
-                ResourceStatus: SecretStatus.Success, Kind: PrivateEndpointResourceCollector.ReadKind.Endpoint,
+                ResourceStatus: { IsSuccess: true, FailureCategory: null }, Kind: PrivateEndpointResourceCollector.ReadKind.Endpoint,
                 NativeState: "Succeeded", MatchesDeclarationConfiguration: true
             } &&
                 endpoint.ManualConnectionState == (baseline ? "Pending" : "Disconnected") &&
@@ -1675,7 +1675,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         return Reply(new E.Measurement(session.Plan!.LeaseId, session.Selector.Nonce, observerIdentity,
             observation.Endpoint.FinishedAt, ManagementMutation.DeletePrivateConnection,
             baseline ? NativeProvisioningState.Unknown : NativeProvisioningState.Succeeded,
-            session.ConnectionId!, baseline ? SecretStatus.Success : SecretStatus.Absent, null,
+            session.ConnectionId!, baseline ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent), null,
             baseline ? PrivateConnectionState.Pending : null, null));
     }
 
@@ -1755,7 +1755,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             finally { if (entered) provisioner.ExitPrivateConnection(session.Plan!); Leave(session); }
         }
     }
-    private async ValueTask<SecretStatus> CheckDeniedPrivateDelete(FixtureSelector selector, ManagementOperation handle, CancellationToken caller)
+    private async ValueTask<ProvisioningCheck> CheckDeniedPrivateDelete(FixtureSelector selector, ManagementOperation handle, CancellationToken caller)
     {
         Session session;
         DeniedPrivateDeleteRun run;
@@ -1794,7 +1794,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             TrackDeniedPrivateDelete(session, linked.Token);
             var result = await capture.CheckStatusDeniedPrivateConnectionDeleteAsync(session.Capture!, session.Selector, handle,
                 linked.Token, task => session.StatusTask = task).ConfigureAwait(false);
-            Require(result == SecretStatus.Denied && handle.State == NativeProvisioningState.Pending &&
+            Require(result is { Error.Category: SecretErrorCategory.Denied } && handle.State == NativeProvisioningState.Pending &&
                 session.Receipt!.Evidence == DispatchEvidence.Pending);
             Require(capture.TryGetStatusDeniedPrivateConnectionDeleteDenied(session.Capture!, session.Binding!, session.Client!,
                     session.ActualPrivateScope!, session.Receipt, session.StartTask!, handle, session.StatusTask!, out var proof) &&
@@ -3357,7 +3357,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 Require(ReferenceEquals(measurement.Binding, selected.Binding) && measurement.WindowId == window.Id &&
                     measurement.Failure == S.Failure.None && measurement.HttpStatus == 200 && measurement.ResponseComplete &&
                     measurement.Terminal == (deniedProfile is not null || (canceledCancellationProfile is not null || canceledIndependentProfile is not null || canceledProfile is not null) || failedProfile is not null || failedIndependentProfile is not null || failedCancellationProfile is not null) &&
-                    measurement.Status == (deniedProfile is not null ? SecretStatus.Success : canceledCancellationProfile is null && canceledIndependentProfile is null && canceledProfile is null && failedProfile is null && failedIndependentProfile is null && failedCancellationProfile is null ? SecretStatus.Pending : SecretStatus.Unknown) &&
+                    measurement.Status == (deniedProfile is not null ? ObservedCall.Accepted : canceledCancellationProfile is null && canceledIndependentProfile is null && canceledProfile is null && failedProfile is null && failedIndependentProfile is null && failedCancellationProfile is null ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Unknown)) &&
                     measurement.OperationState == (deniedProfile is not null ? NativeProvisioningState.Succeeded : (canceledCancellationProfile is not null || canceledIndependentProfile is not null || canceledProfile is not null) ? NativeProvisioningState.Canceled : failedProfile is null && failedIndependentProfile is null && failedCancellationProfile is null ? NativeProvisioningState.Pending : NativeProvisioningState.Failed) &&
                     measurement.ArmedAt == window.ArmedAt && measurement.ArmedAt >= selected.StartedAt &&
                     measurement.StartedAt >= measurement.ArmedAt && measurement.FinishedAt >= measurement.StartedAt &&
@@ -3386,7 +3386,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             }
             return Reply(Project(selected, pair.FinishedAt,
                 baseline ? NativeProvisioningState.Unknown : deniedProfile is not null ? NativeProvisioningState.Succeeded : (canceledCancellationProfile is not null || canceledIndependentProfile is not null || canceledProfile is not null) ? NativeProvisioningState.Canceled : failedProfile is null && failedIndependentProfile is null && failedCancellationProfile is null ? NativeProvisioningState.Pending : NativeProvisioningState.Failed,
-                !baseline && deniedProfile is not null ? SecretStatus.Absent : SecretStatus.Success));
+                !baseline && deniedProfile is not null ? ObservedCall.Rejected(SecretErrorCategory.Absent) : ObservedCall.Accepted));
         }
         finally { LeaveSession(selected); }
     }
@@ -4278,7 +4278,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async ValueTask<SecretStatus> CheckPendingPurge(FixtureSelector selector, ManagementOperation handle, CancellationToken caller)
+    private async ValueTask<ProvisioningCheck> CheckPendingPurge(FixtureSelector selector, ManagementOperation handle, CancellationToken caller)
     {
         Session session;
         bool cancellation, canceledCall;
@@ -4440,7 +4440,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 : IndependentPending(session)
                 ? capture.CheckStatusPendingPurgeIndependentAsync(session.Capture!, selector, handle, linked.Token, task => session.StatusTask = task)
                 : capture.CheckStatusPendingPurgeAsync(session.Capture!, selector, handle, linked.Token, task => session.StatusTask = task)).ConfigureAwait(false);
-            Require(result == (p.DeniedProfile is not null ? SecretStatus.Denied : p.CanceledCancellationProfile is null && p.CanceledIndependentProfile is null && p.CanceledProfile is null && p.FailedProfile is null && p.FailedIndependentProfile is null && p.FailedCancellationProfile is null ? SecretStatus.Pending : SecretStatus.Unknown));
+            Require((p.DeniedProfile is not null ? result.Error?.Category == SecretErrorCategory.Denied : p.CanceledCancellationProfile is null && p.CanceledIndependentProfile is null && p.CanceledProfile is null && p.FailedProfile is null && p.FailedIndependentProfile is null && p.FailedCancellationProfile is null ? result is { IsSuccess: true, Value: NativeProvisioningState.Pending } : result.Error?.Category == SecretErrorCategory.Unknown));
             var proof = PendingSelectedProof(session);
             CheckPendingClock(session);
             var observation = RegisterPending(p.CanceledCancellationProfile is not null
@@ -4783,7 +4783,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                     status.Task is { IsCompletedSuccessfully: true } && status.Task.Result is
                     { HttpStatus: 200, ResponseComplete: true } measurement && measurement.Failure == S.Failure.None &&
                     measurement.Terminal == (p.DeniedProfile is not null || (p.CanceledCancellationProfile is not null || p.CanceledIndependentProfile is not null || p.CanceledProfile is not null) || p.FailedProfile is not null || p.FailedIndependentProfile is not null || p.FailedCancellationProfile is not null) &&
-                    measurement.Status == (p.DeniedProfile is not null ? SecretStatus.Success : p.CanceledCancellationProfile is null && p.CanceledIndependentProfile is null && p.CanceledProfile is null && p.FailedProfile is null && p.FailedIndependentProfile is null && p.FailedCancellationProfile is null ? SecretStatus.Pending : SecretStatus.Unknown) &&
+                    measurement.Status == (p.DeniedProfile is not null ? ObservedCall.Accepted : p.CanceledCancellationProfile is null && p.CanceledIndependentProfile is null && p.CanceledProfile is null && p.FailedProfile is null && p.FailedIndependentProfile is null && p.FailedCancellationProfile is null ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Unknown)) &&
                     measurement.OperationState == (p.DeniedProfile is not null ? NativeProvisioningState.Succeeded : (p.CanceledCancellationProfile is not null || p.CanceledIndependentProfile is not null || p.CanceledProfile is not null) ? NativeProvisioningState.Canceled : p.FailedProfile is null && p.FailedIndependentProfile is null && p.FailedCancellationProfile is null ? NativeProvisioningState.Pending : NativeProvisioningState.Failed) &&
                     ReferenceEquals(measurement.Binding, status.Binding) && measurement.WindowId == status.Window.Id &&
                     measurement.StartDispatch == status.Target.StartDispatch && measurement.TargetSha256 == status.Target.TargetSha256 &&
@@ -5849,7 +5849,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                             task => p.CleanupTask = task)
                         : capture.CheckStatusPendingPurgeCleanupAsync(session.Capture, selector, session.Handle!, linked.Token,
                             task => p.CleanupTask = task)).ConfigureAwait(false);
-                    Require(result == SecretStatus.Success);
+                    Require(result is { IsSuccess: true, Value: NativeProvisioningState.Succeeded });
                     var proof = PendingCleanupProof(session);
                     CheckPendingClock(session);
                     snapshot = admitted;
@@ -6693,7 +6693,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var endpoint = await endpointTask.ConfigureAwait(false);
             Require(endpoint is
             {
-                ResponseComplete: true, HttpStatus: 200, ResourceStatus: SecretStatus.Success,
+                ResponseComplete: true, HttpStatus: 200, ResourceStatus: { IsSuccess: true, FailureCategory: null },
                 Kind: PrivateEndpointResourceCollector.ReadKind.Endpoint, NativeState: "Succeeded", MatchesDeclarationConfiguration: true
             } &&
                 endpoint.ManualConnectionState == (baseline ? "Pending" : "Approved") && ReferenceEquals(endpoint.Binding, endpointBinding) &&
@@ -6783,7 +6783,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Leave(session);
         }
     }
-    private async ValueTask<SecretStatus> CheckPrivateUpdateIndependent(FixtureSelector selector, ManagementOperation handle, CancellationToken caller)
+    private async ValueTask<ProvisioningCheck> CheckPrivateUpdateIndependent(FixtureSelector selector, ManagementOperation handle, CancellationToken caller)
     {
         Session session;
         lock (gate)
@@ -6818,7 +6818,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             using var linked = CancellationTokenSource.CreateLinkedTokenSource([.. session.PrivateUpdateIndependentTokens, caller, lifetime.Token, session.Stop.Token, deadline.Token]);
             session.PrivateUpdateIndependentTokens.Add(linked.Token);
             var result = await capture.CheckStatusAsync(session.Capture!, selector, handle, linked.Token, task => session.StatusTask = task, caller).ConfigureAwait(false);
-            Require(result == SecretStatus.Success && capture.TryGetStatusPrivateConnectionUpdateIndependentCompletion(session.Capture!, session.Binding!,
+            Require(result is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } && capture.TryGetStatusPrivateConnectionUpdateIndependentCompletion(session.Capture!, session.Binding!,
                 session.Client!, session.ActualPrivateScope!, session.Receipt!, session.StartTask!, handle, session.StatusTask!, out var proof) &&
                 capture.OwnsStatusPrivateConnectionUpdateIndependentCompletion(proof, session.Capture!, session.Binding!, session.Client!,
                     session.ActualPrivateScope!, session.Receipt!, session.StartTask!, handle, session.StatusTask!));
@@ -9784,7 +9784,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 VaultAdministrationEffects.Configuration? baselineConfiguration = null;
                 if (binding.Operation == ManagementMutation.RecoverVault)
                 {
-                    Require(measured.ResourceStatus == SecretStatus.Absent && measured.HttpStatus == 404 &&
+                    Require(measured.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && measured.HttpStatus == 404 &&
                         measured.ResourceId is null && measured.VaultConfiguration is null);
                     var owned = await provisioner.ObserveAsync(owner, session.Selector, linked.Token).ConfigureAwait(false);
                     Require(owned.State == VaultFixtureProvisioner.State.Ready && owned.VaultPresent == false &&
@@ -9794,7 +9794,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 }
                 else
                 {
-                    Require(measured.ResourceStatus == SecretStatus.Success && measured.PersistedStateEligible &&
+                    Require(measured.ResourceStatus == ObservedCall.Accepted && measured.PersistedStateEligible &&
                         measured.ResourceId is { } resourceId &&
                         resourceId.Equals(SelectedId(session), StringComparison.OrdinalIgnoreCase));
                     if (binding.Operation is ManagementMutation.DeleteVault or ManagementMutation.CreateOrUpdateVault)
@@ -9864,7 +9864,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                     // Native success belongs to the qualified original response;
                     // the separate owned GET establishes only child absence.
                     return Reply(Project(session, measuredNotification.ObservedAt,
-                        NativeProvisioningState.Succeeded, SecretStatus.Absent));
+                        NativeProvisioningState.Succeeded, ObservedCall.Rejected(SecretErrorCategory.Absent)));
                 }
             }
             Require(capture.TryGetStatusTarget(session.Capture!, binding, out var target) &&
@@ -9872,7 +9872,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var window = statuses.Arm(target, binding);
             var status = await statuses.CollectAsync(window, binding, linked.Token).ConfigureAwait(false);
             Require(status.Binding == binding && status.WindowId == window.Id && status.ResponseComplete && status.Terminal &&
-                status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 && status.StartedAt >= session.StartedAt &&
                 status.FinishedAt >= status.StartedAt && Text(status.NativeRequestId, 256));
@@ -9909,7 +9909,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             if (binding.Operation is ManagementMutation.RecoverVault or ManagementMutation.CreateOrUpdateVault)
             {
                 Require(status.HttpStatus == 200 && resource.HttpStatus == 200 &&
-                    resource.ResourceStatus == SecretStatus.Success && resource.PersistedStateEligible &&
+                    resource.ResourceStatus == ObservedCall.Accepted && resource.PersistedStateEligible &&
                     resource.ResourceId is { } resourceId &&
                     resourceId.Equals(session.Plan!.VaultId, StringComparison.OrdinalIgnoreCase) &&
                     "Succeeded".Equals(resource.NativeState, StringComparison.OrdinalIgnoreCase) &&
@@ -9934,7 +9934,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 Require(independentAt >= resource.FinishedAt);
             }
             else
-                Require(resource.ResourceStatus == SecretStatus.Absent &&
+                Require(resource.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) &&
                     resource.HttpStatus == 404 && resource.ResourceId is null);
             lock (gate)
             {
@@ -10170,7 +10170,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    public async ValueTask<SecretStatus> RunCheckStatusAsync(FixtureSelector selector, ManagementOperation handle,
+    public async ValueTask<ProvisioningCheck> RunCheckStatusAsync(FixtureSelector selector, ManagementOperation handle,
         CancellationToken cancellationToken)
     {
         Require(!statusDeniedVaultUpdateCleanup);
@@ -10278,12 +10278,12 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                         OwnsNotificationDeleteProof(session, deletionProof!));
                     RequireNotificationJournal(session, provisioner.Journal.Read(owner, selector),
                         selected: true, invocationTerminated: false);
-                    session.StatusSucceeded = status == SecretStatus.Success &&
+                    session.StatusSucceeded = status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } &&
                         handle.State == NativeProvisioningState.Succeeded &&
                         session.StatusTask is { IsCompleted: true } && session.StartTask is { IsCompleted: true };
                 }
                 else
-                    session.StatusSucceeded = status == SecretStatus.Success &&
+                    session.StatusSucceeded = status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } &&
                         handle.State == NativeProvisioningState.Succeeded && session.StatusTask is { IsCompleted: true } &&
                         (!IsNotification(SelectionOperation(selector)) &&
                             SelectionOperation(selector) is not (ManagementMutation.RecoverVault or ManagementMutation.CreateOrUpdateVault) ||
@@ -10350,7 +10350,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 status.ArmedAt == statusWindow.ArmedAt && status.ArmedAt >= session.StartedAt &&
                 status.StartedAt >= status.ArmedAt && status.FinishedAt >= status.StartedAt &&
                 status.HttpStatus == 200 && status.ResponseComplete && status.Terminal &&
-                status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 && Text(status.NativeRequestId, 256));
             earliest = status.FinishedAt;
@@ -10391,7 +10391,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                     activeProof, deletedProof, digest, token);
                 session.BaselineAt = deletedProof.FinishedAt;
                 session.BaselineReady = true;
-                return Reply(Project(session, session.BaselineAt, NativeProvisioningState.Unknown, SecretStatus.Success));
+                return Reply(Project(session, session.BaselineAt, NativeProvisioningState.Unknown, ObservedCall.Accepted));
             }
             var observation = new StatusSucceededObservation(session.StatusSucceededBaseline!, session.Dispatch, snapshot.Revision,
                 start!, statusWindow!, statusTask!, activeWindow, deletedWindow, activeTask, deletedTask,
@@ -10401,7 +10401,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             session.Target = start!.Target;
             session.IndependentAt = deletedProof.FinishedAt;
             session.IndependentReady = true;
-            return Reply(Project(session, session.IndependentAt, NativeProvisioningState.Succeeded, SecretStatus.Absent));
+            return Reply(Project(session, session.IndependentAt, NativeProvisioningState.Succeeded, ObservedCall.Rejected(SecretErrorCategory.Absent)));
         }
     }
 
@@ -10482,7 +10482,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async Task<SecretStatus> CheckStatusSucceededDeleteVault(FixtureSelector selector, ManagementOperation handle,
+    private async Task<ProvisioningCheck> CheckStatusSucceededDeleteVault(FixtureSelector selector, ManagementOperation handle,
         CancellationToken cancellationToken)
     {
         Session session;
@@ -10525,7 +10525,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(time.GetUtcNow() >= session.IndependentAt);
             var result = await capture.CheckStatusAsync(session.Capture!, selector, handle, linked.Token,
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
-            Require(result == SecretStatus.Success);
+            Require(result is { IsSuccess: true, Value: NativeProvisioningState.Succeeded });
             Require(capture.TryGetStatusSucceededDeleteVaultCompletion(session.Capture!, session.Binding!, session.Client!,
                     session.ActualVaultScope!, session.Receipt!, session.StartTask!, handle, session.StatusTask!, out var proof) &&
                 ReferenceEquals(proof.Start, observation.Start));
@@ -10583,7 +10583,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 status.ArmedAt == statusWindow.ArmedAt && status.ArmedAt >= session.StartedAt &&
                 status.StartedAt >= status.ArmedAt && status.FinishedAt >= status.StartedAt &&
                 status.HttpStatus == 200 && status.ResponseComplete && status.Terminal &&
-                status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 && Text(status.NativeRequestId, 256));
             earliest = status.FinishedAt;
@@ -10623,7 +10623,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                     activeProof, deletedProof, digest, token, requestCancellation);
                 session.BaselineAt = deletedProof.FinishedAt;
                 session.BaselineReady = true;
-                return Reply(Project(session, session.BaselineAt, NativeProvisioningState.Unknown, SecretStatus.Success));
+                return Reply(Project(session, session.BaselineAt, NativeProvisioningState.Unknown, ObservedCall.Accepted));
             }
             var observation = new StatusSucceededCancellationObservation(session.StatusSucceededCancellationBaseline!, FreezeStatusSucceededCancellationSnapshot(snapshot),
                 start!, statusWindow!, statusTask!, activeWindow, deletedWindow, activeTask, deletedTask,
@@ -10634,7 +10634,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             session.Target = start!.Target;
             session.IndependentAt = deletedProof.FinishedAt;
             session.IndependentReady = true;
-            return Reply(Project(session, session.IndependentAt, NativeProvisioningState.Succeeded, SecretStatus.Absent));
+            return Reply(Project(session, session.IndependentAt, NativeProvisioningState.Succeeded, ObservedCall.Rejected(SecretErrorCategory.Absent)));
         }
     }
 
@@ -10738,7 +10738,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async Task<SecretStatus> CheckStatusSucceededDeleteVaultCancellation(FixtureSelector selector, ManagementOperation handle,
+    private async Task<ProvisioningCheck> CheckStatusSucceededDeleteVaultCancellation(FixtureSelector selector, ManagementOperation handle,
         CancellationToken cancellationToken)
     {
         Session session;
@@ -10851,7 +10851,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             }
             var result = await capture.CheckStatusAsync(session.Capture!, selector, handle, linked.Token,
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
-            Require(result == SecretStatus.Success);
+            Require(result is { IsSuccess: true, Value: NativeProvisioningState.Succeeded });
             Require(capture.TryGetStatusSucceededDeleteVaultCancellationCompletion(session.Capture!, session.Binding!, session.Client!,
                     session.ActualVaultScope!, session.Receipt!, session.StartTask!, handle, session.CanceledTask!, session.StatusTask!, out var completionProof) &&
                 ReferenceEquals(completionProof.Start, observation.Start) && ReferenceEquals(completionProof.Canceled, canceled!.Proof));
@@ -10994,7 +10994,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 status.ArmedAt == statusWindow.ArmedAt && status.ArmedAt >= session.StartedAt &&
                 status.StartedAt >= status.ArmedAt && status.FinishedAt >= status.StartedAt &&
                 status.HttpStatus == 200 && status.ResponseComplete && status.Terminal &&
-                status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 && Text(status.NativeRequestId, 256));
             earliest = status.FinishedAt;
@@ -11035,7 +11035,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                     activeProof, deletedProof, digest, token);
                 session.BaselineAt = deletedProof.FinishedAt;
                 session.BaselineReady = true;
-                return Reply(Project(session, session.BaselineAt, NativeProvisioningState.Unknown, SecretStatus.Success));
+                return Reply(Project(session, session.BaselineAt, NativeProvisioningState.Unknown, ObservedCall.Accepted));
             }
             var observation = new StatusSucceededIndependentObservation(session.StatusSucceededIndependentBaseline!, session.Dispatch, snapshot.Revision,
                 start!, statusWindow!, statusTask!, activeWindow, deletedWindow, activeTask, deletedTask,
@@ -11045,7 +11045,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             session.Target = start!.Target;
             session.IndependentAt = deletedProof.FinishedAt;
             session.IndependentReady = true;
-            return Reply(Project(session, session.IndependentAt, NativeProvisioningState.Succeeded, SecretStatus.Absent));
+            return Reply(Project(session, session.IndependentAt, NativeProvisioningState.Succeeded, ObservedCall.Rejected(SecretErrorCategory.Absent)));
         }
     }
 
@@ -11126,7 +11126,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async Task<SecretStatus> CheckStatusSucceededDeleteVaultIndependent(FixtureSelector selector, ManagementOperation handle,
+    private async Task<ProvisioningCheck> CheckStatusSucceededDeleteVaultIndependent(FixtureSelector selector, ManagementOperation handle,
         CancellationToken cancellationToken)
     {
         Session session;
@@ -11168,7 +11168,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(time.GetUtcNow() >= session.IndependentAt);
             var result = await capture.CheckStatusAsync(session.Capture!, selector, handle, linked.Token,
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
-            Require(result == SecretStatus.Success);
+            Require(result is { IsSuccess: true, Value: NativeProvisioningState.Succeeded });
             Require(capture.TryGetStatusSucceededDeleteVaultIndependentCompletion(session.Capture!, session.Binding!, session.Client!,
                     session.ActualVaultScope!, session.Receipt!, session.StartTask!, handle, session.StatusTask!, out var proof) &&
                 ReferenceEquals(proof.Start, observation.Start));
@@ -11327,7 +11327,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var status = await statusTask.ConfigureAwait(false);
             Require(ReferenceEquals(status.Binding, session.Binding) && status.WindowId == statusWindow.Id &&
                 status.ResponseComplete && status.Terminal && status.HttpStatus == 200 &&
-                status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 &&
                 status.StartedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
@@ -11443,7 +11443,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(exactRaw.Valid);
             Require(ReferenceEquals(status.Binding, session.Binding) && status.WindowId == statusWindow.Id &&
                 status.ResponseComplete && !status.Terminal && status.HttpStatus == 200 &&
-                status.Failure == S.Failure.None && status.Status == SecretStatus.Unknown && status.OperationState == NativeProvisioningState.Unknown &&
+                status.Failure == S.Failure.None && status.Status == ObservedCall.Rejected(SecretErrorCategory.Unknown) && status.OperationState == NativeProvisioningState.Unknown &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 &&
                 status.StartedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
@@ -11584,7 +11584,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async ValueTask<SecretStatus> CheckStatusUnknownNotificationUpdateCancellation(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusUnknownNotificationUpdateCancellation(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         ValidateSelector(selector);
@@ -11681,7 +11681,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             lock (gate)
             {
-                Require(status == SecretStatus.Unknown && !linked.IsCancellationRequested);
+                Require(status is { Error.Category: SecretErrorCategory.Unknown } && !linked.IsCancellationRequested);
                 Require(capture.TryGetStatusUnknownNotificationUpdateCancellationCompletion(session.Capture!, session.Binding!,
                     session.Client!, session.ActualNotificationScope!, session.Receipt!, session.StartTask!, handle,
                     session.UnknownNotificationUpdateCancellationCanceledTask!, session.StatusTask!, out var proof) &&
@@ -11784,7 +11784,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(exactRaw.Valid);
             Require(ReferenceEquals(status.Binding, session.Binding) && status.WindowId == statusWindow.Id &&
                 status.ResponseComplete && !status.Terminal && status.HttpStatus == 200 &&
-                status.Failure == S.Failure.None && status.Status == SecretStatus.Unknown && status.OperationState == NativeProvisioningState.Unknown &&
+                status.Failure == S.Failure.None && status.Status == ObservedCall.Rejected(SecretErrorCategory.Unknown) && status.OperationState == NativeProvisioningState.Unknown &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 &&
                 status.StartedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
@@ -11925,7 +11925,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async ValueTask<SecretStatus> CheckStatusUnknownNotificationUpdateIndependent(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusUnknownNotificationUpdateIndependent(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         ValidateSelector(selector);
@@ -11970,7 +11970,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             lock (gate)
             {
-                Require(status == SecretStatus.Unknown);
+                Require(status is { Error.Category: SecretErrorCategory.Unknown });
                 Require(capture.TryGetStatusUnknownNotificationUpdateIndependentCompletion(session.Capture!, session.Binding!,
                     session.Client!, session.ActualNotificationScope!, session.Receipt!, session.StartTask!, handle, session.StatusTask!, out var proof) &&
                     ReferenceEquals(proof.Start, session.UnknownNotificationUpdateIndependentObservedConfiguration!.Start));
@@ -12068,7 +12068,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(exactRaw.Valid);
             Require(ReferenceEquals(status.Binding, session.Binding) && status.WindowId == statusWindow.Id &&
                 status.ResponseComplete && !status.Terminal && status.HttpStatus == 200 &&
-                status.Failure == S.Failure.None && status.Status == SecretStatus.Unknown && status.OperationState == NativeProvisioningState.Unknown &&
+                status.Failure == S.Failure.None && status.Status == ObservedCall.Rejected(SecretErrorCategory.Unknown) && status.OperationState == NativeProvisioningState.Unknown &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 &&
                 status.StartedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
@@ -12209,7 +12209,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async ValueTask<SecretStatus> CheckStatusUnknownNotificationUpdate(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusUnknownNotificationUpdate(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         ValidateSelector(selector);
@@ -12254,7 +12254,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             lock (gate)
             {
-                Require(status == SecretStatus.Unknown);
+                Require(status is { Error.Category: SecretErrorCategory.Unknown });
                 Require(capture.TryGetStatusUnknownNotificationUpdateCompletion(session.Capture!, session.Binding!,
                     session.Client!, session.ActualNotificationScope!, session.Receipt!, session.StartTask!, handle, session.StatusTask!, out var proof) &&
                     ReferenceEquals(proof.Start, session.UnknownNotificationUpdateObservedConfiguration!.Start));
@@ -12354,7 +12354,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(ReferenceEquals(status.Binding, session.Binding) && ReferenceEquals(statusWindow.Binding, session.Binding) &&
                 ReferenceEquals(statusWindow.Target, target) && status.ArmedAt == statusWindow.ArmedAt && status.WindowId == statusWindow.Id &&
                 status.ResponseComplete && status.Terminal && status.HttpStatus == 200 &&
-                status.Failure == S.Failure.None && status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                status.Failure == S.Failure.None && status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 &&
                 status.StartedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
@@ -12508,7 +12508,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async ValueTask<SecretStatus> CheckStatusDeniedNotificationDelete(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusDeniedNotificationDelete(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         ValidateSelector(selector);
@@ -12556,7 +12556,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             lock (gate)
             {
-                Require(status == SecretStatus.Denied);
+                Require(status is { Error.Category: SecretErrorCategory.Denied });
                 Require(capture.TryGetStatusDeniedNotificationDeleteDenied(session.Capture!, session.Binding!,
                     session.Client!, session.ActualNotificationScope!, session.Receipt!, session.StartTask!, handle, session.StatusTask!, out var proof) &&
                     ReferenceEquals(proof.Start, session.DeniedNotificationDeleteObservedAbsence!.Start));
@@ -12683,7 +12683,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(exactRaw.Valid);
             Require(ReferenceEquals(status.Binding, session.Binding) && status.WindowId == statusWindow.Id &&
                 status.ResponseComplete && status.Terminal && status.HttpStatus == 200 &&
-                status.Failure == S.Failure.None && status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                status.Failure == S.Failure.None && status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 &&
                 status.StartedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
@@ -12824,7 +12824,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async ValueTask<SecretStatus> CheckStatusDeniedNotificationUpdate(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusDeniedNotificationUpdate(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         ValidateSelector(selector);
@@ -12869,7 +12869,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             lock (gate)
             {
-                Require(status == SecretStatus.Denied);
+                Require(status is { Error.Category: SecretErrorCategory.Denied });
                 Require(capture.TryGetStatusDeniedNotificationUpdateDenied(session.Capture!, session.Binding!,
                     session.Client!, session.ActualNotificationScope!, session.Receipt!, session.StartTask!, handle, session.StatusTask!, out var proof) &&
                     ReferenceEquals(proof.Start, session.DeniedNotificationUpdateObservedConfiguration!.Start));
@@ -12961,7 +12961,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var status = await statusTask.ConfigureAwait(false);
             Require(ReferenceEquals(status.Binding, session.Binding) && status.WindowId == statusWindow.Id &&
                 status.ResponseComplete && status.Terminal && status.HttpStatus == 200 &&
-                status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 &&
                 status.StartedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
@@ -13100,7 +13100,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async ValueTask<SecretStatus> CheckStatusNotificationUpdateIndependent(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusNotificationUpdateIndependent(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         ValidateSelector(selector);
@@ -13145,7 +13145,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             lock (gate)
             {
-                Require(status == SecretStatus.Success && capture.TryGetStatusNotificationUpdateIndependentCompletion(session.Capture!, session.Binding!,
+                Require(status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } && capture.TryGetStatusNotificationUpdateIndependentCompletion(session.Capture!, session.Binding!,
                     session.Client!, session.ActualNotificationScope!, session.Receipt!, session.StartTask!, handle, session.StatusTask!, out var proof) &&
                     ReferenceEquals(proof.Start, session.NotificationUpdateIndependentObservation!.Start));
                 var observation = session.NotificationUpdateIndependentObservation!;
@@ -13233,7 +13233,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var status = await statusTask.ConfigureAwait(false);
             Require(ReferenceEquals(status.Binding, session.Binding) && status.WindowId == statusWindow.Id &&
                 status.ResponseComplete && status.Terminal && status.HttpStatus == 200 &&
-                status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 &&
                 status.StartedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
@@ -13372,7 +13372,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async ValueTask<SecretStatus> CheckStatusNotificationCreateIndependent(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusNotificationCreateIndependent(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         ValidateSelector(selector);
@@ -13417,7 +13417,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             lock (gate)
             {
-                Require(status == SecretStatus.Success && capture.TryGetStatusNotificationCreateIndependentCompletion(session.Capture!, session.Binding!,
+                Require(status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } && capture.TryGetStatusNotificationCreateIndependentCompletion(session.Capture!, session.Binding!,
                     session.Client!, session.ActualNotificationScope!, session.Receipt!, session.StartTask!, handle, session.StatusTask!, out var proof) &&
                     ReferenceEquals(proof.Start, session.NotificationCreateIndependentObservation!.Start));
                 var observation = session.NotificationCreateIndependentObservation!;
@@ -13505,7 +13505,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var status = await statusTask.ConfigureAwait(false);
             Require(ReferenceEquals(status.Binding, session.Binding) && status.WindowId == statusWindow.Id &&
                 status.ResponseComplete && status.Terminal && status.HttpStatus == 200 &&
-                status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                 status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                 status.StartResponseSha256 == target.StartResponseSha256 &&
                 status.StartedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
@@ -13633,11 +13633,11 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 proof, start!, measured.ObservedAt);
             session.IndependentAt = measured.ObservedAt;
             session.IndependentReady = true;
-            return Reply(Project(session, measured.ObservedAt, NativeProvisioningState.Succeeded, SecretStatus.Absent));
+            return Reply(Project(session, measured.ObservedAt, NativeProvisioningState.Succeeded, ObservedCall.Rejected(SecretErrorCategory.Absent)));
         }
     }
 
-    private async ValueTask<SecretStatus> CheckStatusNotificationDeleteIndependent(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusNotificationDeleteIndependent(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         Session session;
@@ -13679,7 +13679,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
             C.StatusNotificationDeleteIndependentCompletionProof? proof = null;
-            Require(status == SecretStatus.Success &&
+            Require(status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } &&
                 capture.TryGetStatusNotificationDeleteIndependentCompletion(session.Capture!, session.Binding!,
                     session.Client!, session.ActualNotificationScope!, session.Receipt!, session.StartTask!, handle,
                     session.StatusTask!, out proof) &&
@@ -13855,7 +13855,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 start!, measured.ObservedAt);
             session.IndependentAt = measured.ObservedAt;
             session.IndependentReady = true;
-            return Reply(Project(session, measured.ObservedAt, NativeProvisioningState.Succeeded, SecretStatus.Absent));
+            return Reply(Project(session, measured.ObservedAt, NativeProvisioningState.Succeeded, ObservedCall.Rejected(SecretErrorCategory.Absent)));
         }
     }
 
@@ -13878,7 +13878,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var activeTask = before.CollectAsync(session.Before!, binding, token).AsTask();
             using var activeResult = await activeTask.ConfigureAwait(false);
             Require(StatusCancellationResourceBound(activeResult, session, binding, session.Before!) &&
-                activeResult.HttpStatus == 200 && activeResult.ResourceStatus == SecretStatus.Success &&
+                activeResult.HttpStatus == 200 && activeResult.ResourceStatus == ObservedCall.Accepted &&
                 activeResult.PersistedStateEligible &&
                 string.Equals(activeResult.ResourceId, plan.VaultId, StringComparison.OrdinalIgnoreCase) &&
                 "Succeeded".Equals(activeResult.NativeState, StringComparison.OrdinalIgnoreCase) &&
@@ -13890,7 +13890,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             using var deletedResult = await deletedTask.ConfigureAwait(false);
             Require(StatusCancellationResourceBound(deletedResult, session, counterpart, session.CounterpartBefore!) &&
                 deletedResult.StartedAt >= activeResult.FinishedAt && deletedResult.HttpStatus == 404 &&
-                deletedResult.ResourceStatus == SecretStatus.Absent && deletedResult.ResourceId is null &&
+                deletedResult.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && deletedResult.ResourceId is null &&
                 deletedResult.DeletedVault is null);
             var frozen = new StatusVaultDeleteCancellationBaseline(owner, session.Selector, plan.LeaseId,
                 plan.VaultId, plan.SecretId, plan.DeletedId, binding, counterpart, session.Before!, session.CounterpartBefore!,
@@ -13906,7 +13906,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 session.StatusDeleteBaseline = frozen;
                 session.BaselineAt = frozen.FinishedAt;
                 session.BaselineReady = true;
-                return Reply(Project(session, frozen.FinishedAt, NativeProvisioningState.Unknown, SecretStatus.Success));
+                return Reply(Project(session, frozen.FinishedAt, NativeProvisioningState.Unknown, ObservedCall.Accepted));
             }
         }
 
@@ -13921,19 +13921,19 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             status.ArmedAt == statusWindow.ArmedAt && status.StartedAt >= status.ArmedAt &&
             status.ArmedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
             status.HttpStatus == 200 && status.ResponseComplete && status.Terminal &&
-            status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+            status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
             status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
             status.StartResponseSha256 == target.StartResponseSha256 && Text(status.NativeRequestId, 256));
         var postTask = after.CollectAsync(session.After!, binding, token).AsTask();
         using var post = await postTask.ConfigureAwait(false);
         Require(StatusCancellationResourceBound(post, session, binding, session.After!) &&
             post.StartedAt >= status.FinishedAt && post.HttpStatus == 404 &&
-            post.ResourceStatus == SecretStatus.Absent && post.ResourceId is null && post.VaultConfiguration is null);
+            post.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && post.ResourceId is null && post.VaultConfiguration is null);
         var deletedPostTask = statusCounterpartAfterCollector!.CollectAsync(session.CounterpartAfter!, counterpart, token).AsTask();
         using var deletedPost = await deletedPostTask.ConfigureAwait(false);
         Require(StatusCancellationResourceBound(deletedPost, session, counterpart, session.CounterpartAfter!) &&
             deletedPost.StartedAt >= post.FinishedAt && deletedPost.HttpStatus == 200 &&
-            deletedPost.ResourceStatus == SecretStatus.Success && deletedPost.PersistedStateEligible &&
+            deletedPost.ResourceStatus == ObservedCall.Accepted && deletedPost.PersistedStateEligible &&
             string.Equals(deletedPost.ResourceId, plan.DeletedId, StringComparison.OrdinalIgnoreCase) &&
             deletedPost.DeletedVault is { PurgeProtected: false } deleted &&
             deleted.OriginalResourceId.Equals(plan.VaultId, StringComparison.OrdinalIgnoreCase));
@@ -13952,7 +13952,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             session.Target = target;
             session.IndependentAt = observation.FinishedAt;
             session.IndependentReady = true;
-            return Reply(Project(session, observation.FinishedAt, NativeProvisioningState.Succeeded, SecretStatus.Absent));
+            return Reply(Project(session, observation.FinishedAt, NativeProvisioningState.Succeeded, ObservedCall.Rejected(SecretErrorCategory.Absent)));
         }
     }
 
@@ -13978,13 +13978,13 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 session.CounterpartBefore!, counterpart, token).AsTask();
             using var activeResult = await activeTask.ConfigureAwait(false);
             Require(StatusCancellationResourceBound(activeResult, session, counterpart, session.CounterpartBefore!) &&
-                activeResult.HttpStatus == 404 && activeResult.ResourceStatus == SecretStatus.Absent &&
+                activeResult.HttpStatus == 404 && activeResult.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) &&
                 activeResult.ResourceId is null && activeResult.VaultConfiguration is null);
             var deletedTask = before.CollectAsync(session.Before!, binding, token).AsTask();
             using var deletedResult = await deletedTask.ConfigureAwait(false);
             Require(StatusCancellationResourceBound(deletedResult, session, binding, session.Before!) &&
                 deletedResult.StartedAt >= activeResult.FinishedAt && deletedResult.HttpStatus == 200 &&
-                deletedResult.ResourceStatus == SecretStatus.Success && deletedResult.PersistedStateEligible &&
+                deletedResult.ResourceStatus == ObservedCall.Accepted && deletedResult.PersistedStateEligible &&
                 string.Equals(deletedResult.ResourceId, plan.DeletedId, StringComparison.OrdinalIgnoreCase) &&
                 deletedResult.DeletedVault is
                 { PurgeProtected: false, DeletedOn: { } deletedOn, ScheduledPurgeOn: { } purgeOn } deleted &&
@@ -14004,7 +14004,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 session.StatusPurgeBaseline = frozen;
                 session.BaselineAt = frozen.FinishedAt;
                 session.BaselineReady = true;
-                return Reply(Project(session, frozen.FinishedAt, NativeProvisioningState.Unknown, SecretStatus.Success));
+                return Reply(Project(session, frozen.FinishedAt, NativeProvisioningState.Unknown, ObservedCall.Accepted));
             }
         }
 
@@ -14019,21 +14019,21 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             status.ArmedAt == statusWindow.ArmedAt && status.StartedAt >= status.ArmedAt &&
             status.ArmedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
             status.HttpStatus == 200 && status.ResponseComplete && status.Terminal &&
-            status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+            status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
             status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
             status.StartResponseSha256 == target.StartResponseSha256 && Text(status.NativeRequestId, 256));
         var deletedPostTask = after.CollectAsync(session.After!, binding, token).AsTask();
         using var deletedPost = await deletedPostTask.ConfigureAwait(false);
         Require(StatusCancellationResourceBound(deletedPost, session, binding, session.After!) &&
             deletedPost.StartedAt >= status.FinishedAt && deletedPost.HttpStatus == 404 &&
-            deletedPost.ResourceStatus == SecretStatus.Absent && deletedPost.ResourceId is null &&
+            deletedPost.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && deletedPost.ResourceId is null &&
             deletedPost.DeletedVault is null);
         var activePostTask = statusCounterpartAfterCollector!.CollectAsync(
             session.CounterpartAfter!, counterpart, token).AsTask();
         using var activePost = await activePostTask.ConfigureAwait(false);
         Require(StatusCancellationResourceBound(activePost, session, counterpart, session.CounterpartAfter!) &&
             activePost.StartedAt >= deletedPost.FinishedAt && activePost.HttpStatus == 404 &&
-            activePost.ResourceStatus == SecretStatus.Absent && activePost.ResourceId is null &&
+            activePost.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && activePost.ResourceId is null &&
             activePost.VaultConfiguration is null);
         var observation = new StatusVaultPurgeCancellationObservation(baselineProof, target, statusWindow, statusTask,
             session.CounterpartAfter!, session.After!, activePostTask, deletedPostTask, activePost.FinishedAt);
@@ -14050,7 +14050,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             session.Target = target;
             session.IndependentAt = observation.FinishedAt;
             session.IndependentReady = true;
-            return Reply(Project(session, observation.FinishedAt, NativeProvisioningState.Succeeded, SecretStatus.Absent));
+            return Reply(Project(session, observation.FinishedAt, NativeProvisioningState.Succeeded, ObservedCall.Rejected(SecretErrorCategory.Absent)));
         }
     }
 
@@ -14078,13 +14078,13 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var activeTask = before.CollectAsync(session.Before!, binding, token).AsTask();
             using var activeResult = await activeTask.ConfigureAwait(false);
             Require(StatusCancellationResourceBound(activeResult, session, binding, session.Before!) &&
-                activeResult.HttpStatus == 404 && activeResult.ResourceStatus == SecretStatus.Absent &&
+                activeResult.HttpStatus == 404 && activeResult.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) &&
                 activeResult.ResourceId is null && activeResult.VaultConfiguration is null);
             var deletedTask = statusCounterpartBeforeCollector!.CollectAsync(session.CounterpartBefore!, counterpart, token).AsTask();
             using var deletedResult = await deletedTask.ConfigureAwait(false);
             Require(StatusCancellationResourceBound(deletedResult, session, counterpart, session.CounterpartBefore!) &&
                 deletedResult.StartedAt >= activeResult.FinishedAt && deletedResult.HttpStatus == 200 &&
-                deletedResult.ResourceStatus == SecretStatus.Success && deletedResult.PersistedStateEligible &&
+                deletedResult.ResourceStatus == ObservedCall.Accepted && deletedResult.PersistedStateEligible &&
                 deletedResult.ResourceId == plan.DeletedId && deletedResult.DeletedVault is
                 { PurgeProtected: false, DeletedOn: { }, ScheduledPurgeOn: { } } &&
                 deletedResult.DeletedVault.OriginalResourceId == plan.VaultId &&
@@ -14116,7 +14116,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 session.StatusRecoverBaseline = frozen;
                 session.BaselineAt = finished;
                 session.BaselineReady = true;
-                return Reply(Project(session, finished, NativeProvisioningState.Unknown, SecretStatus.Absent));
+                return Reply(Project(session, finished, NativeProvisioningState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Absent)));
             }
         }
 
@@ -14131,14 +14131,14 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             status.ArmedAt == statusWindow.ArmedAt && status.StartedAt >= status.ArmedAt &&
             status.ArmedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
             status.HttpStatus == 200 && status.ResponseComplete && status.Terminal &&
-            status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+            status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
             status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
             status.StartResponseSha256 == target.StartResponseSha256 && Text(status.NativeRequestId, 256));
         var activePostTask = after.CollectAsync(session.After!, binding, token).AsTask();
         using var activePost = await activePostTask.ConfigureAwait(false);
         Require(StatusCancellationResourceBound(activePost, session, binding, session.After!) &&
             activePost.StartedAt >= status.FinishedAt && activePost.HttpStatus == 200 &&
-            activePost.ResourceStatus == SecretStatus.Success && activePost.PersistedStateEligible &&
+            activePost.ResourceStatus == ObservedCall.Accepted && activePost.PersistedStateEligible &&
             activePost.ResourceId == plan.VaultId && activePost.NativeState == "Succeeded" &&
             activePost.VaultConfiguration is { CreateMode: null or "default" or "recover" });
         var vault = activePost.VaultConfiguration;
@@ -14151,7 +14151,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         using var deletedPost = await deletedPostTask.ConfigureAwait(false);
         Require(StatusCancellationResourceBound(deletedPost, session, counterpart, session.CounterpartAfter!) &&
             deletedPost.StartedAt >= activePost.FinishedAt && deletedPost.HttpStatus == 404 &&
-            deletedPost.ResourceStatus == SecretStatus.Absent && deletedPost.ResourceId is null && deletedPost.DeletedVault is null);
+            deletedPost.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && deletedPost.ResourceId is null && deletedPost.DeletedVault is null);
         var ownedPostTask = provisioner.ObserveAsync(owner, session.Selector, token).AsTask();
         var ownedPost = await ownedPostTask.ConfigureAwait(false);
         Require(ownedPost.State == VaultFixtureProvisioner.State.Pending && ownedPost.VaultPresent == true &&
@@ -14176,7 +14176,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             session.Target = target;
             session.IndependentAt = observed;
             session.IndependentReady = true;
-            return Reply(Project(session, observed, NativeProvisioningState.Succeeded, SecretStatus.Success,
+            return Reply(Project(session, observed, NativeProvisioningState.Succeeded, ObservedCall.Accepted,
                 configuration with
                 {
                     Policies = configuration.Policies.Select(p =>
@@ -14210,7 +14210,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var activeTask = before.CollectAsync(session.Before!, binding, token).AsTask();
             using var activeResult = await activeTask.ConfigureAwait(false);
             Require(StatusCancellationResourceBound(activeResult, session, binding, session.Before!) &&
-                activeResult.HttpStatus == 200 && activeResult.ResourceStatus == SecretStatus.Success &&
+                activeResult.HttpStatus == 200 && activeResult.ResourceStatus == ObservedCall.Accepted &&
                 activeResult.PersistedStateEligible && activeResult.ResourceId == plan.VaultId &&
                 activeResult.NativeState == "Succeeded" && activeResult.VaultConfiguration is { CreateMode: null or "default" });
             var vault = activeResult.VaultConfiguration;
@@ -14223,7 +14223,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             using var deletedResult = await deletedTask.ConfigureAwait(false);
             Require(StatusCancellationResourceBound(deletedResult, session, counterpart, session.CounterpartBefore!) &&
                 deletedResult.StartedAt >= activeResult.FinishedAt && deletedResult.HttpStatus == 404 &&
-                deletedResult.ResourceStatus == SecretStatus.Absent && deletedResult.ResourceId is null &&
+                deletedResult.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && deletedResult.ResourceId is null &&
                 deletedResult.DeletedVault is null);
             var ownedTask = provisioner.ObserveAsync(owner, session.Selector, token).AsTask();
             var owned = await ownedTask.ConfigureAwait(false);
@@ -14255,7 +14255,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 session.StatusUpdateBaseline = frozen;
                 session.BaselineAt = finished;
                 session.BaselineReady = true;
-                return Reply(Project(session, finished, NativeProvisioningState.Unknown, SecretStatus.Success,
+                return Reply(Project(session, finished, NativeProvisioningState.Unknown, ObservedCall.Accepted,
                     frozenConfiguration with
                     {
                         Policies = frozenConfiguration.Policies.Select(p =>
@@ -14275,14 +14275,14 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             status.ArmedAt == statusWindow.ArmedAt && status.StartedAt >= status.ArmedAt &&
             status.ArmedAt >= session.StartedAt && status.FinishedAt >= status.StartedAt &&
             status.HttpStatus == 200 && status.ResponseComplete && status.Terminal &&
-            status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+            status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
             status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
             status.StartResponseSha256 == target.StartResponseSha256 && Text(status.NativeRequestId, 256));
         var activePostTask = after.CollectAsync(session.After!, binding, token).AsTask();
         using var activePost = await activePostTask.ConfigureAwait(false);
         Require(StatusCancellationResourceBound(activePost, session, binding, session.After!) &&
             activePost.StartedAt >= status.FinishedAt && activePost.HttpStatus == 200 &&
-            activePost.ResourceStatus == SecretStatus.Success && activePost.PersistedStateEligible &&
+            activePost.ResourceStatus == ObservedCall.Accepted && activePost.PersistedStateEligible &&
             activePost.ResourceId == plan.VaultId && activePost.NativeState == "Succeeded" &&
             activePost.VaultConfiguration is { CreateMode: null or "default" });
         var postVault = activePost.VaultConfiguration;
@@ -14298,7 +14298,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         using var deletedPost = await deletedPostTask.ConfigureAwait(false);
         Require(StatusCancellationResourceBound(deletedPost, session, counterpart, session.CounterpartAfter!) &&
             deletedPost.StartedAt >= activePost.FinishedAt && deletedPost.HttpStatus == 404 &&
-            deletedPost.ResourceStatus == SecretStatus.Absent && deletedPost.ResourceId is null && deletedPost.DeletedVault is null);
+            deletedPost.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && deletedPost.ResourceId is null && deletedPost.DeletedVault is null);
         var ownedPostTask = provisioner.ObserveAsync(owner, session.Selector, token).AsTask();
         var ownedPost = await ownedPostTask.ConfigureAwait(false);
         Require(ownedPost.State == VaultFixtureProvisioner.State.Pending && ownedPost.VaultPresent == true &&
@@ -14323,7 +14323,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             session.Target = target;
             session.IndependentAt = observed;
             session.IndependentReady = true;
-            return Reply(Project(session, observed, NativeProvisioningState.Succeeded, SecretStatus.Success,
+            return Reply(Project(session, observed, NativeProvisioningState.Succeeded, ObservedCall.Accepted,
                 postConfiguration with
                 {
                     Policies = postConfiguration.Policies.Select(p =>
@@ -14339,7 +14339,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         result.ResponseComplete && result.StartedAt >= session.ArmedAt && result.FinishedAt >= result.StartedAt &&
         Text(result.NativeRequestId, 256);
 
-    private async ValueTask<SecretStatus> CheckStatusVaultCancellation(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusVaultCancellation(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         Session session;
@@ -14411,7 +14411,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var status = await capture.CheckStatusAsync(session.Capture!, selector, handle, linked.Token,
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
-            Require(status == SecretStatus.Success &&
+            Require(status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } &&
                 (notificationCreate ? capture.OwnsStatusNotificationCreateCancellationCompletion(session.Capture!, session.Binding!,
                     session.Client!, session.ActualNotificationScope!, session.Receipt!, session.StartTask!, handle,
                     session.CanceledTask!, session.StatusTask!) :
@@ -14889,7 +14889,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                     facts.Id == session.ConnectionId && facts.EndpointId == parent.PrivateEndpoint!.EndpointId &&
                     PrivateResourceMatches(session, measured, binding, window, PrivateConnectionState.Pending)
                 : proof.HttpStatus == 404 && proof.Facts is null && proof.ErrorCode is "NotFound" or "ResourceNotFound" &&
-                    measured.ResourceStatus == SecretStatus.Absent && measured.ResourceId is null &&
+                    measured.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && measured.ResourceId is null &&
                     measured.ConnectionState is null && measured.PrivateEndpointId is null);
 
             // This phase owns its fresh raw/GenericResourceData endpoint join.
@@ -14908,7 +14908,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(endpoint is
             {
                 Kind: PrivateEndpointResourceCollector.ReadKind.Endpoint,
-                ResponseComplete: true, HttpStatus: 200, ResourceStatus: SecretStatus.Success,
+                ResponseComplete: true, HttpStatus: 200, ResourceStatus: { IsSuccess: true, FailureCategory: null },
                 NativeState: "Succeeded", MatchesDeclarationConfiguration: true
             } &&
                 ReferenceEquals(endpoint.Binding, endpointBinding) && endpoint.WindowId == endpointWindow.Id &&
@@ -14951,7 +14951,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             return Reply(new E.Measurement(parent.LeaseId, session.Selector.Nonce, observerIdentity,
                 endpoint.FinishedAt, ManagementMutation.DeletePrivateConnection,
                 baseline ? NativeProvisioningState.Unknown : NativeProvisioningState.Succeeded,
-                session.ConnectionId!, baseline ? SecretStatus.Success : SecretStatus.Absent,
+                session.ConnectionId!, baseline ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent),
                 null, baseline ? PrivateConnectionState.Pending : null, null));
         }
         finally { provisioner.ExitPrivateConnection(parent); }
@@ -15086,7 +15086,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                     facts.Id == session.ConnectionId && facts.EndpointId == parent.PrivateEndpoint!.EndpointId &&
                     PrivateResourceMatches(session, measured, binding, window, PrivateConnectionState.Pending)
                 : proof.HttpStatus == 404 && proof.Facts is null && proof.ErrorCode is "NotFound" or "ResourceNotFound" &&
-                    measured.ResourceStatus == SecretStatus.Absent && measured.ResourceId is null &&
+                    measured.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && measured.ResourceId is null &&
                     measured.ConnectionState is null && measured.PrivateEndpointId is null);
 
             // This phase owns its fresh raw/GenericResourceData endpoint join.
@@ -15105,7 +15105,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(endpoint is
             {
                 Kind: PrivateEndpointResourceCollector.ReadKind.Endpoint,
-                ResponseComplete: true, HttpStatus: 200, ResourceStatus: SecretStatus.Success,
+                ResponseComplete: true, HttpStatus: 200, ResourceStatus: { IsSuccess: true, FailureCategory: null },
                 NativeState: "Succeeded", MatchesDeclarationConfiguration: true
             } &&
                 ReferenceEquals(endpoint.Binding, endpointBinding) && endpoint.WindowId == endpointWindow.Id &&
@@ -15151,7 +15151,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             return Reply(new E.Measurement(parent.LeaseId, session.Selector.Nonce, observerIdentity,
                 endpoint.FinishedAt, ManagementMutation.DeletePrivateConnection,
                 baseline ? NativeProvisioningState.Unknown : NativeProvisioningState.Succeeded,
-                session.ConnectionId!, baseline ? SecretStatus.Success : SecretStatus.Absent,
+                session.ConnectionId!, baseline ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent),
                 null, baseline ? PrivateConnectionState.Pending : null, null));
         }
         finally { provisioner.ExitPrivateConnection(parent); }
@@ -15285,7 +15285,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                     facts.Id == session.ConnectionId && facts.EndpointId == parent.PrivateEndpoint!.EndpointId &&
                     PrivateResourceMatches(session, measured, binding, window, PrivateConnectionState.Pending)
                 : proof.HttpStatus == 404 && proof.Facts is null && proof.ErrorCode is "NotFound" or "ResourceNotFound" &&
-                    measured.ResourceStatus == SecretStatus.Absent && measured.ResourceId is null &&
+                    measured.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && measured.ResourceId is null &&
                     measured.ConnectionState is null && measured.PrivateEndpointId is null);
 
             // This phase owns its fresh raw/GenericResourceData endpoint join.
@@ -15304,7 +15304,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             Require(endpoint is
             {
                 Kind: PrivateEndpointResourceCollector.ReadKind.Endpoint,
-                ResponseComplete: true, HttpStatus: 200, ResourceStatus: SecretStatus.Success,
+                ResponseComplete: true, HttpStatus: 200, ResourceStatus: { IsSuccess: true, FailureCategory: null },
                 NativeState: "Succeeded", MatchesDeclarationConfiguration: true
             } &&
                 ReferenceEquals(endpoint.Binding, endpointBinding) && endpoint.WindowId == endpointWindow.Id &&
@@ -15347,7 +15347,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             return Reply(new E.Measurement(parent.LeaseId, session.Selector.Nonce, observerIdentity,
                 endpoint.FinishedAt, ManagementMutation.DeletePrivateConnection,
                 baseline ? NativeProvisioningState.Unknown : NativeProvisioningState.Succeeded,
-                session.ConnectionId!, baseline ? SecretStatus.Success : SecretStatus.Absent,
+                session.ConnectionId!, baseline ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent),
                 null, baseline ? PrivateConnectionState.Pending : null, null));
         }
         finally { provisioner.ExitPrivateConnection(parent); }
@@ -15445,7 +15445,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async ValueTask<SecretStatus> CheckStatusPrivateConnectionDeleteSelected(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusPrivateConnectionDeleteSelected(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         Session session;
@@ -15480,7 +15480,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
             C.StatusPrivateConnectionDeleteSelectedCompletionProof? nativeCompletion = null;
-            Require(status == SecretStatus.Success &&
+            Require(status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } &&
                 capture.TryGetStatusPrivateConnectionDeleteSelectedCompletion(session.Capture!, session.Binding!,
                     session.Client!, session.ActualPrivateScope!, session.Receipt!, session.StartTask!, handle,
                     session.StatusTask!, out nativeCompletion) &&
@@ -15548,7 +15548,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             session.Plan!.LeaseId, session.Dispatch, session.StatusPrivateDeleteSelectedSettlement);
     }
 
-    private async ValueTask<SecretStatus> CheckStatusPrivateConnectionDeleteIndependent(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusPrivateConnectionDeleteIndependent(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         Session session;
@@ -15599,7 +15599,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
             C.StatusPrivateConnectionDeleteIndependentCompletionProof? nativeCompletion = null;
-            Require(status == SecretStatus.Success &&
+            Require(status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } &&
                 capture.TryGetStatusPrivateConnectionDeleteIndependentCompletion(session.Capture!, session.Binding!,
                     session.Client!, session.ActualPrivateScope!, session.Receipt!, session.StartTask!, handle,
                     session.StatusTask!, out nativeCompletion) &&
@@ -15667,7 +15667,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             session.Plan!.LeaseId, session.Dispatch, session.StatusPrivateDeleteIndependentSettlement);
     }
 
-    private async ValueTask<SecretStatus> CheckStatusPrivateConnectionDelete(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusPrivateConnectionDelete(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         Session session;
@@ -15726,7 +15726,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var status = await capture.CheckStatusAsync(session.Capture!, selector, handle, linked.Token,
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
-            Require(status == SecretStatus.Success &&
+            Require(status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } &&
                 capture.OwnsStatusPrivateConnectionDeleteCancellationCompletion(session.Capture!, session.Binding!,
                     session.Client!, session.ActualPrivateScope!, session.Receipt!, session.StartTask!, handle,
                     session.CanceledTask!, session.StatusTask!));
@@ -15953,7 +15953,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async ValueTask<SecretStatus> CheckStatusPrivateConnectionUpdate(FixtureSelector selector,
+    private async ValueTask<ProvisioningCheck> CheckStatusPrivateConnectionUpdate(FixtureSelector selector,
         ManagementOperation handle, CancellationToken cancellationToken)
     {
         Session session;
@@ -16016,7 +16016,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var status = await capture.CheckStatusAsync(session.Capture!, selector, handle, linked.Token,
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
-            Require(status == SecretStatus.Success &&
+            Require(status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } &&
                 capture.OwnsStatusPrivateConnectionUpdateCancellationCompletion(session.Capture!, session.Binding!,
                     session.Client!, session.ActualPrivateScope!, session.Receipt!, session.StartTask!, handle,
                     session.CanceledTask!, session.StatusTask!));
@@ -16223,7 +16223,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         }
     }
 
-    private async ValueTask<SecretStatus> CheckPrivateConnection(FixtureSelector selector, ManagementOperation handle,
+    private async ValueTask<ProvisioningCheck> CheckPrivateConnection(FixtureSelector selector, ManagementOperation handle,
         CancellationToken cancellationToken)
     {
         if (VaultFixtureProvisioner.StatusPrivateConnectionUpdateCancellationSelector(selector))
@@ -16256,7 +16256,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
             var status = await capture.CheckStatusAsync(session.Capture!, selector, handle, linked.Token,
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
-            Require(status == SecretStatus.Success && handle.State == NativeProvisioningState.Succeeded &&
+            Require(status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } && handle.State == NativeProvisioningState.Succeeded &&
                 OwnsPrivateCompletion(session));
             Require(privatePosts.TryGetValue(session, out var post) &&
                 ReferenceEquals(post.Binding, session.Binding) && ReferenceEquals(post.Window, session.After) &&
@@ -16510,7 +16510,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         R.Window window, PrivateConnectionState state) =>
         ReferenceEquals(measurement.Binding, binding) && measurement.WindowId == window.Id &&
         measurement.ResponseComplete && measurement.PersistedStateEligible && measurement.HttpStatus == 200 &&
-        measurement.ResourceStatus == SecretStatus.Success && measurement.ResourceId == session.ConnectionId &&
+        measurement.ResourceStatus == ObservedCall.Accepted && measurement.ResourceId == session.ConnectionId &&
         measurement.ConnectionState == state && measurement.NativeState == "Succeeded" &&
         string.Equals(measurement.PrivateEndpointId, session.Plan!.PrivateEndpoint!.EndpointId, StringComparison.OrdinalIgnoreCase) &&
         measurement.FinishedAt >= measurement.StartedAt && Text(measurement.NativeRequestId, 256);
@@ -16533,7 +16533,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
     private E.Measurement ProjectPrivateConnection(Session session, DateTimeOffset observedAt,
         NativeProvisioningState state, PrivateConnectionState connectionState) =>
         new(session.Plan!.LeaseId, session.Selector.Nonce, observerIdentity, observedAt,
-            ManagementMutation.UpdatePrivateConnection, state, session.ConnectionId!, SecretStatus.Success,
+            ManagementMutation.UpdatePrivateConnection, state, session.ConnectionId!, ObservedCall.Accepted,
             null, connectionState, null);
 
     private async Task<HttpResponseMessage> ReleaseStatusUnknownNotificationUpdateCancellation(FixtureSelector selector,
@@ -17464,7 +17464,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
     }
 
     private E.Measurement Project(Session session, DateTimeOffset observedAt, NativeProvisioningState state,
-        SecretStatus resourceStatus, VaultAdministrationEffects.Configuration? configuration = null) =>
+        ObservedCall resourceStatus, VaultAdministrationEffects.Configuration? configuration = null) =>
         new(session.Plan!.LeaseId, session.Selector.Nonce, observerIdentity,
             observedAt, SelectionOperation(session.Selector), state, SelectedId(session), resourceStatus, configuration, null, null);
 
@@ -17492,7 +17492,7 @@ internal sealed partial class ManagementOperationFixtureObserverService : E.Sele
         NotificationConfiguration? configuration) =>
         new(session.Plan!.LeaseId, session.Selector.Nonce, observerIdentity, observedAt,
             SelectionOperation(session.Selector), state, SelectedId(session),
-            configuration is null ? SecretStatus.Absent : SecretStatus.Success, null, null,
+            configuration is null ? ObservedCall.Rejected(SecretErrorCategory.Absent) : ObservedCall.Accepted, null, null,
             configuration is null ? null : new(configuration.Endpoint.Reveal(), configuration.EventTypes.ToArray(), []));
 
     private bool NotificationConfigurationMatches(NotificationConfiguration configuration, VaultNotificationEvent expected) =>

@@ -18,17 +18,17 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var f = ApprovalFixture();
         Task? start = null, status = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetPrivateApprovalResponseProof(f.Window, f.Binding, out var proof)).IsTrue();
         await Assert.That(OwnsApproval(f, proof!, start!)).IsTrue();
         await Assert.That(OwnsApproval(f, proof!, Task.CompletedTask)).IsFalse();
         await Assert.That(proof!.EndpointId).IsEqualTo(ApprovalEndpoint);
         await Assert.That(JsonSerializer.Serialize(proof)).IsEqualTo("{}");
-        await Assert.That(await f.Check(retained: task => status = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check(retained: task => status = task))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(OwnsApproval(f, proof, start!, status!)).IsTrue();
         await Assert.That(OwnsApproval(f, new Capture.PrivateApprovalResponseProof(ApprovalEndpoint), start!, status!)).IsFalse();
-        var substitutedStatus = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        substitutedStatus.SetResult(SecretStatus.Success);
+        var substitutedStatus = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        substitutedStatus.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(OwnsApproval(f, proof, start!, substitutedStatus.Task)).IsFalse();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
         await Assert.That(f.Window.Status!.Attempts.Count).IsEqualTo(0);
@@ -87,10 +87,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = ApprovalFixture();
         f.Backend.StartBody = f.Backend.StartBody.Replace("Succeeded", "Updating", StringComparison.Ordinal);
         Task? start = null, status = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await f.Check(retained: t => status = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That((await f.Check(retained: t => status = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         f.Window.Start!.WrapperState = NativeProvisioningState.Succeeded;
-        f.Window.Start.Outcome = SecretStatus.Success;
+        f.Window.Start.Outcome = ObservedCall.Accepted;
         foreach (var attempt in f.Window.Start.Attempts)
         {
             attempt.State = Capture.WireState.Succeeded;
@@ -143,7 +143,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
                 called = true;
             });
         if (result.IsSuccess) f.Handle = result.Value;
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(called).IsTrue();
         await Assert.That(f.Source.TryGetPrivateApprovalResponseProof(f.Window, f.Binding, out var proof)).IsTrue();
         await Assert.That(OwnsApproval(f, proof!, start!)).IsTrue();
@@ -209,7 +209,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             arrays = diagnostic.Owned.ToArray();
             await Assert.That(snapshots.Length > 0 && arrays.Any(b => b.Any(v => v != 0))).IsTrue();
             diagnostic.SdkTask = Task.CompletedTask;
-            diagnostic.Outcome = SecretStatus.Success;
+            diagnostic.Outcome = ObservedCall.Accepted;
             diagnostic.WrapperState = NativeProvisioningState.Succeeded;
             diagnostic.Terminated = true;
             diagnostic.Snapshots.Clear();
@@ -223,7 +223,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             await Assert.That(f.Source.TryGetPrivateApprovalResponseProof(f.Window, f.Binding, out _)).IsFalse();
         }
         finally { sdk.Release.TrySetResult(); }
-        await Assert.That(await start.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await start.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(ObservedCall.Accepted);
         await seal!.WaitAsync(TimeSpan.FromSeconds(10));
         await Assert.That(snapshots.All(s => !s.CanRead)).IsTrue();
         await Assert.That(arrays.All(b => b.All(v => v == 0))).IsTrue();
@@ -251,7 +251,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = ApprovalFixture();
         var result = await f.Source.StartAsync(f.Window, f.Binding.Selector, f.Client, f.Scope, f.Input, f.Receipt,
             privateApprovalBeforeSend: () => throw new InvalidOperationException("controlled-closed-journal"));
-        await Assert.That(result.Status).IsNotEqualTo(SecretStatus.Success);
+        await Assert.That(result.ToObservation()).IsNotEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(0);
         await Assert.That(f.Source.TryGetPrivateApprovalResponseProof(f.Window, f.Binding, out _)).IsFalse();
         await f.Source.SealAsync(f.Window);

@@ -159,7 +159,7 @@ public sealed class AzureRoleFixtureReleaseTests
                             "2022-04-01", DateTimeOffset.UtcNow, [Owned]);
                         return Json(JsonSerializer.Serialize(new RoleAdministrationEffects.Lease(facts, "owned",
                             Guid.NewGuid(), "canary", new string('1', 32), new string('0', 64),
-                            SecretKit.Core.SecretStatus.Success), ManagementAdmission.Json));
+                            ObservedCall.Accepted), ManagementAdmission.Json));
                     }
                     FixtureSelector release = body.RootElement.Deserialize<FixtureSelector>(ManagementAdmission.Json)!;
                     await Assert.That(request.RequestUri!.AbsolutePath).IsEqualTo("/role/release");
@@ -226,7 +226,7 @@ public sealed class AzureRoleFixtureReleaseTests
                             "2022-04-01", DateTimeOffset.UtcNow, [Owned]);
                         return Json(JsonSerializer.Serialize(new RoleAdministrationEffects.Lease(facts, "owned",
                             Guid.NewGuid(), "canary", new string('1', 32), new string('0', 64),
-                            SecretKit.Core.SecretStatus.Success), ManagementAdmission.Json));
+                            ObservedCall.Accepted), ManagementAdmission.Json));
                     }
                     FixtureSelector release = body.RootElement.Deserialize<FixtureSelector>(ManagementAdmission.Json)!;
                     journal.Close("authenticated-owner", release);

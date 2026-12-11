@@ -15,7 +15,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var tap = new CancellationStatusTap(f.Source);
         await Assert.That((await f.RunOriginal(tap)).Passed).IsTrue();
         await Assert.That(tap.Checks.Count).IsEqualTo(1);
-        await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Pending);
+        await Assert.That((tap.Checks[0].Task.Result)?.Value).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(ReferenceEquals(tap.Checks[0].Handle, tap.Start!.Result.Value)).IsTrue();
         await Assert.That(tap.Checks[0].Handle.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(tap.StartReceipt).IsEqualTo(DispatchEvidence.Pending);
@@ -47,8 +47,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(original.PurgeDeletedVault!.PendingStage.ToString()).IsEqualTo("OriginalDrained");
         await Assert.That(f.Source.RetryStatusPendingPurgeIndependentPersistence(f.Native.Selector).Revision).IsEqualTo(original.Revision);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Pending);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Pending);
         var pending = f.Native.Read();
         await Assert.That(pending.PurgeDeletedVault!.PendingStage.ToString()).IsEqualTo("PendingObserved");
         await Assert.That(pending.Idle || pending.Closing).IsFalse();

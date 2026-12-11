@@ -109,8 +109,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(measured.PolicyEffects.Length).IsEqualTo(16);
         await Assert.That(measured.PolicyEffects.Select(e => (e.PrincipalId, e.Permission)).Distinct().Count()).IsEqualTo(16);
         await Assert.That(f.TrialSends).IsEqualTo(32);
-        await Assert.That(measured.PolicyEffects.All(e => e.IntendedStatus == SecretStatus.Success &&
-            e.DeniedStatus == SecretStatus.Denied)).IsTrue();
+        await Assert.That(measured.PolicyEffects.All(e => e.IntendedStatus == ObservedCall.Accepted &&
+            e.DeniedStatus == ObservedCall.Rejected(SecretErrorCategory.Denied))).IsTrue();
         await Assert.That(lease.Facts.OwnedResourceIds.Length).IsEqualTo(24);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
     }

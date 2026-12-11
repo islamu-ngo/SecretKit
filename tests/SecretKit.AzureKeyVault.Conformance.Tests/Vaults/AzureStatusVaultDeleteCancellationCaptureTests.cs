@@ -11,7 +11,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = new Fixture("DeleteVault", boundary: "cancellation-boundary");
         ConfigureCancellationDelete(f);
         Task? start = null, canceled = null, later = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         var receiptBeforeStatus = f.Receipt.Evidence;
         await Assert.That(receiptBeforeStatus).IsEqualTo(DispatchEvidence.Applied);
         using var stop = new CancellationTokenSource();
@@ -28,8 +28,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Source.OwnsCanceledStatusAttempt(f.Window, f.Binding with { }, f.Client, (VaultScope)f.Scope,
             f.Receipt, start!, f.Handle!, canceled)).IsFalse();
         await Assert.That(f.Source.OwnsCanceledStatusAttempt(f.Window, f.Binding, f.Client, (VaultScope)f.Scope,
-            f.Receipt, start!, f.Handle!, Task.FromCanceled<SecretStatus>(stop.Token))).IsFalse();
-        await Assert.That(await f.Check(retained: t => later = t)).IsEqualTo(SecretStatus.Success);
+            f.Receipt, start!, f.Handle!, Task.FromCanceled<ProvisioningCheck>(stop.Token))).IsFalse();
+        await Assert.That((await f.Check(retained: t => later = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(ReferenceEquals(canceled, later)).IsFalse();
         await Assert.That(f.Source.OwnsStatusVaultDeleteCancellationCompletion(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle!, canceled, later!)).IsTrue();
@@ -68,7 +68,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(async () => await f.Source.CheckCanceledStatusAsync(f.Window, f.Binding.Selector,
             f.Handle!, stop.Token)).Throws<InvalidOperationException>();
         await Assert.That(f.Window.Status).IsNull();
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
         await f.Source.SealAsync(f.Window);
     }

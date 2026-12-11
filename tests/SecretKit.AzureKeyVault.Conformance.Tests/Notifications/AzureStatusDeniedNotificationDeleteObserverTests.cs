@@ -25,7 +25,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var tap = new CancellationStatusTap(f.Source);
         await Assert.That((await f.RunOriginal(tap)).Passed).IsTrue();
         await Assert.That(tap.Checks.Count).IsEqualTo(1);
-        await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((tap.Checks[0].Task.Result)?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(ReferenceEquals(tap.Start!.Result.Value, tap.Checks[0].Handle)).IsTrue();
         await Assert.That(tap.Checks[0].Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);

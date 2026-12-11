@@ -52,7 +52,7 @@ public sealed class AzureNotificationAdministrationCollectorTests
         var binding = Binding(Enum.Parse<C.QueryKind>(query), Enum.Parse<C.ReadKind>(read));
         using var result = await f.Collect(binding);
         await Assert.That(result.ResponseComplete).IsTrue();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.Status).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.Binding).IsEqualTo(binding);
         await Assert.That(result.Binding.Selector.Scope).IsEqualTo("original-owned-case-scope");
         await Assert.That(result.ApiRevision).IsEqualTo("2025-02-15");
@@ -340,7 +340,7 @@ public sealed class AzureNotificationAdministrationCollectorTests
         else
         {
             await Assert.That(result.ResponseComplete).IsFalse();
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
+            await Assert.That(result.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         }
         await ClearedAndBorrowed(f);
     }
@@ -359,7 +359,7 @@ public sealed class AzureNotificationAdministrationCollectorTests
         f.Backend.Resource["properties"]!["provisioningState"] = state;
         using var result = await f.Collect(Binding(C.QueryKind.OperationDeleteNotification));
         await Assert.That(result.Notifications.Single().ProvisioningState).IsEqualTo(Enum.Parse<NativeProvisioningState>(expected));
-        await Assert.That(result.Status).IsEqualTo(expected == "Unknown" ? SecretStatus.Unknown : SecretStatus.Success);
+        await Assert.That(result.Status).IsEqualTo(expected == "Unknown" ? ObservedCall.Rejected(SecretErrorCategory.Unknown) : ObservedCall.Accepted);
         await Assert.That(result.AsyncSettlementProven).IsFalse();
     }
 
@@ -825,6 +825,22 @@ public sealed class AzureNotificationAdministrationCollectorTests
         await Assert.That(f.Backend.Disposed).IsFalse();
     }
 
+    // Observe erasure at the ownership boundary, before a different renter can reuse the array.
+    private sealed class TestPayloadPool : System.Buffers.ArrayPool<byte>
+    {
+        public override byte[] Rent(int minimumLength)
+        {
+            var bytes = new byte[checked(minimumLength + 16)];
+            bytes.AsSpan().Fill(0x5a);
+            return bytes;
+        }
+
+        public override void Return(byte[] array, bool clearArray = false)
+        {
+            if (array.Any(b => b != 0)) throw new InvalidOperationException("Payload returned before erasure.");
+        }
+    }
+
     private sealed class Fixture : IDisposable
     {
         internal readonly Clock Time = new();
@@ -836,7 +852,7 @@ public sealed class AzureNotificationAdministrationCollectorTests
         {
             Source = new(new("metadata-label", MetadataCredential, Backend, C.Access.Metadata),
                 protectedAuthority ? new("protected-label", ProtectedCredential, Backend, C.Access.ProtectedConfiguration) : null,
-                limits ?? Limits, Time);
+                limits ?? Limits, Time, new TestPayloadPool());
         }
         internal ValueTask<C.Measurement> Collect(C.Binding b) => Source.CollectAsync(Source.Arm(b), b);
         public void Dispose() { Backend.Dispose(); MetadataCredential.Dispose(); ProtectedCredential.Dispose(); }

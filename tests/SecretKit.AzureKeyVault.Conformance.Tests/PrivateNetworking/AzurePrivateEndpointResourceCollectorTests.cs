@@ -40,7 +40,7 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
         using var f = new Fixture();
         f.Body = f.Body.Replace("\"Pending\"", "\"" + state + "\"", StringComparison.Ordinal);
         var result = await f.Read();
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.ManualConnectionState).IsEqualTo(state);
         await Assert.That(result.MatchesDeclarationConfiguration).IsTrue();
         await Assert.That(result.MatchesDeclaration).IsFalse();
@@ -72,7 +72,7 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
         using var f = new Fixture() { Body = NicBody };
         var result = await f.ReadNic();
         await Assert.That(result.Kind).IsEqualTo(C.ReadKind.NicAbsence);
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.ResponseComplete).IsTrue();
         await Assert.That(result.NativeState).IsEqualTo("Succeeded");
         await Assert.That(result.ManualConnectionState).IsNull();
@@ -87,7 +87,7 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
         using var f = new Fixture() { Status = 404, Body = """{"error":{"code":"NotFound","message":"controlled"}}""" };
         var result = await f.ReadNic();
         await Assert.That(result.Kind).IsEqualTo(C.ReadKind.NicAbsence);
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Absent));
         await Assert.That(result.ResponseComplete).IsTrue();
         await Assert.That(result.MatchesDeclaration || result.OwnershipProven).IsFalse();
         await Assert.That(f.Requests.Single()).IsEqualTo("GET " + Origin + Nic + "?api-version=" + C.Revision);
@@ -106,9 +106,9 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
         await Assert.That(async () => await f.Source.CollectAsync(window, f.Binding)).Throws<InvalidOperationException>();
         var nic = await reader.CollectAsync(window, f.Binding);
         await Assert.That(endpoint.Kind).IsEqualTo(C.ReadKind.Endpoint);
-        await Assert.That(endpoint.ResourceStatus).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(endpoint.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Absent));
         await Assert.That(nic.Kind).IsEqualTo(C.ReadKind.NicAbsence);
-        await Assert.That(nic.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(nic.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(nic.MatchesDeclaration).IsFalse();
         await Assert.That(f.Requests.Count).IsEqualTo(2);
     }
@@ -119,7 +119,7 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
         using var f = new Fixture() { Status = 403, Body = """{"error":{"code":"Forbidden","message":"controlled"}}""" };
         var result = await f.ReadNic();
         await Assert.That(result.Kind).IsEqualTo(C.ReadKind.NicAbsence);
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
         await Assert.That(result.MatchesDeclaration).IsFalse();
     }
 
@@ -139,7 +139,7 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
         }
         var result = await f.ReadNic();
         await Assert.That(result.Kind).IsEqualTo(C.ReadKind.NicAbsence);
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(result.ResponseComplete || result.MatchesDeclaration).IsFalse();
         await Assert.That(result.NativeState).IsNull();
         await Cleared(f);
@@ -150,7 +150,7 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
     {
         using var f = new Fixture() { Body = NicBody.Replace("Succeeded", "future-state", StringComparison.Ordinal) };
         var result = await f.ReadNic();
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.NativeState).IsEqualTo("future-state");
         await Assert.That(result.MatchesDeclaration || result.NativeSettlementProven).IsFalse();
     }
@@ -182,7 +182,7 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
         var result = await f.Read();
         await Assert.That(result.Kind).IsEqualTo(C.ReadKind.Endpoint);
         await Assert.That(result.ResponseComplete && result.MatchesDeclaration).IsTrue();
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.NativeState).IsEqualTo("Succeeded");
         await Assert.That(result.ManualConnectionState).IsEqualTo("Pending");
         await Assert.That(result.Binding).IsEqualTo(f.Binding);
@@ -225,7 +225,7 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
         f.Body = f.Body.Replace("\"tags\":{", "\"tags\":{\"value\":\"first\",\"" + second + "\":\"second\",", StringComparison.Ordinal);
         var result = await f.Read();
         await Assert.That(result.ResponseComplete || result.MatchesDeclaration).IsFalse();
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Cleared(f);
     }
 
@@ -324,18 +324,18 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
         if (fault == "foreign-id") f.Body = f.Body.Replace(Endpoint, Endpoint + "-foreign", StringComparison.Ordinal);
         var result = await f.Read();
         await Assert.That(result.ResponseComplete || result.MatchesDeclaration).IsFalse();
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Cleared(f);
     }
 
     [Test]
-    [Arguments(404, SecretStatus.Absent)]
-    [Arguments(403, SecretStatus.Denied)]
-    public async Task NativeErrorCannotGrantEndpointOwnershipOrCompletion(int status, SecretStatus expected)
+    [Arguments(404, SecretErrorCategory.Absent)]
+    [Arguments(403, SecretErrorCategory.Denied)]
+    public async Task NativeErrorCannotGrantEndpointOwnershipOrCompletion(int status, SecretErrorCategory? expectedCategory)
     {
         using var f = new Fixture() { Status = status, Body = """{"error":{"code":"Controlled","message":"controlled"}}""" };
         var result = await f.Read();
-        await Assert.That(result.ResourceStatus).IsEqualTo(expected);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(expectedCategory!.Value));
         await Assert.That(result.MatchesDeclaration || result.OwnershipProven || result.NativeSettlementProven).IsFalse();
     }
 
@@ -422,7 +422,7 @@ public sealed class AzurePrivateEndpointResourceCollectorTests
         if (fault == "headers") f.ManyHeaders = true;
         var result = await f.Read();
         await Assert.That(result.ResponseComplete || result.MatchesDeclaration).IsFalse();
-        await Assert.That(result.ResourceStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         if (fault != "depth") await Assert.That(result.Failure).IsEqualTo(R.Failure.Budget);
         await Assert.That(result.NativeState).IsNull();
         await Cleared(f);

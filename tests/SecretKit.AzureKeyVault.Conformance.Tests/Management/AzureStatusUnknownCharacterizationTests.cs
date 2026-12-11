@@ -7,10 +7,10 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 public sealed partial class AzureManagementOperationNativeCaptureTests
 {
     [Test]
-    [Arguments("missing-id", SecretStatus.Invalid)]
-    [Arguments("null", SecretStatus.Unknown)]
-    [Arguments("foreign-id", SecretStatus.Unknown)]
-    public async Task StatusUnknownVaultInvalidFinalValueDoesNotMakeHandleUnknown(string shape, SecretStatus expected)
+    [Arguments("missing-id", SecretErrorCategory.Invalid)]
+    [Arguments("null", SecretErrorCategory.Unknown)]
+    [Arguments("foreign-id", SecretErrorCategory.Unknown)]
+    public async Task StatusUnknownVaultInvalidFinalValueDoesNotMakeHandleUnknown(string shape, SecretErrorCategory? expectedCategory)
     {
         using var f = new Fixture("CreateOrUpdateVault", "status.Unknown");
         f.AsyncStart();
@@ -22,10 +22,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         if (shape == "foreign-id") final["id"] = Vault + "-foreign";
         f.Backend.FinalBody = shape == "null" ? "null" : final.ToJsonString();
         Task? start = null, selected = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
-        SecretStatus outcome = await f.Check(retained: task => selected = task);
-        await Assert.That(outcome).IsEqualTo(expected);
+        var outcome = await f.Check(retained: task => selected = task);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(expectedCategory);
         await Assert.That(start!.IsCompletedSuccessfully && selected!.IsCompletedSuccessfully).IsTrue();
         await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "PUT")).IsEqualTo(1);
@@ -42,9 +42,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         f.AsyncStart();
         f.Backend.StartBody = "{\"status\":\"InProgress\"}";
         f.Backend.StatusBody = "{\"status\":\"future-state\"}";
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Pending);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "POST")).IsEqualTo(1);
@@ -77,15 +77,15 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         body["properties"]!["provisioningState"] = state;
         f.Backend.StatusBody = body.ToJsonString();
         Task? start = null, selected = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
-        await Assert.That(await f.Check(retained: task => selected = task)).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Check(retained: task => selected = task))?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(start!.IsCompletedSuccessfully && selected!.IsCompletedSuccessfully).IsTrue();
         await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "PUT" || r.Method == "PATCH")).IsEqualTo(1);
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "GET")).IsEqualTo(1);
-        await Assert.That(await f.Handle.CheckStatusAsync()).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Handle.CheckStatusAsync())?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "GET")).IsEqualTo(1);
         await f.Source.SealAsync(f.Window);
     }

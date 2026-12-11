@@ -201,7 +201,7 @@ internal sealed class NotificationWebhookDeliveryCollector : IAsyncDisposable
         var measurement = source.Read(capture, binding.Trigger);
         source.ValidateMeasurement(journal, owner, capture, binding.Trigger, measurement);
         Require(measurement.TaskDrained && measurement.NativeAcknowledged && measurement.NativeSettled &&
-            measurement.Status == SecretKit.Core.SecretStatus.Success && Text(measurement.Version, 128) &&
+            measurement.Status == ObservedCall.Accepted && Text(measurement.Version, 128) &&
             Text(measurement.NativeRequestId, 128));
         lock (gate)
         {

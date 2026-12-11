@@ -20,7 +20,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var result = await f.RunOriginal();
         bool denied = boundary == "denied-authority";
         await Assert.That(result.Passed).IsEqualTo(denied);
-        if (!denied) await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
+        await Assert.That(result.CleanupIncomplete).IsEqualTo(!denied);
+        if (boundary is "selected-contract" or "independent-effect")
+            await Assert.That(result.ReasonCode).IsEqualTo("contract-mismatch"); // Original check could not establish completion.
+        else if (!denied) await Assert.That(result.ReasonCode).IsEqualTo("cleanup-incomplete");
         await Assert.That(f.SelectedDeletes).IsEqualTo(1);
         await Assert.That(f.SelectedPuts + f.SelectedGets).IsEqualTo(0);
         await Assert.That(f.SetupPuts).IsEqualTo(1);
@@ -34,15 +37,15 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(f.Prejournaled && f.Native.Wire.Prejournaled).IsTrue();
         if (denied)
         {
-            await Assert.That(f.Tap.DeleteStart).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(f.Tap.DeleteStart).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
             await Assert.That(f.Tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Rejected);
             await Assert.That(f.Tap.Completions).IsEqualTo(0);
         }
         else if (boundary is "selected-contract" or "independent-effect")
         {
-            await Assert.That(f.Tap.DeleteStart).IsEqualTo(SecretStatus.Success);
+            await Assert.That(f.Tap.DeleteStart).IsEqualTo(ObservedCall.Accepted);
             await Assert.That(f.Tap.Completions).IsEqualTo(1);
-            await Assert.That(f.Tap.DeleteCompletion).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(f.Tap.DeleteCompletion).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unknown));
             await Assert.That(f.Tap.DeleteHandle!.State).IsEqualTo(NativeProvisioningState.Pending);
             await Assert.That(f.Tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         }
@@ -57,10 +60,9 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         f.DeleteResourceBody = true;
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
-        await Assert.That(started.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(started.IsSuccess).IsTrue();
         await f.Post(lease);
-        await Assert.That(await f.Source.CompleteDeletePrivateConnectionAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.CompleteDeletePrivateConnectionAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(started.Value!.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await f.Release();
@@ -82,8 +84,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         f.DeleteResourceBody = true;
         var result = await f.RunOriginal();
         await Assert.That(result.Passed).IsTrue();
-        await Assert.That(f.Tap.DeleteStart).IsEqualTo(SecretStatus.Success);
-        await Assert.That(f.Tap.DeleteCompletion).IsEqualTo(SecretStatus.Success);
+        await Assert.That(f.Tap.DeleteStart).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That(f.Tap.DeleteCompletion).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Tap.Completions).IsEqualTo(1);
         await Assert.That(f.Tap.DeleteHandle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -224,8 +226,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         int reads = f.PrivateReads + f.PublicReads, requests = f.Endpoint!.Requests.Count;
         if (mode == "retry")
         {
-            await Assert.That(await f.Source.CompleteDeletePrivateConnectionAsync(f.Native.Selector, started.Value!, default))
-                .IsEqualTo(SecretStatus.Success);
+            await Assert.That((await f.Source.CompleteDeletePrivateConnectionAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
             await Assert.That(f.PrivateReads + f.PublicReads).IsEqualTo(reads);
             await Assert.That(f.Endpoint.Requests.Count).IsEqualTo(requests);
             RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);

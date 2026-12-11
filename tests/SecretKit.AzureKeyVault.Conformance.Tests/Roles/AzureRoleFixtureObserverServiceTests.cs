@@ -45,7 +45,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         await fixture.ReadSelected();
         var measured = await observer.PostAsync<ObserveLease, RoleAdministrationEffects.Measurement>(
             "role/observe", arm with { Phase = "assignment-and-effective-permission", SubscriptionId = window.SubscriptionId }, CancellationToken.None);
-        RoleAdministrationEffects.ValidateReads(measured, SecretStatus.Success, lease.RuntimeSecretSha256);
+        RoleAdministrationEffects.ValidateReads(measured, ObservedCall.Accepted, lease.RuntimeSecretSha256);
         var released = await observer.PostAsync<FixtureSelector, RoleFixtureRelease.Measurement>("role/release",
             fixture.Native.Selector, CancellationToken.None);
         RoleFixtureRelease.Validate(released, fixture.Native.Selector, lease.Facts);
@@ -69,7 +69,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         var target = new RoleAssignmentScope(vault, lease.AssignmentId);
         RoleAdministrationEffects.ValidateMeasurement(before, lease, armed, selector, vault, target, DefinitionId,
             RoleAdministrationCollector.Phase.Baseline);
-        RoleAdministrationEffects.ValidateReads(before, SecretStatus.Success, lease.RuntimeSecretSha256);
+        RoleAdministrationEffects.ValidateReads(before, ObservedCall.Accepted, lease.RuntimeSecretSha256);
         await fixture.ReadSelected();
         // An acknowledgement cannot change this separately held persisted state.
         await Assert.That(before.TargetPresent).IsTrue();
@@ -79,7 +79,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         var after = await fixture.Read<RoleAdministrationEffects.Measurement>(afterResponse);
         RoleAdministrationEffects.ValidateMeasurement(after, lease, armed, selector, vault, target, DefinitionId,
             RoleAdministrationCollector.Phase.After, before.Sequence);
-        RoleAdministrationEffects.ValidateReads(after, SecretStatus.Denied, lease.RuntimeSecretSha256);
+        RoleAdministrationEffects.ValidateReads(after, ObservedCall.Rejected(SecretErrorCategory.Denied), lease.RuntimeSecretSha256);
         await Assert.That(after.TargetPresent).IsFalse();
         using var releasedResponse = await fixture.Send("role/release", selector);
         var released = await fixture.Read<RoleFixtureRelease.Measurement>(releasedResponse);

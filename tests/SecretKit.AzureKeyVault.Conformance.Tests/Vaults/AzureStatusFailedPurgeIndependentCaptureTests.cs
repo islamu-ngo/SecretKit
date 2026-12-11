@@ -28,23 +28,23 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = new Fixture("PurgeDeletedVault", "status.Failed", boundary: "independent-effect", statusFailedPurgeIndependent: true);
         f.Backend.StatusBody = "{\"status\":\"Failed\"}";
         Task? start = null, selected = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusFailedPurgeIndependentStart(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, out var issued)).IsTrue();
         await Assert.That(f.Source.TryGetStatusFailedPurgeStart(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, out _)).IsFalse();
-        await Assert.That(await f.Check(retained: task => selected = task)).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Check(retained: task => selected = task))?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(f.Source.TryGetStatusFailedPurgeIndependentTerminalFailure(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, selected!, out var failure)).IsTrue();
         await Assert.That(ReferenceEquals(failure!.Start, issued)).IsTrue();
-        await Assert.That(failure.Outcome).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(failure.Outcome).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unknown));
         await Assert.That(failure.State).IsEqualTo(NativeProvisioningState.Failed);
         await Assert.That(failure.ReceiptEvidence).IsEqualTo(DispatchEvidence.Pending);
-        var fabricated = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        fabricated.SetResult(SecretStatus.Unknown);
+        var fabricated = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fabricated.SetResult(ProvisioningCheck.Failure(new SecretError(SecretErrorCode.Unknown)));
         await Assert.That(f.Source.TryGetStatusFailedPurgeIndependentTerminalFailure(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, fabricated.Task, out _)).IsFalse();
-        await Assert.That(await f.Handle!.CheckStatusAsync()).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Handle!.CheckStatusAsync())?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(f.Source.OwnsStatusFailedPurgeIndependentTerminalFailure(failure, f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle, selected!)).IsTrue();
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsFalse();

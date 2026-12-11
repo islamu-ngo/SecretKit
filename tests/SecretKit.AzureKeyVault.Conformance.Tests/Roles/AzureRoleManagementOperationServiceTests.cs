@@ -123,14 +123,14 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         await using var f = new RoleOperationServiceFixture();
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
-        await Assert.That(await started.Value!.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await started.Value!.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(async () => await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
             .Throws<InvalidOperationException>();
         var measured = await f.Observe(lease);
-        await Assert.That(measured.ResourceStatus).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(measured.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Absent));
         await Assert.That(measured.OperationState).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Native.Read().Resources.Any(r => r.ActiveDispatch != Guid.Empty)).IsTrue();
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
         await Assert.That(f.SelectedRequests.Count).IsEqualTo(1);
     }

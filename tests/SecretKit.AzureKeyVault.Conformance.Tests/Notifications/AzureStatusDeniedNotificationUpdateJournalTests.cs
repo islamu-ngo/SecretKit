@@ -46,8 +46,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         f.BeforeUnknownFinalAbsence = () => f.Native.Journal.FailStatusDeniedNotificationUpdateFlushOnce(
             Owner, f.Native.Selector, f.Native.Read().Revision + 1);
         var failed = await f.Release();

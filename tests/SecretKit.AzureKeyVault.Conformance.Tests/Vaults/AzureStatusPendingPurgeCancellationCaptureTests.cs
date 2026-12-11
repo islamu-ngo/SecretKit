@@ -32,21 +32,21 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = new Fixture("PurgeDeletedVault", "status.Pending", boundary: "cancellation-boundary",
             statusPendingPurgeCancellation: true);
         Task? start = null, selected = null, cleanup = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         var handle = f.Handle!;
         Task canceled = await ActualPendingCancellation(f);
         await Assert.That(f.Source.TryGetStatusPendingPurgeCancellationCanceled(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, handle, canceled, out var rejection)).IsTrue();
-        await Assert.That(await f.Source.CheckStatusPendingPurgeCancellationAsync(f.Window, f.Binding.Selector,
-            handle, default, task => selected = task)).IsEqualTo(SecretStatus.Pending);
+        await Assert.That((await f.Source.CheckStatusPendingPurgeCancellationAsync(f.Window, f.Binding.Selector,
+            handle, default, task => selected = task))?.Value).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Source.TryGetStatusPendingPurgeCancellationSelected(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, handle, canceled, selected!, out var observed)).IsTrue();
         await Assert.That(ReferenceEquals(observed!.Canceled, rejection)).IsTrue();
         var history = f.Window.Status;
         f.Source.RevokeStatusPendingPurgeCancellationSelected(f.Window);
         f.Backend.StatusBody = "{\"status\":\"Succeeded\"}";
-        await Assert.That(await f.Source.CheckStatusPendingPurgeCancellationCleanupAsync(f.Window, f.Binding.Selector,
-            handle, default, task => cleanup = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.CheckStatusPendingPurgeCancellationCleanupAsync(f.Window, f.Binding.Selector,
+            handle, default, task => cleanup = task))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Source.TryGetStatusPendingPurgeCancellationCleanup(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, handle, canceled, selected!, cleanup!, out var terminal)).IsTrue();
         await Assert.That(ReferenceEquals(terminal!.Selected, observed) &&
@@ -100,11 +100,11 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         Task canceled = await ActualPendingCancellation(f);
         using var other = new CancellationTokenSource();
         other.Cancel();
-        Task fabricated = Task.FromCanceled<SecretStatus>(other.Token);
+        Task fabricated = Task.FromCanceled<ProvisioningCheck>(other.Token);
         await Assert.That(f.Source.TryGetStatusPendingPurgeCancellationCanceled(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, fabricated, out _)).IsFalse();
-        await Assert.That(await f.Source.CheckStatusPendingPurgeCancellationAsync(f.Window, f.Binding.Selector,
-            f.Handle!, default, task => selected = task)).IsEqualTo(SecretStatus.Pending);
+        await Assert.That((await f.Source.CheckStatusPendingPurgeCancellationAsync(f.Window, f.Binding.Selector,
+            f.Handle!, default, task => selected = task))?.Value).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Source.TryGetStatusPendingPurgeCancellationSelected(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, fabricated, selected!, out _)).IsFalse();
         await Assert.That(f.Source.TryGetStatusPendingPurgeCancellationSelected(f.Window, f.Binding, f.Client,
@@ -174,8 +174,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             f.Binding.Selector, other.Handle!, operand.Token, task => leaked = task)).Throws<InvalidOperationException>();
         await Assert.That(leaked is null).IsTrue();
         await ActualPendingCancellation(f);
-        await Assert.That(await f.Source.CheckStatusPendingPurgeCancellationAsync(f.Window,
-            f.Binding.Selector, f.Handle!, default)).IsEqualTo(SecretStatus.Pending);
+        await Assert.That((await f.Source.CheckStatusPendingPurgeCancellationAsync(f.Window,
+            f.Binding.Selector, f.Handle!, default))?.Value).IsEqualTo(NativeProvisioningState.Pending);
         await f.Source.SealAsync(f.Window);
         await other.Source.SealAsync(other.Window);
     }
@@ -190,8 +190,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         f.Backend.StartStatus = 201;
         f.Backend.StartBody = f.Backend.FinalBody!.Replace("Succeeded", "Updating", StringComparison.Ordinal);
         f.Backend.StatusBody = "{\"status\":\"Succeeded\"}";
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsTrue();
         await Assert.That(f.Backend.Requests.Any(r => r.Method == "PUT")).IsTrue();
         await f.Source.SealAsync(f.Window);

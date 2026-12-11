@@ -8,15 +8,15 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 public sealed partial class AzureManagementOperationNativeCaptureTests
 {
     [Test]
-    [Arguments("Succeeded", NativeProvisioningState.Succeeded, SecretStatus.Success)]
-    [Arguments("InProgress", NativeProvisioningState.Pending, SecretStatus.Pending)]
-    [Arguments("Deleting", NativeProvisioningState.Pending, SecretStatus.Pending)]
+    [Arguments("Succeeded", NativeProvisioningState.Succeeded, NativeProvisioningState.Succeeded)]
+    [Arguments("InProgress", NativeProvisioningState.Pending, NativeProvisioningState.Pending)]
+    [Arguments("Deleting", NativeProvisioningState.Pending, NativeProvisioningState.Pending)]
     public async Task StatusDeniedNotificationDeleteIndependentStatusUsesOriginalIssuedOperation(
-        string state, NativeProvisioningState expected, SecretStatus status)
+        string state, NativeProvisioningState expected, NativeProvisioningState status)
     {
         using var f = new Fixture("DeleteNotification", boundary: "denied-authority",
             statusDeniedNotificationDelete: true);
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding, out var issued)).IsTrue();
         var target = issued ?? throw new InvalidOperationException("missing-original-target");
         f.Backend.StatusBody = "{\"status\":\"" + state + "\"}";
@@ -28,7 +28,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var measured = await task;
         await Assert.That(task.IsCompletedSuccessfully).IsTrue();
         await Assert.That(measured.OperationState).IsEqualTo(expected);
-        await Assert.That(measured.Status).IsEqualTo(status);
+        await Assert.That(measured.Status.IsSuccess).IsTrue();
+        await Assert.That(measured.OperationState).IsEqualTo(status);
         await Assert.That(measured.ResponseComplete).IsTrue();
         await Assert.That(measured.Terminal).IsEqualTo(expected == NativeProvisioningState.Succeeded);
         await Assert.That(ReferenceEquals(measured.Binding, f.Binding)).IsTrue();
@@ -60,7 +61,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var f = new Fixture("DeleteNotification", boundary: "denied-authority",
             statusDeniedNotificationDelete: true);
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding, out var issued)).IsTrue();
         var target = issued ?? throw new InvalidOperationException("missing-original-target");
         f.Backend.StatusStatus = code;
@@ -69,7 +70,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             new("independent-status", new NotificationDeleteStatusCredential(), f.Backend),
             new(65536, 8192, 16, TimeSpan.FromSeconds(20)));
         var measured = await collector.CollectAsync(collector.Arm(target, f.Binding), f.Binding);
-        await Assert.That(measured.Status == SecretStatus.Success &&
+        await Assert.That(measured.Status == ObservedCall.Accepted &&
             measured.OperationState == NativeProvisioningState.Succeeded && measured.Terminal).IsFalse();
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -81,7 +82,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var f = new Fixture("DeleteNotification", boundary: "denied-authority",
             statusDeniedNotificationDelete: true);
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding, out var issued)).IsTrue();
         var collector = new ManagementOperationStatusCollector(f.Source,
             new("independent-status", new NotificationDeleteStatusCredential(), f.Backend),

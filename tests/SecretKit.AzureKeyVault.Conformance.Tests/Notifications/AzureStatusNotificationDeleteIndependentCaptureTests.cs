@@ -18,7 +18,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         f.Backend.StartStatus = status;
         f.Backend.NullResponseStream = nullIngress;
         Task? start = null, check = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(f.Source.TryGetStatusNotificationDeleteIndependentStart(f.Window, f.Binding, f.Client,
@@ -34,12 +34,12 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Source.TryGetSynchronousDeleteProof(f.Window, f.Binding, out _)).IsFalse();
         await Assert.That(f.Source.TryGetStatusNotificationDeleteCancellationStart(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, out _)).IsFalse();
-        await Assert.That(await f.Check(retained: t => check = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check(retained: t => check = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Source.TryGetStatusNotificationDeleteIndependentCompletion(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, check!, out var completion)).IsTrue();
         await Assert.That(completion).IsNotNull();
-        var foreign = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        foreign.SetResult(SecretStatus.Success);
+        var foreign = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        foreign.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(ReferenceEquals(check, foreign.Task)).IsFalse();
         await Assert.That(f.Source.TryGetStatusNotificationDeleteIndependentCompletion(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, foreign.Task, out _)).IsFalse();
@@ -60,10 +60,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var f = new Fixture("DeleteNotification", boundary: "independent-effect");
         Task? start = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusNotificationDeleteIndependentStart(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, out _)).IsFalse();
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
         await f.Source.SealAsync(f.Window);
     }
@@ -148,7 +148,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(async () => await f.Source.CheckStatusAsync(f.Window, f.Binding.Selector,
             other.Handle!, default, t => retained = t)).Throws<InvalidOperationException>();
         await Assert.That(retained is null).IsTrue();
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
         await f.Source.SealAsync(f.Window);
         await other.Source.SealAsync(other.Window);

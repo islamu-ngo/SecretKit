@@ -39,7 +39,7 @@ internal static class ManagementOperationEffects
     // selected resource, including absence on deletion. It does not report "passed".
     internal sealed record Measurement(Guid LeaseId, Guid Nonce, string ObserverIdentity, DateTimeOffset ObservedAt,
         ManagementMutation Operation, NativeProvisioningState OperationState, string ResourceId,
-        [property: JsonRequired] SecretStatus ResourceStatus,
+        [property: JsonRequired] ObservedCall ResourceStatus,
         [property: JsonRequired] VaultAdministrationEffects.Configuration? VaultConfiguration,
         [property: JsonRequired] PrivateConnectionState? ConnectionState,
         [property: JsonRequired] NotificationAdministrationEffects.Configuration? NotificationConfiguration)
@@ -52,7 +52,7 @@ internal static class ManagementOperationEffects
         ValueTask<SecretOutcome<ManagementOperation>> RunStartAsync(FixtureSelector selector,
             VaultAdministration client, ManagementScope scope, ManagementMutation operation, Input input,
             ManagementReceipt receipt, CancellationToken token);
-        ValueTask<SecretStatus> RunCheckStatusAsync(FixtureSelector selector, ManagementOperation handle,
+        ValueTask<ProvisioningCheck> RunCheckStatusAsync(FixtureSelector selector, ManagementOperation handle,
             CancellationToken token);
     }
 
@@ -156,7 +156,7 @@ internal static class ManagementOperationEffects
                 measured.ObservedAt >= baseline.ObservedAt && measured.OperationState == lease.ExpectedState &&
                 measured.ResourceId.Equals(resourceId, StringComparison.OrdinalIgnoreCase),
                 NativeFailure.ObserverUnavailable);
-            SecretStatus status;
+            ProvisioningCheck status;
             if (definition.Key.Case == "cancellation-boundary")
             {
                 // The independent selected-state subscription above is the exact
@@ -171,14 +171,14 @@ internal static class ManagementOperationEffects
             }
             else
                 status = await CheckStatusAsync(token).ConfigureAwait(false);
-            ValueTask<SecretStatus> CheckStatusAsync(CancellationToken cancellation) => selectedInvocation is null
+            ValueTask<ProvisioningCheck> CheckStatusAsync(CancellationToken cancellation) => selectedInvocation is null
                 ? handle.CheckStatusAsync(cancellation)
                 : selectedInvocation.RunCheckStatusAsync(selector, handle, cancellation);
             NativeProvisioningState expectedState = definition.Key.Variant.StartsWith("status.", StringComparison.Ordinal)
                 ? Enum.Parse<NativeProvisioningState>(definition.Key.Variant["status.".Length..]) : lease.ExpectedState;
             if (definition.Key.Case == "denied-authority")
             {
-                ManagementAdmission.Require(status == SecretStatus.Denied && measured.OperationState == expectedState,
+                ManagementAdmission.Require(status.Error?.Category == SecretErrorCategory.Denied && measured.OperationState == expectedState,
                     NativeFailure.ContractMismatch);
                 probe.Contract(true, NativeFailure.ContractMismatch);
                 probe.Effect(NativeObservation.Matched);
@@ -193,16 +193,15 @@ internal static class ManagementOperationEffects
                  NotificationFixtureProvisioner.StatusUnknownNotificationUpdateCancellationSelector(selector))
                 ? NativeProvisioningState.Pending : expectedState;
             ManagementAdmission.Require(expectedState == measured.OperationState && handle.State == expectedHandleState &&
-                status == (expectedState switch
+                (expectedState switch
                 {
-                    NativeProvisioningState.Succeeded => SecretStatus.Success,
-                    NativeProvisioningState.Pending => SecretStatus.Pending,
-                    _ => SecretStatus.Unknown
+                    NativeProvisioningState.Succeeded or NativeProvisioningState.Pending => status.IsSuccess && status.Value == expectedState,
+                    _ => status.Error?.Category == SecretErrorCategory.Unknown
                 }), NativeFailure.ContractMismatch);
             bool deleting = operation is ManagementMutation.DeleteVault or ManagementMutation.PurgeDeletedVault or
                 ManagementMutation.DeletePrivateConnection or ManagementMutation.DeleteRoleAssignment or ManagementMutation.DeleteNotification;
             ManagementAdmission.Require(measured.ResourceStatus ==
-                (deleting && expectedState == NativeProvisioningState.Succeeded ? SecretStatus.Absent : SecretStatus.Success),
+                (deleting && expectedState == NativeProvisioningState.Succeeded ? ObservedCall.Rejected(SecretErrorCategory.Absent) : ObservedCall.Accepted),
                 NativeFailure.EffectMismatch);
             if (expectedState == NativeProvisioningState.Succeeded)
                 ValidatePersistedState(operation, input, measured);
@@ -225,19 +224,19 @@ internal static class ManagementOperationEffects
     {
         bool valid = operation switch
         {
-            ManagementMutation.CreateOrUpdateVault => baseline.ResourceStatus == SecretStatus.Absent ||
-                baseline.ResourceStatus == SecretStatus.Success && baseline.VaultConfiguration is { } configuration &&
+            ManagementMutation.CreateOrUpdateVault => baseline.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) ||
+                baseline.ResourceStatus == ObservedCall.Accepted && baseline.VaultConfiguration is { } configuration &&
                 !VaultAdministrationEffects.SameConfiguration(configuration, ExpectedVault(input)),
-            ManagementMutation.RecoverVault => baseline.ResourceStatus == SecretStatus.Absent,
-            ManagementMutation.UpdatePrivateConnection => baseline.ResourceStatus == SecretStatus.Success &&
+            ManagementMutation.RecoverVault => baseline.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent),
+            ManagementMutation.UpdatePrivateConnection => baseline.ResourceStatus == ObservedCall.Accepted &&
                 baseline.ConnectionState is not null && baseline.ConnectionState != PrivateConnectionState.Approved,
-            ManagementMutation.CreateOrUpdateNotification => baseline.ResourceStatus == SecretStatus.Absent ||
-                baseline.ResourceStatus == SecretStatus.Success && baseline.NotificationConfiguration is { } configuration &&
+            ManagementMutation.CreateOrUpdateNotification => baseline.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) ||
+                baseline.ResourceStatus == ObservedCall.Accepted && baseline.NotificationConfiguration is { } configuration &&
                 !NotificationAdministrationEffects.SameConfiguration(configuration, ExpectedNotification(input)),
-            ManagementMutation.UpdateNotification => baseline.ResourceStatus == SecretStatus.Success &&
+            ManagementMutation.UpdateNotification => baseline.ResourceStatus == ObservedCall.Accepted &&
                 baseline.NotificationConfiguration is { } configuration &&
                 !NotificationAdministrationEffects.SameConfiguration(configuration, ExpectedNotification(input)),
-            _ => baseline.ResourceStatus == SecretStatus.Success
+            _ => baseline.ResourceStatus == ObservedCall.Accepted
         };
         ManagementAdmission.Require(valid, NativeFailure.MissingPrerequisite);
     }
@@ -259,7 +258,7 @@ internal static class ManagementOperationEffects
             ManagementMutation.CreateOrUpdateNotification or ManagementMutation.UpdateNotification =>
                 measured.NotificationConfiguration is { } configuration &&
                 NotificationAdministrationEffects.SameConfiguration(configuration, ExpectedNotification(input)),
-            _ => measured.ResourceStatus == SecretStatus.Absent
+            _ => measured.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent)
         };
         ManagementAdmission.Require(valid, NativeFailure.EffectMismatch);
     }

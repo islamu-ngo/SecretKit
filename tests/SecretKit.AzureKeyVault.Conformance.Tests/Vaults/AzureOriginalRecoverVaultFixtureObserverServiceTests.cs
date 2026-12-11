@@ -114,7 +114,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await using var f = new OriginalVaultRecoverFixture(variant: variant);
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
-        await Assert.That(started.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(started.IsSuccess).IsTrue();
         await Assert.That(started.Value!.State).IsEqualTo(NativeProvisioningState.Pending);
         await f.Post(lease);
         await Assert.That(started.Value.State).IsEqualTo(NativeProvisioningState.Pending);
@@ -122,8 +122,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(f.StatusReads).IsEqualTo(1);
         await f.Post(lease);
         await Assert.That(f.StatusReads).IsEqualTo(1);
-        await Assert.That(await f.Source.CompleteRecoverVaultAsync(f.Native.Selector, started.Value, default))
-            .IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.CompleteRecoverVaultAsync(f.Native.Selector, started.Value, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(started.Value.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await f.Release();
@@ -304,8 +303,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         int reads = f.ParentReads;
         if (mode == "retry")
         {
-            await Assert.That(await f.Source.CompleteRecoverVaultAsync(f.Native.Selector, started.Value!, default))
-                .IsEqualTo(SecretStatus.Success);
+            await Assert.That((await f.Source.CompleteRecoverVaultAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
             await Assert.That(f.ParentReads).IsEqualTo(reads);
             await Assert.That(f.Native.Read().Idle).IsTrue();
             RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
@@ -598,7 +596,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 Receipt = receipt;
                 return source.RunRecoverVaultAsync(selector, client, scope, configuration, receipt, token);
             }
-            public ValueTask<SecretStatus> CompleteRecoverVaultAsync(FixtureSelector selector,
+            public ValueTask<ProvisioningCheck> CompleteRecoverVaultAsync(FixtureSelector selector,
                 ManagementOperation handle, CancellationToken token)
             {
                 Completions++;

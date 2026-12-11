@@ -14,7 +14,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = new Fixture("DeleteRoleAssignment", boundary: "cancellation-boundary");
         f.Backend.NullResponseStream = nullIngress;
         Task? start = null, canceled = null, later = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(f.Source.TryGetStatusRoleDeleteCancellationStart(f.Window, f.Binding, f.Client,
@@ -35,13 +35,13 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             (RoleAssignmentScope)f.Scope, f.Receipt, start!, f.Handle!, canceled)).IsTrue();
         await Assert.That(f.Source.OwnsRoleDeleteCanceledStatusAttempt(f.Window, f.Binding, f.Client,
             (RoleAssignmentScope)f.Scope, f.Receipt, start!, f.Handle!,
-            Task.FromCanceled<SecretStatus>(stop.Token))).IsFalse();
-        await Assert.That(await f.Check(retained: t => later = t)).IsEqualTo(SecretStatus.Success);
+            Task.FromCanceled<ProvisioningCheck>(stop.Token))).IsFalse();
+        await Assert.That((await f.Check(retained: t => later = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(ReferenceEquals(canceled, later)).IsFalse();
         await Assert.That(f.Source.OwnsStatusRoleDeleteCancellationCompletion(f.Window, f.Binding, f.Client,
             (RoleAssignmentScope)f.Scope, f.Receipt, start!, f.Handle!, canceled, later!)).IsTrue();
-        var foreign = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        foreign.SetResult(SecretStatus.Success);
+        var foreign = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        foreign.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(ReferenceEquals(later, foreign.Task)).IsFalse();
         await Assert.That(f.Source.OwnsStatusRoleDeleteCancellationCompletion(f.Window, f.Binding, f.Client,
             (RoleAssignmentScope)f.Scope, f.Receipt, start!, f.Handle!, canceled, foreign.Task)).IsFalse();
@@ -128,7 +128,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await other.Start();
         using var stop = new CancellationTokenSource();
         stop.Cancel();
-        Task<SecretStatus> Invoke() => f.Source.CheckCanceledStatusAsync(f.Window, f.Binding.Selector,
+        Task<ProvisioningCheck> Invoke() => f.Source.CheckCanceledStatusAsync(f.Window, f.Binding.Selector,
             fault == "foreign-handle" ? other.Handle! : f.Handle!, fault == "uncanceled" ? default : stop.Token, t =>
             {
                 canceled = t;
@@ -165,7 +165,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             f.Handle!, stop.Token)).Throws<OperationCanceledException>();
         await Assert.That(async () => await f.Source.CheckCanceledStatusAsync(f.Window, f.Binding.Selector,
             f.Handle!, stop.Token)).Throws<InvalidOperationException>();
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Window.Status!.Attempts.Count).IsEqualTo(0);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
         await f.Source.SealAsync(f.Window);

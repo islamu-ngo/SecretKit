@@ -38,7 +38,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         if (nullNext) f.Fault = "selected-null-continuation";
         var scope = new ResourceGroupScope(new(Subscription), "fixture-group");
         var result = await f.StartGroup(scope);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Complete).IsTrue();
         await Assert.That(result.Items.Count).IsEqualTo(1);
         var row = result.Items.Single();
@@ -138,7 +138,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await using var f = new ReadServiceFixture();
         var lease = await f.PrepareAndBaseline();
         await Assert.That(async () => await f.StartGroup()).Throws<InvalidOperationException>();
-        await Assert.That((await f.Start(lease)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Start(lease)).IsSuccess).IsTrue();
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
     }
 
@@ -166,7 +166,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var result = await f.Source.RunListVaultsResourceGroupAsync(f.Native.Selector,
             new(credential, f.Source.SelectedTransport),
             new(new(Subscription), "fixture-group"), f.OriginalLimits, default);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(result.Complete || result.Items.Count != 0).IsFalse();
         await f.ObserveGroup();
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);

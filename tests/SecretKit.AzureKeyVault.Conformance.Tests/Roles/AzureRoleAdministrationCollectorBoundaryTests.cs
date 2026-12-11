@@ -106,19 +106,19 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         await Assert.That(result.Complete).IsFalse();
         await Assert.That(result.TargetPresent).IsNull();
         await Assert.That(result.Intended.Sha256).IsNull();
-        await Assert.That(result.Intended.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Intended.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unknown));
         await Assert.That(result.Observer.Complete).IsTrue();
         await Assert.That(fixture.ObserverCredential.Uses > 0).IsTrue();
         await Assert.That(fixture.Intended.Requests.All(r => r.Uri.Host == "collector-vault.vault.azure.net")).IsTrue();
     }
 
     [Test]
-    [Arguments(401, SecretStatus.Denied)]
-    [Arguments(403, SecretStatus.Denied)]
-    [Arguments(404, SecretStatus.Absent)]
-    [Arguments(429, SecretStatus.Throttled)]
-    [Arguments(503, SecretStatus.Unavailable)]
-    public async Task FailedReadsRetainOnlyActualFinalIdsAndNeverFallback(int status, SecretStatus expected)
+    [Arguments(401, SecretErrorCategory.Denied)]
+    [Arguments(403, SecretErrorCategory.Denied)]
+    [Arguments(404, SecretErrorCategory.Absent)]
+    [Arguments(429, SecretErrorCategory.Throttled)]
+    [Arguments(503, SecretErrorCategory.Unavailable)]
+    public async Task FailedReadsRetainOnlyActualFinalIdsAndNeverFallback(int status, SecretErrorCategory? expectedCategory)
     {
         using var fixture = new Fixture();
         fixture.Intended.Respond = (_, _) => Task.FromResult(Json(status,
@@ -126,12 +126,12 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         var collector = fixture.Collector();
         var binding = Binding();
         var result = await collector.CollectAsync(collector.Arm(binding), binding, RoleAdministrationCollector.Phase.After);
-        await Assert.That(result.Intended.Status).IsEqualTo(expected);
+        await Assert.That(result.Intended.Status).IsEqualTo(ObservedCall.Rejected(expectedCategory!.Value));
         await Assert.That(result.Intended.NativeRequestId).IsEqualTo("actual-failure");
         await Assert.That(result.Intended.Sha256).IsNull();
         await Assert.That(fixture.Intended.Requests.Count).IsEqualTo(1);
         await Assert.That(result.Denied.NativeRequestId).IsEqualTo("denied-final");
-        await Assert.That(result.Observer.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.Observer.Status).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(JsonSerializer.Serialize(result)).IsEqualTo("{}");
         await Assert.That(JsonSerializer.Serialize(result.Intended)).IsEqualTo("{}");
         await Assert.That(result.ToString()).DoesNotContain("private");
@@ -157,11 +157,11 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         var collector = fixture.Collector();
         var binding = Binding();
         var result = await collector.CollectAsync(collector.Arm(binding), binding, RoleAdministrationCollector.Phase.After);
-        await Assert.That(result.Intended.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Intended.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
         await Assert.That(result.Intended.NativeRequestId).IsEqualTo("final-unauthorized");
         await Assert.That(result.Intended.Sha256).IsNull();
         await Assert.That(fixture.Intended.Requests.Count <= 2).IsTrue();
-        await Assert.That(result.Observer.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.Observer.Status).IsEqualTo(ObservedCall.Accepted);
     }
 
     [Test]
@@ -197,7 +197,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         await Assert.That(result.TargetPresent).IsFalse();
         await Assert.That(result.Assignments.Count).IsEqualTo(0);
         await Assert.That(result.Definitions.Count).IsEqualTo(0);
-        await Assert.That(result.Intended.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.Intended.Status).IsEqualTo(ObservedCall.Accepted);
     }
 
     [Test]
@@ -262,7 +262,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         var before = await collector.CollectAsync(window, binding, RoleAdministrationCollector.Phase.Baseline);
         await Assert.That(before.Complete).IsTrue();
         await Assert.That(before.TargetPresent).IsFalse();
-        await Assert.That(before.Intended.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(before.Intended.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
         using var handler = new MutationBackend(() => assigned = persist);
         using var http = new HttpClient(handler);
         using var credential = SelectedAudienceCredential.ForArm(new("administrative", DateTimeOffset.MaxValue,
@@ -271,7 +271,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         var receipt = selected.PrepareReceipt(binding.Target, ManagementMutation.CreateRoleAssignment);
         var echoed = await selected.CreateRoleAssignmentAsync(binding.Target, new(new(SubscriptionId), DefinitionId),
             PrincipalId, receipt);
-        await Assert.That(echoed.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(echoed.IsSuccess).IsTrue();
         var after = await collector.CollectAsync(window, binding, RoleAdministrationCollector.Phase.After);
         await Assert.That(after.Complete).IsTrue();
         await Assert.That(after.Sequence).IsEqualTo(before.Sequence + 1);
@@ -280,7 +280,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
         {
             RoleAdministrationEffects.ValidateMutation("CreateRoleAssignmentAsync", false, binding.Target,
                 PrincipalId, DefinitionId, before.Assignments.ToArray(), after.Assignments.ToArray());
-            await Assert.That(after.Intended.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(after.Intended.Status).IsEqualTo(ObservedCall.Accepted);
             await Assert.That(after.Intended.Sha256).IsNotNull();
         }
         else
@@ -289,7 +289,7 @@ public sealed partial class AzureRoleAdministrationCollectorTests
                 binding.Target, PrincipalId, DefinitionId, before.Assignments.ToArray(), after.Assignments.ToArray()))
                 .Throws<NativeCaseFailureException>();
             await Assert.That(after.TargetPresent).IsFalse();
-            await Assert.That(after.Intended.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(after.Intended.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
         }
         await Assert.That(fixture.Arm.Requests.All(r => r.Method == HttpMethod.Get)).IsTrue();
     }

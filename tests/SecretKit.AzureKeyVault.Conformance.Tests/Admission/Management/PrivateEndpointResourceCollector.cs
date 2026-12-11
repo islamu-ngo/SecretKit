@@ -70,7 +70,7 @@ internal sealed class PrivateEndpointResourceCollector
         [JsonIgnore] internal required string Identity { get; init; }
         [JsonIgnore] internal required int? HttpStatus { get; init; }
         [JsonIgnore] internal required string? NativeRequestId { get; init; }
-        [JsonIgnore] internal required SecretStatus ResourceStatus { get; init; }
+        [JsonIgnore] internal required ObservedCall ResourceStatus { get; init; }
         [JsonIgnore] internal required Failure Failure { get; init; }
         [JsonIgnore] internal required string? NativeState { get; init; }
         [JsonIgnore] internal required string? ManualConnectionState { get; init; }
@@ -212,9 +212,9 @@ internal sealed class PrivateEndpointResourceCollector
             {
                 Require(status >= 400 && root.EnumerateObject().Count() == 1 && root.TryGetProperty("error", out _));
                 Error(root.GetProperty("error"));
-                if (status is 401 or 403) return Finish(Failure.Denied, SecretStatus.Denied);
-                if (status == 404) return Finish(Failure.None, SecretStatus.Absent);
-                return Finish(Failure.Unavailable, SecretStatus.Unavailable);
+                if (status is 401 or 403) return Finish(Failure.Denied, ObservedCall.Rejected(SecretErrorCategory.Denied));
+                if (status == 404) return Finish(Failure.None, ObservedCall.Rejected(SecretErrorCategory.Absent));
+                return Finish(Failure.Unavailable, ObservedCall.Rejected(SecretErrorCategory.Unavailable));
             }
             Require(!root.TryGetProperty("status", out _));
             string id, name, type;
@@ -271,13 +271,13 @@ internal sealed class PrivateEndpointResourceCollector
             matchesConfiguration = window.Kind == ReadKind.Endpoint && owner &&
                 Same(location, binding.Location) && configuration;
             matches = matchesConfiguration && nativeState == "Succeeded" && manualState == "Pending";
-            return Finish(Failure.None, SecretStatus.Success);
+            return Finish(Failure.None, ObservedCall.Accepted);
         }
         catch (Exception exception)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return Finish(deadline?.IsCancellationRequested == true ? Failure.Deadline :
-                exception is Boundary b ? b.Reason : Failure.Unavailable, SecretStatus.Unavailable);
+                exception is Boundary b ? b.Reason : Failure.Unavailable, ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         }
         finally
         {
@@ -289,7 +289,7 @@ internal sealed class PrivateEndpointResourceCollector
             deadline?.Dispose();
         }
 
-        Measurement Finish(Failure failure, SecretStatus resourceStatus)
+        Measurement Finish(Failure failure, ObservedCall resourceStatus)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
@@ -297,8 +297,8 @@ internal sealed class PrivateEndpointResourceCollector
                 budget.Check();
                 if (deadline?.IsCancellationRequested == true) throw new Boundary(Failure.Deadline);
             }
-            catch (Boundary b) { failure = b.Reason; resourceStatus = SecretStatus.Unavailable; }
-            if (failure != Failure.None || resourceStatus != SecretStatus.Success)
+            catch (Boundary b) { failure = b.Reason; resourceStatus = ObservedCall.Rejected(SecretErrorCategory.Unavailable); }
+            if (failure != Failure.None || resourceStatus != ObservedCall.Accepted)
             {
                 nativeState = manualState = null;
                 matches = false;

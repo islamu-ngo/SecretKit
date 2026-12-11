@@ -10,9 +10,9 @@ namespace SecretKit.AzureKeyVault.Conformance.Tests;
 
 internal static class AzureKeyVaultClientEffects
 {
-    internal static bool DeniedMutationMatches(SecretStatus status, int? httpStatus, DispatchEvidence evidence) =>
-        httpStatus == 403 && (status == SecretStatus.Denied && evidence == DispatchEvidence.Rejected ||
-            status == SecretStatus.Unknown && evidence == DispatchEvidence.PossiblyDispatched);
+    internal static bool DeniedMutationMatches(ObservedCall status, int? httpStatus, DispatchEvidence evidence) =>
+        httpStatus == 403 && (status == ObservedCall.Rejected(SecretErrorCategory.Denied) && evidence == DispatchEvidence.Rejected ||
+            status == ObservedCall.Rejected(SecretErrorCategory.Unknown) && evidence == DispatchEvidence.PossiblyDispatched);
 
     internal static bool InventoryMatches(IReadOnlyList<(string Name, string? Version)> actual,
         IReadOnlyList<(string Name, string? Version)> observed, bool complete)
@@ -189,12 +189,12 @@ internal static class AzureKeyVaultClientEffects
                         }
                         else
                         {
-                            probe.Contract(definition.Key.Case == "denied-authority" ? read.Status == SecretStatus.Denied :
+                            probe.Contract(definition.Key.Case == "denied-authority" ? read.Error?.Category == SecretErrorCategory.Denied :
                                 definition.Key.Variant switch
                                 {
-                                    "validity.disabled-denied" => read.Status == SecretStatus.Denied,
-                                    "validity.not-yet-valid" => read.Status is SecretStatus.Invalid or SecretStatus.Denied,
-                                    "validity.expired" => read.Status is SecretStatus.Expired or SecretStatus.Denied,
+                                    "validity.disabled-denied" => read.Error?.Category == SecretErrorCategory.Denied,
+                                    "validity.not-yet-valid" => read.ToObservation() is { IsSuccess: false, FailureCategory: SecretErrorCategory.Invalid } or { IsSuccess: false, FailureCategory: SecretErrorCategory.Denied },
+                                    "validity.expired" => read.ToObservation() is { IsSuccess: false, FailureCategory: SecretErrorCategory.Expired } or { IsSuccess: false, FailureCategory: SecretErrorCategory.Denied },
                                     _ => false
                                 }, NativeFailure.ContractMismatch);
                         }
@@ -219,11 +219,11 @@ internal static class AzureKeyVaultClientEffects
                                     write.Value.Reference.Address is AzureSecretAddress { Version: { } version } address &&
                                     string.Equals(address.Name, name, StringComparison.OrdinalIgnoreCase))
                                     selectedVersionRecorded = primary.Versions.TryAdd(version, new(written, true, null, null));
-                                probe.Contract(rejected ? write.Status == SecretStatus.Unsupported &&
+                                probe.Contract(rejected ? write.Error?.Category == SecretErrorCategory.Unsupported &&
                                     receipt.Evidence == DispatchEvidence.NotDispatched :
                                     definition.Key.Case == "denied-authority" ?
-                                        DeniedMutationMatches(write.Status, boundary.LastAuthorizedStatus, receipt.Evidence) :
-                                    lost ? write.Status == SecretStatus.Unknown &&
+                                        DeniedMutationMatches(write.ToObservation(), boundary.LastAuthorizedStatus, receipt.Evidence) :
+                                    lost ? write.Error?.Category == SecretErrorCategory.Unknown &&
                                         receipt.Evidence == DispatchEvidence.PossiblyDispatched :
                                     write.IsSuccess && receipt.Evidence == DispatchEvidence.Applied,
                                     NativeFailure.ContractMismatch);
@@ -243,7 +243,7 @@ internal static class AzureKeyVaultClientEffects
                         SecretOutcome<SecretInventory> inventory = await client.InspectAsync(
                             new AzureInventoryScope(client.Authority, pages, items), cancellation.Token);
                         if (definition.Key.Case == "denied-authority")
-                            probe.Contract(inventory.Status == SecretStatus.Denied, NativeFailure.ContractMismatch);
+                            probe.Contract(inventory.Error?.Category == SecretErrorCategory.Denied, NativeFailure.ContractMismatch);
                         else
                         {
                             probe.Contract(inventory.IsSuccess, NativeFailure.ContractMismatch);

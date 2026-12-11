@@ -130,12 +130,12 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var result = await f.Start(lease);
         await Assert.That(result.IsSuccess).IsTrue();
         var independent = await f.Observe(lease);
-        await Assert.That(independent.ResourceStatus).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(independent.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Absent));
         await Assert.That(independent.OperationState).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(independent.ResourceId).IsEqualTo(f.Plan().DeletedId);
         await Assert.That(independent.Nonce).IsEqualTo(lease.Facts.Nonce);
         var originalStatus = await f.Source.RunCheckStatusAsync(f.Native.Selector, result.Value!, default);
-        await Assert.That(originalStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That((originalStatus)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
         await Assert.That(async () => await f.Observe(lease)).Throws<NativeCaseFailureException>();
     }
@@ -151,7 +151,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         // observer hook, then deny its independent reader. Cached success alone
         // cannot fill that missing independent authority.
         f.StatusCaptureBypass = true;
-        try { await Assert.That(await result.Value!.CheckStatusAsync()).IsEqualTo(SecretStatus.Success); }
+        try { await Assert.That((await result.Value!.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded); }
         finally { f.StatusCaptureBypass = false; }
         await Assert.That(result.Value!.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.OriginalStatusReads).IsEqualTo(2);

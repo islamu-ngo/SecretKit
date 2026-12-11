@@ -133,16 +133,15 @@ public sealed class AzureManagementFamilyTests
         catch (OperationCanceledException) { canceled = true; }
         await subscribed.WaitAsync(TimeSpan.FromSeconds(5));
         if (@case == "lost-response-no-replay")
-            await Assert.That(outcome!.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(outcome!.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         else
             await Assert.That(canceled).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         var observer = new VaultAdministration(new OfflineCredential(), transport);
         SecretOutcome<VaultObservation> measured = await observer.GetVaultAsync(Vault());
-        await Assert.That(measured.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(measured.IsSuccess).IsTrue();
         await Assert.That(measured.Value.EnableRbacAuthorization).IsTrue();
-        await Assert.That((await client.UpdateSettingsAsync(scope, new(enableRbacAuthorization: true), receipt)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.UpdateSettingsAsync(scope, new(enableRbacAuthorization: true), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -161,7 +160,7 @@ public sealed class AzureManagementFamilyTests
         VaultScope scope = Vault();
         var receipt = client.PrepareReceipt(scope, ManagementMutation.UpdateVault);
         var result = await client.UpdateSettingsAsync(scope, new(enableRbacAuthorization: true), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
         var observed = await new VaultAdministration(new OfflineCredential(), transport).GetVaultAsync(Vault());
         await Assert.That(observed.Value.EnableRbacAuthorization).IsFalse();
@@ -204,7 +203,7 @@ public sealed class AzureManagementFamilyTests
             AuditDiagnosticsEffects.PublicMonitoringScope));
         var result = await new AuditDiagnostics(credential, new HttpClientTransport(http))
             .QueryAsync(new(Vault(), start, start.AddHours(1)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Events.Count).IsEqualTo(1);
         AuditDiagnosticsEffects.ValidateResult(result, partial ? "result.partial-failure" : "result.complete");
         await Assert.That(() => AuditDiagnosticsEffects.ValidateResult(result,
@@ -223,7 +222,7 @@ public sealed class AzureManagementFamilyTests
         using var http = new HttpClient(backend);
         var client = new VaultAdministration(new OfflineCredential(), new HttpClientTransport(http));
         var result = await client.GetRoleAssignmentAsync(new(Vault(), assignmentId));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var observed = new RoleAdministrationEffects.Assignment(assignmentId, id, definitionId, principalId,
             "ServicePrincipal", null, null, null);
         RoleAdministrationEffects.MatchAssignment(result.Value, [observed]);
@@ -364,15 +363,15 @@ public sealed class AzureManagementFamilyTests
     }
 
     [Test]
-    [Arguments(SecretStatus.Denied)]
-    [Arguments(SecretStatus.Success)]
-    public async Task FailedPermissionReadAssertionStillDisposesReturnedMaterial(SecretStatus expected)
+    [Arguments(SecretErrorCategory.Denied)]
+    [Arguments(null)]
+    public async Task FailedPermissionReadAssertionStillDisposesReturnedMaterial(SecretErrorCategory? expectedCategory)
     {
         using var material = SecretMaterial.FromText("owned-offline-material");
         var reference = new SecretReference(new SecretAuthority(), new AzureSecretAddress("owned"));
         var read = new SecretRead(material, new(reference, null, DateTimeOffset.UtcNow, SecretValidity.Valid));
         var outcome = SecretOutcome<SecretRead>.Success(read);
-        await Assert.That(() => RoleAdministrationEffects.CheckReadOutcome(outcome, new string('0', 64), expected))
+        await Assert.That(() => RoleAdministrationEffects.CheckReadOutcome(outcome, new string('0', 64), expectedCategory is { } category ? ObservedCall.Rejected(category) : ObservedCall.Accepted))
             .Throws<NativeCaseFailureException>();
         await Assert.That(() => material.Reveal()).Throws<ObjectDisposedException>();
     }

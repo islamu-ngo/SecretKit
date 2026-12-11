@@ -109,7 +109,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
         internal PrivateConnectionScope? Scope;
         internal ManagementReceipt? Receipt;
         internal ManagementOperation? Handle;
-        internal SecretStatus? Outcome;
+        internal ObservedCall? Outcome;
         internal C.Binding? Binding;
         internal C.Window? Window;
         internal C.PrivateConnectionUpdateStart? Native;
@@ -348,19 +348,19 @@ internal sealed partial class ManagementOperationFixtureObserverService
                 session.Measurement = ProjectPrivateUpdate(session, post);
                 if (OwnsPrivateUpdateStart(session) && session.StartValid && !session.Canceled)
                 {
-                    if (invalid && session.Native is { HttpStatus: null, Outcome: SecretStatus.Invalid } &&
-                        session.Outcome == SecretStatus.Invalid && session.Handle is null &&
+                    if (invalid && session.Native is { HttpStatus: null, Outcome: { IsSuccess: false, FailureCategory: SecretErrorCategory.Invalid } } &&
+                        session.Outcome == ObservedCall.Rejected(SecretErrorCategory.Invalid) && session.Handle is null &&
                         session.Receipt!.Evidence == DispatchEvidence.NotDispatched)
                         session.Disposition = J.PrivateConnectionUpdateDisposition.InvalidInput;
                     else if (session.Selector.Case == "denied-authority" &&
-                        session.Native is { HttpStatus: 403, Outcome: SecretStatus.Denied } &&
-                        session.Outcome == SecretStatus.Denied && session.Handle is null &&
+                        session.Native is { HttpStatus: 403, Outcome: { IsSuccess: false, FailureCategory: SecretErrorCategory.Denied } } &&
+                        session.Outcome == ObservedCall.Rejected(SecretErrorCategory.Denied) && session.Handle is null &&
                         session.Receipt!.Evidence == DispatchEvidence.Rejected)
                         session.Disposition = J.PrivateConnectionUpdateDisposition.Denied;
                     else if (session.Selector.Case is "selected-contract" or "independent-effect" &&
-                        session.Native is { HttpStatus: 200, Outcome: SecretStatus.Success } &&
+                        session.Native is { HttpStatus: 200, Outcome: { IsSuccess: true, FailureCategory: null } } &&
                         session.Native.EndpointId == session.Plan!.PrivateEndpoint!.EndpointId &&
-                        session.Outcome == SecretStatus.Success && session.Handle?.State == NativeProvisioningState.Succeeded &&
+                        session.Outcome == ObservedCall.Accepted && session.Handle?.State == NativeProvisioningState.Succeeded &&
                         session.Receipt!.Evidence == DispatchEvidence.Applied)
                         keepForCompletion = true;
                 }
@@ -419,7 +419,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
                     provisioner.Journal.AdmitPrivateConnectionUpdateSend(owner, selector, session.Plan.LeaseId,
                         session.Dispatch, session.Admission!);
                 }).ConfigureAwait(false);
-            session.Outcome = result.Status;
+            session.Outcome = result.ToObservation();
             session.Handle = result.IsSuccess ? result.Value : null;
             session.StartValid = state is not (PrivateConnectionState.Approved or PrivateConnectionState.Rejected) ||
                 !linked.IsCancellationRequested;
@@ -443,7 +443,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
             session.Binding, session.Client!, session.Scope!, session.Requested, session.Receipt!,
             session.StartTask, session.Handle);
 
-    public async ValueTask<SecretStatus> CompleteUpdatePrivateConnectionAsync(FixtureSelector selector,
+    public async ValueTask<ProvisioningCheck> CompleteUpdatePrivateConnectionAsync(FixtureSelector selector,
         ManagementOperation originalHandle, CancellationToken cancellationToken)
     {
         Require(profile == Profile.OriginalPrivateConnectionUpdate);
@@ -459,12 +459,12 @@ internal sealed partial class ManagementOperationFixtureObserverService
             {
                 RetryPrivateUpdatePersistence(session);
                 Require(session.Settled);
-                return SecretStatus.Success;
+                return ProvisioningCheck.Success(NativeProvisioningState.Succeeded);
             }
             Require(session.Post is not null && session.Measurement is not null && session.StartFinished &&
                 !session.CheckClaimed && session.Finalization is null &&
                 ReferenceEquals(session.Handle, originalHandle) && OwnsPrivateUpdateStart(session) &&
-                session.Native is { HttpStatus: 200, Outcome: SecretStatus.Success } &&
+                session.Native is { HttpStatus: 200, Outcome: { IsSuccess: true, FailureCategory: null } } &&
                 session.Selector.Case is "selected-contract" or "independent-effect");
             session.CheckClaimed = true;
             session.Active++;
@@ -478,7 +478,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
             provisioner.CheckPrivateConnectionUpdateLoan(session.Loan!);
             var result = await capture.CheckStatusAsync(session.Window!, selector, originalHandle, linked.Token,
                 task => session.CheckTask = task).ConfigureAwait(false);
-            Require(result == SecretStatus.Success && capture.OwnsPrivateConnectionUpdateCompletion(session.Native!,
+            Require(result is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } && capture.OwnsPrivateConnectionUpdateCompletion(session.Native!,
                 session.Window!, session.Binding!, session.Client!, session.Scope!, session.Requested, session.Receipt!,
                 session.StartTask!, originalHandle, session.CheckTask!));
             linked.Token.ThrowIfCancellationRequested();
@@ -519,7 +519,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
         var childWindow = reader.Arm(childBinding);
         var childTask = reader.CollectAsync(childWindow, childBinding, token).AsTask();
         var child = await childTask.ConfigureAwait(false);
-        Require(child.ResponseComplete && child.Status == SecretStatus.Success && child.Connections.Count == 1 &&
+        Require(child.ResponseComplete && child.Status == ObservedCall.Accepted && child.Connections.Count == 1 &&
             child.Binding == childBinding && child.WindowId == childWindow.Id &&
             child.StartedAt >= parent.FinishedAt && child.FinishedAt >= child.StartedAt &&
             childTransport.Parser is { Complete: true, Invalid: false } && childTransport.RawChild is not null &&
@@ -538,7 +538,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
         var endpointWindow = endpointReader.Arm(endpointBinding);
         var endpointTask = endpointReader.CollectAsync(endpointWindow, endpointBinding, token).AsTask();
         var measuredEndpoint = await endpointTask.ConfigureAwait(false);
-        Require(measuredEndpoint.ResponseComplete && measuredEndpoint.ResourceStatus == SecretStatus.Success &&
+        Require(measuredEndpoint.ResponseComplete && measuredEndpoint.ResourceStatus == ObservedCall.Accepted &&
             measuredEndpoint.HttpStatus == 200 && measuredEndpoint.Kind == ER.ReadKind.Endpoint &&
             measuredEndpoint.MatchesDeclarationConfiguration && measuredEndpoint.NativeState == "Succeeded" &&
             ReferenceEquals(measuredEndpoint.Binding, endpointBinding) && measuredEndpoint.WindowId == endpointWindow.Id &&
@@ -562,13 +562,13 @@ internal sealed partial class ManagementOperationFixtureObserverService
         Require(ReferenceEquals(network.Binding, networkBinding) && network.WindowId == networkWindow.Id &&
             network.StartedAt >= measuredEndpoint.FinishedAt && network.FinishedAt >= network.StartedAt &&
             network.PrivateRead.Failure == N.Failure.None && network.PublicRead.Failure == N.Failure.None &&
-            network.PublicRead.Status == SecretStatus.Success &&
+            network.PublicRead.Status == ObservedCall.Accepted &&
             network.PublicRead.CanarySha256 == networkBinding.CanarySha256 &&
             network.PrivateRead.NativeRequestIds.Count == 1 && network.PublicRead.NativeRequestIds.Count == 1 &&
             Text(network.PrivateRead.NativeRequestIds[0], 256) && Text(network.PublicRead.NativeRequestIds[0], 256) &&
-            (network.PrivateRead.Status == SecretStatus.Success
+            (network.PrivateRead.Status == ObservedCall.Accepted
                 ? network.PrivateRead.CanarySha256 == networkBinding.CanarySha256
-                : network.PrivateRead.Status == SecretStatus.Denied && network.PrivateRead.CanarySha256 is null));
+                : network.PrivateRead.Status == ObservedCall.Rejected(SecretErrorCategory.Denied) && network.PrivateRead.CanarySha256 is null));
         token.ThrowIfCancellationRequested();
         provisioner.CheckPrivateConnectionUpdateLoan(loan);
         return new(loan, parentTask, parent, childBinding, childWindow, childTask, child,
@@ -580,15 +580,15 @@ internal sealed partial class ManagementOperationFixtureObserverService
         Require(phase.Child.Connections[0].State == state &&
             phase.Child.Connections[0].ProvisioningState == NativeProvisioningState.Succeeded &&
             phase.Endpoint.ManualConnectionState == state.ToString() &&
-            phase.Network.PrivateRead.Status == (state == PrivateConnectionState.Approved ? SecretStatus.Success : SecretStatus.Denied));
+            phase.Network.PrivateRead.Status == (state == PrivateConnectionState.Approved ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Denied)));
 
     private V.Measurement ProjectPrivateUpdate(PrivateConnectionUpdateSession session, PrivateUpdatePhase phase)
     {
         var parent = phase.Parent.Result;
         var child = phase.Child.Connections[0];
         return new(session.Plan!.LeaseId, session.Selector.Nonce, observerIdentity, phase.FinishedAt,
-            session.Plan.VaultId, SecretStatus.Success, SecretStatus.Absent, parent.Configuration,
-            parent.Configuration!.Policies, child.State, SecretStatus.Success, [],
+            session.Plan.VaultId, ObservedCall.Accepted, ObservedCall.Rejected(SecretErrorCategory.Absent), parent.Configuration,
+            parent.Configuration!.Policies, child.State, ObservedCall.Accepted, [],
             new(child.Name, phase.Network.PrivateRead.Status, phase.Network.PublicRead.Status,
                 phase.Network.PrivateRead.NativeRequestIds[0]), [], [], [new(child.Name, child.State, child.ProvisioningState)], [], null);
     }

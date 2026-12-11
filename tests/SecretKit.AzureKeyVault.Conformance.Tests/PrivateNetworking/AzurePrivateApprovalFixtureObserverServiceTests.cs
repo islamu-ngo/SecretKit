@@ -165,7 +165,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
         await f.Observe(lease);
-        await Assert.That(await started.Value!.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await started.Value!.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Native.Read().PrivateEndpoint!.ApprovalSettledDispatch).IsEqualTo(Guid.Empty);
         await Assert.That((await f.Release()).ActiveDispatches > 0).IsTrue();
         await Assert.That(f.PrivateEndpoint!.Requests.Any(r => r.Method == "DELETE")).IsFalse();
@@ -223,16 +223,16 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(lease.PrivateConnectionName).IsEqualTo("provider-assigned-connection");
         await Assert.That(lease.PrivateConnectionName == f.PrivateEndpoint!.Binding.ConnectionName).IsFalse();
         var started = await f.Start(lease);
-        await Assert.That(started.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(started.IsSuccess).IsTrue();
         var beforeStatus = f.Native.Read().PrivateEndpoint!.Connection!;
         await Assert.That(beforeStatus.SelectedAttempted && beforeStatus.InvocationTerminated).IsTrue();
         await Assert.That(beforeStatus.ActiveDispatch != Guid.Empty).IsTrue();
         var observed = await f.Observe(lease);
-        await Assert.That(observed.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(observed.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(observed.OperationState).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(observed.ResourceId).IsEqualTo(f.PrivateEndpoint.ConnectionId);
         await Assert.That(f.Native.Read().PrivateEndpoint!.Connection!.ActiveDispatch).IsEqualTo(beforeStatus.ActiveDispatch);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Native.Read().PrivateEndpoint!.Connection!.ActiveDispatch).IsEqualTo(Guid.Empty);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
         await Assert.That(f.Native.Read().Released).IsTrue();
@@ -304,7 +304,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             await Assert.That(f.Native.Read().Closing).IsTrue();
         }
         finally { f.Resume.TrySetResult(); }
-        await Assert.That((await start.WaitAsync(TimeSpan.FromSeconds(10))).Status).IsNotEqualTo(SecretStatus.Success);
+        await Assert.That((await start.WaitAsync(TimeSpan.FromSeconds(10))).ToObservation()).IsNotEqualTo(ObservedCall.Accepted);
         await Assert.That(f.SelectedUpdates).IsEqualTo(0);
         await Assert.That(f.Native.Read().PrivateEndpoint!.Connection!.ActiveDispatch != Guid.Empty).IsTrue();
         await f.Release();

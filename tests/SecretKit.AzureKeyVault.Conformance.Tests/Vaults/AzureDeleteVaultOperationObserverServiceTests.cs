@@ -172,7 +172,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         f.Native.Wire.Active = true;
         var release = await f.Release();
         await Assert.That(release.RemainingResourceIds.Length > 0).IsTrue();

@@ -453,7 +453,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
             {
                 using var measured = await before.CollectAsync(session.Before!, binding, linked.Token).ConfigureAwait(false);
                 Require(ResourceBound(measured, session, session.Before!) && measured.HttpStatus == 200 &&
-                    measured.ResourceStatus == SecretStatus.Success && measured.PersistedStateEligible &&
+                    measured.ResourceStatus == ObservedCall.Accepted && measured.PersistedStateEligible &&
                     measured.ResourceId == session.Plan!.AssignmentId &&
                     measured.RoleAssignment is { } assignment && assignment.Scope == session.Plan.VaultId &&
                     assignment.PrincipalId == scope.IntendedPrincipalId && assignment.RoleDefinitionId == DefinitionId &&
@@ -465,7 +465,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
                     RequireOpenJournal(session, provisioner.Journal.Read(owner, session.Selector), selected: false);
                     session.BaselineAt = measured.FinishedAt;
                     session.BaselineReady = true;
-                    return Reply(Project(session, measured.FinishedAt, NativeProvisioningState.Unknown, SecretStatus.Success));
+                    return Reply(Project(session, measured.FinishedAt, NativeProvisioningState.Unknown, ObservedCall.Accepted));
                 }
             }
             C.SynchronousDeleteProof proof;
@@ -478,7 +478,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
             }
             using var resource = await after.CollectAsync(session.After!, binding, linked.Token).ConfigureAwait(false);
             Require(ResourceBound(resource, session, session.After!) && resource.StartedAt >= session.StartedAt &&
-                resource.HttpStatus == 404 && resource.ResourceStatus == SecretStatus.Absent &&
+                resource.HttpStatus == 404 && resource.ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) &&
                 resource.ResourceId is null && resource.RoleAssignment is null && !resource.PersistedStateEligible &&
                 resource.VaultConfiguration is null && resource.ConnectionState is null &&
                 resource.NotificationConfiguration is null);
@@ -489,7 +489,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
                 session.DeleteProof = proof;
                 session.IndependentAt = resource.FinishedAt;
                 session.IndependentReady = true;
-                return Reply(Project(session, resource.FinishedAt, NativeProvisioningState.Succeeded, SecretStatus.Absent));
+                return Reply(Project(session, resource.FinishedAt, NativeProvisioningState.Succeeded, ObservedCall.Rejected(SecretErrorCategory.Absent)));
             }
         }
         finally { LeaveSession(session); }
@@ -559,7 +559,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
                     session.IndependentReady = true;
                 }
                 return Reply(Project(session, read.FinishedAt, baseline ? NativeProvisioningState.Unknown :
-                    NativeProvisioningState.Succeeded, baseline ? SecretStatus.Success : SecretStatus.Absent));
+                    NativeProvisioningState.Succeeded, baseline ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent)));
             }
         }
         finally { LeaveSession(session); }
@@ -638,7 +638,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
         }
     }
 
-    public async ValueTask<SecretStatus> RunCheckStatusAsync(FixtureSelector selector, ManagementOperation handle,
+    public async ValueTask<ProvisioningCheck> RunCheckStatusAsync(FixtureSelector selector, ManagementOperation handle,
         CancellationToken cancellationToken)
     {
         if (independentProfile) return await CheckIndependent(selector, handle, cancellationToken).ConfigureAwait(false);
@@ -682,7 +682,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
                 Require(!disposed && !session.Closed && !linked.IsCancellationRequested &&
                     ReferenceEquals(proof, session.DeleteProof) && OwnsDeleteProof(session, proof));
                 RequireOpenJournal(session, provisioner.Journal.Read(owner, selector), selected: true, invocationTerminated: false);
-                session.StatusSucceeded = status == SecretStatus.Success &&
+                session.StatusSucceeded = status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } &&
                     handle.State == NativeProvisioningState.Succeeded && session.IndependentReady &&
                     session.StartTask is { IsCompletedSuccessfully: true } &&
                     session.StatusTask is { IsCompletedSuccessfully: true };
@@ -714,7 +714,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
         }
     }
 
-    private async ValueTask<SecretStatus> RunStatusRoleCheck(FixtureSelector selector, ManagementOperation handle,
+    private async ValueTask<ProvisioningCheck> RunStatusRoleCheck(FixtureSelector selector, ManagementOperation handle,
         CancellationToken cancellationToken)
     {
         Session session;
@@ -760,7 +760,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
             lock (gate)
             {
                 Require(!disposed && !session.Closed && !linked.IsCancellationRequested &&
-                    status == SecretStatus.Success && OwnsRoleStart(session, out var start) &&
+                    status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } && OwnsRoleStart(session, out var start) &&
                     ReferenceEquals(start, session.RoleDeleteProof) && OwnsRoleCancel(session) &&
                     capture.OwnsStatusRoleDeleteCancellationCompletion(session.Capture!, session.Binding!, session.Client!,
                         session.ActualScope!, session.Receipt!, session.StartTask!, handle, session.CanceledTask!, session.StatusTask!) &&
@@ -861,7 +861,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
                     session.IndependentReady = true;
                 }
                 return Reply(Project(session, read.FinishedAt, baseline ? NativeProvisioningState.Unknown :
-                    NativeProvisioningState.Succeeded, baseline ? SecretStatus.Success : SecretStatus.Absent));
+                    NativeProvisioningState.Succeeded, baseline ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent)));
             }
         }
         catch
@@ -969,7 +969,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
         }
     }
 
-    private async ValueTask<SecretStatus> CheckIndependent(FixtureSelector selector, ManagementOperation handle,
+    private async ValueTask<ProvisioningCheck> CheckIndependent(FixtureSelector selector, ManagementOperation handle,
         CancellationToken callerToken)
     {
         Session session;
@@ -1008,7 +1008,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
                 task => { lock (gate) session.StatusTask = task; }).ConfigureAwait(false);
             lock (gate)
             {
-                Require(status == SecretStatus.Success && !session.Closed && !disposed && !session.IndependentInvalid &&
+                Require(status is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } && !session.Closed && !disposed && !session.IndependentInvalid &&
                     session.IndependentTokens.All(t => !t.IsCancellationRequested) &&
                     capture.TryGetStatusRoleDeleteIndependentCompletion(session.Capture!, session.Binding!, session.Client!,
                         session.ActualScope!, session.Receipt!, session.StartTask!, handle, session.StatusTask!, out var completed) &&
@@ -1246,7 +1246,7 @@ internal sealed class RoleManagementOperationFixtureObserverService : E.Selected
         input.RoleAssignmentId == prepared.RoleAssignmentId;
 
     private E.Measurement Project(Session session, DateTimeOffset observedAt, NativeProvisioningState state,
-        SecretStatus resourceStatus) =>
+        ObservedCall resourceStatus) =>
         new(session.Plan!.LeaseId, session.Selector.Nonce, observerIdentity, observedAt,
             ManagementMutation.DeleteRoleAssignment, state, session.Plan.AssignmentId, resourceStatus, null, null, null);
 

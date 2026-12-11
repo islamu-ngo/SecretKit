@@ -19,8 +19,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         f.BeforeDeniedFinalAbsence = () => f.Native.Journal.FailStatusDeniedPrivateConnectionDeleteFlushOnce(
             Owner, f.Native.Selector, f.Native.Read().Revision + 1);
         var failed = await f.Release();
@@ -81,8 +80,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             .Throws<InvalidOperationException>();
         await Assert.That(f.Native.Read().Revision).IsEqualTo(before.Revision);
         await Assert.That(f.Native.Read().PrivateEndpoint!.Connection!.ActiveDispatch).IsEqualTo(child.ActiveDispatch);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
     }
 

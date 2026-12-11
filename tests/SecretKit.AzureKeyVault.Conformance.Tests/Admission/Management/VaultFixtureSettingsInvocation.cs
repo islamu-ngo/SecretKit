@@ -127,7 +127,7 @@ internal sealed partial class VaultFixtureObserverService
     }
     private sealed record SettingsFinished(SettingsBaseline Baseline, Guid Dispatch,
         VaultAdministration Client, VaultScope Scope, VaultSettingsPatch Patch, ManagementReceipt Receipt,
-        Task<SecretOutcome<VaultObservation>>? Task, Task? SendTask, SecretOutcome<VaultObservation>? Outcome, SecretStatus? Status,
+        Task<SecretOutcome<VaultObservation>>? Task, Task? SendTask, SecretOutcome<VaultObservation>? Outcome, ObservedCall? Status,
         VaultObservation? Value, bool Canceled, bool Rejected, bool Eligible, SettingsNative? Native,
         DateTimeOffset FinishedAt)
     {
@@ -147,7 +147,7 @@ internal sealed partial class VaultFixtureObserverService
             return evidence.Finished is
             {
                 Eligible: true, Rejected: true, Native: null,
-                Status: SecretStatus.Invalid, Task.IsCompletedSuccessfully: true
+                Status: { IsSuccess: false, FailureCategory: SecretErrorCategory.Invalid }, Task.IsCompletedSuccessfully: true
             };
         return false;
     }
@@ -389,7 +389,7 @@ internal sealed partial class VaultFixtureObserverService
             var task = settingsMetadata.CollectAsync(window, session.Binding!, token).AsTask();
             var measured = await task.ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            Require(read.Raw is not null && measured.ResponseComplete && measured.Status == SecretStatus.Success &&
+            Require(read.Raw is not null && measured.ResponseComplete && measured.Status == ObservedCall.Accepted &&
                 ReferenceEquals(measured.Binding, session.Binding) && measured.WindowId == window.Id &&
                 measured.Identity == settingsSource.Metadata.Label && measured.Vaults.Count == 1 &&
                 measured.DeletedVaults.Count == 0 && measured.Connections.Count == 0 && measured.PrivateLinks.Count == 0 &&
@@ -420,8 +420,8 @@ internal sealed partial class VaultFixtureObserverService
     {
         var configuration = DecodeConfiguration(observation.Configuration);
         return new(session.Plan!.LeaseId, session.Selector.Nonce, observerIdentity, observation.FinishedAt,
-            session.Plan.VaultId, SecretStatus.Success, SecretStatus.Absent, configuration, configuration.Policies,
-            PrivateConnectionState.Unknown, SecretStatus.Absent, [], null,
+            session.Plan.VaultId, ObservedCall.Accepted, ObservedCall.Rejected(SecretErrorCategory.Absent), configuration, configuration.Policies,
+            PrivateConnectionState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Absent), [], null,
             [new(session.Plan.VaultId, NativeProvisioningState.Succeeded, configuration.Rbac,
                 configuration.PurgeProtection, configuration.RetentionDays)], [], [], [], null);
     }
@@ -473,7 +473,7 @@ internal sealed partial class VaultFixtureObserverService
             active++;
         }
         var previous = currentSettings.Value;
-        SecretStatus? status = null;
+        ObservedCall? status = null;
         SecretOutcome<VaultObservation>? outcome = null;
         VaultObservation? value = null;
         bool canceled = false, clean = false, responseIntact = false, unread = false;
@@ -493,7 +493,7 @@ internal sealed partial class VaultFixtureObserverService
             call.Task = client.UpdateSettingsAsync(scope, settings, receipt, linked.Token).AsTask();
             var result = await call.Task.ConfigureAwait(false);
             outcome = result;
-            status = result.Status;
+            status = result.ToObservation();
             value = result.IsSuccess ? result.Value : null;
             linked.Token.ThrowIfCancellationRequested();
             return result;
@@ -526,17 +526,17 @@ internal sealed partial class VaultFixtureObserverService
                 try
                 {
                     bool rejected = clean && call.Task is { IsCompletedSuccessfully: true } &&
-                        status == SecretStatus.Invalid && !call.RequestClaimed && call.Request is null &&
+                        status == ObservedCall.Rejected(SecretErrorCategory.Invalid) && !call.RequestClaimed && call.Request is null &&
                         !call.ThroughSource && call.Sends == 0 && !call.Attempted &&
                         receipt.Evidence == DispatchEvidence.NotDispatched;
                     bool complete = clean && call.Task is { IsCompleted: true } && call.SendTask is { IsCompletedSuccessfully: true } &&
                         call.Sends == 1 && call.Attempted && call.Native is not null && responseIntact;
                     bool eligible = rejected || complete && (call.Native!.Status == 403
-                        ? status == SecretStatus.Denied
-                        : status == SecretStatus.Success && MatchesSettingsValue(value, scope,
+                        ? status == ObservedCall.Rejected(SecretErrorCategory.Denied)
+                        : status == ObservedCall.Accepted && MatchesSettingsValue(value, scope,
                             E.SettingsConfiguration(baseline, selector.Variant)) ||
                             selector.Case == "cancellation-boundary" && canceled && unread ||
-                            selector.Case == "lost-response-no-replay" && status == SecretStatus.Unknown && unread &&
+                            selector.Case == "lost-response-no-replay" && status == ObservedCall.Rejected(SecretErrorCategory.Unknown) && unread &&
                                 receipt.Evidence == DispatchEvidence.PossiblyDispatched);
                     var finished = new SettingsFinished(call.Baseline, call.Dispatch, client, scope, settings, receipt,
                         call.Task, call.SendTask, outcome, status, value, canceled, rejected, eligible, call.Native, time.GetUtcNow());

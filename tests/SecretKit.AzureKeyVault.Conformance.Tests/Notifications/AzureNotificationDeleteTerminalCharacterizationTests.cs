@@ -34,20 +34,21 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             })
         };
         Task? start = null, check = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         var handle = f.Handle!;
         await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         var result = await f.Check(retained: task => check = task);
         var expected = status switch
         {
-            401 or 403 => SecretStatus.Denied,
-            404 => SecretStatus.Absent,
-            _ => SecretStatus.Success
+            401 or 403 => ObservedCall.Rejected(SecretErrorCategory.Denied),
+            404 => ObservedCall.Rejected(SecretErrorCategory.Absent),
+            _ => ObservedCall.Accepted
         };
-        await Assert.That(result).IsEqualTo(expected);
+        if (expected.IsSuccess) await Assert.That(result.Value).IsEqualTo(NativeProvisioningState.Succeeded);
+        else await Assert.That(result.Error?.Category).IsEqualTo(expected.FailureCategory);
         await Assert.That(handle.State).IsEqualTo(
-            expected == SecretStatus.Success ? NativeProvisioningState.Succeeded : NativeProvisioningState.Pending);
+            expected == ObservedCall.Accepted ? NativeProvisioningState.Succeeded : NativeProvisioningState.Pending);
         await Assert.That(start!.IsCompletedSuccessfully && check!.IsCompletedSuccessfully).IsTrue();
         var captured = await f.Source.SealAsync(f.Window);
         await Assert.That(ReferenceEquals(captured.Start!.SdkTask, start)).IsTrue();
@@ -64,8 +65,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(read.TransportTerminated && read.ResponseObserved).IsTrue();
         // This diagnostic cannot mint DELETE D settlement, even for a native success.
         await Assert.That(f.Source.OwnsNativeStatusCompletion(f.Window, f.Binding)).IsFalse();
-        if (expected == SecretStatus.Success)
-            await Assert.That(await handle.CheckStatusAsync()).IsEqualTo(SecretStatus.Success);
+        if (expected == ObservedCall.Accepted)
+            await Assert.That((await handle.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         else
             await Assert.That(async () => await handle.CheckStatusAsync()).Throws<InvalidOperationException>();
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(2);

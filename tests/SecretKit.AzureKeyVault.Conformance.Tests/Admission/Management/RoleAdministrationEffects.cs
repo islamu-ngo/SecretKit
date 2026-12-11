@@ -40,7 +40,7 @@ internal static class RoleAdministrationEffects
         public override string ToString() => "[RolePrepare]";
     }
     internal sealed record Lease(LeaseFacts Facts, string VaultName, Guid AssignmentId, string RuntimeSecretName,
-        string RuntimeSecretVersion, string RuntimeSecretSha256, SecretStatus BaselineRuntimeStatus,
+        string RuntimeSecretVersion, string RuntimeSecretSha256, ObservedCall BaselineRuntimeStatus,
         Guid? BorrowedGroupAssignmentId = null, Guid? BorrowedSubscriptionAssignmentId = null)
     {
         public override string ToString() => "[RoleLease]";
@@ -56,7 +56,7 @@ internal static class RoleAdministrationEffects
     {
         public override string ToString() => "[RoleAssignmentMeasurement]";
     }
-    internal sealed record ReadObservation([property: JsonRequired] SecretStatus Status, string? Sha256,
+    internal sealed record ReadObservation([property: JsonRequired] ObservedCall Status, string? Sha256,
         string NativeRequestId, [property: JsonRequired] bool Complete)
     {
         public override string ToString() => "[RoleReadObservation]";
@@ -75,7 +75,7 @@ internal static class RoleAdministrationEffects
     {
         public override string ToString() => "[RoleMeasurement]";
     }
-    internal sealed record Result(SecretStatus Status, ManagementOperation? Operation = null,
+    internal sealed record Result(ObservedCall Status, ManagementOperation? Operation = null,
         RoleAssignmentObservation? Assignment = null, RoleDefinitionObservation? Definition = null,
         ManagementInventory<RoleAssignmentObservation>? Assignments = null,
         ManagementInventory<RoleDefinitionObservation>? Definitions = null);
@@ -246,12 +246,12 @@ internal static class RoleAdministrationEffects
             if (definition.Key.Case == "cancellation-boundary")
                 ManagementAdmission.Require(canceled && boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
             else if (definition.Key.Case == "lost-response-no-replay")
-                ManagementAdmission.Require(result?.Status == SecretStatus.Unknown && boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
+                ManagementAdmission.Require(result?.Status == ObservedCall.Rejected(SecretErrorCategory.Unknown) && boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
             else if (definition.Key.Case == "denied-authority")
-                ManagementAdmission.Require(result?.Status == SecretStatus.Denied, NativeFailure.ContractMismatch);
+                ManagementAdmission.Require(result?.Status == ObservedCall.Rejected(SecretErrorCategory.Denied), NativeFailure.ContractMismatch);
             else
             {
-                ManagementAdmission.Require(result?.Status == SecretStatus.Success, NativeFailure.ContractMismatch);
+                ManagementAdmission.Require(result?.Status == ObservedCall.Accepted, NativeFailure.ContractMismatch);
                 if (result!.Assignment is { } assignment) MatchAssignment(assignment, observed.Assignments);
                 if (result.Definition is { } roleDefinition) MatchDefinition(roleDefinition, observed.Definitions);
                 ValidateInventory(result, observed, input.MaximumItems);
@@ -270,8 +270,8 @@ internal static class RoleAdministrationEffects
                 ValidateMutation(operation, denied, scope, input.IntendedPrincipalId, input.RoleDefinitionId,
                     baseline?.Assignments, observed.Assignments);
             }
-            SecretStatus expectedRead = denied ? lease.BaselineRuntimeStatus :
-                deletion ? SecretStatus.Denied : SecretStatus.Success;
+            ObservedCall expectedRead = denied ? lease.BaselineRuntimeStatus :
+                deletion ? ObservedCall.Rejected(SecretErrorCategory.Denied) : ObservedCall.Accepted;
             ValidateReads(observed, expectedRead, lease.RuntimeSecretSha256);
             // These are independent data-plane SDK reads, not ARM metadata permission claims.
             var uri = new Uri("https://" + lease.VaultName + ".vault.azure.net");
@@ -280,9 +280,9 @@ internal static class RoleAdministrationEffects
             using var separateReader = new AzureKeyVaultClient(uri, env.Credential(NativeIdentityRole.Observer), runtimeTransport);
             await CheckReadAsync(runtime, lease.RuntimeSecretName, lease.RuntimeSecretSha256, expectedRead, token,
                 lease.RuntimeSecretVersion).ConfigureAwait(false);
-            await CheckReadAsync(deniedRuntime, lease.RuntimeSecretName, lease.RuntimeSecretSha256, SecretStatus.Denied, token,
+            await CheckReadAsync(deniedRuntime, lease.RuntimeSecretName, lease.RuntimeSecretSha256, ObservedCall.Rejected(SecretErrorCategory.Denied), token,
                 lease.RuntimeSecretVersion).ConfigureAwait(false);
-            await CheckReadAsync(separateReader, lease.RuntimeSecretName, lease.RuntimeSecretSha256, SecretStatus.Success, token,
+            await CheckReadAsync(separateReader, lease.RuntimeSecretName, lease.RuntimeSecretSha256, ObservedCall.Accepted, token,
                 lease.RuntimeSecretVersion).ConfigureAwait(false);
             probe.Contract(true, NativeFailure.ContractMismatch);
             probe.Effect(NativeObservation.Matched);
@@ -325,33 +325,33 @@ internal static class RoleAdministrationEffects
                 target.AssignmentId, definitionId, lease.RuntimeSecretName, lease.RuntimeSecretVersion),
             NativeFailure.ObserverUnavailable);
         foreach (ReadObservation? read in new[] { measured.Intended, measured.Denied, measured.Observer })
-            ManagementAdmission.Require(read is not null && read.Complete && Enum.IsDefined(read.Status) &&
+            ManagementAdmission.Require(read is not null && read.Complete && (read.Status == ObservedCall.Accepted || read.Status is { IsSuccess: false, FailureCategory: { } category } && Enum.IsDefined(category)) &&
                 !string.IsNullOrWhiteSpace(read.NativeRequestId) && read.NativeRequestId.Length <= 256 &&
                 read.NativeRequestId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.') &&
-                (read.Status == SecretStatus.Success ? read.Sha256 is { Length: 64 } &&
+                (read.Status == ObservedCall.Accepted ? read.Sha256 is { Length: 64 } &&
                     read.Sha256.All(char.IsAsciiHexDigit) : read.Sha256 is null), NativeFailure.ObserverUnavailable);
     }
 
-    internal static void ValidateReads(Measurement measured, SecretStatus intendedStatus, string sha256)
+    internal static void ValidateReads(Measurement measured, ObservedCall intendedStatus, string sha256)
     {
         foreach (var (read, expected) in new[] { (measured.Intended, intendedStatus),
-            (measured.Denied, SecretStatus.Denied), (measured.Observer, SecretStatus.Success) })
+            (measured.Denied, ObservedCall.Rejected(SecretErrorCategory.Denied)), (measured.Observer, ObservedCall.Accepted) })
             ManagementAdmission.Require(read is not null && read.Complete && read.Status == expected &&
-                (expected == SecretStatus.Success ? string.Equals(read.Sha256, sha256, StringComparison.OrdinalIgnoreCase) :
+                (expected == ObservedCall.Accepted ? string.Equals(read.Sha256, sha256, StringComparison.OrdinalIgnoreCase) :
                     read.Sha256 is null), NativeFailure.EffectMismatch);
     }
 
     internal static async ValueTask CheckReadAsync(AzureKeyVaultClient client, string name, string sha256,
-        SecretStatus status, CancellationToken token, string? version = null)
+        ObservedCall status, CancellationToken token, string? version = null)
     {
         var outcome = await client.ReadAsync(new(client.Authority, new AzureSecretAddress(name, version)), token).ConfigureAwait(false);
         CheckReadOutcome(outcome, sha256, status);
     }
 
-    internal static void CheckReadOutcome(SecretOutcome<SecretRead> outcome, string sha256, SecretStatus status)
+    internal static void CheckReadOutcome(SecretOutcome<SecretRead> outcome, string sha256, ObservedCall status)
     {
         using SecretRead? read = outcome.IsSuccess ? outcome.Value : null;
-        ManagementAdmission.Require(outcome.Status == status, NativeFailure.EffectMismatch);
+        ManagementAdmission.Require(outcome.ToObservation() == status, NativeFailure.EffectMismatch);
         if (read is not null)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(read.Material.Reveal());
@@ -373,32 +373,32 @@ internal static class RoleAdministrationEffects
             case "CreateRoleAssignmentAsync":
                 {
                     var o = await client.CreateRoleAssignmentAsync(assignment, definition, principalId, receipt!, token).ConfigureAwait(false);
-                    return new(o.Status, Assignment: o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), Assignment: o.IsSuccess ? o.Value : null);
                 }
             case "DeleteRoleAssignmentAsync":
                 {
                     var o = await client.DeleteRoleAssignmentAsync(assignment, receipt!, token).ConfigureAwait(false);
-                    return new(o.Status, o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), o.IsSuccess ? o.Value : null);
                 }
             case "GetRoleAssignmentAsync":
                 {
                     var o = await client.GetRoleAssignmentAsync(assignment, token).ConfigureAwait(false);
-                    return new(o.Status, Assignment: o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), Assignment: o.IsSuccess ? o.Value : null);
                 }
             case "GetRoleDefinitionAsync":
                 {
                     var o = await client.GetRoleDefinitionAsync(definition, token).ConfigureAwait(false);
-                    return new(o.Status, Definition: o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), Definition: o.IsSuccess ? o.Value : null);
                 }
             case "ListRoleAssignmentsAsync":
                 {
                     var o = await client.ListRoleAssignmentsAsync(vault, limits, token).ConfigureAwait(false);
-                    return new(o.Status, Assignments: o);
+                    return new(o.ToObservation(), Assignments: o);
                 }
             case "ListRoleDefinitionsAsync":
                 {
                     var o = await client.ListRoleDefinitionsAsync(vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false);
-                    return new(o.Status, Definitions: o);
+                    return new(o.ToObservation(), Definitions: o);
                 }
             default: throw new NativeCaseFailureException("contract-mismatch");
         }

@@ -121,16 +121,16 @@ internal sealed partial class ManagementOperationFixtureObserverService
         internal ManagementReceipt? Receipt;
         internal Task? StartTask, CheckTask;
         internal ManagementOperation? Handle;
-        internal SecretStatus? Outcome;
+        internal ObservedCall? Outcome;
         internal Task<S.Measurement>? StatusTask;
         internal S.Measurement? Status;
         internal V.Measurement? Measurement;
-        internal Task<SecretStatus>? Completion;
+        internal Task<ProvisioningCheck>? Completion;
         internal Task? Finalization;
         internal abstract ManagementMutation Operation { get; }
         internal abstract DateTimeOffset BaselineFinishedAt { get; }
         internal abstract int? HttpStatus { get; }
-        internal abstract SecretStatus? NativeOutcome { get; }
+        internal abstract ObservedCall? NativeOutcome { get; }
         internal abstract C.StatusTarget? Target { get; }
         internal abstract bool ParentMatchesSelected { get; }
         internal abstract bool DenialMatches { get; }
@@ -163,7 +163,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
         internal override ManagementMutation Operation => ManagementMutation.CreateOrUpdateVault;
         internal override DateTimeOffset BaselineFinishedAt => Baseline!.Witness.FinishedAt;
         internal override int? HttpStatus => Native?.HttpStatus;
-        internal override SecretStatus? NativeOutcome => Native?.Outcome;
+        internal override ObservedCall? NativeOutcome => Native?.Outcome;
         internal override C.StatusTarget? Target => Native?.Target;
         internal override V.Configuration SelectedConfiguration => source.CreateSelectedConfiguration();
         internal override bool ParentMatchesSelected => ParentTask is not null && Parent?.Result.Configuration is { } configuration &&
@@ -406,7 +406,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, session.Stop.Token, lifetime.Token, deadline.Token);
             session.Binding = new(session.Selector, session.Plan!.LeaseId, originalScope, session.Operation, scope.Location, "2026-02-01");
             var result = await session.Start(linked.Token).ConfigureAwait(false);
-            session.Outcome = result.Status;
+            session.Outcome = result.ToObservation();
             session.StartValid = !linked.IsCancellationRequested;
             return result;
         }
@@ -424,7 +424,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
         try
         {
             if (session.HttpStatus == 201 && session.Target is { } target && session.StartValid && !session.Canceled &&
-                session.Outcome == SecretStatus.Success && session.Handle is { State: NativeProvisioningState.Pending } &&
+                session.Outcome == ObservedCall.Accepted && session.Handle is { State: NativeProvisioningState.Pending } &&
                 session.Selector.Case is "selected-contract" or "independent-effect")
             {
                 var read = new OriginalVaultStatusRead(target);
@@ -437,7 +437,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
                     session.Status = await session.StatusTask.ConfigureAwait(false);
                     var status = session.Status;
                     Require(read.Complete && read.Sends == 1 && status.ResponseComplete && status.Terminal &&
-                        status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                        status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                         status.HttpStatus == 200 && Text(status.NativeRequestId, 256) &&
                         status.StartDispatch == target.StartDispatch && status.TargetSha256 == target.TargetSha256 &&
                         status.StartResponseSha256 == target.StartResponseSha256 &&
@@ -450,8 +450,8 @@ internal sealed partial class ManagementOperationFixtureObserverService
             if (session.HttpStatus == 201 && session.Status is not null && session.ParentMatchesSelected &&
                 session.Handle is { State: NativeProvisioningState.Pending } && session.Receipt!.Evidence == DispatchEvidence.Pending)
                 deferCompletion = true;
-            else if (session.HttpStatus == 403 && session.NativeOutcome == SecretStatus.Denied && session.StartValid &&
-                !session.Canceled && session.Selector.Case == "denied-authority" && session.Outcome == SecretStatus.Denied &&
+            else if (session.HttpStatus == 403 && session.NativeOutcome == ObservedCall.Rejected(SecretErrorCategory.Denied) && session.StartValid &&
+                !session.Canceled && session.Selector.Case == "denied-authority" && session.Outcome == ObservedCall.Rejected(SecretErrorCategory.Denied) &&
                 session.Handle is null && session.StatusTask is null && session.CheckTask is null &&
                 session.Receipt!.Evidence == DispatchEvidence.Rejected && session.DenialMatches && session.OwnsStart())
                 session.Decide(positive: false);
@@ -466,7 +466,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
         return Reply(session.Measurement ?? throw Failure());
     }
 
-    public ValueTask<SecretStatus> CompleteCreateOrUpdateVaultAsync(FixtureSelector selector,
+    public ValueTask<ProvisioningCheck> CompleteCreateOrUpdateVaultAsync(FixtureSelector selector,
         ManagementOperation originalHandle, CancellationToken cancellationToken)
     {
         Require(profile == Profile.OriginalVaultCreateOrUpdate);
@@ -480,11 +480,11 @@ internal sealed partial class ManagementOperationFixtureObserverService
         return CompleteConfigurationVault(session, originalHandle, cancellationToken);
     }
 
-    private async ValueTask<SecretStatus> CompleteConfigurationVault(ConfigurationVaultSession session,
+    private async ValueTask<ProvisioningCheck> CompleteConfigurationVault(ConfigurationVaultSession session,
         ManagementOperation originalHandle, CancellationToken cancellationToken)
     {
-        Task<SecretStatus> task;
-        TaskCompletionSource<SecretStatus>? completion = null;
+        Task<ProvisioningCheck> task;
+        TaskCompletionSource<ProvisioningCheck>? completion = null;
         lock (gate)
         {
             Require(!disposed && !session.Closed && session.Measurement is not null &&
@@ -513,7 +513,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
         finally { LeaveOriginalVault(session, invocation: true); }
     }
 
-    private async Task<SecretStatus> CompleteConfigurationVaultCore(ConfigurationVaultSession session, CancellationToken token)
+    private async Task<ProvisioningCheck> CompleteConfigurationVaultCore(ConfigurationVaultSession session, CancellationToken token)
     {
         try
         {
@@ -523,7 +523,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
             session.CheckLoan();
             var result = await capture.CheckStatusAsync(session.Window!, session.Selector, session.Handle, linked.Token,
                 task => session.CheckTask = task).ConfigureAwait(false);
-            Require(result == SecretStatus.Success && session.OwnsCompletion());
+            Require(result is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } && session.OwnsCompletion());
             linked.Token.ThrowIfCancellationRequested();
             session.Decide(positive: true);
             return result;
@@ -592,8 +592,8 @@ internal sealed partial class ManagementOperationFixtureObserverService
 
     private V.Measurement ProjectCreateVault(CreateVaultSession session, P.CreateOrUpdateVaultWitness witness) =>
         new(session.Plan!.LeaseId, session.Selector.Nonce, observerIdentity, witness.FinishedAt, session.Plan.VaultId,
-            SecretStatus.Success, SecretStatus.Absent, witness.Result.Configuration, witness.Result.Configuration?.Policies ?? [],
-            PrivateConnectionState.Unknown, SecretStatus.Absent, [], null, [], [], [], [], null);
+            ObservedCall.Accepted, ObservedCall.Rejected(SecretErrorCategory.Absent), witness.Result.Configuration, witness.Result.Configuration?.Policies ?? [],
+            PrivateConnectionState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Absent), [], null, [], [], [], [], null);
 
     private async Task<HttpResponseMessage> ReleaseCreateVault(FixtureSelector selector, CancellationToken token)
     {

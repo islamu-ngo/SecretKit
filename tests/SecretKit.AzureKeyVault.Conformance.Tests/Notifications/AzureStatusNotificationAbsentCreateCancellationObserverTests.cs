@@ -34,7 +34,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(tap.Start!.Result.Value.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(tap.Checks.Count).IsEqualTo(2);
         await Assert.That(tap.Checks[0].Task.IsCanceled).IsTrue();
-        await Assert.That(tap.Checks[1].Task.Result).IsEqualTo(SecretStatus.Success);
+        await Assert.That((tap.Checks[1].Task.Result)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(ReferenceEquals(tap.Checks[0].Task, tap.Checks[1].Task)).IsFalse();
         await Assert.That(f.OriginalStatusReads).IsEqualTo(1);
         await Assert.That(f.IndependentStatusReads).IsEqualTo(1);

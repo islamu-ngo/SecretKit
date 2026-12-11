@@ -17,7 +17,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That((await f.RunOriginal(tap)).Passed).IsTrue();
         await Assert.That(tap.Checks.Count).IsEqualTo(2);
         await Assert.That(tap.Checks[0].Task.IsCanceled).IsTrue();
-        await Assert.That(tap.Checks[1].Task.Result).IsEqualTo(SecretStatus.Success);
+        await Assert.That((tap.Checks[1].Task.Result)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(ReferenceEquals(tap.Checks[0].Task, tap.Checks[1].Task)).IsFalse();
         await Assert.That(tap.Checks.All(c => ReferenceEquals(c.Handle, tap.Start!.Result.Value))).IsTrue();
         await Assert.That(tap.Start!.Result.Value.State).IsEqualTo(NativeProvisioningState.Succeeded);
@@ -293,7 +293,6 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         stop.Cancel();
         await Assert.That(async () => await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, stop.Token))
             .Throws<OperationCanceledException>();
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, default))
-            .IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
     }
 }

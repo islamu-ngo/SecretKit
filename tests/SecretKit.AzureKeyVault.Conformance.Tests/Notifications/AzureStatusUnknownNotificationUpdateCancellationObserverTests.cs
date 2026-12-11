@@ -15,8 +15,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var started = await f.Start(lease);
         await Assert.That(started.IsSuccess).IsTrue();
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(started.Value!.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.OriginalReceipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         var selected = f.Native.Read().Resources.Single(r => r.SelectedAttempted);
@@ -40,7 +39,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(result.Passed).IsTrue();
         await Assert.That(tap.Start!.Result.Value.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(tap.Checks.Count).IsEqualTo(2);
-        await Assert.That(tap.Checks[1].Task.Result).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((tap.Checks[1].Task.Result)?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.SelectedUpdates).IsEqualTo(1);
         await Assert.That(f.OriginalStatusReads).IsEqualTo(1);
@@ -69,8 +68,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(f.OriginalStatusReads).IsEqualTo(0);
         if (finish)
         {
-            await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-                .IsEqualTo(SecretStatus.Unknown);
+            await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             await Assert.That(f.Native.Read().Revision).IsEqualTo(before + 2);
             await Assert.That(f.Native.Read().Resources.Single(r => r.SelectedAttempted).ActiveDispatch != Guid.Empty).IsTrue();
             RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);

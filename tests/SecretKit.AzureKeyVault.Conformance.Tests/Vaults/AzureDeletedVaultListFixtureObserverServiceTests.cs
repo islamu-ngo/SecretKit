@@ -41,7 +41,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         if (nullNext) f.Fault = "selected-null-continuation";
         var scope = new SubscriptionScope(Subscription);
         var result = await f.StartList(scope);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Complete).IsTrue();
         await Assert.That(result.Items.Count).IsEqualTo(1);
         var row = result.Items.Single();
@@ -51,8 +51,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(row.PurgeProtected).IsFalse();
         await Assert.That(row.ScheduledPurgeOn - row.DeletedOn).IsEqualTo(TimeSpan.FromDays(23));
         var post = await f.Post();
-        await Assert.That(post.VaultStatus).IsEqualTo(SecretStatus.Absent);
-        await Assert.That(post.DeletedVaultStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(post.VaultStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Absent));
+        await Assert.That(post.DeletedVaultStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(post.Configuration).IsNull();
         await Assert.That(post.Policies.Length).IsEqualTo(0);
         await Assert.That(post.DeletedVaults.Length).IsEqualTo(1);
@@ -213,7 +213,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await using var f = new DeletedReadFixture();
         var lease = await f.PrepareAndBaseline();
         await Assert.That(async () => await f.StartList()).Throws<InvalidOperationException>();
-        await Assert.That((await f.Start(lease)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Start(lease)).IsSuccess).IsTrue();
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
     }
 
@@ -241,7 +241,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             SelectedAudienceCredential.ArmEnrollmentAudience));
         var result = await f.Source.RunListDeletedVaultsAsync(f.Native.Selector,
             new(credential, f.Source.SelectedTransport), new(Subscription), f.OriginalLimits, default);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(result.Complete || result.Items.Count != 0).IsFalse();
         await f.Post();
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);

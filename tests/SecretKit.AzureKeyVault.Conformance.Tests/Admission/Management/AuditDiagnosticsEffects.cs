@@ -96,7 +96,7 @@ internal static class AuditDiagnosticsEffects
         public override string ToString() => "[MeasuredAuditEvent]";
     }
     internal sealed record Measurement(Guid LeaseId, Guid Nonce, string ObserverIdentity,
-        DateTimeOffset ObservedAt, MeasuredEvent[] Events, SecretStatus TriggerStatus)
+        DateTimeOffset ObservedAt, MeasuredEvent[] Events, ObservedCall TriggerStatus)
     {
         public override string ToString() => "[AuditMeasurement]";
     }
@@ -188,7 +188,7 @@ internal static class AuditDiagnosticsEffects
             Measurement measured = await witness.ConfigureAwait(false);
             ManagementAdmission.Require(measured.LeaseId == lease.Facts.LeaseId && measured.Nonce == selection.Nonce &&
                 measured.ObserverIdentity == lease.Facts.ObserverIdentity && measured.ObservedAt >= lease.Facts.PreparedAt &&
-                measured.TriggerStatus == SecretStatus.Success,
+                measured.TriggerStatus == ObservedCall.Accepted,
                 NativeFailure.ObserverUnavailable);
 
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
@@ -222,13 +222,13 @@ internal static class AuditDiagnosticsEffects
                 ManagementAdmission.Require(canceled && boundaryEvent.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
                 if (definition.Key.Variant == "batch.caller-cancellation-progress")
                 {
-                    ManagementAdmission.Require(progress.Results[0] is { Status: SecretStatus.Success } &&
+                    ManagementAdmission.Require(progress.Results[0] is { IsSuccess: true } &&
                         progress.Results[1] is null, NativeFailure.ContractMismatch);
                     ValidateResult(progress.Results[0]!, "result.complete");
                 }
             }
             else if (definition.Key.Case == "denied-authority")
-                ManagementAdmission.Require(results.All(r => r is { Status: SecretStatus.Denied, Complete: false }),
+                ManagementAdmission.Require(results.All(r => r is { Error.Category: SecretErrorCategory.Denied, Complete: false }),
                     NativeFailure.ContractMismatch);
             else
             {
@@ -246,7 +246,7 @@ internal static class AuditDiagnosticsEffects
             probe.Effect(NativeObservation.Matched);
             ManagementAdmission.ConfirmInfrastructure(env, definition, lease.Facts);
             if (definition.Key.Case != "denied-authority" && faultCase != "cancellation-boundary" &&
-                results.All(r => r is { Status: SecretStatus.Success }))
+                results.All(r => r is { IsSuccess: true }))
                 ManagementAdmission.Confirm(env, definition, "azure-diagnostics-routing",
                     "log-analytics-query-rights", "audit-ingestion-observer");
         }
@@ -269,10 +269,10 @@ internal static class AuditDiagnosticsEffects
     {
         bool valid = variant switch
         {
-            "result.partial-failure" => result.Status == SecretStatus.Success && !result.Complete && result.Error == AuditError.PartialFailure,
-            "result.row-limit" => result.Status == SecretStatus.Success && !result.Complete && result.Error == AuditError.RowLimit,
-            "result.deadline" => result.Status == SecretStatus.Unavailable && !result.Complete && result.Error == AuditError.Deadline,
-            _ => result.Status == SecretStatus.Success && result.Complete && result.Error == AuditError.None
+            "result.partial-failure" => result.IsSuccess && !result.Complete && result.CollectionDetail == AuditError.PartialFailure,
+            "result.row-limit" => result.IsSuccess && !result.Complete && result.CollectionDetail == AuditError.RowLimit,
+            "result.deadline" => result.Error?.Category == SecretErrorCategory.Unavailable && !result.Complete && result.CollectionDetail == AuditError.Deadline,
+            _ => result.IsSuccess && result.Complete && result.CollectionDetail == AuditError.None
         };
         ManagementAdmission.Require(valid, NativeFailure.ContractMismatch);
     }
@@ -285,9 +285,9 @@ internal static class AuditDiagnosticsEffects
             e.WorkspaceId == query.WorkspaceId && e.Timestamp >= query.Start && e.Timestamp < query.End).ToArray();
         bool IsTrigger(MeasuredEvent e) => e.TriggerId == trigger && e.Operation == operation;
         ManagementAdmission.Require(expected.Any(IsTrigger), NativeFailure.ObserverUnavailable);
-        if (result is null || result.Status == SecretStatus.Denied)
+        if (result is null || result.Error?.Category == SecretErrorCategory.Denied)
             return; // The witness is independent; these queries did not produce rows.
-        if (result.Error != AuditError.Deadline)
+        if (result.CollectionDetail != AuditError.Deadline)
         {
             ManagementAdmission.Require(result.Events.Count > 0 &&
                 result.Events.Any(e => expected.Any(w => IsTrigger(w) &&

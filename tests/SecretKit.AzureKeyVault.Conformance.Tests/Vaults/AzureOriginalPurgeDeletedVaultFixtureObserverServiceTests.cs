@@ -105,8 +105,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var first = await f.Post(lease);
         int reads = f.ParentReads;
         var second = await f.Post(lease);
-        await Assert.That(first.VaultStatus).IsEqualTo(SecretStatus.Absent);
-        await Assert.That(first.DeletedVaultStatus).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(first.VaultStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Absent));
+        await Assert.That(first.DeletedVaultStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Absent));
         await Assert.That(second.ObservedAt).IsEqualTo(first.ObservedAt);
         await Assert.That(f.ParentReads).IsEqualTo(reads);
         await Assert.That(f.StatusReads).IsEqualTo(1);

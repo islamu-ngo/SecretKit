@@ -49,8 +49,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         bool reached = false;
         f.BeforeUnknownFinalAbsence = () =>
         {
@@ -144,8 +143,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             new ManagementOperationFixtureObserverService.StatusDeniedNotificationDeleteReadAdmission(f.Source)))
             .Throws<InvalidOperationException>();
         await Assert.That(f.Native.Read().Revision).IsEqualTo(before.Revision);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
         await Assert.That(f.SelectedDeletes).IsEqualTo(1);
         await Assert.That(f.OriginalStatusReads).IsEqualTo(1);

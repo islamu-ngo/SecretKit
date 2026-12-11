@@ -27,10 +27,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateCancellationCanceled(f.Window, f.Binding,
             f.Client, (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, f.UnknownCanceledTask!, out var canceled)).IsTrue();
         await Assert.That(ReferenceEquals(canceled!.CanceledTask, f.UnknownCanceledTask)).IsTrue();
-        var copied = Task.FromCanceled<SecretStatus>(new CancellationToken(canceled: true));
+        var copied = Task.FromCanceled<ProvisioningCheck>(new CancellationToken(canceled: true));
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateCancellationCanceled(f.Window, f.Binding,
             f.Client, (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, copied, out _)).IsFalse();
-        await Assert.That(await f.Check(retained: task => selected = task)).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Check(retained: task => selected = task))?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateCancellationCompletion(f.Window, f.Binding,
             f.Client, (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, copied, selected!, out _)).IsFalse();
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateCancellationCompletion(f.Window, f.Binding,
@@ -62,11 +62,12 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             owned.Client, (NotificationScope)owned.Scope, owned.Receipt, otherStart!, other.Handle, out _)).IsFalse();
         await Assert.That(owned.Source.TryGetStatusUnknownNotificationUpdateCancellationStart(owned.Window, owned.Binding,
             owned.Client, (NotificationScope)owned.Scope, owned.Receipt, ownStart!, owned.Handle!, out _)).IsTrue();
-        await Assert.That(await owned.Check()).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await owned.Check())?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         var outcome = status == "Pending"
             ? await other.Source.CheckStatusPendingPurgeAsync(other.Window, other.Binding.Selector, other.Handle, default)
             : await other.Check();
-        await Assert.That(outcome).IsEqualTo(status == "Pending" ? SecretStatus.Pending : SecretStatus.Unknown);
+        if (status == "Pending") await Assert.That(outcome.Value).IsEqualTo(NativeProvisioningState.Pending);
+        else await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(other.Handle.State.ToString()).IsEqualTo(status);
         await owned.Source.SealAsync(owned.Window);
         await other.Source.SealAsync(other.Window);
@@ -90,8 +91,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             owned.Client, (NotificationScope)owned.Scope, owned.Receipt, ownStart!, owned.Handle!, out _)).IsFalse();
         await Assert.That(owned.Source.TryGetStatusUnknownNotificationUpdateCancellationStart(owned.Window, owned.Binding,
             owned.Client, (NotificationScope)owned.Scope, owned.Receipt, ownStart!, owned.Handle!, out _)).IsTrue();
-        await Assert.That(await owned.Check()).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(await other.Check()).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await owned.Check())?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That((await other.Check())?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(owned.Backend.Requests.Count).IsEqualTo(2);
         await Assert.That(other.Backend.Requests.Count).IsEqualTo(2);
         await owned.Source.SealAsync(owned.Window);
@@ -155,7 +156,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(async () => await f.Source.CheckStatusAsync(f.Window, f.Binding.Selector,
             other.Handle!, default, t => task = t)).Throws<InvalidOperationException>();
         await Assert.That(task is null).IsTrue();
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Check())?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(2);
         await f.Source.SealAsync(f.Window);
         await other.Source.SealAsync(other.Window);
@@ -166,7 +167,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var f = new Fixture("UpdateNotification", "status.Unknown", boundary: "cancellation-boundary", statusUnknownNotificationUpdateCancellation: true);
         Task? start = null, later = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateCancellationStart(f.Window, f.Binding, f.Client,
@@ -176,15 +177,15 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             f.Client, (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, out _)).IsFalse();
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateCancellationStart(f.Window, f.Binding,
             f.Client, (NotificationScope)f.Scope, f.Receipt, Task.CompletedTask, f.Handle!, out _)).IsFalse();
-        await Assert.That(await f.Check(retained: t => later = t)).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Check(retained: t => later = t))?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(2);
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "GET")).IsEqualTo(1);
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateCancellationCompletion(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, f.UnknownCanceledTask!, later!, out _)).IsTrue();
-        var foreign = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        foreign.SetResult(SecretStatus.Unknown);
+        var foreign = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        foreign.SetResult(ProvisioningCheck.Failure(new SecretError(SecretErrorCode.Unknown)));
         await Assert.That(ReferenceEquals(later, foreign.Task)).IsFalse();
         await Assert.That(f.Source.TryGetStatusUnknownNotificationUpdateCancellationCompletion(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, f.UnknownCanceledTask!, foreign.Task, out _)).IsFalse();

@@ -38,19 +38,19 @@ public sealed class AzureRuntimeFamilyTests
     }
 
     [Test]
-    [Arguments(SecretStatus.Denied, DispatchEvidence.Rejected, true)]
-    [Arguments(SecretStatus.Unknown, DispatchEvidence.PossiblyDispatched, true)]
-    [Arguments(SecretStatus.Denied, DispatchEvidence.Applied, false)]
-    [Arguments(SecretStatus.Denied, DispatchEvidence.NotDispatched, false)]
-    [Arguments(SecretStatus.Denied, DispatchEvidence.PossiblyDispatched, false)]
-    [Arguments(SecretStatus.Unknown, DispatchEvidence.Applied, false)]
-    [Arguments(SecretStatus.Unknown, DispatchEvidence.Rejected, false)]
-    [Arguments(SecretStatus.Unknown, DispatchEvidence.NotDispatched, false)]
+    [Arguments(SecretErrorCategory.Denied, DispatchEvidence.Rejected, true)]
+    [Arguments(SecretErrorCategory.Unknown, DispatchEvidence.PossiblyDispatched, true)]
+    [Arguments(SecretErrorCategory.Denied, DispatchEvidence.Applied, false)]
+    [Arguments(SecretErrorCategory.Denied, DispatchEvidence.NotDispatched, false)]
+    [Arguments(SecretErrorCategory.Denied, DispatchEvidence.PossiblyDispatched, false)]
+    [Arguments(SecretErrorCategory.Unknown, DispatchEvidence.Applied, false)]
+    [Arguments(SecretErrorCategory.Unknown, DispatchEvidence.Rejected, false)]
+    [Arguments(SecretErrorCategory.Unknown, DispatchEvidence.NotDispatched, false)]
     public async Task DeniedMutationEvidenceMustMatchDefinitiveOrUncertainOutcome(
-        SecretStatus status, DispatchEvidence evidence, bool expected)
+        SecretErrorCategory? statusCategory, DispatchEvidence evidence, bool expected)
     {
-        await Assert.That(AzureKeyVaultClientEffects.DeniedMutationMatches(status, 403, evidence)).IsEqualTo(expected);
-        await Assert.That(AzureKeyVaultClientEffects.DeniedMutationMatches(status, 200, evidence)).IsFalse();
+        await Assert.That(AzureKeyVaultClientEffects.DeniedMutationMatches(ObservedCall.Rejected(statusCategory!.Value), 403, evidence)).IsEqualTo(expected);
+        await Assert.That(AzureKeyVaultClientEffects.DeniedMutationMatches(ObservedCall.Rejected(statusCategory!.Value), 200, evidence)).IsFalse();
     }
 
     [Test]

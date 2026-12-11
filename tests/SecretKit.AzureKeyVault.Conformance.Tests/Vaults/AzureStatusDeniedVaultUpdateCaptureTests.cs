@@ -16,8 +16,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         f.Backend.StatusStatus = 403;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-denial"}}""";
         Task? start = null, check = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await f.Check(retained: task => check = task)).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That((await f.Check(retained: task => check = task))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(f.Source.TryGetStatusDeniedVaultUpdateStart(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle!, out _)).IsFalse();
         await Assert.That(f.Source.TryGetStatusDeniedVaultUpdateDenied(f.Window, f.Binding, f.Client,
@@ -35,18 +35,18 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         f.Backend.StatusStatus = denied;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-denial"}}""";
         Task? start = null, check = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.Source.TryGetStatusDeniedVaultUpdateStart(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle, out var issued)).IsTrue();
-        await Assert.That(await f.Check(retained: task => check = task)).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Check(retained: task => check = task))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(f.Source.TryGetStatusDeniedVaultUpdateDenied(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle, check!, out var proof)).IsTrue();
         await Assert.That(f.Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
-        var fake = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        fake.SetResult(SecretStatus.Denied);
+        var fake = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.SetResult(ProvisioningCheck.Failure(new SecretError(SecretErrorCode.Denied)));
         await Assert.That(f.Source.TryGetStatusDeniedVaultUpdateDenied(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle, fake.Task, out _)).IsFalse();
         await Assert.That(f.Source.TryGetStatusDeniedVaultUpdateDenied(f.Window, f.Binding with { }, f.Client,
@@ -103,7 +103,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var f = new Fixture("CreateOrUpdateVault", boundary: "denied-authority", statusDeniedVaultUpdate: true);
         Task? start = null, check = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         f.Backend.StatusStatus = fault == "success" ? 200 : 403;
         f.Backend.StatusBody = fault switch
         {

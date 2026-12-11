@@ -25,9 +25,9 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
     public async Task OnlyOriginalEndpointCreationAndActualCompletionCanIssueProof(int status, bool asynchronous)
     {
         await using var f = new Fixture(status, asynchronous);
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetCreationProof(f.Window, f.Binding, out _)).IsFalse();
-        await Assert.That(await f.Source.CheckStatusAsync(f.Window, f.Binding)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Source.CheckStatusAsync(f.Window, f.Binding)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetCreationProof(f.Window, f.Binding, out var proof)).IsTrue();
         await Assert.That(f.Source.OwnsCreationProof(proof!, f.Window, f.Binding, f.Dispatch)).IsTrue();
         await Assert.That(f.Source.OwnsCreationProof(proof!, f.Window, f.Binding, Guid.NewGuid())).IsFalse();
@@ -54,8 +54,8 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
             body["tags"]![tag] = "ordinary-tag";
             response.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         };
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await f.Source.CheckStatusAsync(f.Window, f.Binding)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That(await f.Source.CheckStatusAsync(f.Window, f.Binding)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetCreationProof(f.Window, f.Binding, out _)).IsTrue();
     }
 
@@ -103,7 +103,7 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
             if (fault == "encoding") response.Content.Headers.ContentEncoding.Add("gzip");
             if (fault == "status") response.StatusCode = HttpStatusCode.Accepted;
         };
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(f.Source.TryGetCreationProof(f.Window, f.Binding, out _)).IsFalse();
         await Assert.That(async () => await f.Source.CheckStatusAsync(f.Window, f.Binding)).Throws<InvalidOperationException>();
         await Assert.That(f.Native.Requests.Count).IsEqualTo(1);
@@ -123,7 +123,7 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
             response.Content = new StringContent(JsonSerializer.Serialize(new { status = state }), Encoding.UTF8, "application/json");
             return Task.CompletedTask;
         };
-        await Assert.That(await f.Source.CheckStatusAsync(f.Window, f.Binding)).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(await f.Source.CheckStatusAsync(f.Window, f.Binding)).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await Assert.That(f.Source.TryGetCreationProof(f.Window, f.Binding, out _)).IsFalse();
         await Assert.That(async () => await f.Source.CheckStatusAsync(f.Window, f.Binding)).Throws<InvalidOperationException>();
         await Assert.That(f.Native.Requests.Count).IsEqualTo(2);
@@ -142,10 +142,10 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
             response.Content = new StreamContent(new ObservedStream(bytes, buffers));
             response.Content.Headers.ContentType = new("application/json");
         };
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(buffers.Any(b => b.Any(v => v != 0))).IsTrue();
         if (seal) await f.Source.SealAsync(f.Window);
-        else await Assert.That(await f.Source.CheckStatusAsync(f.Window, f.Binding)).IsEqualTo(SecretStatus.Success);
+        else await Assert.That(await f.Source.CheckStatusAsync(f.Window, f.Binding)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(buffers.All(b => b.All(v => v == 0))).IsTrue();
     }
 
@@ -159,8 +159,8 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
             body["tags"]!["fixture-owner"] = "foreign-owner";
             response.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         };
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await f.Source.CheckStatusAsync(f.Window, f.Binding)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That(await f.Source.CheckStatusAsync(f.Window, f.Binding)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetCreationProof(f.Window, f.Binding, out _)).IsTrue();
         var reader = new P(new("independent-reader", f.Native.Credential, f.Native.Transport), Bounds, f.Clock);
         var observed = await reader.CollectAsync(reader.Arm(f.Binding), f.Binding);
@@ -195,7 +195,7 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
             admitted = true;
             return f.Dispatch;
         });
-        await Assert.That(result).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(admitted).IsTrue();
     }
 
@@ -233,7 +233,7 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
             .Throws<InvalidOperationException>();
         await Assert.That(async () => await f.Source.StartAsync(f.Window, f.Binding with { }, () => Guid.NewGuid()))
             .Throws<InvalidOperationException>();
-        await Assert.That(await f.Start()).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start()).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Admissions).IsEqualTo(1);
         await Assert.That(other.Native.Requests.Count).IsEqualTo(0);
     }
@@ -290,7 +290,7 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
             await Assert.That(start.IsCompleted || close.IsCompleted).IsFalse();
         }
         finally { resume.TrySetResult(); }
-        await Assert.That(await start.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(await start.WaitAsync(TimeSpan.FromSeconds(10))).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         await close!.WaitAsync(TimeSpan.FromSeconds(10));
         await Assert.That(f.Source.TryGetCreationProof(f.Window, f.Binding, out _)).IsFalse();
     }
@@ -354,7 +354,7 @@ public sealed class AzurePrivateEndpointNativeCaptureTests
             Source = new(new("endpoint-setup", Native.Credential, Native.Transport), Bounds, Clock);
             Window = Source.Arm(Binding);
         }
-        internal ValueTask<SecretStatus> Start() => Source.StartAsync(Window, Binding, () => { Admissions++; return Dispatch; });
+        internal ValueTask<ObservedCall> Start() => Source.StartAsync(Window, Binding, () => { Admissions++; return Dispatch; });
         public async ValueTask DisposeAsync()
         {
             try { await Source.DisposeAsync(); }

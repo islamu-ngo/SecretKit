@@ -104,7 +104,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         if (kind == TriggerKind.Set) await fixture.Set(lease);
         await fixture.Trigger(lease, kind);
         var measured = await observation;
-        await Assert.That(measured.TriggerStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(measured.TriggerStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(measured.Events.Length).IsEqualTo(1);
         await Assert.That(measured.Events[0].Operation).IsEqualTo(kind == TriggerKind.UpdateProperties
             ? AuditOperation.Unknown : Enum.Parse<AuditOperation>("Secret" + kind));
@@ -307,7 +307,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
         var reference = new SecretReference(client.Authority,
             new AzureSecretAddress(RoleFixtureProvisioner.Canary, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
         var read = await client.ReadAsync(reference);
-        await Assert.That(read.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(read.IsSuccess).IsTrue();
         using var value = read.Value;
         var actual = await capture.SealAsync(window);
         var row = fixture.Wires[0].Events.Single();
@@ -618,7 +618,7 @@ public sealed partial class AzureRoleFixtureProvisionerTests
             var reference = new SecretReference(client.Authority, new AzureSecretAddress(lease.Windows[0].RuntimeSecretName));
             using var material = SecretMaterial.FromText("selected-audit-value");
             var result = await Service.RunSetAsync(Selector, client, new(reference, material), client.CreateReceipt(reference), default);
-            if (result.Status != SecretStatus.Success) throw new InvalidOperationException("controlled-set-failed");
+            if (result.ToObservation() != ObservedCall.Accepted) throw new InvalidOperationException("controlled-set-failed");
         }
         internal ValueTask<AuditDiagnosticsEffects.TriggerReceipt> Trigger(AuditDiagnosticsEffects.Lease lease, TriggerKind kind) =>
             Observer.PostAsync<AuditDiagnosticsEffects.Trigger, AuditDiagnosticsEffects.TriggerReceipt>("audit/trigger",

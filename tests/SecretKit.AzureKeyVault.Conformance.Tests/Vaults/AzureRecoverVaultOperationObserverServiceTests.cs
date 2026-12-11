@@ -15,13 +15,12 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
         f.StatusCaptureBypass = true;
-        try { await Assert.That(await started.Value!.CheckStatusAsync()).IsEqualTo(SecretStatus.Success); }
+        try { await Assert.That((await started.Value!.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded); }
         finally { f.StatusCaptureBypass = false; }
         await Assert.That(f.OriginalStatusReads).IsEqualTo(1);
         await Assert.That(f.OriginalResourceReads).IsEqualTo(1);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         var release = await f.Release();
         await Assert.That(release.ActiveDispatches > 0).IsTrue();
         await Assert.That(f.Native.Read().Released).IsFalse();
@@ -70,10 +69,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(rows.Single(r => r.Id == plan.DeletedId).ActiveDispatch).IsEqualTo(Guid.Empty);
         await Assert.That(rows.All(r => !r.DeleteAttempted)).IsTrue();
         var measured = await f.Observe(lease);
-        await Assert.That(measured.ResourceStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(measured.ResourceStatus).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(measured.VaultConfiguration!.Rbac).IsTrue();
         await Assert.That(measured.VaultConfiguration.PublicNetworkAccess).IsTrue();
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
     }
 

@@ -32,8 +32,8 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
     {
         using var probe = new PendingProbe(expireBeforeCleanup: false, challengeCleanup: true);
         var result = await probe.Run();
-        await Assert.That(probe.SelectedStatus).IsEqualTo(SecretStatus.Pending);
-        await Assert.That(probe.CleanupStatus == SecretStatus.Success).IsFalse();
+        await Assert.That((probe.SelectedStatus)?.Value).IsEqualTo(NativeProvisioningState.Pending);
+        await Assert.That(probe.CleanupStatus is { IsSuccess: true, Value: NativeProvisioningState.Succeeded }).IsFalse();
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(probe.SelectedPosts).IsEqualTo(1);
         await Assert.That(probe.SelectedGets).IsEqualTo(2);
@@ -48,9 +48,9 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
         using var probe = new PendingProbe(expireBeforeCleanup: false);
         var result = await probe.Run();
         await Assert.That(result.Passed).IsTrue();
-        await Assert.That(probe.SelectedStatus).IsEqualTo(SecretStatus.Pending);
+        await Assert.That((probe.SelectedStatus)?.Value).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(probe.SelectedState).IsEqualTo(NativeProvisioningState.Pending);
-        await Assert.That(probe.CleanupStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That((probe.CleanupStatus)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(probe.Handle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(probe.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(probe.SelectedPosts).IsEqualTo(1);
@@ -70,9 +70,9 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
     {
         using var probe = new PendingProbe(expireBeforeCleanup: true);
         var result = await probe.Run();
-        await Assert.That(probe.SelectedStatus).IsEqualTo(SecretStatus.Pending);
+        await Assert.That((probe.SelectedStatus)?.Value).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(probe.SelectedState).IsEqualTo(NativeProvisioningState.Pending);
-        await Assert.That(probe.CleanupStatus == SecretStatus.Success).IsFalse();
+        await Assert.That(probe.CleanupStatus is { IsSuccess: true, Value: NativeProvisioningState.Succeeded }).IsFalse();
         await Assert.That(result.Passed).IsFalse();
         await Assert.That(probe.SelectedPosts).IsEqualTo(1);
         await Assert.That(probe.SelectedGets).IsEqualTo(1);
@@ -124,10 +124,10 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
         private bool absent;
         internal readonly CaptureTransport Transport;
         internal Task<SecretOutcome<ManagementOperation>>? StartTask;
-        internal Task<SecretStatus>? SelectedTask, CleanupTask;
+        internal Task<ProvisioningCheck>? SelectedTask, CleanupTask;
         internal ManagementOperation? Handle;
         internal ManagementReceipt? Receipt;
-        internal SecretStatus SelectedStatus = SecretStatus.Unknown, CleanupStatus = SecretStatus.Unknown;
+        internal ProvisioningCheck? SelectedStatus, CleanupStatus;
         internal NativeProvisioningState SelectedState;
         internal int SelectedPosts, SelectedGets, ObserverStatusGets;
         internal string[] Remaining = [];
@@ -228,7 +228,7 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
             return result;
         }
 
-        public async ValueTask<SecretStatus> RunCheckStatusAsync(FixtureSelector selected, ManagementOperation handle,
+        public async ValueTask<ProvisioningCheck> RunCheckStatusAsync(FixtureSelector selected, ManagementOperation handle,
             CancellationToken token)
         {
             if (!ReferenceEquals(handle, Handle)) throw new InvalidOperationException("foreign-original-handle");
@@ -271,7 +271,7 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
                 }
                 return Json(new Op.Measurement(lease!.Facts.LeaseId, selector!.Nonce, lease.Facts.ObserverIdentity,
                     DateTimeOffset.UtcNow, ManagementMutation.PurgeDeletedVault, state, DeletedId,
-                    read.Status, null, null, null));
+                    read.ToObservation(), null, null, null));
             }
             if (path == "/operation/release")
             {
@@ -292,12 +292,12 @@ public sealed class AzureStatusPendingLifecycleCharacterizationTests
                     var deleted = await observer.GetDeletedVaultAsync(DeletedScope, token);
                     var vault = await observer.GetVaultAsync(new(new(new(Subscription), "pending-group"), VaultName), token);
                     var missing = new List<string>();
-                    if (deleted.Status == SecretStatus.Absent) missing.Add(DeletedId);
-                    if (vault.Status == SecretStatus.Absent) missing.Add(VaultId);
+                    if (deleted.Error?.Category == SecretErrorCategory.Absent) missing.Add(DeletedId);
+                    if (vault.Error?.Category == SecretErrorCategory.Absent) missing.Add(VaultId);
                     Remaining = lease!.Facts.OwnedResourceIds.Except(missing).ToArray();
                 }
                 return Json(new RoleFixtureRelease.Measurement(selector!, true,
-                    CleanupStatus == SecretStatus.Success ? 0 : 1, lease!.Facts.OwnedResourceIds, [],
+                    CleanupStatus is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } ? 0 : 1, lease!.Facts.OwnedResourceIds, [],
                     lease.Facts.OwnedResourceIds.Except(Remaining).ToArray(), Remaining));
             }
             throw new InvalidOperationException("unexpected-characterization-observer-request");

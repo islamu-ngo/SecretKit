@@ -459,7 +459,7 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         internal TaskCompletionSource? Drained;
         internal PrivateEndpointNativeCapture? Native;
         internal PrivateEndpointNativeCapture.DeleteWindow? Window;
-        internal Task<SecretStatus>? Start, Check;
+        internal Task<ObservedCall>? Start, Check;
         internal Task<Resource.Measurement>? BeforeDeleteChildRead;
         internal DeleteChildAbsence? BeforeDeleteChildAbsence;
         internal RoleFixtureJournal.AbsenceRevision? BeforeDeleteDrainRevision;
@@ -513,7 +513,7 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         internal Task<Endpoint.Measurement>? EndpointAbsent, NicAbsent, EndpointRead;
         internal Task<Vault.Measurement>? Inventory;
         internal Task<Resource.Measurement>? ConnectionRead;
-        internal Task<SecretStatus>? Start, Check;
+        internal Task<ObservedCall>? Start, Check;
         internal PrivateEndpointNativeCapture.CreationProof? Proof;
         internal BindingCandidate? Candidate;
         internal Guid Dispatch;
@@ -626,12 +626,12 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
             r.EndpointAbsent = endpoint.CollectAsync(endpoint.Arm(r.Binding), r.Binding, linked.Token).AsTask();
             var before = await r.EndpointAbsent.ConfigureAwait(false);
             if (!before.ResponseComplete || before.Kind != Endpoint.ReadKind.Endpoint ||
-                before.ResourceStatus != SecretStatus.Absent) return Finish(r, State.Incomplete);
+                before.ResourceStatus != ObservedCall.Rejected(SecretErrorCategory.Absent)) return Finish(r, State.Incomplete);
             var nic = new Endpoint(endpointReader, limits, time);
             r.NicAbsent = nic.CollectAsync(nic.ArmNicAbsence(r.Binding), r.Binding, linked.Token).AsTask();
             var beforeNic = await r.NicAbsent.ConfigureAwait(false);
             if (!beforeNic.ResponseComplete || beforeNic.Kind != Endpoint.ReadKind.NicAbsence ||
-                beforeNic.ResourceStatus != SecretStatus.Absent) return Finish(r, State.Incomplete);
+                beforeNic.ResourceStatus != ObservedCall.Rejected(SecretErrorCategory.Absent)) return Finish(r, State.Incomplete);
             r.Start = r.Native.StartAsync(r.Window, r.Binding, () =>
             {
                 lock (gate)
@@ -652,7 +652,7 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
                     return r.Dispatch;
                 }
             }, linked.Token).AsTask();
-            if (await r.Start.ConfigureAwait(false) != SecretStatus.Success) return Finish(r, State.Uncertain);
+            if (await r.Start.ConfigureAwait(false) != ObservedCall.Accepted) return Finish(r, State.Uncertain);
             return await CompleteCore(r, linked.Token).ConfigureAwait(false);
         }
         catch (Exception)
@@ -713,8 +713,8 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
                 r.Busy || !r.Bound || !r.Consumed || r.Dispatch == Guid.Empty || r.Candidate is null ||
                 !candidates.TryGetValue(r.Candidate, out var registered) || !ReferenceEquals(registered, r) ||
                 r.Candidate.ConnectionId != connectionId || r.Proof is null ||
-                r.Start is not { IsCompletedSuccessfully: true } || r.Start.Result != SecretStatus.Success ||
-                r.Check is not { IsCompletedSuccessfully: true } || r.Check.Result != SecretStatus.Success ||
+                r.Start is not { IsCompletedSuccessfully: true } || r.Start.Result != ObservedCall.Accepted ||
+                r.Check is not { IsCompletedSuccessfully: true } || r.Check.Result != ObservedCall.Accepted ||
                 r.EndpointAbsent is not { IsCompletedSuccessfully: true } ||
                 r.NicAbsent is not { IsCompletedSuccessfully: true } ||
                 r.EndpointRead is not { IsCompletedSuccessfully: true } ||
@@ -962,8 +962,8 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
             var nicTask = nic.CollectAsync(nic.ArmNicAbsence(r.Binding), r.Binding, token).AsTask();
             var nicResult = await nicTask.ConfigureAwait(false);
             var tasks = new List<Task> { endpointTask, nicTask };
-            Require(endpointResult is { ResponseComplete: true, Kind: Endpoint.ReadKind.Endpoint, ResourceStatus: SecretStatus.Absent, HttpStatus: 404 } &&
-                nicResult is { ResponseComplete: true, Kind: Endpoint.ReadKind.NicAbsence, ResourceStatus: SecretStatus.Absent, HttpStatus: 404 });
+            Require(endpointResult is { ResponseComplete: true, Kind: Endpoint.ReadKind.Endpoint, ResourceStatus: { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent }, HttpStatus: 404 } &&
+                nicResult is { ResponseComplete: true, Kind: Endpoint.ReadKind.NicAbsence, ResourceStatus: { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent }, HttpStatus: 404 });
             Resource.StatusDeniedPrivateConnectionDeleteReadProof? childProof = null;
             if (state.PrivateEndpoint!.Connection is { } child)
             {
@@ -1059,10 +1059,10 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         token.ThrowIfCancellationRequested();
         if (r.DeniedDeleteDrain is null)
         {
-            if (r.Start is null || await r.Start.ConfigureAwait(false) != SecretStatus.Success) return false;
+            if (r.Start is null || await r.Start.ConfigureAwait(false) != ObservedCall.Accepted) return false;
             Require(r.Native is not null && r.Window is not null && r.DeniedDeleteAdmitted is not null);
             r.Check ??= r.Native.CheckDeleteStatusAsync(r.Window, r.Binding, token).AsTask();
-            if (await r.Check.ConfigureAwait(false) != SecretStatus.Success ||
+            if (await r.Check.ConfigureAwait(false) != ObservedCall.Accepted ||
                 !r.Native.TryGetDeletionProof(r.Window, r.Binding, out var proof) ||
                 !r.Native.OwnsDeletionProof(proof, r.Window, r.Binding, r.Dispatch)) return false;
             Require(r.BeforeDeleteChildRead is { IsCompletedSuccessfully: true } && r.DeniedDeleteBeforeChild is not null &&
@@ -1100,8 +1100,8 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
             var nicTask = nic.CollectAsync(nicWindow, r.Binding, token).AsTask();
             var nicResult = await nicTask.ConfigureAwait(false);
             var tasks = new List<Task> { endpointTask, nicTask };
-            Require(endpointResult is { ResponseComplete: true, Kind: Endpoint.ReadKind.Endpoint, ResourceStatus: SecretStatus.Absent, HttpStatus: 404 } &&
-                nicResult is { ResponseComplete: true, Kind: Endpoint.ReadKind.NicAbsence, ResourceStatus: SecretStatus.Absent, HttpStatus: 404 });
+            Require(endpointResult is { ResponseComplete: true, Kind: Endpoint.ReadKind.Endpoint, ResourceStatus: { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent }, HttpStatus: 404 } &&
+                nicResult is { ResponseComplete: true, Kind: Endpoint.ReadKind.NicAbsence, ResourceStatus: { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent }, HttpStatus: 404 });
             if (state.PrivateEndpoint!.Connection is { } child)
             {
                 var scope = new PrivateConnectionScope(vaultSource.Scope(r.Parent), child.Id.Split('/')[^1]);
@@ -1177,7 +1177,7 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         var result = await r.IndependentBeforeEndpoint.ConfigureAwait(false);
         Require(result is
         {
-            ResponseComplete: true, Kind: Endpoint.ReadKind.Endpoint, ResourceStatus: SecretStatus.Success,
+            ResponseComplete: true, Kind: Endpoint.ReadKind.Endpoint, ResourceStatus: { IsSuccess: true, FailureCategory: null },
             HttpStatus: 200, NativeState: "Succeeded", MatchesDeclarationConfiguration: true
         } && result.ManualConnectionState == expected);
         Check();
@@ -1187,10 +1187,10 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         token.ThrowIfCancellationRequested();
         if (r.IndependentDrain is null)
         {
-            if (r.Start is null || await r.Start.ConfigureAwait(false) != SecretStatus.Success) return false;
+            if (r.Start is null || await r.Start.ConfigureAwait(false) != ObservedCall.Accepted) return false;
             Require(r.Native is not null && r.Window is not null && r.IndependentAdmitted is not null);
             r.Check ??= r.Native.CheckDeleteStatusAsync(r.Window, r.Binding, token).AsTask();
-            if (await r.Check.ConfigureAwait(false) != SecretStatus.Success ||
+            if (await r.Check.ConfigureAwait(false) != ObservedCall.Accepted ||
                 !r.Native.TryGetDeletionProof(r.Window, r.Binding, out var proof) || !r.Native.OwnsDeletionProof(proof, r.Window, r.Binding, r.Dispatch)) return false;
             Require(r.BeforeDeleteChildRead is { IsCompletedSuccessfully: true } && r.IndependentBeforeEndpoint is { IsCompletedSuccessfully: true });
             r.Proof = proof;
@@ -1221,10 +1221,10 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         }
         if (r.Candidate is null)
         {
-            if (r.Start is null || await r.Start.ConfigureAwait(false) != SecretStatus.Success) return false;
+            if (r.Start is null || await r.Start.ConfigureAwait(false) != ObservedCall.Accepted) return false;
             Require(r.Native is not null && r.Window is not null);
             r.Check ??= r.Native.CheckDeleteStatusAsync(r.Window, r.Binding, token).AsTask();
-            if (await r.Check.ConfigureAwait(false) != SecretStatus.Success ||
+            if (await r.Check.ConfigureAwait(false) != ObservedCall.Accepted ||
                 !r.Native.TryGetDeletionProof(r.Window, r.Binding, out var proof) ||
                 !r.Native.OwnsDeletionProof(proof, r.Window, r.Binding, r.Dispatch)) return false;
             // Cache private native registry facts outside the journal lock.
@@ -1351,12 +1351,12 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
 
     private static bool Absent(AbsenceObservation observation) =>
         observation.EndpointRead is { IsCompletedSuccessfully: true } endpoint &&
-        endpoint.Result is { Kind: Endpoint.ReadKind.Endpoint, ResponseComplete: true, ResourceStatus: SecretStatus.Absent } &&
+        endpoint.Result is { Kind: Endpoint.ReadKind.Endpoint, ResponseComplete: true, ResourceStatus: { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent } } &&
         observation.NicRead is { IsCompletedSuccessfully: true } nic &&
-        nic.Result is { Kind: Endpoint.ReadKind.NicAbsence, ResponseComplete: true, ResourceStatus: SecretStatus.Absent } &&
+        nic.Result is { Kind: Endpoint.ReadKind.NicAbsence, ResponseComplete: true, ResourceStatus: { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent } } &&
         (observation.ConnectionId is null ? observation.ChildRead is null :
             observation.ChildRead is { IsCompletedSuccessfully: true } child &&
-            child.Result is { ResponseComplete: true, ResourceStatus: SecretStatus.Absent } &&
+            child.Result is { ResponseComplete: true, ResourceStatus: { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent } } &&
             (!VaultFixtureProvisioner.StatusPrivateConnectionDeleteIndependentSelector(observation.Registration.Parent.Selector) ||
                 observation.StatusPrivateDeleteIndependentChildAbsence is
                 { HttpStatus: 404, Facts: null, Phase: Resource.StatusPrivateConnectionDeleteIndependentReadPhase.Cleanup }) &&
@@ -1381,7 +1381,7 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
             r.BeforeDeleteChildAbsence is { } absence && absence.ConnectionId == r.ConnectionId &&
             ReferenceEquals(absence.Task, r.BeforeDeleteChildRead) &&
             absence.Task is { IsCompletedSuccessfully: true } && ReferenceEquals(absence.Task.Result, absence.Measurement) &&
-            absence.Measurement is { ResponseComplete: true, HttpStatus: 404, ResourceStatus: SecretStatus.Absent } &&
+            absence.Measurement is { ResponseComplete: true, HttpStatus: 404, ResourceStatus: { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent } } &&
             (slot.StatusDeleteSettledDispatch == Guid.Empty ||
                 (VaultFixtureProvisioner.StatusPrivateConnectionDeleteIndependentSelector(snapshot.Selector)
                     ? RoleFixtureJournal.StatusPrivateConnectionDeleteIndependentRoot(snapshot) &&
@@ -1485,7 +1485,7 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
                 statusDeleteProof is { HttpStatus: 404, Facts: null });
         Require(measured is
         {
-            ResponseComplete: true, HttpStatus: 404, ResourceStatus: SecretStatus.Absent,
+            ResponseComplete: true, HttpStatus: 404, ResourceStatus: { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent },
             ResourceId: null, ConnectionState: null, PrivateEndpointId: null, NativeRequestId: not null
         } &&
             ReferenceEquals(measured.Binding, binding) && measured.WindowId == window.Id &&
@@ -1605,10 +1605,10 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         if (r.IndependentDrain is not null)
         { PersistPrivateUpdateIndependentDrain(r.IndependentDrain); r.Bound = true; return Finish(r, State.Ready); }
         if (r.Candidate is not null) return Bind(r, token);
-        Require(r.Start is { IsCompletedSuccessfully: true } && r.Start.Result == SecretStatus.Success);
+        Require(r.Start is { IsCompletedSuccessfully: true } && r.Start.Result == ObservedCall.Accepted);
         if (r.Check is null)
             r.Check = r.Native.CheckStatusAsync(r.Window, r.Binding, token).AsTask();
-        if (await r.Check.ConfigureAwait(false) != SecretStatus.Success ||
+        if (await r.Check.ConfigureAwait(false) != ObservedCall.Accepted ||
             !r.Native.TryGetCreationProof(r.Window, r.Binding, out var proof))
             return Finish(r, State.Pending);
         r.Proof = proof;
@@ -1619,7 +1619,7 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
         }
         var endpoint = await r.EndpointRead.ConfigureAwait(false);
         if (!endpoint.ResponseComplete || endpoint.Kind != Endpoint.ReadKind.Endpoint ||
-            endpoint.ResourceStatus != SecretStatus.Success || !endpoint.MatchesDeclaration ||
+            endpoint.ResourceStatus != ObservedCall.Accepted || !endpoint.MatchesDeclaration ||
             endpoint.NativeState != "Succeeded" || endpoint.ManualConnectionState != "Pending")
             return Finish(r, State.Incomplete);
         if (VaultFixtureProvisioner.StatusDeniedPrivateConnectionDeleteSelector(r.Parent.Selector) &&
@@ -1694,7 +1694,7 @@ internal sealed class PrivateEndpointFixtureProvisioner : IAsyncDisposable
             }
         }
         var connection = await r.ConnectionRead.ConfigureAwait(false);
-        if (!connection.ResponseComplete || connection.ResourceStatus != SecretStatus.Success ||
+        if (!connection.ResponseComplete || connection.ResourceStatus != ObservedCall.Accepted ||
             !connection.PersistedStateEligible || connection.ResourceId != id ||
             connection.ConnectionState != PrivateConnectionState.Pending || connection.NativeState != "Succeeded" ||
             !Same(connection.PrivateEndpointId, r.Binding.EndpointId)) return Finish(r, State.Incomplete);

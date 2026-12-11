@@ -21,7 +21,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             statusDeniedNotificationDelete: true);
         if (aaoOnly) f.Backend.Targets.RemoveAll(h => h.Name == "Location");
         Task? start = null, check = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
         await Assert.That(f.Source.TryGetStatusDeniedNotificationDeleteStart(f.Window, f.Binding, f.Client,
@@ -43,7 +43,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
 
         f.Backend.StatusStatus = denial;
         f.Backend.StatusBody = NotificationDeleteDenialBody;
-        await Assert.That(await f.Check(retained: task => check = task)).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Check(retained: task => check = task))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(check!.IsCompletedSuccessfully).IsTrue();
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -75,8 +75,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         f.Backend.StatusBody = NotificationDeleteDenialBody;
         substitution!.Bytes = Encoding.UTF8.GetBytes(NotificationDeleteDenialBody);
         Task? start = null, check = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
-        await Assert.That(await f.Check(retained: task => check = task)).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
+        await Assert.That((await f.Check(retained: task => check = task))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(substitution.Replacements).IsEqualTo(1);
         await Assert.That(f.Source.TryGetStatusDeniedNotificationDeleteDenied(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, check!, out _)).IsFalse();
@@ -129,10 +129,10 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = new Fixture("DeleteNotification", boundary: "denied-authority",
             statusDeniedNotificationDelete: true);
         Task? start = null, check = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         f.Backend.StatusStatus = code;
         f.Backend.StatusBody = body;
-        await Assert.That(await f.Check(retained: task => check = task)).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Check(retained: task => check = task))?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(f.Backend.Requests.Count(r => r.Method == "GET")).IsEqualTo(1);
         await Assert.That(f.Source.TryGetStatusDeniedNotificationDeleteDenied(f.Window, f.Binding, f.Client,
             (NotificationScope)f.Scope, f.Receipt, start!, f.Handle!, check!, out _)).IsFalse();

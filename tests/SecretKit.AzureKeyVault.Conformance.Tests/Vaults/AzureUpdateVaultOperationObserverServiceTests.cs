@@ -112,7 +112,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
         f.StatusCaptureBypass = true;
-        try { await Assert.That(await started.Value!.CheckStatusAsync()).IsEqualTo(SecretStatus.Success); }
+        try { await Assert.That((await started.Value!.CheckStatusAsync())?.Value).IsEqualTo(NativeProvisioningState.Succeeded); }
         finally { f.StatusCaptureBypass = false; }
         await f.Observe(lease);
         await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default);

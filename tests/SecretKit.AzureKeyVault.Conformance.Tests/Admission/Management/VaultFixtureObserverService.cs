@@ -352,7 +352,7 @@ internal sealed partial class VaultFixtureObserverService : E.SelectedInvocation
             var deleted = await source.Metadata.CollectAsync(before ? session.BeforeDeleted! : session.AfterDeleted!,
                 binding with { Read = M.ReadKind.GetDeletedVault }, linked.Token).ConfigureAwait(false);
             Require(vault.ResponseComplete && deleted.ResponseComplete &&
-                vault.Status == SecretStatus.Success && deleted.Status == SecretStatus.Absent &&
+                vault.Status == ObservedCall.Accepted && deleted.Status == ObservedCall.Rejected(SecretErrorCategory.Absent) &&
                 vault.Vaults.Count == 1 && deleted.DeletedVaults.Count == 0 &&
                 vault.NativeRequestIds.Count == 1 && deleted.NativeRequestIds.Count == 1 &&
                 vault.FinishedAt >= session.ArmedAt && deleted.FinishedAt >= vault.FinishedAt);
@@ -383,7 +383,7 @@ internal sealed partial class VaultFixtureObserverService : E.SelectedInvocation
                 if (before) { session.BaselineAt = observedAt; session.BaselineReady = true; }
                 return Reply(new E.Measurement(session.Plan.LeaseId, session.Selector.Nonce, observerIdentity,
                     observedAt, session.Plan.VaultId, vault.Status, deleted.Status, configuration,
-                    configuration.Policies, PrivateConnectionState.Unknown, SecretStatus.Absent, effects, null,
+                    configuration.Policies, PrivateConnectionState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Absent), effects, null,
                     [new(native.Row.ResourceId, native.Row.ProvisioningState, native.Row.Rbac,
                         native.Row.PurgeProtection, native.Row.RetentionDays)], [], [], [], null));
             }

@@ -175,8 +175,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         using var caller = new CancellationTokenSource();
         var started = await f.Start(lease, caller.Token);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, caller.Token))
-            .IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, caller.Token))?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         caller.Cancel();
         await f.Release();
         await Assert.That(f.Native.Read().Released).IsFalse();

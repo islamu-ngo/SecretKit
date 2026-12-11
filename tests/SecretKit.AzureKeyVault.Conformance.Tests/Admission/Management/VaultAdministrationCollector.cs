@@ -162,7 +162,7 @@ internal sealed class VaultAdministrationCollector
         internal required string Identity { get; init; }
         internal string ApiRevision => Revision;
         internal required Failure Failure { get; init; }
-        internal required SecretStatus Status { get; init; }
+        internal required ObservedCall Status { get; init; }
         internal required IReadOnlyList<string> NativeRequestIds { get; init; }
         internal required IReadOnlyList<VaultMetadata> Vaults { get; init; }
         internal required IReadOnlyList<DeletedVaultRow> DeletedVaults { get; init; }
@@ -170,9 +170,9 @@ internal sealed class VaultAdministrationCollector
         internal required IReadOnlyList<PrivateLinkRow> PrivateLinks { get; init; }
         internal required bool? NameAvailable { get; init; }
         internal bool ResponseComplete => Failure == Failure.None;
-        internal bool InventoryComplete => IsInventory(Binding.Read) && ResponseComplete && Status == SecretStatus.Success;
+        internal bool InventoryComplete => IsInventory(Binding.Read) && ResponseComplete && Status == ObservedCall.Accepted;
         internal bool? ResourceAbsent => IsConcrete(Binding.Read) && ResponseComplete
-            ? Status == SecretStatus.Absent : null;
+            ? Status == ObservedCall.Rejected(SecretErrorCategory.Absent) : null;
         public override string ToString() => "[VaultMetadataMeasurement]";
     }
 
@@ -222,7 +222,7 @@ internal sealed class VaultAdministrationCollector
         var connections = new List<ConnectionRow>();
         var links = new List<PrivateLinkRow>();
         bool? available = null;
-        if (remaining <= TimeSpan.Zero) return Finish(Failure.Deadline, SecretStatus.Unavailable, []);
+        if (remaining <= TimeSpan.Zero) return Finish(Failure.Deadline, ObservedCall.Rejected(SecretErrorCategory.Unavailable), []);
         using var deadline = new CancellationTokenSource(remaining, time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         using var boundary = new BoundaryTransport(authority.Transport, binding, limits, RequireOpenWindow);
@@ -290,20 +290,20 @@ internal sealed class VaultAdministrationCollector
             linked.Token.ThrowIfCancellationRequested();
             Require(boundary.Valid && boundary.Status == 200);
             RequireOpenWindow();
-            return Finish(Failure.None, SecretStatus.Success, boundary.RequestIds);
+            return Finish(Failure.None, ObservedCall.Accepted, boundary.RequestIds);
         }
         catch (Exception exception)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (deadline.IsCancellationRequested || Remaining() <= TimeSpan.Zero)
-                return Finish(Failure.Deadline, SecretStatus.Unavailable, boundary.RequestIds);
+                return Finish(Failure.Deadline, ObservedCall.Rejected(SecretErrorCategory.Unavailable), boundary.RequestIds);
             if (exception is RequestFailedException && boundary.Valid && boundary.Status == 404 && IsConcrete(binding.Read))
-                return Finish(Failure.None, SecretStatus.Absent, boundary.RequestIds);
+                return Finish(Failure.None, ObservedCall.Rejected(SecretErrorCategory.Absent), boundary.RequestIds);
             Failure failure = exception is Boundary b ? b.Reason :
                 exception is RequestFailedException { InnerException: Boundary inner } ? inner.Reason :
                 boundary.Status is 401 or 403 ? Failure.Denied :
                 exception is RequestFailedException or HttpRequestException or IOException ? Failure.Unavailable : Failure.Boundary;
-            return Finish(failure, failure == Failure.Denied ? SecretStatus.Denied : SecretStatus.Unavailable, boundary.RequestIds);
+            return Finish(failure, failure == Failure.Denied ? ObservedCall.Rejected(SecretErrorCategory.Denied) : ObservedCall.Rejected(SecretErrorCategory.Unavailable), boundary.RequestIds);
         }
 
         async Task Inventory<T, TRow>(Func<T, TRow> project, List<TRow> rows)
@@ -336,7 +336,7 @@ internal sealed class VaultAdministrationCollector
             boundary.RequireComplete(rows.Count);
         }
 
-        Measurement Finish(Failure failure, SecretStatus status, IReadOnlyList<string> requestIds) => new()
+        Measurement Finish(Failure failure, ObservedCall status, IReadOnlyList<string> requestIds) => new()
         {
             Binding = window.Binding,
             WindowId = window.Id,

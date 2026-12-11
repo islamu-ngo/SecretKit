@@ -51,8 +51,8 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
                 "2026-02-01", Now, [f.VaultId]), f.Binding.VaultName, null, "canary", Digest, baseline,
             PrivateConnectionState.Unknown);
         var measured = new VaultAdministrationEffects.Measurement(f.Binding.LeaseId, f.Binding.Selector.Nonce,
-            "source", Now, f.VaultId, SecretStatus.Success, SecretStatus.Absent, baseline,
-            policy == "remove" ? [] : [requested], PrivateConnectionState.Unknown, SecretStatus.Absent,
+            "source", Now, f.VaultId, ObservedCall.Accepted, ObservedCall.Rejected(SecretErrorCategory.Absent), baseline,
+            policy == "remove" ? [] : [requested], PrivateConnectionState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Absent),
             effects, null, [], [], [], [], null);
         VaultAdministrationEffects.ValidateEffect("ChangeAccessPoliciesAsync", f.Binding.Selector.Variant,
             baseline, lease, measured, [requested],
@@ -110,14 +110,14 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
         foreach (var permission in new[] { SecretPermission.Delete, SecretPermission.Recover })
         {
             var observed = result.Observations.Single(o => o.Permission == permission && o.DeniedAuthority);
-            await Assert.That(observed.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(observed.Status).IsEqualTo(ObservedCall.Accepted);
             await Assert.That(observed.Accepted && observed.RemoteSettled).IsTrue();
             await Assert.That(observed.SettlementRequestId).IsNotNull();
         }
         await Assert.That(f.Requests.Count(r => r.Channel == "observer")).IsEqualTo(4);
         var effects = f.Source.ComposePolicyEffects(window, f.Binding, f.Claim, result);
         await Assert.That(effects.Where(e => e.Permission is SecretPermission.Delete or SecretPermission.Recover)
-            .All(e => e.DeniedStatus == SecretStatus.Success)).IsTrue();
+            .All(e => e.DeniedStatus == ObservedCall.Accepted)).IsTrue();
     }
 
     [Test]
@@ -145,7 +145,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
         var before = f.Requests.Count;
         await using var restarted = f.Reopen();
         var retried = await restarted.CollectAsync(restarted.Arm(f.Manifest), f.Binding);
-        await Assert.That(retried.Observations.All(o => !o.Attempted && o.Status == SecretStatus.Unavailable)).IsTrue();
+        await Assert.That(retried.Observations.All(o => !o.Attempted && o.Status == ObservedCall.Rejected(SecretErrorCategory.Unavailable))).IsTrue();
         await Assert.That(f.Requests.Count).IsEqualTo(before);
         await Assert.That(f.Journal.Read(f.Owner, f.Binding.Selector).Resources.Single(r =>
             r.ActiveDispatch != Guid.Empty).InvocationTerminated).IsTrue();
@@ -194,7 +194,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
         await Assert.That(f.Active.Contains("other-0")).IsFalse();
         var activated = await first.CollectAsync(firstWindow, f.Binding);
         var set = activated.Observations.Single(o => o.Permission == SecretPermission.Set && !o.DeniedAuthority);
-        await Assert.That(set.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(set.Status).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(set.Attempted && set.RemoteSettled).IsTrue();
         await Assert.That(f.Active.Contains("other-0")).IsTrue();
         var state = f.Journal.Read(f.Owner, f.Binding.Selector);
@@ -203,7 +203,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
         await Assert.That(result.Observations.Count).IsEqualTo(16);
         await Assert.That(result.Observations.All(o => o.Attempted && o.RemoteSettled && o.Failure == C.Failure.None)).IsTrue();
         await Assert.That(result.Observations.Where(o => o.Permission == SecretPermission.List)
-            .Single(o => !o.DeniedAuthority).Status).IsEqualTo(SecretStatus.Success);
+            .Single(o => !o.DeniedAuthority).Status).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.ComposePolicyEffects(secondWindow, f.Binding, f.Claim, result).Length).IsEqualTo(8);
         await Assert.That(f.Requests.Count(r => r.Method == "PUT" && r.Uri.Contains("/secrets/other-0?", StringComparison.Ordinal)))
             .IsEqualTo(1);
@@ -219,7 +219,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
         await using var f = new Fixture("all", inventory);
         var result = await f.Source.CollectAsync(f.Source.Arm(f.Manifest), f.Binding);
         await Assert.That(result.Observations.Count).IsEqualTo(16);
-        await Assert.That(result.Observations.All(o => !o.Attempted && o.Status == SecretStatus.Unavailable)).IsTrue();
+        await Assert.That(result.Observations.All(o => !o.Attempted && o.Status == ObservedCall.Rejected(SecretErrorCategory.Unavailable))).IsTrue();
         await Assert.That(f.Requests.Count).IsEqualTo(0);
         await Assert.That(f.Credentials.All(c => c.Calls == 0)).IsTrue();
     }
@@ -247,7 +247,7 @@ public sealed class AzureVaultPolicyWitnessCompositionTests
             f.Active.Add("foreign-secret");
             var result = await f.Source.CollectAsync(f.Source.Arm(f.Manifest), f.Binding);
             await Assert.That(result.Observations.Where(o => o.Permission == SecretPermission.List)
-                .All(o => o.Status == SecretStatus.Unavailable || o.Status == SecretStatus.Denied)).IsTrue();
+                .All(o => o.Status == ObservedCall.Rejected(SecretErrorCategory.Unavailable) || o.Status == ObservedCall.Rejected(SecretErrorCategory.Denied))).IsTrue();
             return;
         }
         var entries = f.Manifest.Fixtures.ToArray();

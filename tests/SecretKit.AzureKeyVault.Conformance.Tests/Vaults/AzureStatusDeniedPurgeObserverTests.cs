@@ -40,7 +40,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         bool matches = variant == NativeProvisioningState.Succeeded;
         await Assert.That(f.Native.Selector.Variant).IsEqualTo("status." + variant);
         await Assert.That(tap.Checks.Count).IsEqualTo(1);
-        await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((tap.Checks[0].Task.Result)?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(ReferenceEquals(tap.Start!.Result.Value, tap.Checks[0].Handle)).IsTrue();
         await Assert.That(tap.Checks[0].Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -112,7 +112,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await f.Start(lease);
         var measured = await f.Observe(lease);
         await Assert.That(measured.OperationState).IsEqualTo(NativeProvisioningState.Succeeded);
-        await Assert.That(measured.ResourceStatus).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(measured.ResourceStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Absent));
         await Assert.That(f.SetupPurges).IsEqualTo(0);
     }
 
@@ -157,7 +157,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var tap = new CancellationStatusTap(f.Source);
         await Assert.That((await f.RunOriginal(tap)).Passed).IsTrue();
         await Assert.That(tap.Checks.Count).IsEqualTo(1);
-        await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((tap.Checks[0].Task.Result)?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(ReferenceEquals(tap.Start!.Result.Value, tap.Checks[0].Handle)).IsTrue();
         await Assert.That(tap.Checks[0].Handle.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);

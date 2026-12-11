@@ -33,8 +33,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var started = await f.Source.StartStatusDeniedPurgeAsync(window, binding.Selector, f.Client,
             f.Scope, f.Input, receipt, default, task => foreignStart = task);
         await Assert.That(started.IsSuccess).IsTrue();
-        await Assert.That(await f.Source.CheckStatusDeniedPurgeAsync(window, binding.Selector,
-            started.Value!, default, task => foreignCheck = task)).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.CheckStatusDeniedPurgeAsync(window, binding.Selector,
+            started.Value!, default, task => foreignCheck = task))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(f.Source.TryGetStatusDeniedPurgeDenied(window, binding, f.Client,
             (DeletedVaultScope)f.Scope, receipt, foreignStart!, started.Value!, foreignCheck!, out var other)).IsTrue();
         await Assert.That(f.Source.OwnsStatusDeniedPurgeDenied(proof!, window, binding, f.Client,
@@ -54,18 +54,18 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         f.Backend.StatusStatus = status;
         f.Backend.StatusBody = """{"error":{"code":"AuthorizationFailed","message":"controlled-status-denial"}}""";
         Task? start = null, selected = null;
-        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: task => start = task)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusDeniedPurgeStart(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, out var issued)).IsTrue();
-        await Assert.That(await f.Check(retained: task => selected = task)).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Check(retained: task => selected = task))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(f.Source.TryGetStatusDeniedPurgeDenied(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, selected!, out var denied)).IsTrue();
         await Assert.That(ReferenceEquals(denied!.Start, issued)).IsTrue();
-        await Assert.That(denied.Outcome).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(denied.Outcome).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
         await Assert.That(denied.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(denied.ReceiptEvidence).IsEqualTo(DispatchEvidence.Pending);
-        var fabricated = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        fabricated.SetResult(SecretStatus.Denied);
+        var fabricated = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fabricated.SetResult(ProvisioningCheck.Failure(new SecretError(SecretErrorCode.Denied)));
         await Assert.That(f.Source.TryGetStatusDeniedPurgeDenied(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, fabricated.Task, out _)).IsFalse();
         await Assert.That(f.Source.TryGetStatusDeniedPurgeDenied(f.Window, f.Binding with { }, f.Client,

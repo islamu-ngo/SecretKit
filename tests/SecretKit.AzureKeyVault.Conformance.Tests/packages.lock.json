@@ -196,7 +196,7 @@
         "dependencies": {
           "Azure.Core": "[1.63.0, )",
           "Azure.Security.KeyVault.Secrets": "[4.11.2, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.azurekeyvault.management": {
@@ -207,7 +207,7 @@
           "Azure.ResourceManager.Authorization": "[1.1.7, )",
           "Azure.ResourceManager.EventGrid": "[1.1.0, )",
           "Azure.ResourceManager.KeyVault": "[1.4.0, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "secretkit.core": {
@@ -222,7 +222,7 @@
       "secretkit.testharness": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Release": "[0.1.0-preview.1, )"
+          "SecretKit.Release": "[0.1.0-preview.2, )"
         }
       },
       "Azure.Core": {

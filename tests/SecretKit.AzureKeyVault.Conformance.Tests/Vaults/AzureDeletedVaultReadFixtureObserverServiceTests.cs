@@ -156,7 +156,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
     {
         await using var f = new DeletedReadFixture();
         var lease = await f.PrepareAndBaseline();
-        await Assert.That((await f.Start(lease)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Start(lease)).IsSuccess).IsTrue();
         await Assert.That(async () => await f.Start(lease)).Throws<InvalidOperationException>();
         await Assert.That(f.SelectedGets).IsEqualTo(1);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
@@ -170,7 +170,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var client = new VaultAdministration(new Credential("selected-arm"), f.Source.SelectedTransport);
         await Assert.That(async () => await f.Source.RunGetDeletedVaultAsync(f.Native.Selector, client,
             new(new(Subscription), "eastus", "foreign-deleted-vault"), default)).Throws<InvalidOperationException>();
-        await Assert.That((await f.Start(lease)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Start(lease)).IsSuccess).IsTrue();
         await Assert.That(f.SelectedGets).IsEqualTo(1);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
     }

@@ -79,7 +79,7 @@ public sealed class AzureVaultAdministrationCollectorTests
         f.Backend.ConnectionEndpointId = EndpointId;
         f.Backend.Status = status;
         var result = await f.Collect(Binding(C.ReadKind.ListPrivateConnections));
-        await Assert.That(result.Status == SecretStatus.Success).IsFalse();
+        await Assert.That(result.Status == ObservedCall.Accepted).IsFalse();
         await Assert.That(result.Connections.Count).IsEqualTo(0);
     }
 
@@ -145,7 +145,7 @@ public sealed class AzureVaultAdministrationCollectorTests
         var b = Binding(read);
         var result = await f.Collect(b);
         await Assert.That(result.ResponseComplete).IsTrue();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.Status).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(result.Binding).IsEqualTo(b);
         await Assert.That(result.Identity).IsEqualTo("host-reader");
         await Assert.That(result.ApiRevision).IsEqualTo("2026-02-01");
@@ -396,7 +396,7 @@ public sealed class AzureVaultAdministrationCollectorTests
         await Assert.That(actual.Binding).IsEqualTo(paired);
         await Assert.That(actual.Binding.Selector).IsEqualTo(original.Selector);
         await Assert.That(actual.ResponseComplete).IsTrue();
-        await Assert.That(actual.Status).IsEqualTo(status == 200 ? SecretStatus.Success : SecretStatus.Absent);
+        await Assert.That(actual.Status).IsEqualTo(status == 200 ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent));
         await Assert.That(f.Backend.Requests.Single().Path).IsEqualTo(DeletedId);
         await Assert.That(C.DefaultRead(C.QueryKind.ChangeAccessPolicies)).IsEqualTo(C.ReadKind.GetVault);
     }

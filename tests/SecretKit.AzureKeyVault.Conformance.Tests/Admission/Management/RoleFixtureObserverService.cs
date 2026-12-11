@@ -150,8 +150,8 @@ internal sealed partial class RoleFixtureObserverService : IAsyncDisposable
                 scope.IntendedRoleDefinitionId, RoleFixtureProvisioner.Canary, prepared.CanaryVersion!, ancestors);
             var before = await collector.CollectAsync(collector.Arm(binding), binding,
                 RoleAdministrationCollector.Phase.After, linked.Token).ConfigureAwait(false);
-            Require(before.Complete && before.Intended.Status is SecretStatus.Success or SecretStatus.Denied &&
-                before.Denied.Status == SecretStatus.Denied && before.Observer.Status == SecretStatus.Success &&
+            Require(before.Complete && before.Intended.Status is { IsSuccess: true, FailureCategory: null } or { IsSuccess: false, FailureCategory: SecretErrorCategory.Denied } &&
+                before.Denied.Status == ObservedCall.Rejected(SecretErrorCategory.Denied) && before.Observer.Status == ObservedCall.Accepted &&
                 before.Observer.Sha256 == prepared.CanarySha256);
             var journal = prepared.Journal ?? throw Failure();
             var facts = new LeaseFacts(input.Selection.Nonce, plan.LeaseId, observerIdentity,

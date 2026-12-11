@@ -74,7 +74,7 @@ public sealed class AzureAuditNativeTriggerCaptureTests
         using var material = SecretMaterial.FromText(Material);
         var receipt = runtime.CreateReceipt(reference);
         var result = await runtime.SetSecretAsync(new(reference, material), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         var capture = await fixture.Source.SealAsync(fixture.Window);
         await Assert.That(capture.Attempts.Last().HttpStatus).IsEqualTo(200);
@@ -167,7 +167,7 @@ public sealed class AzureAuditNativeTriggerCaptureTests
             using var material = SecretMaterial.FromText(Material);
             var receipt = runtime.CreateReceipt(target);
             var result = await runtime.SetSecretAsync(new(target, material), receipt);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         }
         else await Assert.That(async () => await fixture.Invoke()).Throws<IOException>();

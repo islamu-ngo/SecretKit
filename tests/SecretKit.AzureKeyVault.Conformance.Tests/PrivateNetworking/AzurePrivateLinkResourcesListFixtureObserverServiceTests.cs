@@ -42,7 +42,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         if (nullContinuation) f.Fault = "selected-null-continuation";
         var result = await f.StartLinks(lease);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Complete).IsTrue();
         await Assert.That(result.Items.Count).IsEqualTo(1);
         var link = result.Items.Single();
@@ -141,7 +141,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var result = await f.Source.RunListPrivateLinkResourcesAsync(f.Native.Selector, f.Client("denied-arm"),
             f.Scope(lease).Vault, f.OriginalLimits, default);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(result.Complete || result.Items.Count != 0).IsFalse();
         var observed = await f.Observe(lease);
         await Assert.That(observed.ConnectionState).IsEqualTo(PrivateConnectionState.Pending);
@@ -177,7 +177,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(async () => await f.Source.RunListPrivateLinkResourcesAsync(f.Native.Selector, f.Client(),
             f.Scope(lease).Vault, f.OriginalLimits, default)).Throws<InvalidOperationException>();
         if (inventory) await Assert.That((await f.StartInventory(lease)).Complete).IsTrue();
-        else await Assert.That((await f.Start(lease)).Status).IsEqualTo(SecretStatus.Success);
+        else await Assert.That((await f.Start(lease)).IsSuccess).IsTrue();
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
     }
 

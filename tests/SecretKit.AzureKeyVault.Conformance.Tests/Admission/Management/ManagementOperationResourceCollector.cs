@@ -111,7 +111,7 @@ internal sealed class ManagementOperationResourceCollector
         internal required Failure Failure { get; init; }
         // Success means the selected resource exists, not that a requested
         // mutation succeeded. Unknown/unsupported configuration is ineligible.
-        internal required SecretStatus ResourceStatus { get; init; }
+        internal required ObservedCall ResourceStatus { get; init; }
         internal required int? HttpStatus { get; init; }
         internal required string? NativeRequestId { get; init; }
         internal required string? ResourceId { get; init; }
@@ -128,7 +128,7 @@ internal sealed class ManagementOperationResourceCollector
         internal required RoleAssignment? RoleAssignment { get; init; }
         internal required bool PersistedStateEligible { get; init; }
         internal bool ResponseComplete => Failure == Failure.None;
-        internal bool? ResourceAbsent => ResponseComplete ? ResourceStatus == SecretStatus.Absent : null;
+        internal bool? ResourceAbsent => ResponseComplete ? ResourceStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) : null;
         internal bool AsyncSettlementProven => false;
         internal bool PrincipalQualified => false;
         internal bool EgressQualified => false;
@@ -611,7 +611,7 @@ internal sealed class ManagementOperationResourceCollector
         VaultConfiguration? configuration = null;
         DeletedVault? deletedVault = null;
         Failure failure = Failure.Unavailable;
-        SecretStatus outcome = SecretStatus.Unavailable;
+        ObservedCall outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
         bool valid = false;
         try
         {
@@ -682,7 +682,7 @@ internal sealed class ManagementOperationResourceCollector
                     p.GetProperty("enableRbacAuthorization").GetBoolean(), p.GetProperty("enablePurgeProtection").GetBoolean(),
                     p.GetProperty("softDeleteRetentionInDays").GetInt32(), Text(p, "publicNetworkAccess") == "Enabled",
                     [], OptionalText(p, "createMode"));
-                outcome = SecretStatus.Success;
+                outcome = ObservedCall.Accepted;
             }
             else if (deletedPresent)
             {
@@ -699,7 +699,7 @@ internal sealed class ManagementOperationResourceCollector
                     originalVaultId, binding.Selector.Nonce, selected.Expected);
                 var p = deletedResponse.Value.Data.Properties;
                 deletedVault = new(originalVaultId, p.DeletedOn, p.ScheduledPurgeOn, p.PurgeProtectionEnabled);
-                outcome = SecretStatus.Success;
+                outcome = ObservedCall.Accepted;
             }
             else
             {
@@ -714,7 +714,7 @@ internal sealed class ManagementOperationResourceCollector
                 if (error.TryGetProperty("message", out var message))
                     Require(message.ValueKind == JsonValueKind.String && message.GetString()!.Length <= 4096 &&
                         !message.GetString()!.Any(char.IsControl));
-                outcome = SecretStatus.Absent;
+                outcome = ObservedCall.Rejected(SecretErrorCategory.Absent);
             }
             valid = true;
         }
@@ -752,10 +752,10 @@ internal sealed class ManagementOperationResourceCollector
             {
                 failure = deadline.IsCancellationRequested ? Failure.Deadline :
                     exception is Boundary boundary ? boundary.Reason : Failure.Unavailable;
-                outcome = SecretStatus.Unavailable;
+                outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
             }
         }
-        bool exists = failure == Failure.None && outcome == SecretStatus.Success;
+        bool exists = failure == Failure.None && outcome == ObservedCall.Accepted;
         return new()
         {
             Binding = binding,
@@ -765,7 +765,7 @@ internal sealed class ManagementOperationResourceCollector
             FinishedAt = budget.ObservedAt,
             Identity = authority.Label,
             Failure = failure,
-            ResourceStatus = failure == Failure.None ? outcome : SecretStatus.Unavailable,
+            ResourceStatus = failure == Failure.None ? outcome : ObservedCall.Rejected(SecretErrorCategory.Unavailable),
             HttpStatus = status ?? read.ObservedStatus,
             NativeRequestId = requestId,
             ResourceId = exists ? Path(selected.Resource) : null,
@@ -915,7 +915,7 @@ internal sealed class ManagementOperationResourceCollector
         string? requestId = null, responseHash = null, originalVaultId = null, errorCode = null;
         VaultConfiguration? configuration = null;
         Failure failure = Failure.Unavailable;
-        SecretStatus outcome = SecretStatus.Unavailable;
+        ObservedCall outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
         bool valid = false;
         try
         {
@@ -983,7 +983,7 @@ internal sealed class ManagementOperationResourceCollector
                 configuration = new(selected.Expected.Location, selected.Expected.TenantId, selected.Expected.Sku,
                     selected.Expected.Rbac, selected.Expected.PurgeProtection, selected.Expected.RetentionDays,
                     selected.Expected.PublicNetworkAccess, [], OptionalText(properties, "createMode"));
-                outcome = SecretStatus.Success;
+                outcome = ObservedCall.Accepted;
             }
             else
             {
@@ -998,7 +998,7 @@ internal sealed class ManagementOperationResourceCollector
                 if (error.TryGetProperty("message", out var message))
                     Require(message.ValueKind == JsonValueKind.String && message.GetString()!.Length <= 4096 &&
                         !message.GetString()!.Any(char.IsControl));
-                outcome = SecretStatus.Absent;
+                outcome = ObservedCall.Rejected(SecretErrorCategory.Absent);
             }
             valid = true;
         }
@@ -1039,10 +1039,10 @@ internal sealed class ManagementOperationResourceCollector
             {
                 failure = deadline.IsCancellationRequested ? Failure.Deadline :
                     exception is Boundary boundary ? boundary.Reason : Failure.Unavailable;
-                outcome = SecretStatus.Unavailable;
+                outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
             }
         }
-        bool exists = failure == Failure.None && outcome == SecretStatus.Success;
+        bool exists = failure == Failure.None && outcome == ObservedCall.Accepted;
         return new()
         {
             Binding = binding,
@@ -1052,7 +1052,7 @@ internal sealed class ManagementOperationResourceCollector
             FinishedAt = budget.ObservedAt,
             Identity = authority.Label,
             Failure = failure,
-            ResourceStatus = failure == Failure.None ? outcome : SecretStatus.Unavailable,
+            ResourceStatus = failure == Failure.None ? outcome : ObservedCall.Rejected(SecretErrorCategory.Unavailable),
             HttpStatus = status ?? read.ObservedStatus,
             NativeRequestId = requestId,
             ResourceId = exists ? originalVaultId : null,
@@ -1598,7 +1598,7 @@ internal sealed class ManagementOperationResourceCollector
         string? requestId = null, originalVaultId = null, responseHash = null;
         DeletedVault? deleted = null;
         Failure failure = Failure.Unavailable;
-        SecretStatus outcome = SecretStatus.Unavailable;
+        ObservedCall outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
         bool valid = false;
         try
         {
@@ -1656,7 +1656,7 @@ internal sealed class ManagementOperationResourceCollector
                 Require(error is { Status: 404, ErrorCode: "ResourceNotFound" } && nativeTask.IsFaulted &&
                     activeResponse is null && deletedResponse is null);
                 ValidateStatusSucceededAbsence(json.RootElement);
-                outcome = SecretStatus.Absent;
+                outcome = ObservedCall.Rejected(SecretErrorCategory.Absent);
             }
             else
             {
@@ -1673,7 +1673,7 @@ internal sealed class ManagementOperationResourceCollector
                     originalVaultId, binding.Selector.Nonce, run.Baseline);
                 var properties = deletedResponse.Value.Data.Properties;
                 deleted = new(originalVaultId, properties.DeletedOn, properties.ScheduledPurgeOn, properties.PurgeProtectionEnabled);
-                outcome = SecretStatus.Success;
+                outcome = ObservedCall.Accepted;
             }
             valid = true;
         }
@@ -1768,11 +1768,11 @@ internal sealed class ManagementOperationResourceCollector
             {
                 failure = deadline.IsCancellationRequested ? Failure.Deadline :
                     exception is Boundary b ? b.Reason : Failure.Unavailable;
-                outcome = SecretStatus.Unavailable;
+                outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
                 deleted = null;
             }
         }
-        bool exists = failure == Failure.None && outcome == SecretStatus.Success;
+        bool exists = failure == Failure.None && outcome == ObservedCall.Accepted;
         return new()
         {
             Binding = binding,
@@ -1907,7 +1907,7 @@ internal sealed class ManagementOperationResourceCollector
         int? status = null;
         string? requestId = null, originalVaultId = null;
         Failure failure = Failure.Unavailable;
-        SecretStatus outcome = SecretStatus.Unavailable;
+        ObservedCall outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
         VaultConfiguration? configuration = null;
         DeletedVault? deleted = null;
         bool disposed = false;
@@ -1964,7 +1964,7 @@ internal sealed class ManagementOperationResourceCollector
                 Require(error is { Status: 404, ErrorCode: "ResourceNotFound" } && nativeTask.IsFaulted &&
                     activeResponse is null && deletedResponse is null);
                 ValidateStatusSucceededAbsence(json.RootElement);
-                outcome = SecretStatus.Absent;
+                outcome = ObservedCall.Rejected(SecretErrorCategory.Absent);
             }
             else if (activeResponse is not null)
             {
@@ -1975,7 +1975,7 @@ internal sealed class ManagementOperationResourceCollector
                 configuration = new(selected.Baseline.Location, selected.Baseline.TenantId, selected.Baseline.Sku,
                     true, false, selected.Baseline.RetentionDays, true, [],
                     OptionalText(Object(json.RootElement, "properties"), "createMode"));
-                outcome = SecretStatus.Success;
+                outcome = ObservedCall.Accepted;
             }
             else
             {
@@ -1992,7 +1992,7 @@ internal sealed class ManagementOperationResourceCollector
                     originalVaultId, binding.Selector.Nonce, selected.Baseline);
                 var p = deletedResponse.Value.Data.Properties;
                 deleted = new(originalVaultId, p.DeletedOn, p.ScheduledPurgeOn, p.PurgeProtectionEnabled);
-                outcome = SecretStatus.Success;
+                outcome = ObservedCall.Accepted;
             }
             read.Storage.Dispose();
             disposed = true;
@@ -2008,7 +2008,7 @@ internal sealed class ManagementOperationResourceCollector
             lock (gate) selected.Proof = null;
             if (token.IsCancellationRequested) throw new OperationCanceledException(token);
             failure = deadline.IsCancellationRequested ? Failure.Deadline : exception is Boundary b ? b.Reason : Failure.Unavailable;
-            outcome = SecretStatus.Unavailable;
+            outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
         }
         finally
         {
@@ -2016,9 +2016,9 @@ internal sealed class ManagementOperationResourceCollector
             if (read.Send is not null) try { await read.Send.ConfigureAwait(false); } catch (Exception) { }
             if (!disposed)
                 try { read.Storage.Dispose(); }
-                catch { lock (gate) selected.Proof = null; failure = Failure.Unavailable; outcome = SecretStatus.Unavailable; }
+                catch { lock (gate) selected.Proof = null; failure = Failure.Unavailable; outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable); }
         }
-        bool present = failure == Failure.None && outcome == SecretStatus.Success;
+        bool present = failure == Failure.None && outcome == ObservedCall.Accepted;
         return new()
         {
             Binding = binding,
@@ -2132,7 +2132,7 @@ internal sealed class ManagementOperationResourceCollector
         int? status = null;
         string? requestId = null, originalVaultId = null;
         Failure failure = Failure.Unavailable;
-        SecretStatus outcome = SecretStatus.Unavailable;
+        ObservedCall outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
         VaultConfiguration? configuration = null;
         DeletedVault? deleted = null;
         bool disposed = false;
@@ -2189,7 +2189,7 @@ internal sealed class ManagementOperationResourceCollector
                 Require(error is { Status: 404, ErrorCode: "ResourceNotFound" } && nativeTask.IsFaulted &&
                     activeResponse is null && deletedResponse is null);
                 ValidateStatusSucceededAbsence(json.RootElement);
-                outcome = SecretStatus.Absent;
+                outcome = ObservedCall.Rejected(SecretErrorCategory.Absent);
             }
             else if (activeResponse is not null)
             {
@@ -2200,7 +2200,7 @@ internal sealed class ManagementOperationResourceCollector
                 configuration = new(selected.Baseline.Location, selected.Baseline.TenantId, selected.Baseline.Sku,
                     true, false, selected.Baseline.RetentionDays, true, [],
                     OptionalText(Object(json.RootElement, "properties"), "createMode"));
-                outcome = SecretStatus.Success;
+                outcome = ObservedCall.Accepted;
             }
             else
             {
@@ -2217,7 +2217,7 @@ internal sealed class ManagementOperationResourceCollector
                     originalVaultId, binding.Selector.Nonce, selected.Baseline);
                 var p = deletedResponse.Value.Data.Properties;
                 deleted = new(originalVaultId, p.DeletedOn, p.ScheduledPurgeOn, p.PurgeProtectionEnabled);
-                outcome = SecretStatus.Success;
+                outcome = ObservedCall.Accepted;
             }
             read.Storage.Dispose();
             disposed = true;
@@ -2233,7 +2233,7 @@ internal sealed class ManagementOperationResourceCollector
             lock (gate) selected.Proof = null;
             if (token.IsCancellationRequested) throw new OperationCanceledException(token);
             failure = deadline.IsCancellationRequested ? Failure.Deadline : exception is Boundary b ? b.Reason : Failure.Unavailable;
-            outcome = SecretStatus.Unavailable;
+            outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
         }
         finally
         {
@@ -2241,9 +2241,9 @@ internal sealed class ManagementOperationResourceCollector
             if (read.Send is not null) try { await read.Send.ConfigureAwait(false); } catch (Exception) { }
             if (!disposed)
                 try { read.Storage.Dispose(); }
-                catch { lock (gate) selected.Proof = null; failure = Failure.Unavailable; outcome = SecretStatus.Unavailable; }
+                catch { lock (gate) selected.Proof = null; failure = Failure.Unavailable; outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable); }
         }
-        bool present = failure == Failure.None && outcome == SecretStatus.Success;
+        bool present = failure == Failure.None && outcome == ObservedCall.Accepted;
         return new()
         {
             Binding = binding,
@@ -2357,7 +2357,7 @@ internal sealed class ManagementOperationResourceCollector
         int? status = null;
         string? requestId = null, originalVaultId = null;
         Failure failure = Failure.Unavailable;
-        SecretStatus outcome = SecretStatus.Unavailable;
+        ObservedCall outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
         VaultConfiguration? configuration = null;
         DeletedVault? deleted = null;
         bool disposed = false;
@@ -2414,7 +2414,7 @@ internal sealed class ManagementOperationResourceCollector
                 Require(error is { Status: 404, ErrorCode: "ResourceNotFound" } && nativeTask.IsFaulted &&
                     activeResponse is null && deletedResponse is null);
                 ValidateStatusSucceededAbsence(json.RootElement);
-                outcome = SecretStatus.Absent;
+                outcome = ObservedCall.Rejected(SecretErrorCategory.Absent);
             }
             else if (activeResponse is not null)
             {
@@ -2425,7 +2425,7 @@ internal sealed class ManagementOperationResourceCollector
                 configuration = new(selected.Baseline.Location, selected.Baseline.TenantId, selected.Baseline.Sku,
                     true, false, selected.Baseline.RetentionDays, true, [],
                     OptionalText(Object(json.RootElement, "properties"), "createMode"));
-                outcome = SecretStatus.Success;
+                outcome = ObservedCall.Accepted;
             }
             else
             {
@@ -2442,7 +2442,7 @@ internal sealed class ManagementOperationResourceCollector
                     originalVaultId, binding.Selector.Nonce, selected.Baseline);
                 var p = deletedResponse.Value.Data.Properties;
                 deleted = new(originalVaultId, p.DeletedOn, p.ScheduledPurgeOn, p.PurgeProtectionEnabled);
-                outcome = SecretStatus.Success;
+                outcome = ObservedCall.Accepted;
             }
             read.Storage.Dispose();
             disposed = true;
@@ -2458,7 +2458,7 @@ internal sealed class ManagementOperationResourceCollector
             lock (gate) selected.Proof = null;
             if (token.IsCancellationRequested) throw new OperationCanceledException(token);
             failure = deadline.IsCancellationRequested ? Failure.Deadline : exception is Boundary b ? b.Reason : Failure.Unavailable;
-            outcome = SecretStatus.Unavailable;
+            outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
         }
         finally
         {
@@ -2466,9 +2466,9 @@ internal sealed class ManagementOperationResourceCollector
             if (read.Send is not null) try { await read.Send.ConfigureAwait(false); } catch (Exception) { }
             if (!disposed)
                 try { read.Storage.Dispose(); }
-                catch { lock (gate) selected.Proof = null; failure = Failure.Unavailable; outcome = SecretStatus.Unavailable; }
+                catch { lock (gate) selected.Proof = null; failure = Failure.Unavailable; outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable); }
         }
-        bool present = failure == Failure.None && outcome == SecretStatus.Success;
+        bool present = failure == Failure.None && outcome == ObservedCall.Accepted;
         return new()
         {
             Binding = binding,
@@ -3166,7 +3166,7 @@ internal sealed class ManagementOperationResourceCollector
             VaultFixtureProvisioner.StatusPrivateConnectionDeleteCancellationSelector(binding.Selector);
         StatusPrivateConnectionFacts? facts = null;
         Failure failure = Failure.Unavailable;
-        SecretStatus outcome = SecretStatus.Unavailable;
+        ObservedCall outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
         int? status = null;
         string? requestId = null, responseHash = null, errorCode = null;
         PrivateConnectionOptional? errorMessage = null;
@@ -3210,7 +3210,7 @@ internal sealed class ManagementOperationResourceCollector
                 facts = ValidateStatusPrivateConnectionResource(json.RootElement, native.Value.Data,
                     (PrivateConnectionScope)binding.Resource, binding.Location, allowLocation: true);
                 Require(delete ? facts.State == "Pending" : facts.State is "Pending" or "Approved");
-                outcome = SecretStatus.Success;
+                outcome = ObservedCall.Accepted;
             }
             else
             {
@@ -3224,7 +3224,7 @@ internal sealed class ManagementOperationResourceCollector
                 if (delete && fault.TryGetProperty("message", out var message))
                     Require(message.ValueKind == JsonValueKind.String);
                 errorMessage = PrivateOptional(fault, "message");
-                outcome = SecretStatus.Absent;
+                outcome = ObservedCall.Rejected(SecretErrorCategory.Absent);
             }
             read.Storage.Dispose();
             disposed = true;
@@ -3310,7 +3310,7 @@ internal sealed class ManagementOperationResourceCollector
             if (token.IsCancellationRequested) throw new OperationCanceledException(token);
             failure = deadline.IsCancellationRequested ? Failure.Deadline :
                 exception is Boundary b ? b.Reason : Failure.Unavailable;
-            outcome = SecretStatus.Unavailable;
+            outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
             facts = null;
         }
         finally
@@ -3326,7 +3326,7 @@ internal sealed class ManagementOperationResourceCollector
                 catch (Exception)
                 {
                     failure = Failure.Unavailable;
-                    outcome = SecretStatus.Unavailable;
+                    outcome = ObservedCall.Rejected(SecretErrorCategory.Unavailable);
                     facts = null;
                     lock (gate)
                     {
@@ -3480,7 +3480,7 @@ internal sealed class ManagementOperationResourceCollector
         RoleAssignment? assignment = null;
         bool eligible = false;
         try { budget.Check(); started = budget.ObservedAt; }
-        catch (Boundary b) { return Finish(b.Reason, SecretStatus.Unavailable); }
+        catch (Boundary b) { return Finish(b.Reason, ObservedCall.Rejected(SecretErrorCategory.Unavailable)); }
         using var deadline = new CancellationTokenSource(budget.Remaining, time);
         budget.Deadline = deadline;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
@@ -3541,16 +3541,16 @@ internal sealed class ManagementOperationResourceCollector
             {
                 Require(status >= 400 && root.EnumerateObject().Count() == 1 && root.TryGetProperty("error", out _));
                 Error(root.GetProperty("error"));
-                if (status is 401 or 403) return Finish(Failure.Denied, SecretStatus.Denied);
+                if (status is 401 or 403) return Finish(Failure.Denied, ObservedCall.Rejected(SecretErrorCategory.Denied));
                 if (status == 404)
                 {
                     if (binding.Resource is PrivateConnectionScope)
                         Require(Text(root.GetProperty("error"), "code") is "ResourceNotFound" or "NotFound");
                     if (updateCancellation || VaultFixtureProvisioner.StatusVaultRecoverCancellationSelector(binding.Selector))
                         RecoveryAbsence(root.GetProperty("error"));
-                    return Finish(Failure.None, SecretStatus.Absent);
+                    return Finish(Failure.None, ObservedCall.Rejected(SecretErrorCategory.Absent));
                 }
-                return Finish(Failure.Unavailable, SecretStatus.Unavailable);
+                return Finish(Failure.Unavailable, ObservedCall.Rejected(SecretErrorCategory.Unavailable));
             }
             Require(!root.TryGetProperty("error", out _) && !root.TryGetProperty("errors", out _) &&
                 !root.TryGetProperty("partial", out _) && !root.TryGetProperty("nextLink", out _) &&
@@ -3719,7 +3719,7 @@ internal sealed class ManagementOperationResourceCollector
             }
             budget.Check();
             linked.Token.ThrowIfCancellationRequested();
-            return Finish(Failure.None, SecretStatus.Success);
+            return Finish(Failure.None, ObservedCall.Accepted);
         }
         catch (Exception exception)
         {
@@ -3729,7 +3729,7 @@ internal sealed class ManagementOperationResourceCollector
                 throw new OperationCanceledException(cancellationToken);
             }
             return Finish(deadline.IsCancellationRequested ? Failure.Deadline :
-                exception is Boundary b ? b.Reason : Failure.Unavailable, SecretStatus.Unavailable);
+                exception is Boundary b ? b.Reason : Failure.Unavailable, ObservedCall.Rejected(SecretErrorCategory.Unavailable));
         }
         finally
         {
@@ -3739,7 +3739,7 @@ internal sealed class ManagementOperationResourceCollector
             payloadBuffer.Dispose();
         }
 
-        Measurement Finish(Failure failure, SecretStatus resourceStatus)
+        Measurement Finish(Failure failure, ObservedCall resourceStatus)
         {
             if (cancellationToken.IsCancellationRequested)
             {
@@ -3747,8 +3747,8 @@ internal sealed class ManagementOperationResourceCollector
                 throw new OperationCanceledException(cancellationToken);
             }
             try { budget.Check(); }
-            catch (Boundary b) { failure = b.Reason; resourceStatus = SecretStatus.Unavailable; }
-            if (failure != Failure.None || resourceStatus != SecretStatus.Success)
+            catch (Boundary b) { failure = b.Reason; resourceStatus = ObservedCall.Rejected(SecretErrorCategory.Unavailable); }
+            if (failure != Failure.None || resourceStatus != ObservedCall.Accepted)
             {
                 notification?.Dispose();
                 notification = null;

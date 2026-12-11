@@ -32,7 +32,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var measurement = f.Source.Read(window, f.Binding);
         f.Source.ValidateMeasurement(f.Fixture.Journal, Owner, window, f.Binding, measurement);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(((AzureSecretAddress)result.Value!.Reference.Address).Version).IsEqualTo(NotificationCaptureScope.FreshVersion);
         await Assert.That(f.Fixture.Wire.Secret).IsEqualTo(NotificationCaptureScope.Value);
         await Assert.That(f.Native.Version).IsEqualTo(NotificationCaptureScope.FreshVersion);
@@ -46,7 +46,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(measurement.NativeRequestId).IsEqualTo("native-original-write");
         await Assert.That(measurement.MaterialSha256).IsEqualTo(
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(NotificationCaptureScope.Value))));
-        await Assert.That(measurement.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(measurement.Status).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(measurement.TaskDrained && measurement.NativeAcknowledged && measurement.NativeSettled).IsTrue();
         await Assert.That(measurement.EmissionEstablished).IsFalse();
         await Assert.That(ReferenceEquals(measurement, f.Source.Read(window, f.Binding))).IsTrue();
@@ -86,7 +86,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var target = f.Target();
         var result = await f.Source.RunSetAsync(f.Binding.Selector, f.Client, new(target, material),
             f.Client.CreateReceipt(target), default);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(f.Native.Body).IsEqualTo("{\"value\":\"notification-original-value\"}");
         await Assert.That(f.Source.Read(window, f.Binding).NativeSettled).IsTrue();
     }
@@ -109,7 +109,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                 StringComparison.Ordinal)).ActiveDispatch != Guid.Empty).IsTrue();
         }
         finally { f.Seam.Resume.TrySetResult(); }
-        await Assert.That((await task).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await task).IsSuccess).IsTrue();
         await Assert.That(f.Source.Read(window, f.Binding).NativeSettled).IsTrue();
     }
 
@@ -215,7 +215,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var target = f.Target();
         var result = await f.Source.RunSetAsync(f.Binding.Selector, f.Client, new(target, material), f.Client.CreateReceipt(target), default);
         var measurement = f.Source.Read(window, f.Binding);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(f.Native.Sends).IsEqualTo(1);
         await Assert.That(f.Fixture.Wire.Secret).IsEqualTo(NotificationCaptureScope.Value);
         await Assert.That(measurement.TaskDrained).IsTrue();
@@ -237,12 +237,12 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var wrongReceipt = f.Client.CreateReceipt(f.Target()); // Equal coordinates, DIFFERENT reference.
         var result = await f.Source.RunSetAsync(f.Binding.Selector, f.Client, new(target, material), wrongReceipt, default);
         var measurement = f.Source.Read(window, f.Binding);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wrongReceipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(f.Native.Sends).IsEqualTo(0);
         await Assert.That(f.Credential.Calls).IsEqualTo(0);
         await Assert.That(f.Fixture.Read().Resources.All(r => r.ActiveDispatch == Guid.Empty)).IsTrue();
-        await Assert.That(measurement.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(measurement.Status).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Invalid));
         await Assert.That(measurement.NativeAcknowledged || measurement.NativeSettled).IsFalse();
     }
 
@@ -273,8 +273,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var measurement = f.Source.Read(window, f.Binding);
         // Validated rejection preserves the SDK's denial, but malformed
         // evidence cannot settle the original attempt or acknowledge creation.
-        await Assert.That(measurement.Status).IsEqualTo(result.Status);
-        await Assert.That(result.Status).IsEqualTo(malformed ? SecretStatus.Unknown : SecretStatus.Denied);
+        await Assert.That(measurement.Status).IsEqualTo(result.ToObservation());
+        await Assert.That(result.ToObservation()).IsEqualTo(malformed ? ObservedCall.Rejected(SecretErrorCategory.Unknown) : ObservedCall.Rejected(SecretErrorCategory.Denied));
         await Assert.That(measurement.Version).IsNull();
         await Assert.That(measurement.NativeAcknowledged || measurement.EmissionEstablished).IsFalse();
         await Assert.That(measurement.NativeSettled).IsEqualTo(!malformed);

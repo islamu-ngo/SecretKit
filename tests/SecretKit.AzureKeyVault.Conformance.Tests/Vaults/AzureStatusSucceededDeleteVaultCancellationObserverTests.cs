@@ -27,7 +27,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(tap.Checks[0].Task.IsCanceled).IsTrue();
         await Assert.That(tap.Checks[1].Canceled).IsFalse();
         await Assert.That(ReferenceEquals(tap.Checks[0].Task, tap.Checks[1].Task)).IsFalse();
-        await Assert.That(tap.Checks[1].Task.Result).IsEqualTo(SecretStatus.Success);
+        await Assert.That((tap.Checks[1].Task.Result)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(ReferenceEquals(tap.Start.Result.Value, tap.Checks[1].Handle)).IsTrue();
         await Assert.That(f.SelectedDeletes).IsEqualTo(1);
         await Assert.That(f.IndependentStatusReads).IsEqualTo(1);
@@ -467,7 +467,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         int reads = f.ResourceReads + f.IndependentStatusReads;
         f.Source.RetryStatusSucceededDeleteVaultCancellationPersistence(f.Native.Selector);
         await Assert.That(f.Native.Read().Revision).IsEqualTo(canceled.Revision);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         var committed = f.Native.Read();
         await Assert.That(committed.Revision).IsEqualTo(baseline + 6);
         await Assert.That(committed.StatusSucceededDeleteVault!.SettledDispatch).IsEqualTo(dispatch);
@@ -578,7 +578,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         canceled.Cancel();
         await Assert.That(async () => await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, canceled.Token))
             .Throws<OperationCanceledException>();
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, default)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, handle, default))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
     }
 
     private sealed record StatusSucceededCancellationReplayFrame(long Sequence, string Previous, RoleFixtureJournal.Snapshot State);

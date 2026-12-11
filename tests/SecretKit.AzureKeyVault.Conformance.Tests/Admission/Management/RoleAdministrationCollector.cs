@@ -67,7 +67,7 @@ internal sealed partial class RoleAdministrationCollector
     }
 
     internal sealed record ReadEvidence(
-        [property: JsonIgnore] SecretStatus Status,
+        [property: JsonIgnore] ObservedCall Status,
         [property: JsonIgnore] string? Sha256,
         [property: JsonIgnore] string? NativeRequestId,
         [property: JsonIgnore] bool Complete)
@@ -154,7 +154,7 @@ internal sealed partial class RoleAdministrationCollector
             DateTimeOffset started = time.GetUtcNow();
             var assignments = new List<RoleAdministrationEffects.Assignment>();
             var definitions = new List<RoleAdministrationEffects.Definition>();
-            ReadEvidence a = new(SecretStatus.Unknown, null, null, false);
+            ReadEvidence a = new(ObservedCall.Rejected(SecretErrorCategory.Unknown), null, null, false);
             ReadEvidence d = a;
             ReadEvidence o = a;
             Failure failure = Failure.None;
@@ -299,7 +299,7 @@ internal sealed partial class RoleAdministrationCollector
             try
             {
                 digest = SHA256.HashData(bytes);
-                return new(SecretStatus.Success, Convert.ToHexString(digest), boundary.RequestId,
+                return new(ObservedCall.Accepted, Convert.ToHexString(digest), boundary.RequestId,
                     boundary.LastStatus == 200 && boundary.RequestId is not null);
             }
             finally
@@ -314,17 +314,17 @@ internal sealed partial class RoleAdministrationCollector
             if (exception is RequestFailedException native && native.Status == boundary.LastStatus &&
                 boundary.ValidResponse && boundary.RequestId is not null)
             {
-                SecretStatus status = native.Status switch
+                ObservedCall status = native.Status switch
                 {
-                    401 or 403 => SecretStatus.Denied,
-                    404 => SecretStatus.Absent,
-                    429 => SecretStatus.Throttled,
-                    >= 500 and <= 599 => SecretStatus.Unavailable,
-                    _ => SecretStatus.Unknown
+                    401 or 403 => ObservedCall.Rejected(SecretErrorCategory.Denied),
+                    404 => ObservedCall.Rejected(SecretErrorCategory.Absent),
+                    429 => ObservedCall.Rejected(SecretErrorCategory.Throttled),
+                    >= 500 and <= 599 => ObservedCall.Rejected(SecretErrorCategory.Unavailable),
+                    _ => ObservedCall.Rejected(SecretErrorCategory.Unknown)
                 };
-                return new(status, null, boundary.RequestId, status != SecretStatus.Unknown);
+                return new(status, null, boundary.RequestId, status != ObservedCall.Rejected(SecretErrorCategory.Unknown));
             }
-            return new(SecretStatus.Unknown, null, boundary.RequestId, false);
+            return new(ObservedCall.Rejected(SecretErrorCategory.Unknown), null, boundary.RequestId, false);
         }
     }
 

@@ -53,7 +53,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             await Assert.That(f.Native.Read().PrivateEndpoint!.Connection!.InvocationTerminated).IsFalse();
         }
         finally { f.Resume.TrySetResult(); }
-        await Assert.That((await read).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await read).IsSuccess).IsTrue();
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
     }
 
@@ -67,10 +67,10 @@ public sealed partial class AzureVaultFixtureProvisionerTests
             new(new(new(new(Subscription), "fixture-group"), lease.VaultName), "foreign-connection"), default))
             .Throws<InvalidOperationException>();
         await Assert.That(f.SelectedReads).IsEqualTo(0);
-        await Assert.That((await f.Start(lease)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Start(lease)).IsSuccess).IsTrue();
         var measured = await f.Observe(lease);
-        await Assert.That(measured.NetworkEffect!.PrivateReadStatus).IsEqualTo(SecretStatus.Denied);
-        await Assert.That(measured.NetworkEffect.PublicReadStatus).IsEqualTo(SecretStatus.Success);
+        await Assert.That(measured.NetworkEffect!.PrivateReadStatus).IsEqualTo(ObservedCall.Rejected(SecretErrorCategory.Denied));
+        await Assert.That(measured.NetworkEffect.PublicReadStatus).IsEqualTo(ObservedCall.Accepted);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
     }
 

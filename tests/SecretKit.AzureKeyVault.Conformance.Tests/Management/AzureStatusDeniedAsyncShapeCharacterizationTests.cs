@@ -59,13 +59,13 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(backend.Requests.Count).IsEqualTo(1);
         if (status is 201 or 202)
         {
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
             return;
         }
         if (name == "DeleteRoleAssignment" && status == 200 && body is "empty" or "pending")
         {
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
             return;
         }
@@ -73,8 +73,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         var handle = result.Value;
         await Assert.That(handle.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
-        Task<SecretStatus> check = handle.CheckStatusAsync().AsTask();
-        await Assert.That(await check).IsEqualTo(SecretStatus.Success);
+        Task<ProvisioningCheck> check = handle.CheckStatusAsync().AsTask();
+        await Assert.That((await check)?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(check.IsCompletedSuccessfully).IsTrue();
         await Assert.That(backend.Requests.Count).IsEqualTo(1);
     }

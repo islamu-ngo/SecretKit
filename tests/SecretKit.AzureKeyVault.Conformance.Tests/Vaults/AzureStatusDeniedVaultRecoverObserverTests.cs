@@ -47,8 +47,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         f.Fault = purge ? "recover-cleanup-purge-lost" : "recover-cleanup-delete-lost";
         var first = await f.Release();
         await Assert.That(() => RoleFixtureRelease.Validate(first, f.Native.Selector, lease.Facts))
@@ -163,8 +162,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         var vault = f.Native.Wire.Vault!;
         if (fault == "network") vault["properties"]!["publicNetworkAccess"] = "Disabled";
         if (fault == "ownership") vault["tags"]!["secretkit-fixture"] = Guid.NewGuid().ToString("N");
@@ -233,8 +231,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var lease = await f.PrepareAndBaseline();
         var started = await f.Start(lease);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         f.BeforeDeniedFinalAbsence = () => f.Native.Journal.FailStatusDeniedVaultRecoverFlushOnce(
             Owner, f.Native.Selector, f.Native.Read().Revision + 1);
         var failed = await f.Release();
@@ -261,7 +258,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var tap = new CancellationStatusTap(f.Source);
         await Assert.That((await f.RunOriginal(tap)).Passed).IsTrue();
         await Assert.That(tap.Checks.Count).IsEqualTo(1);
-        await Assert.That(tap.Checks[0].Task.Result).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((tap.Checks[0].Task.Result)?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(ReferenceEquals(tap.Checks[0].Handle, tap.Start!.Result.Value)).IsTrue();
         await Assert.That(tap.Start.Result.Value.State).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(tap.StartReceipt).IsEqualTo(DispatchEvidence.Pending);
@@ -326,8 +323,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(async () => await f.Source.RunCheckStatusAsync(f.Native.Selector, foreign.Value!, default))
             .Throws<InvalidOperationException>();
         await Assert.That(f.OriginalStatusReads).IsEqualTo(0);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, original.Value!, default))
-            .IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, original.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
         await Assert.That(f.OriginalStatusReads).IsEqualTo(1);
     }
@@ -368,8 +364,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var started = await f.Start(lease);
         await f.Observe(lease);
         if (settled)
-            await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-                .IsEqualTo(SecretStatus.Denied);
+            await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await f.Source.DisposeAsync();
         await f.DrainParentAsync();
         await using var parent = f.ReopenProvisioner();

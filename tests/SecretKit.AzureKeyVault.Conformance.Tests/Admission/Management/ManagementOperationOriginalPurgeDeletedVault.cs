@@ -118,7 +118,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
         internal ManagementReceipt? Receipt;
         internal ManagementOperation? Handle;
         internal Task? StartTask, CheckTask, Finalization;
-        internal SecretStatus? Outcome;
+        internal ObservedCall? Outcome;
         internal V.Measurement? Measurement;
     }
 
@@ -304,7 +304,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
                 linked.Token, task => session.StartTask = task,
                 () => provisioner.Journal.AdmitPurgeDeletedVaultSend(owner, selector, session.Plan.LeaseId,
                     session.Dispatch, session.Admission!)).ConfigureAwait(false);
-            session.Outcome = result.Status;
+            session.Outcome = result.ToObservation();
             session.Handle = result.IsSuccess ? result.Value : null;
             session.StartValid = !linked.IsCancellationRequested;
             if (capture.TryGetPurgeDeletedVaultStart(session.Window, session.Binding, out var native) &&
@@ -330,7 +330,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
             Require(session.Loan is not null && session.Baseline is not null);
             var native = session.Native;
             bool positive = native is { HttpStatus: 202, Target: not null } && session.StartValid &&
-                !session.Canceled && session.Outcome == SecretStatus.Success && session.Handle is not null &&
+                !session.Canceled && session.Outcome == ObservedCall.Accepted && session.Handle is not null &&
                 session.Receipt!.Evidence == DispatchEvidence.Pending &&
                 session.Selector.Case is "selected-contract" or "independent-effect";
             if (positive)
@@ -344,7 +344,7 @@ internal sealed partial class ManagementOperationFixtureObserverService
                     statusTask = statuses.CollectAsync(window, session.Binding!, token).AsTask();
                     status = await statusTask.ConfigureAwait(false);
                     Require(read.Complete && read.Sends == 1 && status.ResponseComplete && status.Terminal &&
-                        status.Status == SecretStatus.Success && status.OperationState == NativeProvisioningState.Succeeded &&
+                        status.Status == ObservedCall.Accepted && status.OperationState == NativeProvisioningState.Succeeded &&
                         status.HttpStatus == 200 && Text(status.NativeRequestId, 256) &&
                         status.StartDispatch == native.Target!.StartDispatch &&
                         status.TargetSha256 == native.Target.TargetSha256 &&
@@ -366,13 +366,13 @@ internal sealed partial class ManagementOperationFixtureObserverService
                     session.Scope!, session.Receipt!, session.StartTask!, session.Handle));
                 var result = await capture.CheckStatusAsync(session.Window!, session.Selector, session.Handle!, token,
                     task => session.CheckTask = task).ConfigureAwait(false);
-                Require(result == SecretStatus.Success && session.Receipt!.Evidence == DispatchEvidence.Pending &&
+                Require(result is { IsSuccess: true, Value: NativeProvisioningState.Succeeded } && session.Receipt!.Evidence == DispatchEvidence.Pending &&
                     capture.OwnsPurgeDeletedVaultCompletion(native!, session.Window!, session.Binding!, session.Client!,
                         session.Scope!, session.Receipt!, session.StartTask!, session.Handle!, session.CheckTask!));
                 disposition = Disposition.Purged;
             }
-            else if (native is { HttpStatus: 403, Outcome: SecretStatus.Denied } && session.StartValid &&
-                session.Selector.Case == "denied-authority" && session.Outcome == SecretStatus.Denied &&
+            else if (native is { HttpStatus: 403, Outcome: { IsSuccess: false, FailureCategory: SecretErrorCategory.Denied } } && session.StartValid &&
+                session.Selector.Case == "denied-authority" && session.Outcome == ObservedCall.Rejected(SecretErrorCategory.Denied) &&
                 !session.Canceled && session.Handle is null && statusTask is null && session.CheckTask is null &&
                 session.Receipt!.Evidence == DispatchEvidence.Rejected && parent.Result.VaultPresent == false &&
                 parent.Result.DeletedVaultPresent == true && parent.Result.Configuration is null &&
@@ -452,10 +452,10 @@ internal sealed partial class ManagementOperationFixtureObserverService
 
     private V.Measurement ProjectPurge(PurgeSession session, P.PurgeDeletedVaultWitness witness) =>
         new(session.Plan!.LeaseId, session.Selector.Nonce, observerIdentity, witness.FinishedAt, session.Plan.VaultId,
-            witness.Result.VaultPresent == true ? SecretStatus.Success : SecretStatus.Absent,
-            witness.Result.DeletedVaultPresent == true ? SecretStatus.Success : SecretStatus.Absent,
+            witness.Result.VaultPresent == true ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent),
+            witness.Result.DeletedVaultPresent == true ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Absent),
             witness.Result.Configuration, witness.Result.Configuration?.Policies ?? [], PrivateConnectionState.Unknown,
-            witness.Result.VaultPresent == false ? SecretStatus.Absent : SecretStatus.Unknown,
+            witness.Result.VaultPresent == false ? ObservedCall.Rejected(SecretErrorCategory.Absent) : ObservedCall.Rejected(SecretErrorCategory.Unknown),
             [], null, [], witness.Result.DeletedVault is { } deleted ? [deleted] : [], [], [], null);
 
     private async Task<HttpResponseMessage> ReleasePurgeDeletedVault(FixtureSelector selector, CancellationToken token)

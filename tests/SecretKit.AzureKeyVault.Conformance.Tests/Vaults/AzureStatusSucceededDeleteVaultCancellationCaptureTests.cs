@@ -13,7 +13,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         ConfigureSucceededDelete(f);
         Task? start = null, check = null;
         Task? canceled = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(f.Source.TryGetStatusSucceededDeleteVaultCancellationStart(f.Window, f.Binding, f.Client,
@@ -31,12 +31,12 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(target).IsNotNull();
         await Assert.That(f.Source.TryGetStatusTarget(f.Window, f.Binding with { }, out _)).IsFalse();
         canceled = await CaptureSucceededCancellation(f);
-        await Assert.That(await f.Check(retained: t => check = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check(retained: t => check = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Source.TryGetStatusSucceededDeleteVaultCancellationCompletion(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle!, canceled!, check!, out var completed)).IsTrue();
         await Assert.That(completed).IsNotNull();
-        var copied = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        copied.SetResult(SecretStatus.Success);
+        var copied = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        copied.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Succeeded));
         await Assert.That(ReferenceEquals(check, copied.Task)).IsFalse();
         await Assert.That(f.Source.TryGetStatusSucceededDeleteVaultCancellationCompletion(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle!, canceled!, copied.Task, out _)).IsFalse();
@@ -67,7 +67,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary");
         ConfigureSucceededDelete(f);
         Task? start = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusSucceededDeleteVaultCancellationStart(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle!, out _)).IsFalse();
         await f.Source.SealAsync(f.Window);
@@ -141,7 +141,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             default, t => check = t)).Throws<InvalidOperationException>();
         await Assert.That(check is null).IsTrue();
         await CaptureSucceededCancellation(f);
-        await Assert.That(await f.Check()).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Check())?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Backend.Requests.Count).IsEqualTo(1);
         await f.Source.SealAsync(f.Window);
         await other.Source.SealAsync(other.Window);
@@ -232,7 +232,7 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         using var f = new Fixture("DeleteVault", "status.Succeeded", boundary: "cancellation-boundary", statusSucceededDeleteVaultCancellation: true);
         ConfigureSucceededDelete(f);
         Task? start = null, canceled = null, later = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         var receiptBeforeStatus = f.Receipt.Evidence;
         await Assert.That(receiptBeforeStatus).IsEqualTo(DispatchEvidence.Applied);
         using var stop = new CancellationTokenSource();
@@ -249,8 +249,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(f.Source.TryGetStatusSucceededDeleteVaultCancellationCanceled(f.Window, f.Binding with { }, f.Client, (VaultScope)f.Scope,
             f.Receipt, start!, f.Handle!, canceled, out _)).IsFalse();
         await Assert.That(f.Source.TryGetStatusSucceededDeleteVaultCancellationCanceled(f.Window, f.Binding, f.Client, (VaultScope)f.Scope,
-            f.Receipt, start!, f.Handle!, Task.FromCanceled<SecretStatus>(stop.Token), out _)).IsFalse();
-        await Assert.That(await f.Check(retained: t => later = t)).IsEqualTo(SecretStatus.Success);
+            f.Receipt, start!, f.Handle!, Task.FromCanceled<ProvisioningCheck>(stop.Token), out _)).IsFalse();
+        await Assert.That((await f.Check(retained: t => later = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(ReferenceEquals(canceled, later)).IsFalse();
         await Assert.That(f.Source.TryGetStatusSucceededDeleteVaultCancellationCompletion(f.Window, f.Binding, f.Client,
             (VaultScope)f.Scope, f.Receipt, start!, f.Handle!, canceled, later!, out _)).IsTrue();

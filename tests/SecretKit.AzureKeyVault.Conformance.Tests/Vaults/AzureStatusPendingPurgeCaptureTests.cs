@@ -12,19 +12,19 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
     {
         using var f = new Fixture("PurgeDeletedVault", "status.Pending", statusPendingPurge: true);
         Task? start = null, selected = null, cleanup = null;
-        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await f.Start(retained: t => start = t)).IsEqualTo(ObservedCall.Accepted);
         await Assert.That(f.Source.TryGetStatusPendingPurgeStart(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, out _)).IsTrue();
-        await Assert.That(await f.Source.CheckStatusPendingPurgeAsync(f.Window, f.Binding.Selector,
-            f.Handle!, default, t => selected = t)).IsEqualTo(SecretStatus.Pending);
+        await Assert.That((await f.Source.CheckStatusPendingPurgeAsync(f.Window, f.Binding.Selector,
+            f.Handle!, default, t => selected = t))?.Value).IsEqualTo(NativeProvisioningState.Pending);
         await Assert.That(f.Source.TryGetStatusPendingPurgeSelected(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, selected!, out var observed)).IsTrue();
         await Assert.That(f.Handle!.State).IsEqualTo(NativeProvisioningState.Pending);
         var history = f.Window.Status;
         f.Source.RevokeStatusPendingPurgeSelected(f.Window);
         f.Backend.StatusBody = "{\"status\":\"Succeeded\"}";
-        await Assert.That(await f.Source.CheckStatusPendingPurgeCleanupAsync(f.Window, f.Binding.Selector,
-            f.Handle, default, t => cleanup = t)).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await f.Source.CheckStatusPendingPurgeCleanupAsync(f.Window, f.Binding.Selector,
+            f.Handle, default, t => cleanup = t))?.Value).IsEqualTo(NativeProvisioningState.Succeeded);
         await Assert.That(f.Source.TryGetStatusPendingPurgeCleanup(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle, cleanup!, out _)).IsTrue();
         await Assert.That(ReferenceEquals(f.Window.Status, history)).IsTrue();
@@ -60,8 +60,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         await Assert.That(async () => await f.Source.CheckStatusPendingPurgeAsync(f.Window, f.Binding.Selector,
             other.Handle!, default, t => leaked = t)).Throws<InvalidOperationException>();
         await Assert.That(leaked is null).IsTrue();
-        await Assert.That(await f.Source.CheckStatusPendingPurgeAsync(f.Window, f.Binding.Selector,
-            f.Handle!, default)).IsEqualTo(SecretStatus.Pending);
+        await Assert.That((await f.Source.CheckStatusPendingPurgeAsync(f.Window, f.Binding.Selector,
+            f.Handle!, default))?.Value).IsEqualTo(NativeProvisioningState.Pending);
         await f.Source.SealAsync(f.Window);
         await other.Source.SealAsync(other.Window);
     }
@@ -75,8 +75,8 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
         Task? start = null, selected = null;
         await f.Start(retained: t => start = t);
         await f.Source.CheckStatusPendingPurgeAsync(f.Window, f.Binding.Selector, f.Handle!, default, t => selected = t);
-        var forged = new TaskCompletionSource<SecretStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        forged.SetResult(SecretStatus.Pending);
+        var forged = new TaskCompletionSource<ProvisioningCheck>(TaskCreationOptions.RunContinuationsAsynchronously);
+        forged.SetResult(ProvisioningCheck.Success(NativeProvisioningState.Pending));
         await Assert.That(f.Source.TryGetStatusPendingPurgeSelected(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, fabricateStart ? forged.Task : start!, f.Handle!,
             fabricateStart ? selected! : forged.Task, out _)).IsFalse();
@@ -102,9 +102,9 @@ public sealed partial class AzureManagementOperationNativeCaptureTests
             await Assert.That(async () => await f.Source.CheckStatusPendingPurgeCleanupAsync(
                 f.Window, f.Binding.Selector, f.Handle!, default, t => cleanup = t)).Throws<InvalidOperationException>();
         else
-            await Assert.That(await f.Source.CheckStatusPendingPurgeCleanupAsync(
-                f.Window, f.Binding.Selector, f.Handle!, default, t => cleanup = t))
-                .IsEqualTo(fault == "lost" ? SecretStatus.Unavailable : SecretStatus.Unknown);
+            await Assert.That((await f.Source.CheckStatusPendingPurgeCleanupAsync(
+                f.Window, f.Binding.Selector, f.Handle!, default, t => cleanup = t)).Error?.Category)
+                .IsEqualTo(fault == "lost" ? SecretErrorCategory.Unavailable : SecretErrorCategory.Unknown);
         await Assert.That(cleanup is { IsCompleted: true }).IsTrue();
         await Assert.That(f.Source.TryGetStatusPendingPurgeCleanup(f.Window, f.Binding, f.Client,
             (DeletedVaultScope)f.Scope, f.Receipt, start!, f.Handle!, cleanup!, out _)).IsFalse();

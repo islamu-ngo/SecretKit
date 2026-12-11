@@ -100,7 +100,7 @@ internal sealed partial class VaultFixtureObserverService
             // The original SDK's receipt validation returns Invalid before
             // credentials or transport. This is positive rejection evidence,
             // unlike a callback exception or an Unknown outcome.
-            call.RejectedBeforeDispatch = result.Status == SecretStatus.Invalid &&
+            call.RejectedBeforeDispatch = result.Error?.Category == SecretErrorCategory.Invalid &&
                 !call.ThroughSource && call.Sends == 0 && !call.Attempted &&
                 call.Receipt.Evidence == DispatchEvidence.NotDispatched;
             Require(call.ThroughSource || call.RejectedBeforeDispatch);

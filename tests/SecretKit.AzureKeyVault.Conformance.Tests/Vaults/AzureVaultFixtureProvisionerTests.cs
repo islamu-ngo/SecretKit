@@ -753,10 +753,12 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         using var exportedSet = child.CopySet();
         using var exportedBackup = child.CopyBackup();
         var fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        char[] set = (char[])typeof(Provisioner.PolicyChild).GetField("set", fields)!.GetValue(child)!;
+        var owner = (SecretMaterial)typeof(Provisioner.PolicyChild).GetField("set", fields)!.GetValue(child)!;
+        byte[] set = (byte[])typeof(SecretMaterial).GetField("_utf8", fields)!.GetValue(owner)!;
+        await Assert.That(set.Any(b => b != 0) && exportedSet.GetUtf8ByteCount() == set.Length).IsTrue();
         byte[] backup = (byte[])typeof(Provisioner.PolicyChild).GetField("backup", fields)!.GetValue(child)!;
         await f.Source.DisposeAsync();
-        await Assert.That(set.All(c => c == '\0') && backup.All(b => b == 0)).IsTrue();
+        await Assert.That(set.All(b => b == 0) && backup.All(b => b == 0)).IsTrue();
         await Assert.That(exportedSet.Reveal()).IsEqualTo(Material);
         byte[] copy = exportedBackup!.Export();
         try { await Assert.That(copy.Any(b => b != 0)).IsTrue(); }
@@ -851,8 +853,8 @@ public sealed partial class AzureVaultFixtureProvisionerTests
                     DateTimeOffset.UtcNow, [plan.VaultId]), plan.VaultName, null, "canary", prepared.CanarySha256!,
                 f.Baseline, PrivateConnectionState.Unknown);
             var measured = new VaultAdministrationEffects.Measurement(plan.LeaseId, f.Selector.Nonce, "source",
-                DateTimeOffset.UtcNow, plan.VaultId, SecretStatus.Success, SecretStatus.Absent, f.Baseline,
-                [requested], PrivateConnectionState.Unknown, SecretStatus.Absent, effects, null, [], [], [], [], null);
+                DateTimeOffset.UtcNow, plan.VaultId, ObservedCall.Accepted, ObservedCall.Rejected(SecretErrorCategory.Absent), f.Baseline,
+                [requested], PrivateConnectionState.Unknown, ObservedCall.Rejected(SecretErrorCategory.Absent), effects, null, [], [], [], [], null);
             VaultAdministrationEffects.ValidateEffect("ChangeAccessPoliciesAsync", "change.Add", f.Baseline,
                 lease, measured, [requested], AccessPolicyChange.Add, unchanged: false);
             await Assert.That(f.Read().Resources.Length).IsEqualTo(14);

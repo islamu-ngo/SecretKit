@@ -24,8 +24,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(f.Native.Read().Revision).IsEqualTo(before + 1);
         await Assert.That(f.Native.Read().PurgeDeletedVault!.CanceledStage.ToString()).IsEqualTo("SelectedAdmitted");
         await Assert.That(f.OriginalStatusReads).IsEqualTo(0);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(started.Value!.State).IsEqualTo(NativeProvisioningState.Canceled);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
         await Assert.That(f.OriginalStatusReads).IsEqualTo(1);
@@ -83,7 +82,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         await Assert.That(tap.Checks.Count).IsEqualTo(2);
         await Assert.That(tap.Checks[0].Task.IsCanceled).IsTrue();
         await Assert.That(ReferenceEquals(tap.Checks[0].Handle, tap.Checks[1].Handle)).IsTrue();
-        await Assert.That(tap.Checks[1].Task.Result).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((tap.Checks[1].Task.Result)?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(ReferenceEquals(tap.Checks[0].Handle, tap.Start!.Result.Value)).IsTrue();
         await Assert.That(tap.Checks[0].Handle.State).IsEqualTo(NativeProvisioningState.Canceled);
         await Assert.That(tap.Receipt!.Evidence).IsEqualTo(DispatchEvidence.Pending);
@@ -116,15 +115,14 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         var before = f.Native.Read();
         await Assert.That(before.Idle).IsFalse();
         await Assert.That(before.PurgeDeletedVault!.CanceledStage.ToString()).IsEqualTo("SelectedAdmitted");
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))
-            .IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, default))?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         var failed = f.Native.Read();
         await Assert.That(failed.Idle && !failed.Released).IsTrue();
         await Assert.That(failed.PurgeDeletedVault!.CanceledStage.ToString()).IsEqualTo("TerminalCanceled");
         await Assert.That(failed.PurgeDeletedVault.InvocationDispatch).IsEqualTo(failed.PurgeDeletedVault.SettledDispatch);
         await Assert.That(failed.Resources.Any(r => r.Absent)).IsFalse();
         await Assert.That(f.SetupPurges).IsEqualTo(0);
-        await Assert.That(await started.Value!.CheckStatusAsync()).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await started.Value!.CheckStatusAsync())?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(f.OriginalStatusReads).IsEqualTo(1);
         RoleFixtureRelease.Validate(await f.Release(), f.Native.Selector, lease.Facts);
         int requests = f.ResourceReads + f.OriginalStatusReads + f.SetupPurges;
@@ -334,8 +332,7 @@ public sealed partial class AzureVaultFixtureProvisionerTests
         using var caller = new CancellationTokenSource();
         var started = await f.Start(lease, caller.Token);
         await f.Observe(lease);
-        await Assert.That(await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, caller.Token))
-            .IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await f.Source.RunCheckStatusAsync(f.Native.Selector, started.Value!, caller.Token))?.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         caller.Cancel();
         bool revived = false;
         try

@@ -110,7 +110,7 @@ internal static class AzureNativeLifecycleEffects
             try
             {
                 SecretOutcome<AzureLifecycleResult> result = await operation;
-                probe.Contract(!boundary.Hold && (denied ? result.Status == SecretStatus.Denied &&
+                probe.Contract(!boundary.Hold && (denied ? result.Error?.Category == SecretErrorCategory.Denied &&
                     boundary.LastAuthorizedStatus == 403 : result.IsSuccess &&
                     result.Value.State == (pending ? AzureLifecycleState.Pending : AzureLifecycleState.Applied)),
                     NativeFailure.ContractMismatch);
@@ -326,7 +326,7 @@ internal static class AzureNativeLifecycleEffects
                     {
                         SecretOutcome<AzureSecretBackup> result = await client.BackupSecretAsync(target, cancellation.Token);
                         if (result.IsSuccess) acquired = result.Value;
-                        probe.Contract(denied ? result.Status == SecretStatus.Denied && boundary.LastAuthorizedStatus == 403 :
+                        probe.Contract(denied ? result.Error?.Category == SecretErrorCategory.Denied && boundary.LastAuthorizedStatus == 403 :
                             result.IsSuccess, NativeFailure.ContractMismatch);
                     }
                     else
@@ -338,10 +338,10 @@ internal static class AzureNativeLifecycleEffects
                             _ => AzureSetSecretPrecondition.None
                         };
                         var result = await client.RestoreSecretBackupAsync(new(target, setupBackup!, condition), receipt, cancellation.Token);
-                        probe.Contract(rejected ? result.Status == SecretStatus.Unsupported && receipt.Evidence == DispatchEvidence.NotDispatched :
-                            denied ? result.Status == SecretStatus.Denied && boundary.LastAuthorizedStatus == 403 &&
+                        probe.Contract(rejected ? result.Error?.Category == SecretErrorCategory.Unsupported && receipt.Evidence == DispatchEvidence.NotDispatched :
+                            denied ? result.Error?.Category == SecretErrorCategory.Denied && boundary.LastAuthorizedStatus == 403 &&
                                 receipt.Evidence == DispatchEvidence.Rejected :
-                            boundary.Lose ? result.Status == SecretStatus.Unknown && receipt.Evidence == DispatchEvidence.PossiblyDispatched :
+                            boundary.Lose ? result.Error?.Category == SecretErrorCategory.Unknown && receipt.Evidence == DispatchEvidence.PossiblyDispatched :
                             result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied, NativeFailure.ContractMismatch);
                     }
                 }
@@ -515,23 +515,23 @@ internal static class AzureNativeLifecycleEffects
 
             async Task Invoke()
             {
-                SecretStatus status;
-                if (purge) status = (await client.PurgeDeletedSecretAsync(target, receipt, cancellation.Token)).Status;
+                ObservedCall status;
+                if (purge) status = (await client.PurgeDeletedSecretAsync(target, receipt, cancellation.Token)).ToObservation();
                 else
                 {
                     SecretOutcome<AzureLifecycleResult> result = delete ?
                         await client.StartDeleteSecretAsync(target, receipt, cancellation.Token) :
                         await client.StartRecoverDeletedSecretAsync(target, receipt, cancellation.Token);
-                    status = result.Status;
+                    status = result.ToObservation();
                     if (result.IsSuccess)
                         probe.Contract(result.Value.State == AzureLifecycleState.Pending &&
                             result.Value.Operation.Kind == (delete ? AzureLifecycleKind.Delete : AzureLifecycleKind.Recover),
                             NativeFailure.ContractMismatch);
                 }
-                probe.Contract(denied ? status == SecretStatus.Denied && boundary.LastAuthorizedStatus == 403 &&
+                probe.Contract(denied ? status == ObservedCall.Rejected(SecretErrorCategory.Denied) && boundary.LastAuthorizedStatus == 403 &&
                     receipt.Evidence == DispatchEvidence.Rejected :
-                    boundary.Lose ? status == SecretStatus.Unknown && receipt.Evidence == DispatchEvidence.PossiblyDispatched :
-                    status == SecretStatus.Success && receipt.Evidence == (purge ? DispatchEvidence.Applied : DispatchEvidence.Pending),
+                    boundary.Lose ? status == ObservedCall.Rejected(SecretErrorCategory.Unknown) && receipt.Evidence == DispatchEvidence.PossiblyDispatched :
+                    status == ObservedCall.Accepted && receipt.Evidence == (purge ? DispatchEvidence.Applied : DispatchEvidence.Pending),
                     NativeFailure.ContractMismatch);
             }
         }
@@ -623,7 +623,7 @@ internal static class AzureNativeLifecycleEffects
                     var target = new SecretReference(client.Authority, new AzureSecretAddress(selected));
                     SecretOutcome<AzureSecretMetadata> result = await client.GetDeletedSecretAsync(target, cancellation.Token);
                     if (definition.Key.Case == "denied-authority")
-                        probe.Contract(result.Status == SecretStatus.Denied && boundary.LastAuthorizedStatus == 403,
+                        probe.Contract(result.Error?.Category == SecretErrorCategory.Denied && boundary.LastAuthorizedStatus == 403,
                             NativeFailure.ContractMismatch);
                     else
                     {
@@ -640,7 +640,7 @@ internal static class AzureNativeLifecycleEffects
                 SecretOutcome<AzureNativeInventory> list = await client.GetDeletedSecretsAsync(
                     new AzureInventoryScope(client.Authority, pages, items), cancellation.Token);
                 if (definition.Key.Case == "denied-authority")
-                    probe.Contract(list.Status == SecretStatus.Denied && boundary.LastAuthorizedStatus == 403,
+                    probe.Contract(list.Error?.Category == SecretErrorCategory.Denied && boundary.LastAuthorizedStatus == 403,
                         NativeFailure.ContractMismatch);
                 else
                 {
@@ -796,11 +796,11 @@ internal static class AzureNativeLifecycleEffects
             try
             {
                 SecretOutcome<AzureSecretMetadata> result = await operation;
-                probe.Contract(rejected ? result.Status == SecretStatus.Unsupported &&
+                probe.Contract(rejected ? result.Error?.Category == SecretErrorCategory.Unsupported &&
                     receipt.Evidence == DispatchEvidence.NotDispatched :
-                    denied ? AzureKeyVaultClientEffects.DeniedMutationMatches(result.Status,
+                    denied ? AzureKeyVaultClientEffects.DeniedMutationMatches(result.ToObservation(),
                         boundary.LastAuthorizedStatus, receipt.Evidence) :
-                    boundary.Lose ? result.Status == SecretStatus.Unknown &&
+                    boundary.Lose ? result.Error?.Category == SecretErrorCategory.Unknown &&
                         receipt.Evidence == DispatchEvidence.PossiblyDispatched :
                     !boundary.Hold && result.IsSuccess && receipt.Evidence == DispatchEvidence.Applied,
                     NativeFailure.ContractMismatch);
@@ -1024,7 +1024,7 @@ internal static class AzureNativeLifecycleEffects
                             read.Material.Reveal() == material && read.Observation.Validity == validity,
                             NativeFailure.ContractMismatch);
                     }
-                    else probe.Contract(result.Status == SecretStatus.Denied && boundary.LastAuthorizedStatus == 403 &&
+                    else probe.Contract(result.Error?.Category == SecretErrorCategory.Denied && boundary.LastAuthorizedStatus == 403 &&
                         (definition.Key.Case == "denied-authority" || definition.Key.Variant != "version.exact.valid"),
                         NativeFailure.ContractMismatch);
                 }
@@ -1036,7 +1036,7 @@ internal static class AzureNativeLifecycleEffects
                     SecretOutcome<AzureNativeInventory> result = await client.GetSecretVersionsAsync(target,
                         new AzureInventoryScope(client.Authority, pages, items), cancellation.Token);
                     if (definition.Key.Case == "denied-authority")
-                        probe.Contract(result.Status == SecretStatus.Denied, NativeFailure.ContractMismatch);
+                        probe.Contract(result.Error?.Category == SecretErrorCategory.Denied, NativeFailure.ContractMismatch);
                     else
                     {
                         probe.Contract(result.IsSuccess, NativeFailure.ContractMismatch);

@@ -80,18 +80,18 @@ internal static class VaultAdministrationEffects
         string RuntimeSecretName, string RuntimeSecretSha256, Configuration Baseline,
         PrivateConnectionState BaselineConnectionState)
     {
-        [JsonIgnore] internal SecretStatus BaselineVaultStatus { get; init; }
-        [JsonIgnore] internal SecretStatus BaselineDeletedVaultStatus { get; init; }
-        [JsonIgnore] internal SecretStatus BaselineConnectionStatus { get; init; }
+        [JsonIgnore] internal ObservedCall BaselineVaultStatus { get; init; }
+        [JsonIgnore] internal ObservedCall BaselineDeletedVaultStatus { get; init; }
+        [JsonIgnore] internal ObservedCall BaselineConnectionStatus { get; init; }
         public override string ToString() => "[VaultLease]";
     }
     internal sealed record PolicyEffect(Guid PrincipalId, SecretPermission Permission,
-        SecretStatus IntendedStatus, SecretStatus DeniedStatus, string NativeRequestId)
+        ObservedCall IntendedStatus, ObservedCall DeniedStatus, string NativeRequestId)
     {
         public override string ToString() => "[PolicyEffect]";
     }
-    internal sealed record PrivateNetworkEffect(string ConnectionName, SecretStatus PrivateReadStatus,
-        SecretStatus PublicReadStatus, string NativeRequestId)
+    internal sealed record PrivateNetworkEffect(string ConnectionName, ObservedCall PrivateReadStatus,
+        ObservedCall PublicReadStatus, string NativeRequestId)
     {
         public override string ToString() => "[PrivateNetworkEffect]";
     }
@@ -135,11 +135,11 @@ internal static class VaultAdministrationEffects
         public override string ToString() => "[PrivateLinkRow]";
     }
     internal sealed record Measurement(Guid LeaseId, Guid Nonce, string ObserverIdentity, DateTimeOffset ObservedAt,
-        string VaultResourceId, [property: JsonRequired] SecretStatus VaultStatus,
-        [property: JsonRequired] SecretStatus DeletedVaultStatus,
+        string VaultResourceId, [property: JsonRequired] ObservedCall VaultStatus,
+        [property: JsonRequired] ObservedCall DeletedVaultStatus,
         [property: JsonRequired] Configuration? Configuration, Policy[] Policies,
         [property: JsonRequired] PrivateConnectionState ConnectionState,
-        [property: JsonRequired] SecretStatus ConnectionStatus, PolicyEffect[] PolicyEffects, PrivateNetworkEffect? NetworkEffect,
+        [property: JsonRequired] ObservedCall ConnectionStatus, PolicyEffect[] PolicyEffects, PrivateNetworkEffect? NetworkEffect,
         [property: JsonRequired] VaultRow[] Vaults,
         [property: JsonRequired] DeletedVaultRow[] DeletedVaults,
         [property: JsonRequired] ConnectionRow[] Connections,
@@ -148,7 +148,7 @@ internal static class VaultAdministrationEffects
     {
         public override string ToString() => "[VaultMeasurement]";
     }
-    internal sealed record Result(SecretStatus Status, ManagementOperation? Operation = null,
+    internal sealed record Result(ObservedCall Status, ManagementOperation? Operation = null,
         VaultObservation? Vault = null, DeletedVaultObservation? DeletedVault = null,
         PrivateConnectionObservation? Connection = null, AccessPolicyObservation? Policies = null,
         VaultNameAvailability? Name = null, ManagementInventory<VaultObservation>? Vaults = null,
@@ -271,7 +271,7 @@ internal static class VaultAdministrationEffects
         ValueTask<SecretOutcome<ManagementOperation>> RunCreateOrUpdateVaultAsync(FixtureSelector selector,
             VaultAdministration client, VaultScope scope, VaultConfiguration configuration,
             ManagementReceipt receipt, CancellationToken cancellationToken);
-        ValueTask<SecretStatus> CompleteCreateOrUpdateVaultAsync(FixtureSelector selector,
+        ValueTask<ProvisioningCheck> CompleteCreateOrUpdateVaultAsync(FixtureSelector selector,
             ManagementOperation originalHandle, CancellationToken cancellationToken);
     }
 
@@ -290,7 +290,7 @@ internal static class VaultAdministrationEffects
         ValueTask<SecretOutcome<ManagementOperation>> RunRecoverVaultAsync(FixtureSelector selector,
             VaultAdministration client, VaultScope scope, VaultConfiguration configuration,
             ManagementReceipt receipt, CancellationToken cancellationToken);
-        ValueTask<SecretStatus> CompleteRecoverVaultAsync(FixtureSelector selector,
+        ValueTask<ProvisioningCheck> CompleteRecoverVaultAsync(FixtureSelector selector,
             ManagementOperation originalHandle, CancellationToken cancellationToken);
     }
 
@@ -299,7 +299,7 @@ internal static class VaultAdministrationEffects
         ValueTask<SecretOutcome<ManagementOperation>> RunUpdatePrivateConnectionAsync(FixtureSelector selector,
             VaultAdministration client, PrivateConnectionScope scope, PrivateConnectionState state,
             ManagementReceipt receipt, CancellationToken cancellationToken);
-        ValueTask<SecretStatus> CompleteUpdatePrivateConnectionAsync(FixtureSelector selector,
+        ValueTask<ProvisioningCheck> CompleteUpdatePrivateConnectionAsync(FixtureSelector selector,
             ManagementOperation originalHandle, CancellationToken cancellationToken);
     }
 
@@ -308,7 +308,7 @@ internal static class VaultAdministrationEffects
         ValueTask<SecretOutcome<ManagementOperation>> RunDeletePrivateConnectionAsync(FixtureSelector selector,
             VaultAdministration client, PrivateConnectionScope scope, ManagementReceipt receipt,
             CancellationToken cancellationToken);
-        ValueTask<SecretStatus> CompleteDeletePrivateConnectionAsync(FixtureSelector selector,
+        ValueTask<ProvisioningCheck> CompleteDeletePrivateConnectionAsync(FixtureSelector selector,
             ManagementOperation originalHandle, CancellationToken cancellationToken);
     }
 
@@ -371,9 +371,9 @@ internal static class VaultAdministrationEffects
                     new(lease.Facts.LeaseId, selector.Nonce, "baseline-before-dispatch", subscription.SubscriptionId),
                     token).ConfigureAwait(false);
                 ValidateMeasurement(baseline, lease, vault, subscription);
-                ManagementAdmission.Require(baseline.VaultStatus == SecretStatus.Success &&
-                    baseline.DeletedVaultStatus == SecretStatus.Absent && baseline.Configuration is not null &&
-                    baseline.ConnectionStatus == SecretStatus.Unknown &&
+                ManagementAdmission.Require(baseline.VaultStatus == ObservedCall.Accepted &&
+                    baseline.DeletedVaultStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && baseline.Configuration is not null &&
+                    baseline.ConnectionStatus == ObservedCall.Rejected(SecretErrorCategory.Unknown) &&
                     baseline.ConnectionState == PrivateConnectionState.Unknown,
                     NativeFailure.ObserverUnavailable);
                 if (operation is "ListVaultsAsync.ResourceGroup" or "ListVaultsAsync.Subscription")
@@ -407,12 +407,12 @@ internal static class VaultAdministrationEffects
                     new(lease.Facts.LeaseId, selector.Nonce, "baseline-before-dispatch", subscription.SubscriptionId),
                     token).ConfigureAwait(false);
                 ValidateMeasurement(baseline, lease, vault, subscription);
-                ManagementAdmission.Require(baseline.VaultStatus == SecretStatus.Absent &&
-                    baseline.DeletedVaultStatus == SecretStatus.Success && baseline.Configuration is null &&
+                ManagementAdmission.Require(baseline.VaultStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) &&
+                    baseline.DeletedVaultStatus == ObservedCall.Accepted && baseline.Configuration is null &&
                     baseline.Policies.Length == 0 && baseline.DeletedVaults.Length == 1 &&
                     baseline.Vaults.Length == 0 && baseline.Connections.Length == 0 && baseline.PrivateLinks.Length == 0 &&
                     baseline.PolicyEffects.Length == 0 && baseline.NetworkEffect is null && baseline.NameAvailable is null &&
-                    baseline.ConnectionStatus == SecretStatus.Unknown &&
+                    baseline.ConnectionStatus == ObservedCall.Rejected(SecretErrorCategory.Unknown) &&
                     baseline.ConnectionState == PrivateConnectionState.Unknown,
                     NativeFailure.ObserverUnavailable);
                 baselineObservedAt = baseline.ObservedAt;
@@ -431,14 +431,14 @@ internal static class VaultAdministrationEffects
                     new(lease.Facts.LeaseId, selector.Nonce, "baseline-before-dispatch", subscription.SubscriptionId),
                     token).ConfigureAwait(false);
                 ValidateMeasurement(baseline, lease, vault, subscription);
-                ManagementAdmission.Require(baseline.VaultStatus == SecretStatus.Success &&
-                    baseline.DeletedVaultStatus == SecretStatus.Absent && baseline.Configuration is not null &&
+                ManagementAdmission.Require(baseline.VaultStatus == ObservedCall.Accepted &&
+                    baseline.DeletedVaultStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && baseline.Configuration is not null &&
                     SameConfiguration(baseline.Configuration, lease.Baseline) &&
                     SamePolicies(baseline.Policies, baseline.Configuration.Policies) &&
                     baseline.Vaults.Length == 0 && baseline.DeletedVaults.Length == 0 &&
                     baseline.Connections.Length == 0 && baseline.PrivateLinks.Length == 0 &&
                     baseline.PolicyEffects.Length == 0 && baseline.NetworkEffect is null &&
-                    baseline.NameAvailable == false && baseline.ConnectionStatus == SecretStatus.Unknown &&
+                    baseline.NameAvailable == false && baseline.ConnectionStatus == ObservedCall.Rejected(SecretErrorCategory.Unknown) &&
                     baseline.ConnectionState == PrivateConnectionState.Unknown,
                     NativeFailure.ObserverUnavailable);
                 baselineObservedAt = baseline.ObservedAt;
@@ -458,12 +458,12 @@ internal static class VaultAdministrationEffects
                     new(lease.Facts.LeaseId, selector.Nonce, "baseline-before-dispatch", subscription.SubscriptionId),
                     token).ConfigureAwait(false);
                 ValidateMeasurement(baseline, lease, vault, subscription);
-                ManagementAdmission.Require(baseline.VaultStatus == SecretStatus.Success &&
-                    baseline.DeletedVaultStatus == SecretStatus.Absent && baseline.Configuration is not null &&
+                ManagementAdmission.Require(baseline.VaultStatus == ObservedCall.Accepted &&
+                    baseline.DeletedVaultStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && baseline.Configuration is not null &&
                     SameConfiguration(baseline.Configuration, lease.Baseline) &&
                     SamePolicies(baseline.Policies, baseline.Configuration.Policies) &&
                     baseline.Configuration.PublicNetworkAccess && !baseline.Configuration.PurgeProtection &&
-                    baseline.ConnectionStatus == SecretStatus.Success &&
+                    baseline.ConnectionStatus == ObservedCall.Accepted &&
                     baseline.ConnectionState == PrivateConnectionState.Pending && baseline.Connections.Length == 1 &&
                     baseline.Connections[0].Name == connection!.ConnectionName &&
                     baseline.Connections[0].State == PrivateConnectionState.Pending &&
@@ -475,8 +475,8 @@ internal static class VaultAdministrationEffects
                         baseline.PrivateLinks[0].RequiredZoneNames is not null) &&
                     baseline.NetworkEffect is
                     {
-                        PrivateReadStatus: SecretStatus.Denied,
-                        PublicReadStatus: SecretStatus.Success
+                        PrivateReadStatus: { IsSuccess: false, FailureCategory: SecretErrorCategory.Denied },
+                        PublicReadStatus: { IsSuccess: true, FailureCategory: null }
                     } network &&
                     network.ConnectionName == connection.ConnectionName && !string.IsNullOrWhiteSpace(network.NativeRequestId),
                     NativeFailure.ObserverUnavailable);
@@ -497,10 +497,10 @@ internal static class VaultAdministrationEffects
                     token).ConfigureAwait(false);
                 ValidateMeasurement(baseline, lease, vault, subscription);
                 baselineObservedAt = baseline.ObservedAt;
-                ManagementAdmission.Require(baseline.VaultStatus is SecretStatus.Success or SecretStatus.Absent &&
-                    baseline.DeletedVaultStatus is SecretStatus.Success or SecretStatus.Absent &&
-                    baseline.ConnectionStatus is SecretStatus.Success or SecretStatus.Absent &&
-                    (baseline.VaultStatus != SecretStatus.Success || baseline.Configuration is not null),
+                ManagementAdmission.Require(baseline.VaultStatus is { IsSuccess: true, FailureCategory: null } or { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent } &&
+                    baseline.DeletedVaultStatus is { IsSuccess: true, FailureCategory: null } or { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent } &&
+                    baseline.ConnectionStatus is { IsSuccess: true, FailureCategory: null } or { IsSuccess: false, FailureCategory: SecretErrorCategory.Absent } &&
+                    (baseline.VaultStatus != ObservedCall.Accepted || baseline.Configuration is not null),
                     NativeFailure.ObserverUnavailable);
                 lease = lease with
                 {
@@ -548,7 +548,7 @@ internal static class VaultAdministrationEffects
             }
             catch (ArgumentException) when (definition.Key.Variant == "purgeProtection.false.rejected")
             {
-                result = new(SecretStatus.Invalid);
+                result = new(ObservedCall.Rejected(SecretErrorCategory.Invalid));
             }
             Measurement measured = await service.PostAsync<ObserveLease, Measurement>("vault/observe",
                 new(lease.Facts.LeaseId, selector.Nonce, "post-operation", subscription.SubscriptionId), token).ConfigureAwait(false);
@@ -557,7 +557,7 @@ internal static class VaultAdministrationEffects
                 NativeFailure.ObserverUnavailable);
             if (rejected)
             {
-                ManagementAdmission.Require(result?.Status == SecretStatus.Invalid && !boundary.IsCompleted &&
+                ManagementAdmission.Require(result?.Status == ObservedCall.Rejected(SecretErrorCategory.Invalid) && !boundary.IsCompleted &&
                     receipt?.Evidence == DispatchEvidence.NotDispatched &&
                     measured.Configuration is not null && SameConfiguration(measured.Configuration, lease.Baseline) &&
                     measured.ConnectionState == lease.BaselineConnectionState, NativeFailure.ContractMismatch);
@@ -565,35 +565,35 @@ internal static class VaultAdministrationEffects
             else if (definition.Key.Case == "cancellation-boundary")
                 ManagementAdmission.Require(canceled && boundary.IsCompletedSuccessfully, NativeFailure.ContractMismatch);
             else if (definition.Key.Case == "lost-response-no-replay")
-                ManagementAdmission.Require(result?.Status == SecretStatus.Unknown && boundary.IsCompletedSuccessfully,
+                ManagementAdmission.Require(result?.Status == ObservedCall.Rejected(SecretErrorCategory.Unknown) && boundary.IsCompletedSuccessfully,
                     NativeFailure.ContractMismatch);
             else if (definition.Key.Case == "denied-authority")
-                ManagementAdmission.Require(result?.Status == SecretStatus.Denied, NativeFailure.ContractMismatch);
+                ManagementAdmission.Require(result?.Status == ObservedCall.Rejected(SecretErrorCategory.Denied), NativeFailure.ContractMismatch);
             else
             {
-                ManagementAdmission.Require(result?.Status == SecretStatus.Success, NativeFailure.ContractMismatch);
+                ManagementAdmission.Require(result?.Status == ObservedCall.Accepted, NativeFailure.ContractMismatch);
                 if (result!.Operation is { } lro)
                 {
                     if (definition.Key.Variant == "lro.started")
                         ManagementAdmission.Require(lro.State == NativeProvisioningState.Pending, NativeFailure.ContractMismatch);
                     if (operation == "CreateOrUpdateVaultAsync" && createSelectedInvocation is not null)
                         ManagementAdmission.Require(await createSelectedInvocation.CompleteCreateOrUpdateVaultAsync(
-                            selector, lro, token).ConfigureAwait(false) == SecretStatus.Success,
+                            selector, lro, token).ConfigureAwait(false) is { IsSuccess: true, Value: NativeProvisioningState.Succeeded },
                             NativeFailure.ContractMismatch);
                     else if (operation == "RecoverVaultAsync" && recoverSelectedInvocation is not null)
                         ManagementAdmission.Require(await recoverSelectedInvocation.CompleteRecoverVaultAsync(
-                            selector, lro, token).ConfigureAwait(false) == SecretStatus.Success,
+                            selector, lro, token).ConfigureAwait(false) is { IsSuccess: true, Value: NativeProvisioningState.Succeeded },
                             NativeFailure.ContractMismatch);
                     else if (operation == "UpdatePrivateConnectionAsync" && privateConnectionUpdateSelectedInvocation is not null)
                         ManagementAdmission.Require(await privateConnectionUpdateSelectedInvocation.CompleteUpdatePrivateConnectionAsync(
-                            selector, lro, token).ConfigureAwait(false) == SecretStatus.Success,
+                            selector, lro, token).ConfigureAwait(false) is { IsSuccess: true, Value: NativeProvisioningState.Succeeded },
                             NativeFailure.ContractMismatch);
                     else if (operation == "DeletePrivateConnectionAsync" && privateConnectionDeleteSelectedInvocation is not null)
                         ManagementAdmission.Require(await privateConnectionDeleteSelectedInvocation.CompleteDeletePrivateConnectionAsync(
-                            selector, lro, token).ConfigureAwait(false) == SecretStatus.Success,
+                            selector, lro, token).ConfigureAwait(false) is { IsSuccess: true, Value: NativeProvisioningState.Succeeded },
                             NativeFailure.ContractMismatch);
                     else if (definition.Key.Variant == "lro.completed")
-                        ManagementAdmission.Require(await lro.CheckStatusAsync(token).ConfigureAwait(false) == SecretStatus.Success,
+                        ManagementAdmission.Require(await lro.CheckStatusAsync(token).ConfigureAwait(false) is { IsSuccess: true, Value: NativeProvisioningState.Succeeded },
                             NativeFailure.ContractMismatch);
                 }
                 MatchResult(result, measured, vault, input.MaximumItems);
@@ -615,7 +615,7 @@ internal static class VaultAdministrationEffects
                 await RoleAdministrationEffects.CheckReadAsync(new(uri, env.Credential(NativeIdentityRole.Runtime), runtimeTransport),
                     lease.RuntimeSecretName, lease.RuntimeSecretSha256, runtimeWitness.IntendedStatus, token).ConfigureAwait(false);
                 await RoleAdministrationEffects.CheckReadAsync(new(uri, env.Credential(NativeIdentityRole.Denied), runtimeTransport),
-                    lease.RuntimeSecretName, lease.RuntimeSecretSha256, SecretStatus.Denied, token).ConfigureAwait(false);
+                    lease.RuntimeSecretName, lease.RuntimeSecretSha256, ObservedCall.Rejected(SecretErrorCategory.Denied), token).ConfigureAwait(false);
             }
             // Private-network calls are measured by the separately owned observer;
             // a workstation read is not substituted for that network boundary.
@@ -722,21 +722,21 @@ internal static class VaultAdministrationEffects
                             ? await client.RecoverVaultAsync(vault, originalConfiguration, receipt!, token).ConfigureAwait(false)
                             : await recoverSelectedInvocation.RunRecoverVaultAsync(selector, client, vault,
                                 originalConfiguration, receipt!, token).ConfigureAwait(false);
-                    return new(outcome.Status, outcome.IsSuccess ? outcome.Value : null);
+                    return new(outcome.ToObservation(), outcome.IsSuccess ? outcome.Value : null);
                 }
             case "DeleteVaultAsync":
                 {
                     var o = deleteSelectedInvocation is null
                         ? await client.DeleteVaultAsync(vault, receipt!, token).ConfigureAwait(false)
                         : await deleteSelectedInvocation.RunDeleteVaultAsync(selector, client, vault, receipt!, token).ConfigureAwait(false);
-                    return new(o.Status, o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), o.IsSuccess ? o.Value : null);
                 }
             case "PurgeDeletedVaultAsync":
                 {
                     var o = purgeSelectedInvocation is null
                         ? await client.PurgeDeletedVaultAsync(deleted, receipt!, token).ConfigureAwait(false)
                         : await purgeSelectedInvocation.RunPurgeDeletedVaultAsync(selector, client, deleted, receipt!, token).ConfigureAwait(false);
-                    return new(o.Status, o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), o.IsSuccess ? o.Value : null);
                 }
             case "UpdatePrivateConnectionAsync":
                 {
@@ -745,7 +745,7 @@ internal static class VaultAdministrationEffects
                         ? await client.UpdatePrivateConnectionAsync(connection!, state, receipt!, token).ConfigureAwait(false)
                         : await privateConnectionUpdateSelectedInvocation.RunUpdatePrivateConnectionAsync(
                             selector, client, connection!, state, receipt!, token).ConfigureAwait(false);
-                    return new(o.Status, o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), o.IsSuccess ? o.Value : null);
                 }
             case "DeletePrivateConnectionAsync":
                 {
@@ -753,7 +753,7 @@ internal static class VaultAdministrationEffects
                         ? await client.DeletePrivateConnectionAsync(connection!, receipt!, token).ConfigureAwait(false)
                         : await privateConnectionDeleteSelectedInvocation.RunDeletePrivateConnectionAsync(
                             selector, client, connection!, receipt!, token).ConfigureAwait(false);
-                    return new(o.Status, o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), o.IsSuccess ? o.Value : null);
                 }
             case "UpdateSettingsAsync":
                 {
@@ -764,7 +764,7 @@ internal static class VaultAdministrationEffects
                         ? await client.UpdateSettingsAsync(vault, patch, receipt!, token).ConfigureAwait(false)
                         : await selectedInvocation.RunUpdateSettingsAsync(selector, client, vault, patch,
                             receipt!, token).ConfigureAwait(false);
-                    return new(o.Status, Vault: o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), Vault: o.IsSuccess ? o.Value : null);
                 }
             case "ChangeAccessPoliciesAsync":
                 {
@@ -773,28 +773,28 @@ internal static class VaultAdministrationEffects
                         ? await client.ChangeAccessPoliciesAsync(vault, change, selectedPolicies, receipt!, token).ConfigureAwait(false)
                         : await selectedInvocation.RunChangeAccessPoliciesAsync(selector, client, vault, change, selectedPolicies,
                             receipt!, token).ConfigureAwait(false);
-                    return new(o.Status, Policies: o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), Policies: o.IsSuccess ? o.Value : null);
                 }
             case "GetVaultAsync":
                 {
                     var o = readSelectedInvocation is null
                         ? await client.GetVaultAsync(vault, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunGetVaultAsync(selector, client, vault, token).ConfigureAwait(false);
-                    return new(o.Status, Vault: o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), Vault: o.IsSuccess ? o.Value : null);
                 }
             case "GetDeletedVaultAsync":
                 {
                     var o = readSelectedInvocation is null
                         ? await client.GetDeletedVaultAsync(deleted, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunGetDeletedVaultAsync(selector, client, deleted, token).ConfigureAwait(false);
-                    return new(o.Status, DeletedVault: o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), DeletedVault: o.IsSuccess ? o.Value : null);
                 }
             case "GetPrivateConnectionAsync":
                 {
                     var o = readSelectedInvocation is null
                         ? await client.GetPrivateConnectionAsync(connection!, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunGetPrivateConnectionAsync(selector, client, connection!, token).ConfigureAwait(false);
-                    return new(o.Status, Connection: o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), Connection: o.IsSuccess ? o.Value : null);
                 }
             case "CheckNameAvailabilityAsync":
                 {
@@ -802,7 +802,7 @@ internal static class VaultAdministrationEffects
                         ? await client.CheckNameAvailabilityAsync(vault.ResourceGroup.Subscription, vault.VaultName, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunCheckNameAvailabilityAsync(selector, client,
                             vault.ResourceGroup.Subscription, vault.VaultName, token).ConfigureAwait(false);
-                    return new(o.Status, Name: o.IsSuccess ? o.Value : null);
+                    return new(o.ToObservation(), Name: o.IsSuccess ? o.Value : null);
                 }
             case "ListVaultsAsync.ResourceGroup":
                 {
@@ -810,7 +810,7 @@ internal static class VaultAdministrationEffects
                         ? await client.ListVaultsByResourceGroupAsync(vault.ResourceGroup, limits, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunListVaultsResourceGroupAsync(selector, client,
                             vault.ResourceGroup, limits, token).ConfigureAwait(false);
-                    return new(o.Status, Vaults: o);
+                    return new(o.ToObservation(), Vaults: o);
                 }
             case "ListVaultsAsync.Subscription":
                 {
@@ -818,7 +818,7 @@ internal static class VaultAdministrationEffects
                         ? await client.ListVaultsBySubscriptionAsync(vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunListVaultsSubscriptionAsync(selector, client,
                             vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false);
-                    return new(o.Status, Vaults: o);
+                    return new(o.ToObservation(), Vaults: o);
                 }
             case "ListDeletedVaultsAsync":
                 {
@@ -826,7 +826,7 @@ internal static class VaultAdministrationEffects
                         ? await client.ListDeletedVaultsAsync(vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunListDeletedVaultsAsync(selector, client,
                             vault.ResourceGroup.Subscription, limits, token).ConfigureAwait(false);
-                    return new(o.Status, DeletedVaults: o);
+                    return new(o.ToObservation(), DeletedVaults: o);
                 }
             case "ListPrivateConnectionsAsync":
                 {
@@ -834,7 +834,7 @@ internal static class VaultAdministrationEffects
                         ? await client.ListPrivateConnectionsAsync(vault, limits, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunListPrivateConnectionsAsync(selector, client, vault, limits, token)
                             .ConfigureAwait(false);
-                    return new(o.Status, Connections: o);
+                    return new(o.ToObservation(), Connections: o);
                 }
             case "ListPrivateLinkResourcesAsync":
                 {
@@ -842,7 +842,7 @@ internal static class VaultAdministrationEffects
                         ? await client.ListPrivateLinkResourcesAsync(vault, limits, token).ConfigureAwait(false)
                         : await readSelectedInvocation.RunListPrivateLinkResourcesAsync(selector, client, vault, limits, token)
                             .ConfigureAwait(false);
-                    return new(o.Status, Links: o);
+                    return new(o.ToObservation(), Links: o);
                 }
             default: throw new NativeCaseFailureException("contract-mismatch");
         }
@@ -872,7 +872,7 @@ internal static class VaultAdministrationEffects
                 v.EnableRbacAuthorization == c.Rbac && v.EnablePurgeProtection == c.PurgeProtection &&
                 v.RetentionDays == c.RetentionDays, NativeFailure.ContractMismatch);
         if (r.DeletedVault is { } d)
-            ManagementAdmission.Require(d.Scope.VaultName == vault.VaultName && m.DeletedVaultStatus == SecretStatus.Success &&
+            ManagementAdmission.Require(d.Scope.VaultName == vault.VaultName && m.DeletedVaultStatus == ObservedCall.Accepted &&
                 d.Scope.Subscription.SubscriptionId == vault.ResourceGroup.Subscription.SubscriptionId &&
                 d.DeletedOn is not null && d.ScheduledPurgeOn > d.DeletedOn &&
                 m.DeletedVaults is [var row] && row.Matches(d), NativeFailure.ContractMismatch);
@@ -947,19 +947,19 @@ internal static class VaultAdministrationEffects
     {
         bool valid = operation switch
         {
-            "CreateOrUpdateVaultAsync" => lease.BaselineVaultStatus == SecretStatus.Absent ||
-                lease.BaselineVaultStatus == SecretStatus.Success && !SameConfiguration(lease.Baseline, selected),
-            "RecoverVaultAsync" => lease.BaselineVaultStatus == SecretStatus.Absent &&
-                lease.BaselineDeletedVaultStatus == SecretStatus.Success,
-            "DeleteVaultAsync" => lease.BaselineVaultStatus == SecretStatus.Success,
-            "PurgeDeletedVaultAsync" => lease.BaselineDeletedVaultStatus == SecretStatus.Success,
-            "UpdateSettingsAsync" => lease.BaselineVaultStatus == SecretStatus.Success &&
+            "CreateOrUpdateVaultAsync" => lease.BaselineVaultStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) ||
+                lease.BaselineVaultStatus == ObservedCall.Accepted && !SameConfiguration(lease.Baseline, selected),
+            "RecoverVaultAsync" => lease.BaselineVaultStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) &&
+                lease.BaselineDeletedVaultStatus == ObservedCall.Accepted,
+            "DeleteVaultAsync" => lease.BaselineVaultStatus == ObservedCall.Accepted,
+            "PurgeDeletedVaultAsync" => lease.BaselineDeletedVaultStatus == ObservedCall.Accepted,
+            "UpdateSettingsAsync" => lease.BaselineVaultStatus == ObservedCall.Accepted &&
                 (lease.Baseline.Rbac != selected.Rbac || lease.Baseline.PurgeProtection != selected.PurgeProtection ||
                     lease.Baseline.PublicNetworkAccess != selected.PublicNetworkAccess),
-            "UpdatePrivateConnectionAsync" => lease.BaselineConnectionStatus == SecretStatus.Success &&
+            "UpdatePrivateConnectionAsync" => lease.BaselineConnectionStatus == ObservedCall.Accepted &&
                 lease.BaselineConnectionState != Enum.Parse<PrivateConnectionState>(variant.Split('.')[1]),
-            "DeletePrivateConnectionAsync" => lease.BaselineConnectionStatus == SecretStatus.Success,
-            "ChangeAccessPoliciesAsync" => lease.BaselineVaultStatus == SecretStatus.Success && policies.Length > 0 &&
+            "DeletePrivateConnectionAsync" => lease.BaselineConnectionStatus == ObservedCall.Accepted,
+            "ChangeAccessPoliciesAsync" => lease.BaselineVaultStatus == ObservedCall.Accepted && policies.Length > 0 &&
                 policies.All(p => change switch
                 {
                     AccessPolicyChange.Add => lease.Baseline.Policies.All(q => !SamePolicyKey(p, q)),
@@ -982,7 +982,7 @@ internal static class VaultAdministrationEffects
             ManagementAdmission.Require(m.VaultStatus == lease.BaselineVaultStatus &&
                 m.DeletedVaultStatus == lease.BaselineDeletedVaultStatus &&
                 m.ConnectionStatus == lease.BaselineConnectionStatus &&
-                (lease.BaselineVaultStatus == SecretStatus.Absent ? m.Configuration is null :
+                (lease.BaselineVaultStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) ? m.Configuration is null :
                     m.Configuration is { } c && SameConfiguration(c, lease.Baseline)) &&
                 SamePolicies(m.Policies, lease.Baseline.Policies) &&
                 m.ConnectionState == lease.BaselineConnectionState, NativeFailure.EffectMismatch);
@@ -992,15 +992,15 @@ internal static class VaultAdministrationEffects
         {
             case "CreateOrUpdateVaultAsync":
             case "RecoverVaultAsync":
-                ManagementAdmission.Require(m.VaultStatus == SecretStatus.Success && m.Configuration is { } c &&
+                ManagementAdmission.Require(m.VaultStatus == ObservedCall.Accepted && m.Configuration is { } c &&
                     SameConfiguration(c, selected), NativeFailure.EffectMismatch);
                 break;
             case "DeleteVaultAsync":
-                ManagementAdmission.Require(m.VaultStatus == SecretStatus.Absent && m.DeletedVaultStatus == SecretStatus.Success,
+                ManagementAdmission.Require(m.VaultStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && m.DeletedVaultStatus == ObservedCall.Accepted,
                     NativeFailure.EffectMismatch);
                 break;
             case "PurgeDeletedVaultAsync":
-                ManagementAdmission.Require(m.VaultStatus == SecretStatus.Absent && m.DeletedVaultStatus == SecretStatus.Absent,
+                ManagementAdmission.Require(m.VaultStatus == ObservedCall.Rejected(SecretErrorCategory.Absent) && m.DeletedVaultStatus == ObservedCall.Rejected(SecretErrorCategory.Absent),
                     NativeFailure.EffectMismatch);
                 break;
             case "UpdateSettingsAsync":
@@ -1028,10 +1028,10 @@ internal static class VaultAdministrationEffects
                     {
                         PolicyEffect? witness = m.PolicyEffects.SingleOrDefault(e => e.PrincipalId == policy.PrincipalId &&
                             e.Permission == permission);
-                        SecretStatus expected = change != AccessPolicyChange.Remove && policy.Permissions.Contains(permission)
-                            ? SecretStatus.Success : SecretStatus.Denied;
+                        ObservedCall expected = change != AccessPolicyChange.Remove && policy.Permissions.Contains(permission)
+                            ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Denied);
                         ManagementAdmission.Require(witness is not null && witness.IntendedStatus == expected &&
-                            witness.DeniedStatus == SecretStatus.Denied && !string.IsNullOrWhiteSpace(witness.NativeRequestId),
+                            witness.DeniedStatus == ObservedCall.Rejected(SecretErrorCategory.Denied) && !string.IsNullOrWhiteSpace(witness.NativeRequestId),
                             NativeFailure.EffectMismatch);
                     }
                 }
@@ -1044,17 +1044,17 @@ internal static class VaultAdministrationEffects
                 PrivateNetworkEffect network = m.NetworkEffect ?? throw new NativeCaseFailureException("observer-unavailable");
                 ManagementAdmission.Require(!string.IsNullOrWhiteSpace(network.NativeRequestId) &&
                     network.PrivateReadStatus == (m.ConnectionState == PrivateConnectionState.Approved &&
-                        operation != "DeletePrivateConnectionAsync" ? SecretStatus.Success : SecretStatus.Denied),
+                        operation != "DeletePrivateConnectionAsync" ? ObservedCall.Accepted : ObservedCall.Rejected(SecretErrorCategory.Denied)),
                     NativeFailure.EffectMismatch);
                 if (operation == "DeletePrivateConnectionAsync")
-                    ManagementAdmission.Require(m.ConnectionStatus == SecretStatus.Absent, NativeFailure.EffectMismatch);
+                    ManagementAdmission.Require(m.ConnectionStatus == ObservedCall.Rejected(SecretErrorCategory.Absent), NativeFailure.EffectMismatch);
                 if (operation == "UpdatePrivateConnectionAsync")
                     ManagementAdmission.Require(m.ConnectionState == Enum.Parse<PrivateConnectionState>(variant.Split('.')[1]),
                         NativeFailure.EffectMismatch);
                 break;
             default:
-                ManagementAdmission.Require(m.VaultStatus == SecretStatus.Success ||
-                    m.DeletedVaultStatus == SecretStatus.Success, NativeFailure.EffectMismatch);
+                ManagementAdmission.Require(m.VaultStatus == ObservedCall.Accepted ||
+                    m.DeletedVaultStatus == ObservedCall.Accepted, NativeFailure.EffectMismatch);
                 break;
         }
     }
