@@ -26,35 +26,39 @@
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Access/RoleAdministration.cs",
-      "sha256": "146130aeb8ca109125725f6808cdfc4ae22efc1f5b43e4dd8cedb8d21644bb77"
+      "sha256": "b351454f924d81f252f60c8494ad443af2fe3da13a54ff7d4a88103ada4a236f"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Access/Scopes.cs",
-      "sha256": "3e2cc922112c7cc46399471ef7bbbe21e62551bec2a4fc65b8d726c041d252dd"
+      "sha256": "13be71f2943ada871598a7fc1750513561798b8f6ac19569330b3e67aabb8978"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Audit/AuditDiagnostics.cs",
-      "sha256": "93f6a8942648044a2ed42435d4cb6741d60151c13f5de30706838deedc9cf22c"
+      "sha256": "6a835a6aefaba1969635865c6e4b23ba63c3c2d14136643e669810228869fdec"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Internal/ArmCallTarget.cs",
-      "sha256": "84eaa365b7d409f569e8a823c413b17bf184fbbe6259d2b1eb1a375ea96e1394"
+      "sha256": "02f9cf0a5b16ca97eca1c6c7a40eb3c6705920ec32ab452a1646608eab1e1f8d"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Internal/AzureCallPipeline.cs",
-      "sha256": "c0bd9f1c6fdd6f1f4d71ecbb6ab5cd048e5c48989bc44b3e44b6b8e02d878134"
+      "sha256": "f8aa6ffbdc44c3672ce2be6e8d9f57249497b8d9e9b958b9c85ae15fa434ef9b"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Internal/AzureManagementDiagnostics.cs",
-      "sha256": "e890cf7569ff3b3adbb1cf38f3f97a57b042fe96a4874b2234cf3b9ca20be570"
+      "sha256": "b8c0e1169fa7e3ab53d841bd32c401057dae5d37feef8899183928602feb1828"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Internal/ControlledTransport.cs",
-      "sha256": "90992163d0bcf86da7d1862fe61ab19ecfe983151f52b67f34f15d147c6121a4"
+      "sha256": "06a30cc534e1f6388a454672ee59e1e9470dbab3d73fabfe3d21823ed7dc0d56"
+    },
+    {
+      "file": "src/SecretKit.AzureKeyVault.Management/Internal/ManagementDeadline.cs",
+      "sha256": "2e89e284b18202a5f7b402c09136e20206c80f800da05b74b00c5d950b1e7184"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Internal/ManagementOperation.cs",
-      "sha256": "4a2dc7db6bab5f76231a3a2ba88b0562f7e416f58fe33e65e0db95804294c082"
+      "sha256": "ccd1e16519b78e7b2caaecc141a1a18ef93ab8cea20a9881d2f66198f8201dd3"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Internal/OperationSupport.cs",
@@ -62,7 +66,7 @@
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Notifications/NotificationAdministration.cs",
-      "sha256": "492aa278aa3cf923289d716ba513dba8823bd8fd3f1281657f3cff3dcdf7c2fa"
+      "sha256": "abd35def9708e1bdfa826aaab926c9bac2831ecb41dd818629aef04724b6c78e"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Notifications/NotificationModels.cs",
@@ -106,15 +110,15 @@
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Vaults/SubscriptionAdministration.cs",
-      "sha256": "8b7e853606930d743142fe77552dbfd181d970f150fd472e5ef709842d31d5d0"
+      "sha256": "e1a53cab14fe088cb25c9238182097db2cc394c8a19a3162651381eae7d906d2"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Vaults/SubscriptionObservation.cs",
-      "sha256": "1b92b8b75205e941f3e2e1a736f384c5b2948f0d7e56c3390a39df93b877a8db"
+      "sha256": "79a109912ab741f5ee64d23c29cabfbb6cac15b081e263b230db358239d2e564"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultAdministration.cs",
-      "sha256": "2de3ab9f1f9814747284472bb079e174b55ba9ae81aaca4a29fcec51aa6b3f36"
+      "sha256": "2859f5ffb45047f1ec7ff4574569f7d70c18a273c89740bdea554b6a0815b1c9"
     },
     {
       "file": "src/SecretKit.AzureKeyVault.Management/Vaults/VaultConfiguration.cs",
@@ -142,55 +146,55 @@
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureClientLifetime.cs",
-      "sha256": "f1a93fa7bf0ca24e98698ea9c492544a0cb242d3400fdd350d2ee6a685843f3f"
+      "sha256": "f16764a565292a260dfa16b4e39ae85edab9509029014b8528dcd61331cbd29d"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureClientOperations.cs",
-      "sha256": "5a1feddee406529cd8801e3d40b939a4a6e29da3d84b10bd61cfa74e37111b8f"
+      "sha256": "4948888d014d8c4b71ab65ebfbf3ca83d239f78c48fd9ad60b32f459a3fd56c0"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureDiagnostics.cs",
-      "sha256": "c9482a8884213633e35006ae57d106fe47852ff23919bf64038e4a48498e86d5"
+      "sha256": "c5630fed8c67ba4e5e126b02a4adc5a18130930aa2c8e2c575ed26b4b50feb85"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureEmptyTagsPolicy.cs",
-      "sha256": "a88cea9aceb681573c648df96a8a79b51d7514f4a39e6269d80c55a1c6c8203d"
+      "sha256": "9cc6601540f0f565e1e6372ce12cef1ad080ca43e5bc9fa29091a7bbd8396197"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureFailureClassification.cs",
-      "sha256": "fd9a4ba7c4dfae3da03593ba5ea1690da1b4ccd5ef62dfe1a59f306e1bc5a737"
+      "sha256": "63f03c06c604bb60bd89280a090ef84e15203e57f2c42ddeacbbc50d10d71e26"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureMutationContext.cs",
-      "sha256": "77ddca3dc32134ef3b48484ecc7cb448d0f71a2f44fab19ae13a872a9f8e5af6"
+      "sha256": "d110045501d8d0fa8cd8e439f6f2e93a79d8eb498f2fb1485d1335d6deeeb364"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureMutationCoordinator.cs",
-      "sha256": "d491779994072bc967eaf942d712eb2f28cd4f6b264b4566b60fe4f68c1c35f8"
+      "sha256": "bc81bd7d11a99da275a6110391989d91474fdab04183f56b3cdfa190dca40073"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureOperationFailure.cs",
-      "sha256": "574b7bfba422ada03276c03417c8619673e98dcc8fd2677c3daecc437d3a9a6c"
+      "sha256": "9e1ce19a44716ac33e57957c4d2f2f1c3bac6730abcb49732d7877328878f840"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureOriginTransport.cs",
-      "sha256": "8801eb9021028ebf7ca2c528bafb575204f62cbde0e78b2ded92da94d2525350"
+      "sha256": "532b05266e853cedc37407f1d3b928e6b882d89f5af3193a1f40e1ff82fa9138"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureReadEvidence.cs",
-      "sha256": "9a8fe93a51075a47354f70af413f815871339f8171fcd794fa0b9a90107c0b57"
+      "sha256": "ef73f97957e867e9dd6e0be4ca616a7e58453963239abd592f95a864786b95de"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Internal/AzureSecretCoordinates.cs",
-      "sha256": "b6df1f8f63916df7c8b5618d2184a26318fafb512d64c4391a95b3504312e164"
+      "sha256": "c4f68f24ed138cbff5e2d7e6fdebe7011d3c8f197497aad256087552bff0b16c"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Lifecycle/AzureBackupOperations.cs",
-      "sha256": "d112f292a061fb252e3ca88e123267c37aa287d5bc65f22f6533ce1cfdf4d9a6"
+      "sha256": "96d88402e5d3cc672d9a8040a6b7b1b91bef601fd12cdf00ca0af4507fde601e"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Lifecycle/AzureNativeLifecycle.cs",
-      "sha256": "f5013e8edc729f372822d775785a6fec4c583a8c83aa9d967593127e208f9ba5"
+      "sha256": "6e01d0f3882a67f465e024887877b98dd3546de0078731765e113736887cf57c"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Lifecycle/AzureNativeModels.cs",
@@ -198,7 +202,7 @@
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Secrets/AzureKeyVaultClient.cs",
-      "sha256": "6250a18137ab0cfc3016f2599653301830d8fbe914d5c387b5a501f09cfa10a8"
+      "sha256": "4d2391ba121bcef0d7ecb4605902c0bab3485fb9a3d3e1468001eb281ebe4cc3"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Secrets/AzureSecretAddress.cs",
@@ -206,15 +210,15 @@
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Secrets/AzureSecretInventory.cs",
-      "sha256": "109140984e203098d7a340ebc24e483a16200232227e6a40b14660e04ec7441b"
+      "sha256": "a68c870b9ca0f1f7a241b2186c0527664581401f1bbd69eb290833257abe9d3b"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Secrets/AzureSecretReader.cs",
-      "sha256": "57e23a20f86649c51f4b703eb272e0895a5cf25ff1732ad423087959cd033dd0"
+      "sha256": "c6c1a2559f635c0037c3d720564db12fde29c3898c22455e96609035bd92b8af"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Secrets/AzureSecretWriter.cs",
-      "sha256": "8fa8ee7a9d7093508b420b2d6fd7dd40852e6e0fbdc0ad3066ba1d17edadbd59"
+      "sha256": "193659e023432cb830a3fe79bf68b1cdbd13ae676cee0b341b4fcb30600a734a"
     },
     {
       "file": "src/SecretKit.AzureKeyVault/Secrets/AzureSetSecret.cs",
@@ -230,7 +234,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/BoundedJson.cs",
-      "sha256": "5094df70b29c8d6453e6b99e0f782237efc332adfd53089c9cc68a2cdbbf1604"
+      "sha256": "160ab845fe6838131ad980870286281a844d9e0f64e3b19f03ac7854b356b928"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/BoundedRequestBuffer.cs",
@@ -246,7 +250,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/HttpFailureResponse.cs",
-      "sha256": "6e90a3b559774f559565898103a0b97f639bdb0d6f0fad61e3ff1018c4292d9e"
+      "sha256": "e9642da6a27e83d96655216fce478e72ae030ab98d92fdcf127c2132c01565bd"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/HttpOperationMetadata.cs",
@@ -254,7 +258,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/HttpStatusClassifier.cs",
-      "sha256": "8c3f049a8353696cabda5d935ba6a76079d7256a3789209585c4dd89f89778c1"
+      "sha256": "ceab44ba599ae83dcdee418b814ddcc5b4a4ce496efbcd358fbe3b056c01cb95"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/HttpTransportBinding.cs",
@@ -262,11 +266,11 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/OperationBudget.cs",
-      "sha256": "9da524983ba3ff4a6bdab1bcc1cfabdaeb38f134477d9fd6b525bbffc9608634"
+      "sha256": "e5b3b43c16a82f2f67343803581d50ed7f2857e895fd82cc2918d466ee2e1500"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/OperationTiming.cs",
-      "sha256": "e358149b55cda4e30d92f10c7fcff33d773ce2792b3998f573ee09b259f321c8"
+      "sha256": "1d7fe578f950a28adb78ebcb03eefa2491febef5a0572e4e71a56b639b8e6b46"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/OriginPolicy.cs",
@@ -298,7 +302,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Telemetry.Internal/SecretKitTelemetry.cs",
-      "sha256": "a70e1acef5397a611a6e94d65b5b0706356112d82981745a6216aecddd8def1e"
+      "sha256": "cdd2af908e850f98457a7d086122a85e27d6cdda739727989cbef7600cdfa0e6"
     }
   ],
   "operations": [

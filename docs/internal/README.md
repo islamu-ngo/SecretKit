@@ -52,6 +52,7 @@ implemented subset.
 | [Runtime adoption security](RUNTIME_ADOPTION_SECURITY.md), [ADR-003](adr/ADR-003-runtime-adoption-security-evidence.md) | Installed apps, causal actor/effect proof, lifetime, cleanup and evidence requirements |
 | [Local profile](local/infisical-runtime.json) | Exact local version, package IDs, selected members and S01-S16 denominator |
 | [Delivery/maintenance](DELIVERY_AND_MAINTENANCE.md), [publication protocol](releases/PUBLICATION_PROTOCOL.md) | Release evidence and publication authority, distinct from local evaluation |
+| [Architecture remediation migration](releases/remediation-migration.md) | Upcoming preview API and ownership changes for consumers and adapter authors |
 | [Provider admission](PROVIDER_ADMISSION.md), [onboarding](PROVIDER_ONBOARDING.md) | Demand, ownership, native semantics and repeatable provider contribution evidence |
 | [Accepted catalog removal](../public/connector-scope-decision.md) | 2026-10-11 removal of broad third-party connection/sync administration; native SQL rotation and gateway/proxy subsets retained |
 | [ADR-006](adr/ADR-006-configurator-provisioning-and-credential-sources.md), [Configurator roadmap](CORE_SCOPE_AND_ROADMAP.md#configurator-provisioning-consumer) | 2026-11-14 decision: Configurator is a named provisioning consumer; no vendor CLI data path or process execution; CLIs only as host-selected credential sources; proposed roadmap items |

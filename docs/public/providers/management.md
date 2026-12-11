@@ -84,6 +84,23 @@ explicitly null fields. Inspect presence directly via `ProjectField<T>.IsPresent
 and `ProjectField<T>.IsNull` before accessing its value. Returned fields do not
 establish effective network policy, issuer acceptance or permission.
 
+For example, `ProjectSummary.AutoCapitalization` has four possible observations:
+
+| Returned field | What the caller can conclude |
+|---|---|
+| `!field.IsPresent` | The response did not include the setting. Do not assume a default. |
+| `field.IsNull` | The response included an explicit null, not `false`. |
+| `field.Value` is `false` or `true` | The response supplied that value. Read `Value` only after ruling out omission and null. |
+
+These are readback states, not instructions to clear or update a setting. For
+collection fields that support presence, a present empty list likewise differs
+from an omitted list: only the former tells you the response included zero items.
+
+When migrating from the earlier preview, use `project.Description` in place of
+`project.DescriptionField`. `Description` is now the presence-aware property, not
+a nullable string. After checking `IsPresent` and ruling out `IsNull`,
+`Description.Value` returns the text, including an empty string if one was returned.
+
 Authentication numeric responses use `ManagementNumber`. Optional fields use
 `ManagementNumber?`: omission is absent, explicit JSON null is rejected, and zero
 is a present number. Required issuance lifetimes and lockout counts still reject

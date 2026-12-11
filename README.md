@@ -101,7 +101,7 @@ Ordinary Infisical reads need `SecretKit.Infisical` and its Core dependency. Con
 
 - **Target framework:** `net10.0` for every package, test, sample and tool.
 - **SDK pin:** `10.0.404` in [`global.json`](global.json), with `latestPatch` roll-forward.
-- **Version:** `0.1.0-preview.1` default in [`Directory.Build.props`](Directory.Build.props); the local profile selects a separate `0.2.0-integration.3` five-package cohort.
+- **Version:** The default is `0.1.0-preview.2` in [`Directory.Build.props`](Directory.Build.props). The [local evaluation profile](docs/internal/local/infisical-runtime.json) selects its five-package integration cohort separately.
 - **Trimming / AOT:** Core, Infisical, Infisical.Management, Configuration, Hosting and Hosting.Infisical set `IsAotCompatible`; all three Azure packages remain non-AOT.
 - **SBOM:** Every Release `.nupkg` embeds a filtered SPDX 2.2 manifest (`Microsoft.Sbom.Targets 4.1.13`).
 - **Publication:** No public NuGet release exists; local packages are the supported evaluation path.

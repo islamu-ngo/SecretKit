@@ -3,14 +3,11 @@
 > **Audience:** .NET application developers and adapter authors
 > **Status:** Implemented `SecretKit.Core` contract
 > **Owner:** SecretKit maintainers
-> **Last verified:** 2026-11-01 source review and 20 passing offline Core tests; no native qualification
+> **Evidence:** Core contract and portable provider tests; no native-provider qualification
 > **Source anchors:** [Core source](../../src/SecretKit.Core/), [Core tests](../../tests/SecretKit.Core.Tests/)
 >
-> **Remediation note (target state):** The architecture-quality remediation (ADR-008)
-> replaces the public `SecretStatus`/`SecretFailureReason` pair with a single closed
-> `SecretError` (Code, Category, IsRetryable, RetryAfter, CorrelationId) and
-> moves `SecretMaterial` toward zeroized byte buffers. The status types below
-> still describe the current preview.
+> **Breaking preview change:** Branch on `IsSuccess` and inspect `Error.Code`
+> on failure. The former status/reason pair is no longer a public Core contract.
 
 `SecretKit.Core` defines common reads, metadata, material ownership and bounded
 outcomes. It uses only the BCL. Authentication, remote coordinates, writes and
@@ -28,8 +25,8 @@ portable reader extensions and the Infisical scope. Use `ReadAsync`, handle
 | `ISecretReader` | Selected-authority asynchronous read; [declaration](../../src/SecretKit.Core/Primitives/ISecretReader.cs) |
 | `ISecretInventory`, `SecretInventory` | Bounded metadata collection. `ISecretInventory.Authority` identifies the instance to which its inventory scopes must belong; [declarations](../../src/SecretKit.Core/Primitives/ISecretInventory.cs) |
 | `SecretAuthority`, `SecretAddress`, `SecretReference`, `SecretInventoryScope` | Instance authority and provider-owned coordinates; [declarations](../../src/SecretKit.Core/Primitives/SecretReference.cs) |
-| `SecretOutcome<T>`, `SecretStatus` | Success-only value access and failure categories; [declarations](../../src/SecretKit.Core/Outcomes/SecretOutcome.cs) |
-| `SecretFailureReason` | Closed material-free failure detail; [declaration](../../src/SecretKit.Core/Outcomes/SecretFailureReason.cs) |
+| `SecretOutcome<T>` | A successful value or a closed failure, not both; [declaration](../../src/SecretKit.Core/Outcomes/SecretOutcome.cs) |
+| `SecretError`, `SecretErrorCode`, `SecretErrorCategory` | Closed failure identity, derived category and retryability, and optional protected evidence; [declarations](../../src/SecretKit.Core/Outcomes/SecretError.cs) |
 | `SecretCorrelationId` | Bounded identifier with explicit disclosure; [declaration](../../src/SecretKit.Core/Outcomes/SecretCorrelationId.cs) |
 | `SecretMaterial` | Pinned, clearable UTF-8 storage and explicit exports; [declaration](../../src/SecretKit.Core/Material/SecretMaterial.cs) |
 | `SecretRead`, `SecretObservation`, `SecretValidity` | Owned read plus value-free observations; [declarations](../../src/SecretKit.Core/Reading/SecretObservation.cs) |
@@ -70,14 +67,39 @@ complete read fragment and [provider guides](providers/README.md) for addresses.
 
 ## Outcomes and exceptions
 
-`SecretOutcome<T>` requires non-null `T`. `IsSuccess` is true only for
-`SecretStatus.Success`; only then is `Value` available. Accessing `Value` on a
-failure throws `InvalidOperationException`. Failures do not contain provider
-payloads or exceptions.
+For an outcome created with `Failure(SecretError)`, use `Error.Code` to
+distinguish cases such as `Absent` and `NotFoundOrInaccessible`. `Category`
+and `IsRetryable` follow from that code; they are not independent inputs.
+`RetryAfter` is advice about the condition, not permission to replay a write.
+A deadline after possible dispatch is `DispatchDeadlineExceeded`, not an
+ordinary local `DeadlineExceeded`. Keep the original mutation receipt.
 
-| `SecretStatus` | Meaning to preserve in consumer policy |
+An HTTP rejection can be known even when its optional error body is too large
+to inspect. For example, a confirmed `403` can remain `Denied` with
+`ResponseDetailLimitExceeded` set. That flag means the reader observed a byte
+limit; it is not set just because the body was empty, malformed or unreadable.
+It does not describe an oversized *successful* response or prove that an
+uncertain mutation was rejected.
+
+`ConvertFailure<TResult>()`, the `Match` overload accepting `SecretError`, and
+`GetValueOrThrow()` preserve the same closed error, including any protected
+correlation identifier. On failure, `GetValueOrThrow()` throws
+`SecretUnavailableException`. Catch its base class `SecretKitException` to handle
+SDK-defined exceptions and inspect `caught.Error.Code`. That catch does not
+intercept caller cancellation or programming errors such as reading `Value` on
+a failed outcome.
+
+If you need JSON, serialize `caught.Error`, not the exception. `SecretError`
+omits the protected correlation identifier from default JSON and formatting.
+The exception itself is not a supported JSON payload.
+
+`Success(value)` rejects null. A successful outcome has a `Value` and no
+`Error`. A failure has an `Error`; accessing its `Value` throws
+`InvalidOperationException`. Failures do not contain provider payloads or
+exceptions.
+
+| Failure classification | Meaning to preserve in consumer policy |
 | --- | --- |
-| `Success` | A value/result exists for this operation; downstream activation is separate |
 | `Absent` | The selected resource was reported absent; not a synonym for denied |
 | `Denied` | Access or material visibility was denied |
 | `Unavailable` | The operation could not be completed through the selected dependency |
@@ -93,28 +115,18 @@ payloads or exceptions.
 | `Expired` | Material or credential lifetime has ended |
 
 These are contract categories, not a universal HTTP mapping. Not every adapter
-or operation produces every status. Consult its native guide for response
+or operation produces every classification. Consult its native guide for response
 mapping and supported variants.
 
-`Success(value)` rejects null and has `Reason=None` and no correlation.
-`Failure(status, retryAfter, reason, correlationId)` rejects `Success`,
-undefined status/reason values, negative timing, and
-retry timing on a status other than `Throttled` or `Unavailable`. `RetryAfter`
-may be null. Provider adapters clamp their HTTP retry advice to 24 hours.
+Adapters create failures with `SecretOutcome<T>.Failure(new SecretError(code))`.
+Use the most specific code supported by the evidence: for example, use
+`AuthenticationRejected` for a confirmed authentication rejection, not for
+every denial. Undefined codes, negative retry delays, and retry advice
+incompatible with the selected code are rejected. Provider adapters bound
+HTTP retry advice to 24 hours.
 
-`SecretFailureReason` supplies closed detail: deadline, transport, response size,
-invalid response, authority mismatch, unavailable credential, unsupported contract,
-request size, collection limit, `NotFoundOrInaccessible`, `ValidationFailed`,
-`AuthenticationRejected` or `PermissionDenied`. `None` means no finer evidence. Reasons do not
-carry provider text or identify secrets. Advice never schedules work or grants
-permission to replay a mutation with an uncertain effect.
-
-`ConvertFailure<TResult>()` carries status, reason, retry advice and the same
-protected correlation identifier into another outcome type. Calling it on
+`ConvertFailure<TResult>()` forwards the existing error. Calling it on a
 success throws without copying or disposing the successful value.
-`Match` keeps its status/reason/advice callback; inspect `CorrelationId`
-explicitly when authorized support work needs it. `GetValueOrThrow` does not
-put correlation into its exception.
 
 `SecretCorrelationId` accepts 1..128 ASCII letters, digits, hyphens, underscores
 or dots (with `TryCreate` for non-throwing validation). Its `Reveal()` method exports an ordinary string. Default formatting

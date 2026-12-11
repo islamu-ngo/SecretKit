@@ -147,13 +147,13 @@ accessing `Value`; dispose `Value` when successful. Provider failures are bounde
 `SecretOutcome<T>` values; cancellation propagates as cancellation.
 
 Use scoped `ReadAsync` in place of the removed `TryGetSecretAsync` helper.
-The portable read status for an Infisical resource response is:
+The portable read failure category for an Infisical resource response is:
 
-| HTTP response | `SecretStatus` |
+| HTTP response | `Error.Category` |
 | --- | --- |
 | 400, 422 | `Invalid` |
 | 401, 403 | `Denied` |
-| 404 | `Unknown` with `NotFoundOrInaccessible` |
+| 404 | `Unknown` (`Error.Code` is `NotFoundOrInaccessible`) |
 | 409 | `Conflict` |
 | 429 | `Throttled` |
 | 5xx | `Unavailable` |
@@ -305,7 +305,10 @@ There is no cross-row transaction or rollback.
 `ObserveImportEffectsAsync(importReference, intendedClient,
 destinationReference, cancellationToken)` makes a fresh import observation and
 a fresh read as the explicitly supplied intended client at the same fixed
-origin. Administrative visibility and intended delivery retain independent statuses.
+origin. `VisibilitySucceeded` and `FreshIntendedReadSucceeded` describe those
+reads independently. `VisibilityError` and `DeliveryError` are null on the
+respective success and otherwise carry the closed failure. A concealed 404
+does not prove absence; absence requires independent evidence.
 Neither a replication success report nor an intended read establishes whether
 a destination approval was required or merged.
 Provider-side expansion, import precedence and grants remain server-owned;

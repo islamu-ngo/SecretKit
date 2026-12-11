@@ -247,6 +247,18 @@ Disposal clears owned buffers, not every SDK/parser string, exported copy or
 host log. Coordinates, tags and artifacts are sensitive even when no secret
 value is present. See [operations](../operations-and-compatibility.md).
 
+## Reading management results
+
+`CheckStatusAsync` returns `SecretOutcome<NativeProvisioningState>`. A successful
+check can report `Pending`: it does not mean the operation completed. Only a
+successful `Succeeded` observation confirms completion. On a failed check,
+inspect `Error.Code`; the original dispatch receipt is not rewritten.
+
+For management inventory and audit, inspect `IsSuccess` separately from
+`Complete`. Retained rows from an incomplete collection are not an exhaustive
+answer. `AuditQueryResult.CollectionDetail` distinguishes a native partial
+response from a local row limit; `Error` is null for an accepted observation.
+
 ## Evidence and gaps
 
 [AzureSetSecretTests](../../../tests/SecretKit.AzureKeyVault.Tests/AzureSetSecretTests.cs)

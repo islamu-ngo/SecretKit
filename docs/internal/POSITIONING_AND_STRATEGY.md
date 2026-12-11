@@ -34,6 +34,9 @@ managers effortless:
 
 ## 2. Verified value by buyer segment (2026-11-21)
 
+This assessment records the preview as of that date. For the current SDK
+version and its verification scope, see [current preview](../public/current-preview.md).
+
 | Buyer segment | Fit today | Concrete value over alternatives | Main blocker or limit |
 |---|---|---|---|
 | **Self-hosted / multi-vault products** (ISLAMU Event, ISLAMU Configurator) | **Strong** | One explicit ownership, generation-replacement, outcome, and redaction discipline across operator-selected Infisical and Azure Key Vault backends without CLI process wrappers ([ADR-006](adr/ADR-006-configurator-provisioning-and-credential-sources.md)) | Unpublished preview (`0.1.0-preview.1`); live provider verification gates remain open |

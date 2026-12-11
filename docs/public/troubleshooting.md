@@ -6,9 +6,10 @@
 > **Last verified:** 2026-10-25 against Core, provider and composition source
 > **Source anchors:** [outcomes](../../src/SecretKit.Core/Outcomes/SecretOutcome.cs), [receipts](../../src/SecretKit.Core/Receipts/MutationReceipt.cs), [demo recovery](demos-and-recovery.md)
 
-Start with the operation's `Status`, whether a mutation may have been dispatched,
-and which identity was selected. Do not log secret values or raw provider bodies
-to diagnose a failure.
+For a failed outcome, start with `Error.Code`, the selected identity, and
+the mutation receipt's dispatch evidence, if there is a receipt. A failure's
+`RetryAfter` is timing advice, not permission to send another request.
+Do not log secret values, correlation identifiers, or raw provider bodies.
 
 ## Diagnose an outcome
 

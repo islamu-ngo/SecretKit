@@ -9,12 +9,32 @@
       "sha256": "6aa3e9aa93b190fd88486ad11bd5063ccc793e726eb4440a367b572bcb702857"
     },
     {
+      "file": "docs/internal/providers/infisical-management-descriptors.json",
+      "sha256": "648cefb57b258a15cc359e8ad28de0ae823b4d02e54d28d7d683a31405b4bfef"
+    },
+    {
       "file": "eng/openapi/DeriveWire.cs",
       "sha256": "d610b41a88acb891354bcf0ed3e9440a23c78dee08acd6adc6a8137a4e605cdb"
     },
     {
+      "file": "eng/openapi/GenerateManagementDescriptors.cs",
+      "sha256": "1046154f4bca3c816edfbef6bc61112d4a94a5bb62317115794481a198c9217d"
+    },
+    {
       "file": "eng/openapi/InfisicalWire.targets",
       "sha256": "6fe2b7755822e745635c80517737d2d01f9d1d42a093c9561a2294bf9a468fa9"
+    },
+    {
+      "file": "eng/openapi/ManagementDescriptorTemplate.cs",
+      "sha256": "5f0ece037f637cde110e400e1499332f49d39a97951c7a678b7e487bdfa8b322"
+    },
+    {
+      "file": "eng/openapi/ManagementDescriptors.targets",
+      "sha256": "915f88bf712338c6d306e995d9cda1be6e923910fe5f57dab6c1f37406169feb"
+    },
+    {
+      "file": "eng/openapi/infisical-management-grants.tsv",
+      "sha256": "8c120efc6890b224149cafa793a72099cd78e7c54bbae6df29a36d2a64c93ec9"
     },
     {
       "file": "eng/openapi/infisical-wire-management.openapi.json",
@@ -38,7 +58,7 @@
     },
     {
       "file": "eng/openapi/templates/Client.Class.liquid",
-      "sha256": "fb18af3a11f6472caba731214bd673c995ece2e7785c053613d057813a992669"
+      "sha256": "6ec27676b534a242d9df7d479b0d8cae8e44498252331c491a04fa8b81e9f9da"
     },
     {
       "file": "eng/openapi/templates/File.liquid",
@@ -53,36 +73,48 @@
       "sha256": "c7bd23695dbaecc2428248984ab5fa1ddda354a34251e91abf3be88bda6bae34"
     },
     {
+      "file": "global.json",
+      "sha256": "7461f8af56263410ffc1995d56349dc64a8fd3b760e9ca421491538806d69632"
+    },
+    {
       "file": "src/SecretKit.Infisical.Management/Access/AccessCandidate.cs",
-      "sha256": "34e1351dd7b67a52b62c5864caefa4dfa64bdcc94c8707ba0cd75abe9457223d"
+      "sha256": "aa2ce26bd578ed739b46f5b556c0db7648cf6a16663ca4c0d7762058aa4ead62"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/GroupMemberMetadata.cs",
-      "sha256": "f200771dab2ef1fe5eb9d69532e119449ccd5ed397b57ed696263f6dc29e1571"
+      "sha256": "f24105d0746a066e5ffec2579da61452c928a340b0e08d39cb9d7d98b1b08846"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/GroupMetadata.cs",
-      "sha256": "ca9743856c652f91bccbd40dda737854975e2a5b61d653f0203f37850dbc0abf"
+      "sha256": "016b63f43d0db99a0b9d39f0d76be85e6bf5f3fe66161491bd3b970897f52f0a"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/GroupPrincipals.cs",
-      "sha256": "c99f06f7a31c3dd38c18630afbfe2c330e08eda87861e0110232f82b03934e2f"
+      "sha256": "36a1bb0538454e421b34a0a9627aefab39103805decf413336addd3af85128e4"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/GroupProjectMetadata.cs",
-      "sha256": "7b0526c071a7486708b058bcc1ecf9bf38219006c79c1a2fc1139498cadedc6e"
+      "sha256": "5af97843e3bdff0583f849baa52cfc4a16505024954c4ec12c1121e29cd46bb0"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Access/GroupText.cs",
+      "sha256": "e784427634405841c4a2f07e0d026d6c5c4b5ba8e7174341215aca702e26bbb1"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/GroupWireRows.cs",
-      "sha256": "d522a172286f2bda46c2cbcdf39cfea21ce22a62a55c3f99d64069f4af31a4de"
+      "sha256": "825d37858a475ec64f2993f1172fd89f948d1c0ca44de831ee9cf886e717faab"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/ManagementAuthorization.cs",
-      "sha256": "37d6e59e9aeb524971705dc152c2ed0d65d8f5abdeea186ecae61d7db506ddee"
+      "sha256": "285c7c816fccfcff33ebfdc698cd54b3a591d8b72d55779dcf9818eae6edaea3"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/ManagementListOrder.cs",
       "sha256": "8d2869b23b267d55f4616ddd724e4d17524ed17f6c6588ba9d1a92ca151feea9"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Access/MembershipField.cs",
+      "sha256": "9ee0303006ce748256b88175c6b5693089247548c7dd14ae1186639166101e79"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/MembershipIdentifier.cs",
@@ -90,99 +122,111 @@
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/MembershipMetadataVariants.cs",
-      "sha256": "04a7e5fc35e62b834b539a979144a447b4a9b6e29746f154bd3a353b6f7bf273"
+      "sha256": "dac2cb1260ffde60380f5fdb1eefa243afe1ab549b2d632d57870e75abc04bf7"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/MembershipMutations.cs",
-      "sha256": "b3627c73f9c6ddcf5af619d1c93020fd6ad08de128c856a9337593900822e26b"
+      "sha256": "82a2bf29d76158320267daa4fddc2716dbc6e895e5fd0ec297c2ca912b3812eb"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/MembershipRoleVariants.cs",
-      "sha256": "9f9c54340e3570274202c214217284c698fbe0469ec89ce8fb47346f0dd1f30e"
+      "sha256": "5a59f04a983e52f31127482c63d409654d388cb34cce9ce7dd61d49a64293389"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Access/MembershipRoleWire.cs",
+      "sha256": "c2e05df46638212200e58e8c36ba26c80e81aaae71a29b6850780a710d577206"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/MembershipWireResponse.cs",
-      "sha256": "b7f3e7faaf08c450b10cc1826de464583777f339f4842d47cf04703a3c76591a"
+      "sha256": "2dd1389ea8a56a84dea3c2d6070662e85632e2e6e56a28ca876964b5de2700a5"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/Memberships.cs",
-      "sha256": "c4ab164c9be97effcaa98cbe7f17806ffda51ce91455e37dd353ae37d9e4da9e"
+      "sha256": "59e2cef23bc4ab3ca0e43b954dddacbbb878d7161e905025941f5bd3c9e6c989"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/OrganizationMemberships.cs",
-      "sha256": "fab6a4911805eddaea5c53c1a7f2745127151b9bf20ee1810f87da905253ab3f"
+      "sha256": "e4e60cee2910df42e54c7ba035d82e1edb92a9ad8b983e655228e1a58e665cb7"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/OrganizationRolePermission.cs",
-      "sha256": "365d4fbb23a42c660e8710de7733f09714bf4d1a8611d1b7899d495f6e9729a4"
+      "sha256": "2a239df54b1cf99a1394de2a825b8bc0a8b8fc0688a82370ed66fd01005d5117"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/ProjectRolePermission.cs",
-      "sha256": "367e08323dadd46c7cc035b0a18d14126a01de21ad40fff25ce4a2834b680171"
+      "sha256": "f05ad8c35b1c2a59ac8bd167df098d4bde25fd48a36a09e5a6eb0ff115a62385"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/RoleChanges.cs",
-      "sha256": "45713536f3d70f597e224e6a589924f38ee270dfbfe5308f21f2a81e0e8a5c8f"
+      "sha256": "728801d8c388b4557383f1e92c3f58f9f952eb5cea7e2e7edcf950710f47bb26"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/RoleCondition.cs",
-      "sha256": "72439f8f489065f0a359b655358d13bab515122e142db2058f4dce07d3f216e2"
+      "sha256": "162bf299bc42103ff6db56d52ea75d9ba49e485bd55de4a4f3c33f5418b4cf32"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/RoleConditionOperands.cs",
-      "sha256": "fd4885c11842986eb9b7c059f92084effaa6f93829da841cd0091563bcb667e8"
+      "sha256": "768b0e2a81b4b4e38a0aa113ca1a9b76c22b4a4cf135c04005b74eb21bd50d4d"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/RoleLookupPermissions.cs",
-      "sha256": "5e9a148ce580ad9be2187a4361ea0a7a9d965e3c935fff72b5b56a037637b411"
+      "sha256": "b0e8936d63b2fa697608ded9d3df45803830faec44838446c2e4fe0069ff4dd1"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/RolePermissionSummary.cs",
-      "sha256": "723be8ea697f0727d10c007ccea68b205e08cc317274745f86ca327305c7c6ba"
+      "sha256": "5b783a49f732ebecce280053cbefc195c31e7a388c35386465c96a7044489bf3"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/RolePermissionWire.cs",
-      "sha256": "5f95c810d4bfa39cdacda6be2a0fd6a065c32543bff9baaee5738a3edc571726"
+      "sha256": "923ec8afcbaef7edbe24a6c2b6d119f34aaaefb3a077962436889be337be834c"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/RoleSummary.cs",
-      "sha256": "bb8cac59e992d85b8350bb6fdb853de7f9e69a67621c0362b2dcc522217e70ee"
+      "sha256": "6732fef3d03b33a8d31367a28860dd3b0c67e6f1701e58a6ce1208cc8fa09c59"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Access/ScopedAccessOperations.cs",
-      "sha256": "fc80786c16ca76a26cc2ae1548a756b5238a9934638f7db13949a4f62f2c414f"
+      "sha256": "3a9e4d432f7719174180d5f31c525b2c952473a428d04a2930f4f28905cac89e"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Audit/AuditEntry.cs",
-      "sha256": "cee5606934204e3300d01ed527d32cec002eae0083aabd9c8c8c6eb00b3842a5"
+      "sha256": "eee596a65d676991a6858d1461a501952319b1bd92c8c1ce8f0bc21b69b1718a"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Audit/AuditEventTypeNames.cs",
-      "sha256": "5b4bcae58703b8f29920e9450237f278fd5c8a8f9cccc7054c55ed557d4bfb86"
+      "sha256": "d5862f6acd79b88cf9a326d4d7d3c5199210e2370a2c0ebd5fa129ccbbbdada0"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Audit/AuditMetadataPresence.cs",
+      "sha256": "8af7620f97395acfecc7432a1bf604cfb86cb5bd42c6a4d9767570dd8928855b"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Audit/AuditSelectors.cs",
-      "sha256": "7ee5b61a8aa25cfb23735f2e45a12828467aa589508d862f5542553a289db23b"
+      "sha256": "5d47b304f2b276fadc3ad224d29a54c7994bf6e0b97ef31fca569b2acbfaf528"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Audit/AuditSettings.cs",
-      "sha256": "a3e1f4828c8ceeb9b0ca1f24f93ac73e3a6f3ecb4288fa72fdaf0e01a9fae488"
+      "sha256": "48272081b500b9b89e60e0ad4695622d48bbde95cc0d6ab171208800d01f196c"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Audit/AuditWirePage.cs",
-      "sha256": "e484ea7f742999c53f19c268202a9e11bbd96026a955412c09312ae464bc1ac5"
+      "sha256": "f2333b9fdc8b61e1d7527baf3f0d83304518714d016198f3fe2db74bf78c0fd3"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Audit/GovernanceOperations.cs",
-      "sha256": "750878dc3e94d4500928f2fbe435f442f3ef4b70ea6bacc28aea61109e99c69d"
+      "sha256": "29591b5893647220dacf0fea6d2b73bbae0aee97fce7e49331ed3730c661ccb2"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Audit/ShareWireResponse.cs",
-      "sha256": "4418233b2595b496708dce3215c19e4eafb552bf890d04d43f0d96cee61a8306"
+      "sha256": "2be77e93324dbdad96ba35b50054bc08b385068c9003b1bbd708b6ec7f787716"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Audit/ShareWireResponseReader.cs",
+      "sha256": "cbf9b461d25688438d305b8192bc9e129a1a476d1e9ecde18ba591dede1e4e7f"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Audit/SharedSecretMetadata.cs",
-      "sha256": "843428cb1491b6a55e9a6a1d1ce6b47d24b305c914ae4478c554b58d9a26cdd9"
+      "sha256": "7c222c7b286ed07b16863e4675fe26ef563de99d843ef27563c475bca3274d8b"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Audit/SharedSecretResults.cs",
@@ -190,223 +234,263 @@
     },
     {
       "file": "src/SecretKit.Infisical.Management/Audit/SharingOperations.cs",
-      "sha256": "e28e8372fa71a9c77a77995a15eea68c9df2adcf95c32753158f8d956edd3b30"
+      "sha256": "33b7d6293dc3f687b2b4bef58444519b789c94ea17433ea2377bfe7ab811619c"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Gateways/GatewayAdministration.cs",
-      "sha256": "ce856aefe28cc342af5eb69fd62b0803d900f011da051054a57506dcdff046c2"
+      "sha256": "fbc6318969a11f3cebd69a3208a0d7656886e7ffea8f7e3a53e28e3b6f6774eb"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Gateways/GatewayAdministrationTypes.cs",
-      "sha256": "ad0c3635bd723da6ccea58c1d868822188820ab4c6e1f47908d45ff38f308ab9"
+      "sha256": "271d500fb4f3435c751e8acade3de9c1361fe50b6cdfe81070a80d4aea6dd2fd"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Gateways/GatewayJson.cs",
+      "sha256": "1f994961e8d9908c0c95b523558d9ca768a21d8e77f60287fec6e0547921d7d2"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Gateways/GatewayResponseFields.cs",
-      "sha256": "2a03096bd1ba4a9c6202b03304ed7af4e66de6da340b37476746533c8a2975ad"
+      "sha256": "259601c828108816a0b856ad30b8bb9118a56c102b95eba21518db39dfed7893"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Gateways/ProxiedServiceAdministration.cs",
-      "sha256": "aa06a10eb00926001aeb3137f3c4f8cb3b7e1a04794d8adb80c4bfc3bd864b45"
+      "sha256": "ad2e3476ad7ebb6096c65a4da26b0428fed9fa37da052f20f22140284b2e8081"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Gateways/ProxiedServiceAdministrationTypes.cs",
-      "sha256": "345d5c7a91427c6ad05ac64fb2978c57c20245bdd475b125487f9012df46ff92"
+      "sha256": "7121957325e83e557c9e5f4caa641dd15dafe78a56e65e8a76ef2c108d5f8693"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Gateways/ProxiedServiceInput.cs",
+      "sha256": "a8af44adba378b00b0a382a1b9fb0664edc34b4c1dc2979a542f928224f492ac"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Identities/AuthenticationJson.cs",
+      "sha256": "a4ce77fae3c996c4bf40bbde1f0ffd5541c5335833407ce6eafe9277bacfab24"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Identities/CloudAuthJson.cs",
+      "sha256": "920618101090bdf6db13e0b86516f8fafa1bda17c764e67e2cc021f1a787f1c8"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/CloudIdentityAuthentication.cs",
-      "sha256": "7b61155f76ea093ffa251e92dc9aca0b4cf622212f02057b2efbf9f4bbd136a6"
+      "sha256": "a686040df2fddbeef2de85aa1744d2905dc2193d55504d7df27454b8bbbda6c5"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/CloudIdentityAuthenticationTypes.cs",
-      "sha256": "675c533f84a40a11227b328d725e5d9be966192f9053cbad7083dddbfb83ce10"
+      "sha256": "e2d750710d98b2d569865d2eb4b1118c3995ff472d6830ae7e219688327426b8"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/ExternalAuthJson.cs",
-      "sha256": "7d983a3b4a06d655e605d0494443b921cd9aafdcfd57441da185be96a27782f8"
+      "sha256": "36b1633b34fd5f630db07240dfe7f815f1deec67e2fa36867e2fc324ae32857a"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/ExternalIdentityAuthentication.cs",
-      "sha256": "938fb7ff514d777d2271d695790216825e9a08be639ba4661d34ae5e6b4dace8"
+      "sha256": "9eafc453c79e23c6ef0ca4c588f37f01175fe92f2ff06334c51eaab23f4e7db1"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Identities/IPrivilegeWireResponse.cs",
+      "sha256": "34197b838b559f6445b4750ca9a501e8174c6ef46e4489c6866a30a9bfbdec44"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/Identities.cs",
-      "sha256": "7a159ae1de55bdb4a1a9b2a2574b0aba572ea366d24b302f93d3b87726b1467e"
+      "sha256": "510e9bdf73127433c1735786c5d8c9e8fcbefc3a844fa69f51e5dcbcb4b3b439"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/IdentityAuthentication.cs",
-      "sha256": "103a4a715c066f8b4118c1539fa4f79cc7ed8ed7196e93928bfec68828a42156"
+      "sha256": "33e199ecd307e17b0fcd19fc2260ed50fdac870b9d1d458e6356e972e251aafe"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/IdentityAuthenticationTypes.cs",
-      "sha256": "9141ba9d7b1d54035fa48147dcef73f96972c5d25bd11b1fd50d590b5b301387"
+      "sha256": "2875d9ac660242eab77582559fdd73081753df82bc641dbfbceba18987f2f108"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/IdentityCoordinates.cs",
-      "sha256": "92bd4a992a0aad283dd9b047b2de964feaef5ad51d70e401869b4e36d9b48688"
+      "sha256": "44e2eded624f0da53d2a31e10ec141f2f4038d9b442ebc15554341ef2da6e5f6"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/IdentityMetadataVariants.cs",
-      "sha256": "55de615a77c3181782df41449ee35a8b89bb4d75e906a3e842ff0b8e20efd1d8"
+      "sha256": "bf784b4f8177d33deb6c3edabdd0e947ce186a5217edd26638d6eb0e0260e2bb"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Identities/IdentityMetadataWire.cs",
+      "sha256": "f425237c6eeb5fe61cdaa1ed2a6ac706998680edd51a3d47ac86b9dc00e565ea"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/IdentityPrivilegeChanges.cs",
-      "sha256": "427477d7f9dc0a78e111c590e3d36321476a078c6fa9af004829b1e185b24764"
+      "sha256": "e9841fb27dcf0bd6252fab03db922741540630cb0f04d57e315f72544b6be328"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/IdentityPrivileges.cs",
-      "sha256": "af210e6c39e767fa2574139cbb4a2cf3cff9246aa980fed9015d56dcd1aef414"
+      "sha256": "3ed465888ea71e5694edf495300a1bb2ba47c5bcd591ed1931b4c332c01edd01"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/IdentitySearch.cs",
-      "sha256": "ddf7c13096e0df74298b8fd2bc9aee9d69a376b1be3bf976eacaba9df2a0c65f"
+      "sha256": "55035edeac748503dbaf2ed1134371a9b26cfd51c9d0bb7b88424f95f9ddcb64"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/IdentityTemplateConfigurationSummary.cs",
-      "sha256": "6eaa5fbec659f5e581005279065539358aca66a664a2d1994514fdf98f7ac2c6"
+      "sha256": "117ca4493de6c15beff3bbc79dc9c4d74834d7cf62de68521904c26240c33046"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/IdentityTemplateVariants.cs",
-      "sha256": "5ae000868d0a74dcdb5c9a4e4886e769bebbea924b1e80de027dbe6c24b529e7"
+      "sha256": "19823a7d2c5134df8f8ad8768596a49a0063de89ab765276f58f5179cde20dfc"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Identities/IdentityTemplateWire.cs",
+      "sha256": "6a6d96e41567e38dfb8cf8e638cb72a881679e5d7f57dfb9e02b47dd2193e5fd"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/IdentityTemplates.cs",
-      "sha256": "906b91bb713da424485e8e0c9507218b748fac308713011b424114b6c4055406"
+      "sha256": "ca35f8d305c82167d88842d23ec315e76c168343a287e876db8eb8f81ba2378f"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/IdentityWirePage.cs",
-      "sha256": "1a29f53cf1e1840c47d9c85d145b042b178499ebe1129e48dd0e039fb1831fe0"
+      "sha256": "e22fbf4b9082e7c6bb58b07f9a5a8fcff8b400d80defd9aa309c35476c8b2773"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Identities/InventorySelectorWire.cs",
+      "sha256": "a7fdc17360b827bf07f52a8bd88892c0a59d87f2b247595fb470fb2f0d3987c1"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/JwtAuthConfiguration.cs",
-      "sha256": "161323be85714cc8543099cb80447c9157857191bad1a2a3eea45b106c9d4b56"
+      "sha256": "84cec2aef6cfed42a0dee1f1b0e3da24e533d4079bbf048928ab49f51a772c03"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/KubernetesAuthConfiguration.cs",
-      "sha256": "21dd5f4c8ce105a554e41d3859ba1e239e7e8f47d723e686089849111062e78a"
+      "sha256": "879ef1a7698ce518dc9754c2a2624a0fdf36d771699cc776968e713383d9abf7"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/LdapAuthConfiguration.cs",
-      "sha256": "ab8c2fffaf663abd863d2ee10305b44577f50e8d139f04fcf025ceee67a1eebc"
+      "sha256": "b0e81aefc0a41b948eda02ef3cc4aa6e5e31ab9188d1fc4eba071621ff71030d"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/LdapAuthInput.cs",
-      "sha256": "e6314a0931e6eeb146434ddf8f33a19b9028720cb148fec4c5acd0a0b0816e4a"
+      "sha256": "c786d37de45585d16b81b2ed1c5bf63a555391980c04ed625a1a0dd7bc6bd708"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/LegacyIdentityPrivileges.cs",
-      "sha256": "b406dc81b4636776792e79553ea5aa71e51d92c3cdce090aea5e125705c8fd03"
+      "sha256": "8fe021f1326a9b0eb1556fdd0ad101385c4485ede5f1fc0e82c978233edc102a"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/MembershipIdentitySummary.cs",
-      "sha256": "9fc78211c52e668026f10692098e18738b2d2f7ae7b094cda178e2c0cfd3bab1"
+      "sha256": "f702704d5257d3434b21080a28e8e649bc783ca19e5497f1d4796aed4a516a81"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/OciAuthConfiguration.cs",
-      "sha256": "f50e571fdf58406958627f6c27bbbd47dcd2a4a7a7a6deb81239398e69c7ecca"
+      "sha256": "72a36c124820047c6ad9d39eb31ff5c46749b7308ca3418b5d82ed63eca1d797"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/OidcAuthConfiguration.cs",
-      "sha256": "fc993d9fc048890241364d38c2e3990c479a2a0b94de8f15790ab6e0bd63dc7a"
+      "sha256": "c461ff71782df9fec372d66a4cfef2921f264607015cb365e770d22b2bcceb2f"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/OrganizationIdentityMemberships.cs",
-      "sha256": "5b482e064c925bd2f1cb956ca42b20d2f422def0c4dc51e4d5273d386f003717"
+      "sha256": "eacc37bc4eb39c8892eaecb10787f597b4c3d4f01533fa040b7e8f4d1cd04543"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/PrivilegeWireResponse.cs",
-      "sha256": "f35a1953efbae5e528bc7bc0832d05f405540408c73d9d6e8446cb25920b0cce"
+      "sha256": "3fc266e7da85f5750b5f688ff3541ad159a391da7d754e821fb7e6528fd3f64b"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/SpiffeAuthConfiguration.cs",
-      "sha256": "6129bfe7c847cc1aa5af8a09250189e320243861a36a1d49741a02003c950400"
+      "sha256": "1899502af7b833f2abef1744e2679f661dc33515e637f02a085dcf702c7cb468"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/TemplateResponseEvidence.cs",
-      "sha256": "bc6fefebba23deb5eb51c7b504704fc5935eb25fe254254c452de56939172867"
+      "sha256": "6706658903c6982da30b6b61f3b3d0012065de58e908c9b86f7536db3e1ff3ac"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/TlsCertAuthConfiguration.cs",
-      "sha256": "fdee45ca53a670fcb2687b6c902a4f346256c87e5b0c7c1bfcef226f64e5638d"
+      "sha256": "803a5053a92715e879e76c461ffa4f91333cb343592a7017ce3056064fa5e873"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/WorkloadAuthConfiguration.cs",
-      "sha256": "686777e684d2fef78ddecf7916a5c21afef0032666849ed3bf7315839a41fd84"
+      "sha256": "3fa54d26b14efc17a5f5b0377d043ec404d4502fcc1af15fc84fe006a5d7f637"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/WorkloadAuthJson.cs",
-      "sha256": "b43c8d0fc1e9c75b1c7f80cafff85606aaeb28dd3636a5bec9a55786a2e4dead"
+      "sha256": "8efb07b4cc353ac42fcb0ec0e352d88c157cff8de56764cd5b1bcc9121794cde"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/WorkloadAuthTokenPolicy.cs",
-      "sha256": "46cff428257641ca693bbde3dd1603a051634f348b50ded895e62fb5ffd17bb7"
+      "sha256": "50fd06f5c2b104441c771e72851f9a3c17a1ee7ac428cde1c7593bce26890b9b"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Identities/WorkloadIdentityAuthentication.cs",
-      "sha256": "db828fcc9330a8cb9178c012bd78c51b4243e72632e178386386eab8f25bc9b7"
+      "sha256": "6b8f407541984b561e76f92206781114c09b2d6f82324041ded91703a3bc07b9"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/ProjectConnections.cs",
-      "sha256": "1c0b89d26f2e6ffb79e2bcc0fd95f36d9f954a6270558359ae27ed150851e873"
+      "sha256": "a3fd26da0dc523e2426038dd6ee5943133b991abd4db7ecaaa63421ded58d603"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/ProjectFieldVariants.cs",
-      "sha256": "3d7fbdece9789bf3c23cfa16c64b658a150dca9e98be0c9cc705d7d1eb21dd44"
+      "sha256": "b61d99ab6e7655d0c3d8b075b128126bb61c0b7dafae37d53beadf97e8e0bb0f"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/ProjectMemberships.cs",
-      "sha256": "7aaaa16048e2c748f5531865b91017d8dfce28576d50d339557cc93076a38554"
+      "sha256": "a302cef459f5ea038417948c668a3e61c0828d142ecdf5b44151ceeb817f8084"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/ProjectTemplateConditions.cs",
-      "sha256": "07eda423de22d98f978184bd0a5b23d70a5bc394695a25a94c93d04fe1526f90"
+      "sha256": "d14e6b22f5b357e7c30372058d2dcec651c8d412f9f1aa6c421a5097e2aae707"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/ProjectTemplateConfiguration.cs",
-      "sha256": "8c8116334d83a626e87f22c246c986c901dc1a85d5a9990ee9071ca7e131fd71"
+      "sha256": "ef7a08b5e6822a35673ea82faad23d280906d6e66d7f0ddda451203114913ba0"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/ProjectTemplateEnvironment.cs",
-      "sha256": "fba44371c8f9a068b8fb7568876cec45c1dfc225c1c1129bb32f082283f62c99"
+      "sha256": "147d03c620075a68750f48bf0decb5b803da285240a849738f029c00ffacf729"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/ProjectTemplatePrincipals.cs",
-      "sha256": "0b4161e421275349d662b39af99edc1f5a8451b2974e68071810d8652b1e46cd"
+      "sha256": "1749f863fe44be14093b5638130156c5df38468549182166548d5b3759b5e46b"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/ProjectTemplateRole.cs",
-      "sha256": "984b5e9bad0c5b30b1cbd5c430b065154f98e9d46836b28bbada864c90567637"
+      "sha256": "7ded6ffa7029d62d3d4aa8ae4c410683347dd66d0fb14244a9198e777ea34294"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/ProjectTemplateRoleSummary.cs",
-      "sha256": "a942d615835d428fa3e77a5484b3bc375457f403007b67970dbe82aa6350e820"
+      "sha256": "5b2133c5a4e472a262ba9b8feee115d1a0aa5e0d181535d8200d995d82a08cfa"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/ProjectTemplateWire.cs",
-      "sha256": "4aba98339304c34fadeb19c8d66bf24cc937ecfddc892bb56d29c8d204419b16"
+      "sha256": "52d1a8573e58c52dffbb210ce608924ccc043adce1f91c57173c3bf80a70a7b1"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/ProjectTemplates.cs",
-      "sha256": "8715a8d67ba6c3156e224a664765b59a8f63c6626f4b8efff337e87633798b98"
+      "sha256": "09c713ef198c84a6a5dbf142783c09cc6c307abb9e3919e65d98eac3f6aea5b1"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Projects/ProjectWire.cs",
+      "sha256": "54f2f2816a9a3fa753c7e9e36d25207951063423281118efe30d08904201c92d"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/ProjectWireRows.cs",
-      "sha256": "7585b6273e4d0ebb22b49b8c870643a64843463e63f277f0dffe92728d9b3a24"
+      "sha256": "2c8d6786cf340a99dc18e071d2eec0e9ce22bc4c2d83bbfdf5908032cd2aeb1e"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Projects/Projects.cs",
-      "sha256": "2fbe6946d4e9bf2034f92167f9b4434f8f49276765f27379cfce6e3253482404"
+      "sha256": "e3efd1d879186cace1613440963d41896b14cbd63ecf12baedd8afe9d71cc6c7"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Rotations/ISqlRotationEvidence.cs",
+      "sha256": "571ebde36b5974d5b78ce7015addf0316d150a0a56e526eb6c8944cd96ef47ea"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Rotations/MsSqlSecretRotations.cs",
-      "sha256": "dd4cd4606bb3ba94b866f4722905f9398e5f3b6045fa37cea9eb73e0b651d1ff"
+      "sha256": "321199923d432955d4bd307f1d72f04b54c0a6ff1a2d5827c9c430e6e9877e64"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Rotations/MySqlSecretRotations.cs",
-      "sha256": "ab9731cb95a2d0f960270b1e2d0f5ba264e96cc87c2e0de0edf4a746dc29b73c"
+      "sha256": "f88114b9d02758ae62e0a46169ead6f724cb6ab4911bd4a3b42ac2b8c3fcabab"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Rotations/PostgresSecretRotations.cs",
-      "sha256": "d0bac10a6041cc4074079e94d6f2ffbf9430d8faf79a3cb6a81754b6e996ac81"
+      "sha256": "69ef3fe369d12419c02025b322783edb33e8a80499d6b24fc3cfaf34c098b448"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Rotations/SqlCredentialCheckAcknowledgement.cs",
@@ -414,67 +498,83 @@
     },
     {
       "file": "src/SecretKit.Infisical.Management/Rotations/SqlGeneratedCredentials.cs",
-      "sha256": "2d0e2d30df1be401cb3308e0ccb6f4b95bb739cb87f2001b1e4181d0c500d40f"
+      "sha256": "fa57c62213861428468e495e1fd0a24b4318e93fbde7546cc8e46a1359312855"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Rotations/SqlRotationModels.cs",
+      "sha256": "8bc3ebc35c0d2c03ddc0c9ffbfa5d07cae4e15d47eb7cfac62868e672b42b165"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Rotations/SqlRotationParameters.cs",
-      "sha256": "1351726d80792f7191a27433ab081081e2ede9b4b4b355c1376eb161488e26e7"
+      "sha256": "8653b1b3defc46ef710514ee2ca030da0e3a8449762d92bba680dac2a0737512"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Rotations/SqlRotationWire.cs",
-      "sha256": "2bc63f53b1f0289046331552c61a848087c9c0483e6193576e01d29c664a08d5"
+      "sha256": "4f79e1f8742068b8ad437c83ace1616072b0c8feaaef195d55639c380b94d406"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Rotations/SqlSecretRotationChanges.cs",
-      "sha256": "e3a1c6398650f84f343a84012eb2dfe84187a97aa129102bff2f3f6509482096"
+      "sha256": "e80ad35bdbac3116445cf86c8f46d6578fd785c4f797edf7654087907a832314"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Rotations/SqlSecretRotationFamily.cs",
-      "sha256": "5769f0421096456f25bbf58ea16f058780b44bbcdf8a09a03f1a8e2864c755ce"
+      "sha256": "8d47b496fc199077817c1798eccb67cc49f5e002238d46eaed5ad8ab4931d065"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Rotations/SqlSecretRotationOptions.cs",
-      "sha256": "a64e4c6c512efba3c05476ff86f416d807d936b673949355466eec5374d92e97"
+      "sha256": "5a0f4ffe542b78a7b99b0a3a7fcd1b8d5f1d922cf7fbc342ec08c1b0aafffa8c"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Rotations/SqlSecretRotationShared.cs",
-      "sha256": "982def7aff17984b8b14d865c8ff943b363375998f3ac0617962ae306ec66b27"
+      "sha256": "6f6716e8a207ec4a49f65a935a6c3a5c8e72621a1d4bb2d3909e95d5dec156c3"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Rotations/SqlSecretRotationSummary.cs",
-      "sha256": "2a2be6b312bfb0ad8801963131429d3b664dc7439445b4bb8193549415f39c8c"
+      "sha256": "d2bb25a71b78cd33128a0c862a526d5f53f22348007ac4ba7ae178c8d569e929"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/SecretKit.Infisical.Management.csproj",
+      "sha256": "084c48f3e5503d170fd34ae014e54b8b18a5bc30fee7f3656fc6fd7ee8c95631"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Transport/ManagementClient.cs",
-      "sha256": "8b995489d6c3116b37c0c5856fb60516ab4ce94981f1f819a3c6b04d62068f41"
+      "sha256": "303039c8f6ebb6b6255c9048d82e162ee22ec9cc9c953e6ab26df02ac6012c30"
+    },
+    {
+      "file": "src/SecretKit.Infisical.Management/Transport/ManagementContractException.cs",
+      "sha256": "ff4d3f2e85f0f780bb9261bf8918f08e06d1cac6b74af53feea6305b7b57cb10"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Transport/ManagementContracts.cs",
-      "sha256": "8c1b999b0c4e5ae5350c09ab1b3018bb4ce98a5ae5de7650fd4ce642c9cb5239"
+      "sha256": "733ccf011544b0bc9bd17c58d18b4274e7d7b5d8119a68f7a2c9959ebe1bea18"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Transport/ManagementDiagnostics.cs",
-      "sha256": "af99947e92a9878c606b0864cef83f3eeb714096ce437273b5123019e78fa303"
+      "sha256": "355886e66793f2bec9eb1e0fd3740b0c1a50e22a679e23a87195ad94daa4fc0a"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Transport/ManagementNumber.cs",
-      "sha256": "fed7d084fab76b1052a7dce600ca6c2984b536063724ce43d0874e26a4086899"
+      "sha256": "bbd21ef743ceb7503db790581dbf034fe24a33194042555a3956e13c8d12dbc8"
     },
     {
       "file": "src/SecretKit.Infisical.Management/Transport/ManagementNumberWireConverter.cs",
-      "sha256": "3d1539ef5dca673175164ceee33952feb3b5f5953e791b8de855073b8385fa54"
+      "sha256": "fc7ca62d270e573d935b2361e32b7b03dffc8c6e04ef76b36b05136e1873f2e0"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Authentication/InfisicalAuthTransportLease.cs",
+      "sha256": "8d829440a1b7642bd24983a3757e72ce77ec14815e671c6162039415fcf5c44a"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalAuthentication.cs",
-      "sha256": "40fc30c2d670720604d329617876c40acb761b08bc7b27cef0358e6eed9d2689"
+      "sha256": "26acae49d08f58e28366da4c077a1b730f982bf1643809ac0e2d79745f05683e"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalPeriodicTokenSession.cs",
-      "sha256": "fa72244faae84545ac62be571b88646a97e67e196a73fe03a6fa4b181481926e"
+      "sha256": "0fd2614175c08b25210556c25536b82ba0ad93bfe51cff6d9b47ef418f031b59"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalProofAuthentication.cs",
-      "sha256": "cf43e3fbd41936b9c4c62ce189194a27213473408bea8f783873ee7f95321751"
+      "sha256": "0e65c5cc57483e91f33b8c3b925d68213f7a1a9e0d4def1c72ea90e2b4707df3"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalRuntimeOpenAttempt.cs",
@@ -482,79 +582,83 @@
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalRuntimeOptions.cs",
-      "sha256": "d8738908c86d14ab8749875c56a55a48bc29ea7ff89ca69be5a7baecfb0941ec"
+      "sha256": "95db92b6bcc9e20a4d24623f636f848bf5a26d104840b251a1b8e918da9db290"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalRuntimeSession.cs",
-      "sha256": "35e00dbc043a341a3a41c651f776d647cc8346c30b802fb3c7e8b4ce6514be90"
+      "sha256": "44988cda6724edd06672f20882d0e66e5eaf1e52785b1da1fb9b5404f0a52b13"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalSuppliedTokenSource.cs",
-      "sha256": "9eb04d3050ff645e3822549b155219ab98457d51ceccfa078223cf58b8277336"
+      "sha256": "4e98ef1f54033b1755127cea04763bfa74dcd71bce9fb56fcc754b99add9fd24"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalTokenRevocation.cs",
-      "sha256": "6ff22549969acd88b0ec8334f47c8dd7fa7e89052bd3a323515be9645029a62e"
+      "sha256": "c9830cca271ba50ed0ee4515c6b97eccc4b62b54b9f918517e432d3c9906d51a"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/InfisicalUniversalAuthentication.cs",
-      "sha256": "3710b4824c878a2136259e9403cd87f0ccc37cde1be6ae55b4079673b4ba86f2"
+      "sha256": "33a9d7c0be04bf3f5358ee5afc33013439007d866073e32017aefc97311d403e"
     },
     {
       "file": "src/SecretKit.Infisical/Authentication/NativeAuthority.cs",
       "sha256": "33d871bee2db893679080f9d99d2fab0f4fe9e16483171f49ab2a45f85cf7842"
     },
     {
+      "file": "src/SecretKit.Infisical/Authentication/SessionRetirement.cs",
+      "sha256": "30abbff6911542491e03fd10c5e3330b7918375844b65ee7fc8ff2d3ef70a3be"
+    },
+    {
       "file": "src/SecretKit.Infisical/Dynamic/DynamicClientState.cs",
-      "sha256": "71eca73578e37871d4641c4bd4e790522a574685463eb37be04a676922073392"
+      "sha256": "6205ea6e034ab3d6aa57843dae89b2fd8b03fab267da0133a38158328d340bc6"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/DynamicDefinitionWireContext.cs",
-      "sha256": "1668bca9eb0ad13b71c5790ae109de2b6662a01b4a9f3e1c9877750b467aebd3"
+      "sha256": "e789f612ad64c879bdce10a5c748c8eb24de29cec492dc4002ad47388c08c840"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/DynamicDefinitions.cs",
-      "sha256": "50d8f94f8e3e3e08a3817aa92d2935c5b65e6bcf14ad02c28e171329ad01df9a"
+      "sha256": "02b6b302c1f4c856358d8b82af8f0d716d99a6fd3ed53de291af9adb0ffeff82"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/DynamicLeases.cs",
-      "sha256": "376f84211fac9e662ede9c3330f4514064c67e966905b0da8d2e0f44df24a915"
+      "sha256": "0b53546b82a502798e6f455fee849423879d0a1870ca81a8c13a95d9d2f6c048"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/DynamicProjection.cs",
-      "sha256": "bc851bf94f549170601e1694e5f2d41d0e5508dc0224a7a53b34b6319a98e27e"
+      "sha256": "485a974cdcbaec7ee572334325d146ef5bf41c6960198d870598ead26f64a8d7"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/DynamicSqlIssuance.cs",
-      "sha256": "5f6fddadb533cbc60bbd1151b58d289bf31ed11a22a3b32502c473801ce9d637"
+      "sha256": "484000424cae2996e27e5d6ea1af807f5f264756d30c30728a84a70e0d893073"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/DynamicWire.cs",
-      "sha256": "26b3306b906bb0c4f5ef144919952c61ff12f7cb3bc521fbf3d1d77f376a11de"
+      "sha256": "a8575168a495d547bd720d60ab514a8be5a2d0cc09e3c8254193f7f44e5427ad"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/InfisicalDefinitionLifecycle.cs",
-      "sha256": "b9d26f953346e6735dfcc3597f1d424b70c772b58445240cd760562778bc04f7"
+      "sha256": "d03adb852f2483ba28c0a7653d944ed4e5c0c466f8b974f98df68bdece880648"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/InfisicalDynamicClient.cs",
-      "sha256": "98e1ecc13d0820ad0f65ade5b969ca9a69b173a58b1b57c2b13dbb1e61d982e7"
+      "sha256": "84c503a747dcc03791ce9e63f448935291368bcc3861ac3db12776e48ac3772c"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/InfisicalDynamicTypes.cs",
-      "sha256": "c46080d1970681dc6e18f9af242a92a2942bb1568d8fb17fc0207d64165a67b5"
+      "sha256": "63784abbefeca5f22108404382db107dec05855a709a70e200d68d17d811990c"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/InfisicalLeaseLifecycle.cs",
-      "sha256": "a605dff5584669a018fc344e91388c92abe3074cf334b1539c8d10d8ca011fb2"
+      "sha256": "148d09b4260d882f1e9125cea09f34e44af13dd5e419a9f310de12c36fc1d476"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/InfisicalLeaseTypes.cs",
-      "sha256": "0ed23992e573493838706743311e0b87bd10e68c22bd2b659c1413281c12a0c5"
+      "sha256": "7603332252f0703cb764af37d25b832ad00e5b77ece93492d0b6715b4b16ff86"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/Profiles/InfisicalDynamicProfile.cs",
-      "sha256": "07b0885e16fd5d5843d0e9675fc55f3207d3af0a57d49a83ce5bbf66b2877b2a"
+      "sha256": "b4dbda08d402faeeb044e58f3723336953ea9ccb77fbd6af99882c072cea6254"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/Profiles/NativeAtlasDefinitionProfile.cs",
@@ -621,8 +725,12 @@
       "sha256": "040ae699996233893271e019baa9f9b4b6199afd391ba08529625de92e517900"
     },
     {
+      "file": "src/SecretKit.Infisical/Dynamic/Profiles/NativeProfileOptionData.cs",
+      "sha256": "81368a0ed6e82fb4d41f11e7f41cf258681bde5e7f4e10c0ed6fdd2eeb0fa07d"
+    },
+    {
       "file": "src/SecretKit.Infisical/Dynamic/Profiles/NativeProfileOptions.cs",
-      "sha256": "92f9fb5f32db7537c8b513b15f796b62504a456761a5f820e50112715133054f"
+      "sha256": "931339c94b986a110c380f2257415b731f20a5509bafe844ca6a2f79ba9c0bd0"
     },
     {
       "file": "src/SecretKit.Infisical/Dynamic/Profiles/NativeRedisDefinitionProfile.cs",
@@ -662,27 +770,31 @@
     },
     {
       "file": "src/SecretKit.Infisical/Imports/ImportEffectObservation.cs",
-      "sha256": "562cf6c1b6a8c7ffdc10e726ebc720bf2c2bb3782944db41a02fc074559473c3"
+      "sha256": "275fa3c739afce1c913390e4e5b734d8fe39ef9b8862cf9084b12b1bcf2d7550"
     },
     {
       "file": "src/SecretKit.Infisical/Imports/ImportWireContext.cs",
-      "sha256": "c05b281fc45c0f878797fb57329aec6fcaa2756bfed2e00829aae9639cc4e4f7"
+      "sha256": "8484f146cb3771c78822bb0d25341c2326a487e364d17a5362c312f38d2d4a94"
     },
     {
       "file": "src/SecretKit.Infisical/Imports/Imports.cs",
-      "sha256": "2d86d7e0db752fe2cba2533ab29d53b00675970b91d6b3ebb76d697881f201ca"
+      "sha256": "61f3e1d5e5e325d91e826d0cf9e95ab3cd8594582078ce50c0fd3847fe302f28"
     },
     {
       "file": "src/SecretKit.Infisical/Imports/InfisicalImportClient.cs",
-      "sha256": "4f94b750cc3959b9ea6372bf4983027035caf0b64bf87186e048722332f4cc96"
+      "sha256": "1e2647b9bdbe19b980dba9b3c4db74cbf20a90a58c9fffa84aef233a52c7fdeb"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Imports/InfisicalImportClientWire.cs",
+      "sha256": "bdee87c9d86236b39e0bda86f0817a2a9aaff62e70e4d4a8d8b2f7d5c4ef4392"
     },
     {
       "file": "src/SecretKit.Infisical/InfisicalConnection.cs",
-      "sha256": "9e1ac3e3808c782f0596b7e2a193a115469419015d668c4e905534a44051f5ee"
+      "sha256": "e07a2caaf4d139e95704b79ed9d1b1e81444b0011509922c4dc49ba05931d304"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalBearer.cs",
-      "sha256": "bad74e869fe37a4821a74caea1a5373ce2b057e43161494c713386e0a9d8b3df"
+      "sha256": "6878909b3b91452ad516d24647cac04819cda914a6a6b9475b134feef53d7930"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalContractAvailability.cs",
@@ -690,43 +802,55 @@
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalDiagnostics.cs",
-      "sha256": "95f6f147099e2fb1405045662bf4c7a3d8934e202ce6ad13bb1876f8bfdc1a76"
+      "sha256": "156273336050a00aa3f904e8c882f8f66dc4937cad0e2f17e121d1d9315b2d9d"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalDispatch.cs",
-      "sha256": "9e2fde3ba4e55481dc96cc64cd8f8471af2e3215f8de15c1e90593b318d21336"
+      "sha256": "0daec543cd95888f78b09a40508fa24ab53abf779b6244bae9b6be50f8b1ea18"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Internal/InfisicalErrorResponse.cs",
+      "sha256": "059107cd5457eee6162372d540348fff5d1929afada085b75b450b9f01f73cd7"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalFailureResponse.cs",
-      "sha256": "06b853309dfb03a39e21a5340f4b1bb3c026f73f4242b98211ac960b5c669fea"
+      "sha256": "dc3c94c44d5d9347ee2938b98de9e87824cdadc217e0c0220935c52f39017a1e"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalNativeOperation.cs",
-      "sha256": "016f78850319946b73988289d96c73df4aa1c87be6b861e0e5b2839a6220d8a6"
+      "sha256": "76825c39007e0bcee6386fb6b4ef6123e388c400ef81fdbc071b0b7613d6932f"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Internal/InfisicalOperation.cs",
+      "sha256": "0a63efbff978ef430b9a54303eb1f0638fb9366b120d8fdbe55fec134cdfa1be"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalOperationAdmission.cs",
-      "sha256": "ea52a799da101c63bb9e13e1e7cfe6dea536b387c0e665a705c707e3a0604c8c"
+      "sha256": "18077c8cab1ee56e7a002c28d9ce47e5b3ad1428584e35056417db85a99c094c"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalOperationBudget.cs",
-      "sha256": "2070987de9153c0c4abf08d3e5364ad0966242fd0344cc0ae0ecb76f04fe7cee"
+      "sha256": "fafc98e18a926481f9dd13a0138e61a394e31b4aa7a25c4426977029aa1e587f"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/InfisicalShutdown.cs",
-      "sha256": "e75209bb81e20843be812ca6a509c4ebb8672dc1f153ec3dbbaf5359ea23df47"
+      "sha256": "01d09a39ede645d0cb18d4cdb86acac312ee4f18244a36c13fe58bc230a62884"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/NativeWireBindings.cs",
-      "sha256": "16c851c51976506643e0029ebc680189487e21b71cf65a1bed04bd4233fcad85"
+      "sha256": "2f575581539fc9e91fa1c9577b0797635bbfb389d86a4c6643fb13a6c07ed2a1"
     },
     {
       "file": "src/SecretKit.Infisical/Internal/RuntimeWireJson.cs",
-      "sha256": "af6824f4db50f846a268bc18c402d2ebb10d76cf4035e7243584befaba5d0b1b"
+      "sha256": "f196c4d35633b79dc6cce9f1af43443d81076e6a86c39cb6fa7efbac4abce7f5"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/InfisicalPolicyClient.cs",
-      "sha256": "ab184fab7075a40f452153f22b0f51c87b15d3fe821bd3607c1cabe3d47016fa"
+      "sha256": "da6d8233b2b9f49532917fb274e5fd0de6fa44083f20979af319937b244e67b8"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Organization/InfisicalPolicyClientWire.cs",
+      "sha256": "45bb1b30c3f3fa9f64e40a67a7570a0494985b5a5594354fe528e1e1771ce523"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/Organization.cs",
@@ -734,31 +858,35 @@
     },
     {
       "file": "src/SecretKit.Infisical/Organization/OrganizationInventory.cs",
-      "sha256": "73f406e3b6a4c98ea1ce822bf983227ea17161be70690b688500654956e75aed"
+      "sha256": "41c138652eb546a5db138e7215a61d9dc9f7047eb91bc40ceccc10155266d233"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/OrganizationOperations.cs",
-      "sha256": "78cb5f32fdf0c3acce8361666cfca69d3d67781e1411c0387acc98772fdf215c"
+      "sha256": "f58c294f43476e0ff8304cdfd6e4a1259cf4c7228b45e14f0f121ffa50faf062"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/OrganizationPolicy.cs",
-      "sha256": "bb5b467aad46941800cb76346b56374777fc2b2bebfb586030c7b40c76923cdc"
+      "sha256": "daef2017fdefea85dad57518d721f51548555da1484ad3fa20b27e105bc5ebc2"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/OrganizationWireContext.cs",
-      "sha256": "302e13e8e143f5aa930afc73e8dcda18c13ea17068b640096288d501c704cde0"
+      "sha256": "76b7bd374f67212e0e32bf16b823c8cbf3ec579f406f5595389bd59dfbd0ce97"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/ValidationPolicies.cs",
-      "sha256": "ed704ce3cd5935ee9aeab04c37f9b63db86a1bb1b6bb4cd10065cc35711d71b3"
+      "sha256": "d687c3475c5715c4583d2cddf5b67fc6bc4db33239f5d3fec21f178ffb8d5893"
     },
     {
       "file": "src/SecretKit.Infisical/Organization/ValidationWireContext.cs",
-      "sha256": "8d8b2df52bcae3a60fb99840a5d6e83f0e033dd4fb43ab89e4d49311f703653e"
+      "sha256": "fe259c04c88f06a79ba490baafe3d29180d9141be9056fec5cc5a0f81ced09a8"
     },
     {
       "file": "src/SecretKit.Infisical/Rotation/InfisicalRotationClient.cs",
-      "sha256": "210847b194f6f35d84ec95bbeb95d02d57cc0fca9b9adeab2eae14131581d304"
+      "sha256": "ed5b55e68aee1b2dee91edcfe6ad6f0d8ee97fe63a65f06b8b0b590ea0350993"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Rotation/InfisicalRotationClientWire.cs",
+      "sha256": "3c52d4621504f9eea699d10a8b2f1e71ac5d3793e6c230b96648d287ec7e19c8"
     },
     {
       "file": "src/SecretKit.Infisical/Rotation/InfisicalRotationModels.cs",
@@ -766,19 +894,23 @@
     },
     {
       "file": "src/SecretKit.Infisical/Rotation/RotationWireContext.cs",
-      "sha256": "b5f5dc4609fe5ba28194a1fc41c9e955aa0e0bfa9efb3489dc932cab7eeae40a"
+      "sha256": "33153e0dcb89a2a524920382ab0a2eb9b091ef7e10fd2f1dfd9f8478952567d4"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/BulkWireContext.cs",
-      "sha256": "dd4ebceb5f5299855ef68c778238b367a5d02668d443b0e31dd1700aa7f8c31d"
+      "sha256": "f5a884761cc00a1a83197b402805dc1d1f4480c27310c035851e89bbc84b52a6"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalInventory.cs",
-      "sha256": "3f304a2ee0caea987a876b3ff1d799be89f94324f0793208dae9b77cf0a94a89"
+      "sha256": "7f18fb58788f7e93f5cffbe6087420b8867bf34d735919b434b2bb945f33e733"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalInventoryClient.cs",
-      "sha256": "1b919d9979ef8e30dba05cac65588d80bb530234d9c4d12e35f6b791c93c2390"
+      "sha256": "60c74e0b8b6bc9df1770502e122418c0345e621e65f53c87b6867e791f9bbf92"
+    },
+    {
+      "file": "src/SecretKit.Infisical/Secrets/InfisicalInventoryContext.cs",
+      "sha256": "b17db48b88f64e7951a6ca3beb1330d87e99526dbfbb494a883532ea61634f1e"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalMutationOperation.cs",
@@ -790,7 +922,7 @@
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalSecretClient.cs",
-      "sha256": "f9aee6746070219a145643c4a8512bb4ce156106422d351fd3a91d226ec5636c"
+      "sha256": "3f60c7f5902af199849dd0a49d0e2d201b930281de75dbef18ace8a583fa3c90"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalSecretRead.cs",
@@ -802,39 +934,39 @@
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalSecretScope.cs",
-      "sha256": "ca008d81c00a46a0c75d9700fa346421923aca8ca4de9bda2a95400ddebf3a71"
+      "sha256": "0893f4431dc448965d376a71b6c659d762300dc4c7b515bcf5c8628bcbd6b0e5"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InfisicalStaticChanges.cs",
-      "sha256": "fe537419cfb6772776d4effd660841050e9c4b716ccb6bc084c061d90975f410"
+      "sha256": "e8fd772c7c1d78af097bb9afc62b8db15a2ad427731054032e859e3b74b9c373"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/InventoryWireContext.cs",
-      "sha256": "39da8ebe2aad9dad7e2be6e4cee93fa61538a7d76754d4e604ecc2c5d5155529"
+      "sha256": "86f8bfd487a1b1d953b6565a219f32fc2e9b40100c7ed7a9fc0f50bd3c8f9558"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/NativeBulk.cs",
-      "sha256": "f3783ec4ed7c4cc1b65f04772c650e19ea91c937375d68dffc6fcfaaa2ec9d70"
+      "sha256": "645aac545e3847431b9e33f8c0afccdd0586c88b41586975d72f45f76356abfd"
     },
     {
       "file": "src/SecretKit.Infisical/Secrets/StaticMutationWireContext.cs",
-      "sha256": "cbf536380cb8c3fd4fc04e9df9a2c286a5dae3d2100ff555a91a3af4411c5a52"
+      "sha256": "d985d927f6cd1c9ee8d757f22f36f432daa868ed799962f7f4e4a5b8a9559512"
     },
     {
       "file": "src/SecretKit.Infisical/Transport/InfisicalNativeRequestIntent.cs",
-      "sha256": "d644bcf674029b6ecbb97f45e04f8ad76825746ed772905483093baa28ca7182"
+      "sha256": "00720e226611b12c45b0e7471df24e294be50db80af94fd5d435248c6b4c246b"
     },
     {
       "file": "src/SecretKit.Infisical/Transport/InfisicalNetworkOptions.cs",
-      "sha256": "233a019d1839f0cd5a407fdf6683ab4c0bd3574ff29744dae628a59d89419a3b"
+      "sha256": "99f1ab87c0d6e3076f8bc52bb228dc0e039b6cb9791f5a442a0f695072a5a498"
     },
     {
       "file": "src/SecretKit.Infisical/Transport/InfisicalRequestChannel.cs",
-      "sha256": "5a98c2c10111c576a5307791fcabb6a8bde73ead43f89dea2bb61b7ed8518230"
+      "sha256": "bafe7b97370dfecae8ce0b9ec4a16911f8ea378bf859e32727a662d1cc9ad9d6"
     },
     {
       "file": "src/SecretKit.Infisical/Transport/InfisicalTransportBinding.cs",
-      "sha256": "c62a875c4c5defe4c81731700d74eaf6f02925755836641f0b9d0f6f2f0872f9"
+      "sha256": "d0d7724ebc779e51610f3c6040659e9fe4811acf9a66257e4a6764ecff054fed"
     },
     {
       "file": "src/SecretKit.Infisical/Transport/InfisicalTransportOptions.cs",
@@ -850,7 +982,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/BoundedJson.cs",
-      "sha256": "5094df70b29c8d6453e6b99e0f782237efc332adfd53089c9cc68a2cdbbf1604"
+      "sha256": "160ab845fe6838131ad980870286281a844d9e0f64e3b19f03ac7854b356b928"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/BoundedRequestBuffer.cs",
@@ -866,7 +998,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/HttpFailureResponse.cs",
-      "sha256": "6e90a3b559774f559565898103a0b97f639bdb0d6f0fad61e3ff1018c4292d9e"
+      "sha256": "e9642da6a27e83d96655216fce478e72ae030ab98d92fdcf127c2132c01565bd"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/HttpOperationMetadata.cs",
@@ -874,7 +1006,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/HttpStatusClassifier.cs",
-      "sha256": "8c3f049a8353696cabda5d935ba6a76079d7256a3789209585c4dd89f89778c1"
+      "sha256": "ceab44ba599ae83dcdee418b814ddcc5b4a4ce496efbcd358fbe3b056c01cb95"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/HttpTransportBinding.cs",
@@ -882,11 +1014,11 @@
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/OperationBudget.cs",
-      "sha256": "9da524983ba3ff4a6bdab1bcc1cfabdaeb38f134477d9fd6b525bbffc9608634"
+      "sha256": "e5b3b43c16a82f2f67343803581d50ed7f2857e895fd82cc2918d466ee2e1500"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/OperationTiming.cs",
-      "sha256": "e358149b55cda4e30d92f10c7fcff33d773ce2792b3998f573ee09b259f321c8"
+      "sha256": "1d7fe578f950a28adb78ebcb03eefa2491febef5a0572e4e71a56b639b8e6b46"
     },
     {
       "file": "src/Shared/SecretKit.Http.Internal/OriginPolicy.cs",
@@ -918,7 +1050,7 @@
     },
     {
       "file": "src/Shared/SecretKit.Telemetry.Internal/SecretKitTelemetry.cs",
-      "sha256": "a70e1acef5397a611a6e94d65b5b0706356112d82981745a6216aecddd8def1e"
+      "sha256": "cdd2af908e850f98457a7d086122a85e27d6cdda739727989cbef7600cdfa0e6"
     }
   ],
   "operations": [

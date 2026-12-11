@@ -104,19 +104,22 @@ var reference = new SecretReference(
 SecretOutcome<SecretRead> outcome =
     await client.ReadAsync(reference, deadline.Token);
 
-Console.WriteLine($"READ_{outcome.Status}");
 if (outcome.IsSuccess)
 {
     using SecretRead read = outcome.Value;
     // Use read.Material inside this scope. Do not log or serialize its value.
     Console.WriteLine($"VALIDITY_{read.Observation.Validity}");
 }
+else
+{
+    Console.WriteLine($"READ_FAILED_{outcome.Error!.Code}");
+}
 ```
 
 Only success permits `outcome.Value`. Cancellation throws rather than returning
 a synthetic success or absence. A reference belongs to this client instance;
 rebuild it for a replacement client even when its textual coordinates match.
-The fragment reports status/validity only and deliberately performs no downstream
+The fragment reports only the closed error code or observed validity and performs no downstream
 business action.
 
 For actual use, supply material to your application's selected consumer within

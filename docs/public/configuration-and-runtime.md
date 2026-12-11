@@ -46,7 +46,8 @@ The [provider guides](providers/infisical.md) describe native references;
 `RefreshAsync(CancellationToken)` defaults to serial reads and always serializes
 concurrent collections on the same loader. It returns
 `SecretOutcome<long>`: success contains the newly published local generation
-number; failure preserves `Status`, `Reason` and optional `RetryAfter`.
+number; failure preserves the selected `Error`, including its code, optional
+retry advice, and protected correlation on the returned outcome.
 
 Pass `SecretCollectionOptions` as the loader's optional third argument to choose
 bounded concurrency (default 1, range 1-32), selection count (default 1000, range
@@ -82,7 +83,7 @@ static async Task<SecretSnapshotHandle> PrepareRequiredAsync(
     ]);
     SecretOutcome<long> result = await loader.RefreshAsync(cancellationToken);
     if (!result.IsSuccess)
-        throw new InvalidOperationException($"Required settings: {result.Status}.");
+        throw new InvalidOperationException($"Required settings: {result.Error!.Code}.");
     return loader.Acquire();
 }
 ```
@@ -118,16 +119,17 @@ remain usable.
 
 A failed refresh preserves the previous generation. An unexpected reader
 exception becomes `Unavailable` without exposing its message or inner exception.
-`LastAttempt` records bounded collection timing, status, retry timing and
-cancellation evidence and `Reason`, not values, keys or provider exception text. `RetryAfter`
-is evidence for host policy, not an automatic retry instruction.
+`LastAttempt` records start and completion times, `State`, `ErrorCode`,
+`RetryAfter`, and whether optional rejection detail exceeded its budget. It
+never retains the error object, protected correlation, material, or keys. Retry
+advice is evidence for host policy, not an automatic retry instruction.
 
 Cancellation propagates as `OperationCanceledException`, disposes candidate
 material and preserves the previous generation. Cancelling a queued collection
 does not cancel the one already running; a cancellation before entering collection
 does not create a new attempt record. Give remote reads a caller-controlled
 deadline. Caller cancellation takes precedence over a collection deadline;
-deadline failure is `Unavailable/DeadlineExceeded`. Cancellation or deadline
+the deadline returns a new `DeadlineExceeded` error without earlier retry advice or correlation. Cancellation or deadline
 stops the ordered wait, even if the first reader ignores its token. After
 stopping, the loader allows **one 100 ms cleanup grace** for the whole window,
 using the same `TimeProvider`. Completed deliveries are disposed independently;
@@ -194,7 +196,10 @@ not a hidden provider cache or evidence that remote permissions remain valid.
 CheckAgain and Enable collections. Its explicit FailClosed policy removes the
 current client after a failed attempt; BoundedLastKnown retains only the accepted
 client until its original maximum age or earlier supplied expiry. Inspect
-`LastStatus` alongside `Freshness` and `UsableUntil`: an active stale generation
+`LastAttemptState` and `LastErrorCode` alongside `Freshness` and `UsableUntil`.
+Before a collection, the state is `NotAttempted`, not an absence. A caller-canceled
+attempt is `Canceled` with no error code. A returned `Pending` error is a failed
+attempt, not an activation or permission to replay. An active stale generation
 does not make a denied read or failed application validation successful.
 `CheckAgainAsync` never activates the validated candidate or extends that deadline.
 It cannot supersede an in-flight `EnableAsync`, and a check begun before a new

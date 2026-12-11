@@ -109,8 +109,9 @@ The tracked [local profile](../internal/local/infisical-runtime.json) selects
 `0.2.0-integration.4`, five packages (Core, Infisical, Configuration, Hosting and Hosting.Infisical),
 eight native members and the S01-S16 scenario denominator. Configuration and
 Hosting are independently optional for applications. This profile is distinct
-from the nine-package family and the default `0.1.0-preview.1` version in
-[Directory.Build.props](../../Directory.Build.props).
+from the nine-package family and the default `0.1.0-preview.2` version in
+[Directory.Build.props](../../Directory.Build.props). See the [preview migration
+guide](../internal/releases/remediation-migration.md) for breaking changes.
 
 Use the [local preparation/check recipe](local-packages.md) to bind exact source,
 profile, record bytes and original archive hashes. A version string, successful
