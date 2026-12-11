@@ -2,7 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using SecretKit.Infisical;
 
-namespace SecretKit.Extensions.Hosting.Infisical;
+namespace SecretKit.Extensions.Hosting.Infisical.Internal.Registration;
 
 internal static class InfisicalMaintenanceRegistration
 {

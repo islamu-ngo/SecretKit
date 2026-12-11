@@ -49,33 +49,45 @@ public sealed class SecretSelection
     public override string ToString() => "[SecretSelection]";
 }
 
-/// <summary>Bounded evidence for the last collection; contains no key or provider exception.</summary>
+/// <summary>The local disposition of a collection or validation attempt, independent of activation.</summary>
+public enum SecretCollectionState
+{
+    /// <summary>No attempt has been observed.</summary>
+    NotAttempted,
+    /// <summary>The attempt completed successfully.</summary>
+    Succeeded,
+    /// <summary>The attempt did not produce an accepted result.</summary>
+    Failed,
+    /// <summary>The caller canceled the attempt.</summary>
+    Canceled
+}
+
+/// <summary>Material-free evidence for the last collection. Protected correlation is not retained.</summary>
 public sealed class SecretCollectionAttempt
 {
     internal SecretCollectionAttempt(DateTimeOffset started, DateTimeOffset completed,
-        SecretStatus status, TimeSpan? retryAfter = null, bool wasCanceled = false,
-        SecretFailureReason reason = SecretFailureReason.None)
+        SecretCollectionState state, SecretError? error = null)
     {
         StartedAt = started;
         CompletedAt = completed;
-        Status = status;
-        RetryAfter = retryAfter;
-        WasCanceled = wasCanceled;
-        Reason = reason;
+        State = state;
+        ErrorCode = error?.Code;
+        RetryAfter = error?.RetryAfter;
+        ResponseDetailLimitExceeded = error?.ResponseDetailLimitExceeded == true;
     }
 
     /// <summary>The injected-clock time immediately before this serialized collection.</summary>
     public DateTimeOffset StartedAt { get; }
     /// <summary>The injected-clock time when this attempt completed or was recorded as canceled.</summary>
     public DateTimeOffset CompletedAt { get; }
-    /// <summary>The bounded collection outcome; failure never replaces the published generation.</summary>
-    public SecretStatus Status { get; }
+    /// <summary>The attempt disposition, independent of the currently published generation.</summary>
+    public SecretCollectionState State { get; }
+    /// <summary>The selected failure code; null for a successful or canceled attempt.</summary>
+    public SecretErrorCode? ErrorCode { get; }
     /// <summary>The reader's optional retry advice, not an automatic retry or timer.</summary>
     public TimeSpan? RetryAfter { get; }
-    /// <summary>Whether collection cancellation propagated instead of returning an ordinary outcome.</summary>
-    public bool WasCanceled { get; }
-    /// <summary>The bounded failure detail, without provider diagnostics.</summary>
-    public SecretFailureReason Reason { get; }
-    /// <summary>Returns only bounded collection status, without keys or provider diagnostics.</summary>
-    public override string ToString() => $"[SecretCollectionAttempt:{Status}]";
+    /// <summary>Whether inspection of the selected rejection's optional detail exceeded its budget.</summary>
+    public bool ResponseDetailLimitExceeded { get; }
+    /// <summary>Returns only the attempt disposition, without keys or provider diagnostics.</summary>
+    public override string ToString() => $"[SecretCollectionAttempt:{State}]";
 }

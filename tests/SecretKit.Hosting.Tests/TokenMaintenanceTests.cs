@@ -77,7 +77,7 @@ public sealed class TokenMaintenanceTests
             await Assert.That(async () => await cancelledWait.WaitAsync(TimeSpan.FromSeconds(5)))
                 .Throws<OperationCanceledException>();
             await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.Stopped);
-            await Assert.That(async () => (await session.RenewAsync()).Status).Throws<ObjectDisposedException>();
+            await Assert.That(async () => (await session.RenewAsync()).IsSuccess).Throws<ObjectDisposedException>();
             time.Advance(TimeSpan.FromSeconds(5));
             await Assert.That(async () => await stop.WaitAsync(TimeSpan.FromSeconds(5))).Throws<TimeoutException>();
             await Assert.That(stop.IsFaulted).IsTrue();
@@ -228,12 +228,12 @@ public sealed class TokenMaintenanceTests
 
         var initial = await session.GetTokenAsync(CancellationToken.None);
         using var token = initial.IsSuccess ? initial.Value : null;
-        await Assert.That(initial.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(initial.IsSuccess).IsTrue();
         await Assert.That(token!.ExpiresAt).IsEqualTo(Epoch.AddSeconds(60));
         await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.RenewalDue);
         await Assert.That(session.LastRenewal).IsNull();
 
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await session.RenewAsync()).IsSuccess).IsTrue();
         using var renewed = (await session.GetTokenAsync(CancellationToken.None)).Value;
         await Assert.That(renewed.Material.Reveal()).IsEqualTo("renewed");
     }
@@ -268,7 +268,7 @@ public sealed class TokenMaintenanceTests
         await Assert.That(async () => await first).Throws<OperationCanceledException>();
         response.SetResult(Json("replacement"));
         var shared = await second;
-        await Assert.That(shared.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(shared.IsSuccess).IsTrue();
         await Assert.That(shared).IsSameReferenceAs(await third);
         await Assert.That(shared.Value).IsSameReferenceAs(receipt);
 
@@ -314,14 +314,14 @@ public sealed class TokenMaintenanceTests
         await using var session = Session(time, new Wire((_, _) => Task.FromResult(Json("renewed", expiry: 90))));
         time.Advance(TimeSpan.FromSeconds(50));
 
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await session.RenewAsync()).IsSuccess).IsTrue();
 
         using var copy = (await session.GetTokenAsync(CancellationToken.None)).Value;
         await Assert.That(copy.ExpiresAt).IsEqualTo(Epoch.AddSeconds(120));
         time.Advance(TimeSpan.FromSeconds(70));
-        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Status)
-            .IsEqualTo(SecretStatus.RecoveryRequired);
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.RecoveryRequired);
+        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.RecoveryRequired);
+        await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
     }
 
     [Test]
@@ -332,16 +332,16 @@ public sealed class TokenMaintenanceTests
         var time = new ManualTime(Epoch);
         await using var session = Session(time, new Wire((_, _) => Task.FromResult(new HttpResponseMessage(status))));
 
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(status == HttpStatusCode.TooManyRequests
-            ? SecretStatus.Throttled : SecretStatus.Unknown);
+        await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(status == HttpStatusCode.TooManyRequests
+            ? SecretErrorCategory.Throttled : SecretErrorCategory.Unknown);
         await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
 
         var receipt = session.LastRenewal;
         await Assert.That(receipt!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.RecoveryRequired);
+        await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
         await Assert.That(session.LastRenewal).IsSameReferenceAs(receipt);
-        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Status)
-            .IsEqualTo(SecretStatus.RecoveryRequired);
+        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.RecoveryRequired);
     }
 
     [Test]
@@ -350,11 +350,11 @@ public sealed class TokenMaintenanceTests
         var time = new ManualTime(Epoch);
         await using var session = Session(time, new Wire((_, _) => throw new HttpRequestException("protected-canary")));
 
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
 
         var receipt = session.LastRenewal!;
         await Assert.That(receipt.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.RecoveryRequired);
+        await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
         await Assert.That(session.LastRenewal).IsSameReferenceAs(receipt);
         await Assert.That(session.ToString().Contains("protected-canary", StringComparison.Ordinal)).IsFalse();
     }
@@ -375,10 +375,10 @@ public sealed class TokenMaintenanceTests
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         })));
 
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
 
-        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Status)
-            .IsEqualTo(SecretStatus.RecoveryRequired);
+        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.RecoveryRequired);
         await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
     }
 
@@ -394,7 +394,7 @@ public sealed class TokenMaintenanceTests
                     Encoding.UTF8, "application/json")
             })));
 
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await session.RenewAsync()).IsSuccess).IsTrue();
         using InfisicalAccessToken token = (await session.GetTokenAsync(CancellationToken.None)).Value;
         await Assert.That(token.Material.Reveal()).IsEqualTo("replacement");
         await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.Applied);
@@ -412,7 +412,7 @@ public sealed class TokenMaintenanceTests
         await helper.StartAsync(CancellationToken.None);
 
         await Assert.That(helper.State).IsEqualTo(AuthenticationMaintenanceState.RecoveryRequired);
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.RecoveryRequired);
+        await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
         await Assert.That(session.LastRenewal).IsNull();
     }
 
@@ -436,7 +436,7 @@ public sealed class TokenMaintenanceTests
         try
         {
             if (outcome.IsSuccess) outcome.Value.Dispose();
-            await Assert.That(outcome.Status).IsEqualTo(SecretStatus.RecoveryRequired);
+            await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
         }
         finally
         {
@@ -492,7 +492,7 @@ public sealed class TokenMaintenanceTests
             TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5),
             new InfisicalNetworkOptions { AllowLoopbackDevelopmentHttp = true }, time);
 
-        await Assert.That((await session.RenewAsync(deadline.Token)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await session.RenewAsync(deadline.Token)).IsSuccess).IsTrue();
 
         using var captured = JsonDocument.Parse(await server);
         await Assert.That(captured.RootElement.GetProperty("accessToken").GetString()).IsEqualTo("local-existing");
@@ -539,8 +539,8 @@ public sealed class TokenMaintenanceTests
         await helper.StartAsync(CancellationToken.None);
 
         await Assert.That(helper.State).IsEqualTo(AuthenticationMaintenanceState.RecoveryRequired);
-        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Status)
-            .IsEqualTo(SecretStatus.RecoveryRequired);
+        await Assert.That((await session.GetTokenAsync(CancellationToken.None)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.RecoveryRequired);
         await Assert.That(session.LastRenewal).IsNull();
     }
 
@@ -560,7 +560,7 @@ public sealed class TokenMaintenanceTests
 
         time.Advance(TimeSpan.FromSeconds(60));
 
-        await Assert.That((await renewal.WaitAsync(TimeSpan.FromSeconds(5))).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await renewal.WaitAsync(TimeSpan.FromSeconds(5))).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(session.LastRenewal!.Evidence).IsEqualTo(InfisicalRenewalEvidence.PossiblyDispatched);
     }
 
@@ -603,7 +603,7 @@ public sealed class TokenMaintenanceTests
         await using var session = Session(time, new Wire((_, _) =>
             Task.FromResult(Json(new string('x', 1024 * 1024)))));
 
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
 
         await Assert.That(session.State).IsEqualTo(InfisicalTokenSessionState.RecoveryRequired);
     }
@@ -624,7 +624,7 @@ public sealed class TokenMaintenanceTests
             }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), new InfisicalNetworkOptions(), time,
             new Wire((_, _) => Task.FromResult(Json("replacement"))), false);
 
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await session.RenewAsync()).IsSuccess).IsTrue();
 
         using var token = (await session.GetTokenAsync(CancellationToken.None)).Value;
         await Assert.That(token.ExpiresAt).IsEqualTo(Epoch.AddSeconds(210));
@@ -638,7 +638,7 @@ public sealed class TokenMaintenanceTests
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
-        await Assert.That(async () => (await session.RenewAsync(cancellation.Token)).Status).Throws<OperationCanceledException>();
+        await Assert.That(async () => (await session.RenewAsync(cancellation.Token)).IsSuccess).Throws<OperationCanceledException>();
 
         await Assert.That(session.LastRenewal).IsNull();
         using var copy = (await session.GetTokenAsync(CancellationToken.None)).Value;
@@ -646,11 +646,11 @@ public sealed class TokenMaintenanceTests
     }
 
     [Test]
-    [Arguments(InfisicalTokenLifetime.Unknown, SecretStatus.RecoveryRequired)]
-    [Arguments(InfisicalTokenLifetime.Finite, SecretStatus.RecoveryRequired)]
-    [Arguments(InfisicalTokenLifetime.Periodic, SecretStatus.Success)]
+    [Arguments(InfisicalTokenLifetime.Unknown, SecretErrorCode.RecoveryRequired)]
+    [Arguments(InfisicalTokenLifetime.Finite, SecretErrorCode.RecoveryRequired)]
+    [Arguments(InfisicalTokenLifetime.Periodic, null)]
     public async Task ZeroMaximumTtlRequiresIndependentPeriodicEvidence(InfisicalTokenLifetime lifetime,
-        SecretStatus expected)
+        SecretErrorCode? expected)
     {
         var time = new ManualTime(Epoch);
         using var original = SecretMaterial.FromText("existing-periodic");
@@ -665,11 +665,11 @@ public sealed class TokenMaintenanceTests
             }, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), new InfisicalNetworkOptions(), time,
             new Wire((_, _) => Task.FromResult(Json("replacement", maximum: 0))), false);
 
-        await Assert.That((await session.RenewAsync()).Status).IsEqualTo(expected);
+        await Assert.That((await session.RenewAsync()).Error?.Code).IsEqualTo(expected);
 
         var outcome = await session.GetTokenAsync(CancellationToken.None);
-        await Assert.That(outcome.Status).IsEqualTo(expected);
-        if (expected == SecretStatus.Success)
+        await Assert.That(outcome.Error?.Code).IsEqualTo(expected);
+        if (expected is null)
         {
             using var copy = outcome.Value;
             await Assert.That(copy.Material.Reveal()).IsEqualTo("replacement");
@@ -733,15 +733,16 @@ public sealed class TokenMaintenanceTests
         Task<SecretOutcome<InfisicalTokenRenewal>> join = session.RenewAsync().AsTask();
         if (loseResponse) release.SetException(new HttpRequestException(canary));
         else release.SetResult(Json(canary));
-        SecretStatus outcome = (await join.WaitAsync(TimeSpan.FromSeconds(5))).Status;
+        var outcome = await join.WaitAsync(TimeSpan.FromSeconds(5));
 
-        await Assert.That(outcome).IsEqualTo(loseResponse ? SecretStatus.Unknown : SecretStatus.Success);
+        await Assert.That(outcome.IsSuccess).IsEqualTo(!loseResponse);
+        if (loseResponse) await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         var receipt = session.LastRenewal!;
         await Assert.That(receipt.Evidence).IsEqualTo(loseResponse
             ? InfisicalRenewalEvidence.PossiblyDispatched : InfisicalRenewalEvidence.Applied);
         if (loseResponse)
         {
-            await Assert.That((await session.RenewAsync()).Status).IsEqualTo(SecretStatus.RecoveryRequired);
+            await Assert.That((await session.RenewAsync()).Error?.Category).IsEqualTo(SecretErrorCategory.RecoveryRequired);
             await Assert.That(session.LastRenewal).IsSameReferenceAs(receipt);
         }
         else

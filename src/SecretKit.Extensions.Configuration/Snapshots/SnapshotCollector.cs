@@ -1,7 +1,8 @@
-using SecretKit.Telemetry.Internal;
 using SecretKit.Core;
+using SecretKit.Extensions.Configuration.Internal.Generations;
+using SecretKit.Telemetry.Internal;
 
-namespace SecretKit.Extensions.Configuration;
+namespace SecretKit.Extensions.Configuration.Internal.Snapshots;
 
 // One attempt owns the candidate until the publisher transfers it to a generation.
 internal sealed class SnapshotCollector(int maximumBytes) : IDisposable
@@ -14,7 +15,8 @@ internal sealed class SnapshotCollector(int maximumBytes) : IDisposable
     internal readonly record struct Delivery(SecretOutcome<SecretRead> Outcome, ConfigurationTermination Termination)
     {
         internal bool IsOptionalAbsence(SecretSelection selection) =>
-            Outcome.Status == SecretStatus.Absent && selection.PresencePolicy == SecretPresencePolicy.Optional;
+            selection.PresencePolicy == SecretPresencePolicy.Optional &&
+            Outcome.Error?.Code == SecretErrorCode.Absent;
     }
 
     internal static async Task<Delivery> ReadAsync(SecretSelection selection, TimeProvider time,
@@ -27,16 +29,14 @@ internal sealed class SnapshotCollector(int maximumBytes) : IDisposable
             outcome = await ConfigurationDiagnostics.InvokeHostAsync(diagnostics,
                 () => selection.Reader.ReadAsync(selection.Reference, token)).ConfigureAwait(false);
             if (outcome is null)
-                outcome = SecretOutcome<SecretRead>.Failure(SecretStatus.Invalid,
-                    reason: SecretFailureReason.InvalidResponse);
+                outcome = SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.InvalidResponse));
         }
         catch (Exception error)
         {
             // Caller/deadline precedence is applied by the collecting attempt.
             termination = error is OperationCanceledException
                 ? ConfigurationTermination.DependencyCanceled : ConfigurationTermination.Faulted;
-            outcome = SecretOutcome<SecretRead>.Failure(SecretStatus.Unavailable,
-                reason: SecretFailureReason.TransportFailure);
+            outcome = SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.TransportFailure));
         }
         if (outcome.IsSuccess)
         {
@@ -46,8 +46,7 @@ internal sealed class SnapshotCollector(int maximumBytes) : IDisposable
                 if (!ReferenceEquals(read.Observation.Reference, selection.Reference))
                 {
                     read.Dispose();
-                    outcome = SecretOutcome<SecretRead>.Failure(SecretStatus.Invalid,
-                        reason: SecretFailureReason.AuthorityMismatch);
+                    outcome = SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.AuthorityMismatch));
                 }
                 else
                 {
@@ -57,7 +56,7 @@ internal sealed class SnapshotCollector(int maximumBytes) : IDisposable
                     if (read.Observation.Validity != SecretValidity.Valid || expired)
                     {
                         read.Dispose();
-                        outcome = SecretOutcome<SecretRead>.Failure(expired ? SecretStatus.Expired : SecretStatus.Invalid);
+                        outcome = SecretOutcome<SecretRead>.Failure(new SecretError(expired ? SecretErrorCode.Expired : SecretErrorCode.Invalid));
                     }
                 }
             }
@@ -90,7 +89,7 @@ internal sealed class SnapshotCollector(int maximumBytes) : IDisposable
             int bytes = delivered.Material.GetUtf8ByteCount();
             if (bytes > maximumBytes - _bytes)
             {
-                Failure = SecretOutcome<long>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.CollectionLimitExceeded);
+                Failure = SecretOutcome<long>.Failure(new SecretError(SecretErrorCode.CollectionLimitExceeded));
                 return;
             }
             _entries!.Add(selection.ConsumerKey, new SecretRead(delivered.Material.Copy(), delivered.Observation));
@@ -98,7 +97,7 @@ internal sealed class SnapshotCollector(int maximumBytes) : IDisposable
         }
         catch (Exception error) when (error is ArgumentException or ObjectDisposedException)
         {
-            Failure = SecretOutcome<long>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.InvalidResponse);
+            Failure = SecretOutcome<long>.Failure(new SecretError(SecretErrorCode.InvalidResponse));
         }
     }
 

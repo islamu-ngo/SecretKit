@@ -16,17 +16,22 @@ SecretKit.Extensions.Configuration.PreparedSecretConfiguration.Read(string! cons
 SecretKit.Extensions.Configuration.PreparedSecretConfiguration.ReadOutcome(string! consumerKey) -> SecretKit.Core.SecretOutcome<SecretKit.Core.SecretRead!>!
 SecretKit.Extensions.Configuration.SecretCollectionAttempt
 SecretKit.Extensions.Configuration.SecretCollectionAttempt.CompletedAt.get -> System.DateTimeOffset
-SecretKit.Extensions.Configuration.SecretCollectionAttempt.Reason.get -> SecretKit.Core.SecretFailureReason
+SecretKit.Extensions.Configuration.SecretCollectionAttempt.ErrorCode.get -> SecretKit.Core.SecretErrorCode?
+SecretKit.Extensions.Configuration.SecretCollectionAttempt.ResponseDetailLimitExceeded.get -> bool
 SecretKit.Extensions.Configuration.SecretCollectionAttempt.RetryAfter.get -> System.TimeSpan?
 SecretKit.Extensions.Configuration.SecretCollectionAttempt.StartedAt.get -> System.DateTimeOffset
-SecretKit.Extensions.Configuration.SecretCollectionAttempt.Status.get -> SecretKit.Core.SecretStatus
-SecretKit.Extensions.Configuration.SecretCollectionAttempt.WasCanceled.get -> bool
+SecretKit.Extensions.Configuration.SecretCollectionAttempt.State.get -> SecretKit.Extensions.Configuration.SecretCollectionState
 SecretKit.Extensions.Configuration.SecretCollectionOptions
 SecretKit.Extensions.Configuration.SecretCollectionOptions.CollectionTimeout.get -> System.TimeSpan
 SecretKit.Extensions.Configuration.SecretCollectionOptions.MaximumConcurrency.get -> int
 SecretKit.Extensions.Configuration.SecretCollectionOptions.MaximumMaterialBytes.get -> int
 SecretKit.Extensions.Configuration.SecretCollectionOptions.MaximumSelections.get -> int
 SecretKit.Extensions.Configuration.SecretCollectionOptions.SecretCollectionOptions(int maximumConcurrency = 1, int maximumSelections = 1000, int maximumMaterialBytes = 16777216, System.TimeSpan? collectionTimeout = null) -> void
+SecretKit.Extensions.Configuration.SecretCollectionState
+SecretKit.Extensions.Configuration.SecretCollectionState.Canceled = 3 -> SecretKit.Extensions.Configuration.SecretCollectionState
+SecretKit.Extensions.Configuration.SecretCollectionState.Failed = 2 -> SecretKit.Extensions.Configuration.SecretCollectionState
+SecretKit.Extensions.Configuration.SecretCollectionState.NotAttempted = 0 -> SecretKit.Extensions.Configuration.SecretCollectionState
+SecretKit.Extensions.Configuration.SecretCollectionState.Succeeded = 1 -> SecretKit.Extensions.Configuration.SecretCollectionState
 SecretKit.Extensions.Configuration.SecretConfigurationExport
 SecretKit.Extensions.Configuration.SecretConfigurationExport.Build(Microsoft.Extensions.Configuration.IConfigurationBuilder! builder) -> Microsoft.Extensions.Configuration.IConfigurationProvider!
 SecretKit.Extensions.Configuration.SecretConfigurationExport.Dispose() -> void
@@ -59,7 +64,7 @@ SecretKit.Extensions.Configuration.SecretGenerationObservation.Active.get -> boo
 SecretKit.Extensions.Configuration.SecretGenerationObservation.Active.init -> void
 SecretKit.Extensions.Configuration.SecretGenerationObservation.CollectedAt.get -> System.DateTimeOffset?
 SecretKit.Extensions.Configuration.SecretGenerationObservation.CollectedAt.init -> void
-SecretKit.Extensions.Configuration.SecretGenerationObservation.Deconstruct(out long DesiredRevision, out long ObservedRevision, out bool DesiredEnabled, out bool Active, out SecretKit.Core.SecretStatus LastStatus, out SecretKit.Extensions.Configuration.SecretGenerationFreshness Freshness, out System.DateTimeOffset? CollectedAt, out System.DateTimeOffset? UsableUntil) -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.Deconstruct(out long DesiredRevision, out long ObservedRevision, out bool DesiredEnabled, out bool Active, out SecretKit.Extensions.Configuration.SecretCollectionState LastAttemptState, out SecretKit.Core.SecretErrorCode? LastErrorCode, out SecretKit.Extensions.Configuration.SecretGenerationFreshness Freshness, out System.DateTimeOffset? CollectedAt, out System.DateTimeOffset? UsableUntil) -> void
 SecretKit.Extensions.Configuration.SecretGenerationObservation.DesiredEnabled.get -> bool
 SecretKit.Extensions.Configuration.SecretGenerationObservation.DesiredEnabled.init -> void
 SecretKit.Extensions.Configuration.SecretGenerationObservation.DesiredRevision.get -> long
@@ -67,11 +72,13 @@ SecretKit.Extensions.Configuration.SecretGenerationObservation.DesiredRevision.i
 SecretKit.Extensions.Configuration.SecretGenerationObservation.Equals(SecretKit.Extensions.Configuration.SecretGenerationObservation? other) -> bool
 SecretKit.Extensions.Configuration.SecretGenerationObservation.Freshness.get -> SecretKit.Extensions.Configuration.SecretGenerationFreshness
 SecretKit.Extensions.Configuration.SecretGenerationObservation.Freshness.init -> void
-SecretKit.Extensions.Configuration.SecretGenerationObservation.LastStatus.get -> SecretKit.Core.SecretStatus
-SecretKit.Extensions.Configuration.SecretGenerationObservation.LastStatus.init -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.LastAttemptState.get -> SecretKit.Extensions.Configuration.SecretCollectionState
+SecretKit.Extensions.Configuration.SecretGenerationObservation.LastAttemptState.init -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.LastErrorCode.get -> SecretKit.Core.SecretErrorCode?
+SecretKit.Extensions.Configuration.SecretGenerationObservation.LastErrorCode.init -> void
 SecretKit.Extensions.Configuration.SecretGenerationObservation.ObservedRevision.get -> long
 SecretKit.Extensions.Configuration.SecretGenerationObservation.ObservedRevision.init -> void
-SecretKit.Extensions.Configuration.SecretGenerationObservation.SecretGenerationObservation(long DesiredRevision, long ObservedRevision, bool DesiredEnabled, bool Active, SecretKit.Core.SecretStatus LastStatus, SecretKit.Extensions.Configuration.SecretGenerationFreshness Freshness, System.DateTimeOffset? CollectedAt, System.DateTimeOffset? UsableUntil) -> void
+SecretKit.Extensions.Configuration.SecretGenerationObservation.SecretGenerationObservation(long DesiredRevision, long ObservedRevision, bool DesiredEnabled, bool Active, SecretKit.Extensions.Configuration.SecretCollectionState LastAttemptState, SecretKit.Core.SecretErrorCode? LastErrorCode, SecretKit.Extensions.Configuration.SecretGenerationFreshness Freshness, System.DateTimeOffset? CollectedAt, System.DateTimeOffset? UsableUntil) -> void
 SecretKit.Extensions.Configuration.SecretGenerationObservation.UsableUntil.get -> System.DateTimeOffset?
 SecretKit.Extensions.Configuration.SecretGenerationObservation.UsableUntil.init -> void
 SecretKit.Extensions.Configuration.SecretGenerationStalePolicy

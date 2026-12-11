@@ -4,7 +4,7 @@ using Microsoft.Extensions.Options;
 using SecretKit.Core;
 using SecretKit.Infisical;
 
-namespace SecretKit.Extensions.Hosting.Infisical;
+namespace SecretKit.Extensions.Hosting.Infisical.Internal.Registration;
 
 internal static class InfisicalRuntimeRegistration
 {

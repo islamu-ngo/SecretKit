@@ -1,5 +1,5 @@
+using SecretKit.Extensions.Configuration.Internal.Generations;
 using SecretKit.Telemetry.Internal;
-using SecretKit.Core;
 
 namespace SecretKit.Extensions.Configuration;
 
@@ -24,7 +24,7 @@ public sealed class SecretGenerationLease<TClient> : IAsyncDisposable where TCli
     /// <summary>Runs an operation while retaining a pin even if this lease is concurrently disposed.</summary>
     /// <remarks>
     /// The callback borrows the client and must not retain or dispose it. Cancellation and callback
-    /// exceptions propagate; client retirement failures expose only bounded diagnostics.
+    /// exceptions propagate; nonfatal client retirement failures expose only bounded diagnostics.
     /// Do not await coordinator disposal inside this callback, which still owns an operation pin.
     /// </remarks>
     public async ValueTask<TResult> ExecuteAsync<TResult>(
@@ -40,6 +40,8 @@ public sealed class SecretGenerationLease<TClient> : IAsyncDisposable where TCli
             generation = _generation;
             generation.AddReference();
         }
+        bool operationFailed = false;
+        bool operationFatal = false;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -47,7 +49,21 @@ public sealed class SecretGenerationLease<TClient> : IAsyncDisposable where TCli
                 throw new InvalidOperationException("The consumer generation deadline has elapsed.");
             return await ConfigurationDiagnostics.InvokeHostAsync(diagnostics, () => action(generation.Client, cancellationToken)).ConfigureAwait(false);
         }
-        finally { await generation.ReleaseAsync(diagnostics).ConfigureAwait(false); }
+        catch (Exception error)
+        {
+            operationFailed = true;
+            operationFatal = FatalException.Find(error) is not null;
+            throw;
+        }
+        finally
+        {
+            try { await generation.ReleaseAsync(diagnostics).ConfigureAwait(false); }
+            catch (Exception error) when (operationFailed && (operationFatal || FatalException.Find(error) is null))
+            {
+                // Retirement is latched for shutdown. Only the first fatal cause can
+                // supersede the normal precedence of the operation over cleanup.
+            }
+        }
     }
 
     /// <summary>Releases this lease once; already running operations retain their own client pins.</summary>
@@ -71,60 +87,12 @@ public sealed class SecretGenerationLease<TClient> : IAsyncDisposable where TCli
                 if (generation is not null) await generation.ReleaseAsync(diagnostics).ConfigureAwait(false);
                 completion.TrySetResult();
             }
-            catch (Exception)
+            catch (Exception error)
             {
-                completion.TrySetException(new InvalidOperationException("Application client retirement failed."));
+                completion.TrySetException(FatalException.Find(error) ??
+                    new InvalidOperationException("Application client retirement failed."));
             }
         }
         await completion.Task.ConfigureAwait(false);
-    }
-}
-
-internal sealed class SecretClientGeneration<TClient>(
-    TClient client, long revision, DateTimeOffset collectedAt,
-    DateTimeOffset deadline, TimeProvider time, Action<SecretClientGeneration<TClient>, bool> retired)
-    where TClient : class, IAsyncDisposable
-{
-    private readonly GenerationPins _pins = new();
-    private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    internal Task Completion => _completion.Task;
-    internal TClient Client { get; } = client;
-    internal long Revision { get; } = revision;
-    internal DateTimeOffset CollectedAt { get; } = collectedAt;
-    internal DateTimeOffset Deadline { get; } = deadline;
-    internal TimeProvider Time { get; } = time;
-    internal void AddReference() => _pins.Retain();
-    internal ValueTask ReleaseAsync(DiagnosticPublication.Scope destination)
-    {
-        return _pins.ReleaseLast() ? CompleteAsync(destination) : ValueTask.CompletedTask;
-    }
-
-    private async ValueTask CompleteAsync(DiagnosticPublication.Scope destination)
-    {
-        using var diagnostics = ConfigurationDiagnostics.Hold();
-        var started = ConfigurationDiagnostics.Capture(Time);
-        bool failed = false;
-        var termination = ConfigurationTermination.Completed;
-        try { await ConfigurationDiagnostics.DisposeHostAsync(diagnostics, Client).ConfigureAwait(false); }
-        catch (Exception error)
-        {
-            failed = true;
-            termination = error is OperationCanceledException
-                ? ConfigurationTermination.DependencyCanceled : ConfigurationTermination.Faulted;
-        }
-        retired(this, failed);
-        if (failed)
-            _completion.TrySetException(new InvalidOperationException("Application client retirement failed."));
-        else
-            _completion.TrySetResult();
-        var interval = ConfigurationDiagnostics.Complete(started, Time);
-        try { await _completion.Task.ConfigureAwait(false); }
-        finally
-        {
-            ConfigurationDiagnostics.Emit(ConfigurationOperation.Retirement,
-                failed ? SecretStatus.Unknown : SecretStatus.Success, SecretFailureReason.None, termination,
-                failed ? ConfigurationState.RetirementFailed : ConfigurationState.Retired, interval, diagnostics);
-            diagnostics.Finish(destination);
-        }
     }
 }

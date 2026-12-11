@@ -9,13 +9,13 @@ public sealed class OptionalSelectionTests
     [Test]
     public async Task AbsenceOnlyGenerationMasksLowerConfigurationAndCanReappear()
     {
-        var reader = new SelectionReader { Status = SecretStatus.Absent };
+        var reader = new SelectionReader { Error = new(SecretErrorCode.Absent) };
         using var loader = new SecretSnapshotLoader([reader.Select("optional", SecretPresencePolicy.Optional)]);
         await Assert.That((await loader.RefreshAsync()).IsSuccess).IsTrue();
         using var absent = loader.Acquire();
         await Assert.That(absent.Count).IsEqualTo(0);
         await Assert.That(absent.SelectionCount).IsEqualTo(1);
-        await Assert.That(absent.ReadOutcome("optional").Status).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(absent.ReadOutcome("optional").Error?.Code).IsEqualTo(SecretErrorCode.Absent);
         await Assert.That(() => absent.Read("optional")).Throws<InvalidOperationException>();
         await Assert.That(() => absent.ReadOutcome("unknown")).Throws<ArgumentException>();
         using var export = SecretConfigurationExport.Create(
@@ -27,13 +27,13 @@ public sealed class OptionalSelectionTests
         await Assert.That(root.Providers.Last().TryGet("Service:Value", out string? value)).IsTrue();
         await Assert.That(value).IsNull();
 
-        reader.Status = SecretStatus.Success;
+        reader.Error = null;
         await loader.RefreshAsync();
         using var present = loader.Acquire();
         using SecretRead copy = present.ReadOutcome("optional").Value;
         await Assert.That(present.Count).IsEqualTo(1);
         await Assert.That(copy.Material.Reveal()).IsEqualTo(reader.Text);
-        reader.Status = SecretStatus.Absent;
+        reader.Error = new(SecretErrorCode.Absent);
         await loader.RefreshAsync();
         using var disappeared = loader.Acquire();
         await Assert.That(disappeared.Count).IsEqualTo(0);
@@ -44,41 +44,37 @@ public sealed class OptionalSelectionTests
     }
 
     [Test]
-    [Arguments(SecretStatus.Denied)]
-    [Arguments(SecretStatus.Unavailable)]
-    [Arguments(SecretStatus.Invalid)]
-    [Arguments(SecretStatus.Expired)]
-    [Arguments(SecretStatus.Unknown)]
-    public async Task OptionalDoesNotConvertFailuresToAbsence(SecretStatus status)
+    [Arguments(SecretErrorCode.PermissionDenied)]
+    [Arguments(SecretErrorCode.TransportFailure)]
+    [Arguments(SecretErrorCode.InvalidResponse)]
+    [Arguments(SecretErrorCode.Expired)]
+    [Arguments(SecretErrorCode.NotFoundOrInaccessible)]
+    public async Task OptionalDoesNotConvertFailuresToAbsence(SecretErrorCode code)
     {
         var reader = new SelectionReader();
         using var loader = new SecretSnapshotLoader([reader.Select("value", SecretPresencePolicy.Optional)]);
         await loader.RefreshAsync();
         using var old = loader.Acquire();
-        reader.Status = status;
-        reader.Reason = SecretFailureReason.InvalidResponse;
-        reader.RetryAfter = status == SecretStatus.Unavailable ? TimeSpan.FromSeconds(3) : null;
-        reader.CorrelationId = new SecretCorrelationId("configuration-private-canary");
+        var correlation = new SecretCorrelationId("configuration-private-canary");
+        reader.Error = new(code, code == SecretErrorCode.TransportFailure ? TimeSpan.FromSeconds(3) : null, correlation);
         SecretOutcome<long> failure = await loader.RefreshAsync();
-        await Assert.That(failure.Status).IsEqualTo(status);
-        await Assert.That(failure.Reason).IsEqualTo(reader.Reason);
-        await Assert.That(failure.RetryAfter).IsEqualTo(reader.RetryAfter);
-        await Assert.That(failure.CorrelationId).IsSameReferenceAs(reader.CorrelationId);
-        await Assert.That(loader.LastAttempt!.Reason).IsEqualTo(reader.Reason);
-        await Assert.That(loader.LastAttempt!.RetryAfter).IsEqualTo(reader.RetryAfter);
+        await Assert.That(failure.Error).IsSameReferenceAs(reader.Error);
+        await Assert.That(failure.Error!.CorrelationId).IsSameReferenceAs(correlation);
+        await Assert.That(loader.LastAttempt!.ErrorCode).IsEqualTo(code);
+        await Assert.That(loader.LastAttempt!.RetryAfter).IsEqualTo(reader.Error.RetryAfter);
         using var current = loader.Acquire();
         await Assert.That(current.Generation).IsEqualTo(old.Generation);
     }
 
     [Test]
-    [Arguments(SecretValidity.Expired, SecretStatus.Expired)]
-    [Arguments(SecretValidity.Unknown, SecretStatus.Invalid)]
-    [Arguments(SecretValidity.Disabled, SecretStatus.Invalid)]
-    public async Task OptionalStillRequiresValidDeliveredMaterial(SecretValidity validity, SecretStatus status)
+    [Arguments(SecretValidity.Expired, SecretErrorCode.Expired)]
+    [Arguments(SecretValidity.Unknown, SecretErrorCode.Invalid)]
+    [Arguments(SecretValidity.Disabled, SecretErrorCode.Invalid)]
+    public async Task OptionalStillRequiresValidDeliveredMaterial(SecretValidity validity, SecretErrorCode status)
     {
         var reader = new SelectionReader { Validity = validity };
         using var loader = new SecretSnapshotLoader([reader.Select("value", SecretPresencePolicy.Optional)]);
-        await Assert.That((await loader.RefreshAsync()).Status).IsEqualTo(status);
+        await Assert.That((await loader.RefreshAsync()).Error?.Code).IsEqualTo(status);
         await Assert.That(() => reader.Delivered.Single().Material.Reveal()).Throws<ObjectDisposedException>();
         await Assert.That(() => loader.Acquire()).Throws<InvalidOperationException>();
     }
@@ -92,8 +88,8 @@ public sealed class OptionalSelectionTests
         await Assert.That(() => new SecretSnapshotLoader([selection, selection])).Throws<ArgumentException>();
         await Assert.That(reader.Reads).IsEqualTo(0);
         using var required = new SecretSnapshotLoader([reader.Select("value")]);
-        reader.Status = SecretStatus.Absent;
-        await Assert.That((await required.RefreshAsync()).Status).IsEqualTo(SecretStatus.Absent);
+        reader.Error = new(SecretErrorCode.Absent);
+        await Assert.That((await required.RefreshAsync()).Error?.Code).IsEqualTo(SecretErrorCode.Absent);
         await Assert.That(() => required.Acquire()).Throws<InvalidOperationException>();
     }
 }
@@ -103,10 +99,7 @@ internal sealed class SelectionAddress : SecretAddress;
 internal sealed class SelectionReader : ISecretReader, IDisposable
 {
     public SecretAuthority Authority { get; } = new();
-    public SecretStatus Status { get; set; } = SecretStatus.Success;
-    public SecretFailureReason Reason { get; set; }
-    public TimeSpan? RetryAfter { get; set; }
-    public SecretCorrelationId? CorrelationId { get; set; }
+    public SecretError? Error { get; set; }
     public SecretValidity Validity { get; set; } = SecretValidity.Valid;
     public string Text { get; set; } = "synthetic-value";
     public DateTimeOffset? Expiry { get; set; }
@@ -132,8 +125,7 @@ internal sealed class SelectionReader : ISecretReader, IDisposable
         SecretReference reference, CancellationToken cancellationToken)
     {
         if (BeforeRead is not null) await BeforeRead(cancellationToken);
-        if (Status != SecretStatus.Success)
-            return SecretOutcome<SecretRead>.Failure(Status, RetryAfter, Reason, CorrelationId);
+        if (Error is { } error) return SecretOutcome<SecretRead>.Failure(error);
         var read = new SecretRead(SecretMaterial.FromText(Text),
             new SecretObservation(ForeignReference ?? reference, null, DateTimeOffset.UnixEpoch, Validity, Expiry));
         Delivered.Add(read);

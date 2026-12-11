@@ -221,7 +221,7 @@ creation is lazy, after an explicitly requested operation has completed.
 
 - `operation`: `Admission`, `AdmissionStop`, `MaintenanceStart`, `Maintenance`,
   or `MaintenanceStop`.
-- `outcome` and `reason`: closed `SecretStatus` and `SecretFailureReason` names.
+- `outcome` and `reason`: bounded outcome and detail labels derived from the error code (and any observed rejection-detail overflow).
 - `termination`: `Completed`, `CallerCanceled`, `ShutdownCanceled`,
   `DeadlineExceeded`, `DependencyCanceled`, or `Faulted`.
 - `state`: `Unknown`, `NotStarted`, `Started`, `Authenticated`,

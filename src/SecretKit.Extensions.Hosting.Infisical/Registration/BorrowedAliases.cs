@@ -2,7 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SecretKit.Core;
 using SecretKit.Infisical;
 
-namespace SecretKit.Extensions.Hosting.Infisical;
+namespace SecretKit.Extensions.Hosting.Infisical.Internal.Registration;
 
 // Ephemeral validation result for one call; uses only registrations visible during that pass.
 internal sealed class BorrowedAliases(InfisicalRuntimeSession runtime)

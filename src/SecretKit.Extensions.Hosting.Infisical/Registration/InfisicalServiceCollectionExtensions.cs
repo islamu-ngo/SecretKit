@@ -1,4 +1,5 @@
 using SecretKit.Extensions.Hosting.Infisical;
+using SecretKit.Extensions.Hosting.Infisical.Internal.Registration;
 using SecretKit.Infisical;
 
 namespace Microsoft.Extensions.DependencyInjection;

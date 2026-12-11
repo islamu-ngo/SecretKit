@@ -1,4 +1,7 @@
+using System.Runtime.ExceptionServices;
 using SecretKit.Core;
+using SecretKit.Extensions.Configuration.Internal.Generations;
+using SecretKit.Telemetry.Internal;
 
 namespace SecretKit.Extensions.Configuration;
 
@@ -14,7 +17,7 @@ public enum SecretGenerationStalePolicy
 /// <summary>Local freshness of the accepted client generation.</summary>
 public enum SecretGenerationFreshness
 {
-    /// <summary>No client generation is active.</summary>
+    /// <summary>No generation is usable, or the retained generation's freshness cannot be established.</summary>
     None,
     /// <summary>The last collection succeeded and the deadline has not elapsed.</summary>
     Fresh,
@@ -27,7 +30,7 @@ public enum SecretGenerationFreshness
 /// <summary>Local consumer evidence only; neither saved provider state nor fleet readiness.</summary>
 public sealed record SecretGenerationObservation(
     long DesiredRevision, long ObservedRevision, bool DesiredEnabled, bool Active,
-    SecretStatus LastStatus, SecretGenerationFreshness Freshness, DateTimeOffset? CollectedAt,
+    SecretCollectionState LastAttemptState, SecretErrorCode? LastErrorCode, SecretGenerationFreshness Freshness, DateTimeOffset? CollectedAt,
     DateTimeOffset? UsableUntil);
 
 /// <summary>
@@ -60,10 +63,11 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
     private bool _enabled;
     private bool _disposed;
     private bool _retirementFailed;
+    private Exception? _fatalRetirement;
     private readonly HashSet<SecretClientGeneration<TClient>> _generations = [];
     private readonly HashSet<Task> _collections = [];
     private TaskCompletionSource? _disposal;
-    private SecretStatus _lastStatus = SecretStatus.Absent;
+    private (SecretCollectionState State, SecretErrorCode? Code) _lastAttempt;
 
     /// <summary>Creates caller-driven collection and activation policy without performing reader I/O.</summary>
     /// <param name="intendedReader">The explicitly selected, borrowed reader.</param>
@@ -168,19 +172,21 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         TClient? client = null;
         SecretClientGeneration<TClient>? retired = null;
-        SecretStatus status = SecretStatus.Unknown;
-        SecretFailureReason reason = SecretFailureReason.None;
+        SecretErrorCode? failureCode = SecretErrorCode.Unknown;
+        bool detailLimitExceeded = false;
         var collectionObservation = new ConfigurationCollectionObservation();
         DateTimeOffset collected = default;
         DateTimeOffset deadline = default;
+        Exception? primaryFatal = null;
+        Exception? cleanupFatal = null;
         try
         {
             lock (_gate)
                 if (_disposed || !IsCurrent()) return ObserveLocked();
             using var loader = new SecretSnapshotLoader(_selections, _time, _collectionOptions);
             SecretOutcome<long> collection = await loader.RefreshObservedAsync(collectionObservation, cancellationToken, diagnostics).ConfigureAwait(false);
-            status = collection.Status;
-            reason = collection.Reason;
+            failureCode = collection.Error?.Code;
+            detailLimitExceeded = collection.Error?.ResponseDetailLimitExceeded == true;
             if (collection.IsSuccess)
             {
                 using SecretSnapshotHandle candidate = loader.Acquire();
@@ -193,18 +199,24 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
                 }
                 SecretOutcome<TClient> validation =
                     await ConfigurationDiagnostics.InvokeHostAsync(diagnostics, () => _validate(candidate, cancellationToken)).ConfigureAwait(false);
-                status = validation.Status;
-                reason = validation.Reason;
+                failureCode = validation.Error?.Code;
+                detailLimitExceeded = validation.Error?.ResponseDetailLimitExceeded == true;
                 if (validation.IsSuccess) client = validation.Value;
                 cancellationToken.ThrowIfCancellationRequested();
-                if (_time.GetUtcNow() >= deadline) status = SecretStatus.Expired;
+                // Only a successful candidate needs admission against its own deadline.
+                // A rejection is independent of the retained generation's freshness.
+                if (validation.IsSuccess && _time.GetUtcNow() >= deadline)
+                {
+                    failureCode = SecretErrorCode.Expired;
+                    detailLimitExceeded = false;
+                }
             }
             lock (_gate)
             {
                 if (!_disposed && IsCurrent())
                 {
-                    _lastStatus = status;
-                    if (status == SecretStatus.Success && enable && _enabled)
+                    _lastAttempt = (failureCode is null ? SecretCollectionState.Succeeded : SecretCollectionState.Failed, failureCode);
+                    if (failureCode is null && enable && _enabled)
                     {
                         SecretClientGeneration<TClient>? previous = _current;
                         _current = new SecretClientGeneration<TClient>(client!, revision, collected, deadline, _time,
@@ -214,39 +226,43 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
                         _observedRevision = revision;
                         retired = previous;
                     }
-                    else if (status != SecretStatus.Success && _policy == SecretGenerationStalePolicy.FailClosed) retired = Detach();
+                    else if (failureCode is not null && _policy == SecretGenerationStalePolicy.FailClosed) retired = Detach();
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException error) when (FatalException.Find(error) is null)
         {
-            status = SecretStatus.Unknown;
-            reason = SecretFailureReason.None;
+            failureCode = SecretErrorCode.Unknown;
+            detailLimitExceeded = false;
             collectionObservation.Termination = cancellationToken.IsCancellationRequested
                 ? ConfigurationTermination.CallerCanceled : ConfigurationTermination.DependencyCanceled;
             lock (_gate)
             {
                 if (!_disposed && IsCurrent())
                 {
-                    _lastStatus = SecretStatus.Unknown;
+                    _lastAttempt = cancellationToken.IsCancellationRequested
+                        ? (SecretCollectionState.Canceled, null) : (SecretCollectionState.Failed, SecretErrorCode.Unknown);
                     if (_policy == SecretGenerationStalePolicy.FailClosed) retired = Detach();
                 }
             }
             throw;
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            status = SecretStatus.Unknown;
-            reason = SecretFailureReason.None;
+            failureCode = SecretErrorCode.Unknown;
+            detailLimitExceeded = false;
             collectionObservation.Termination = ConfigurationTermination.Faulted;
             lock (_gate)
             {
                 if (!_disposed && IsCurrent())
                 {
-                    _lastStatus = SecretStatus.Unknown;
+                    _lastAttempt = (SecretCollectionState.Failed, SecretErrorCode.Unknown);
                     if (_policy == SecretGenerationStalePolicy.FailClosed) retired = Detach();
                 }
             }
+            // Ordinary host faults remain bounded; process-critical causes do not become outcomes.
+            primaryFatal = FatalException.Find(error);
+            if (primaryFatal is not null) ExceptionDispatchInfo.Throw(primaryFatal);
         }
         finally
         {
@@ -258,7 +274,7 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
                 if (retired is not null)
                 {
                     try { await retired.ReleaseAsync(diagnostics).ConfigureAwait(false); }
-                    catch (InvalidOperationException) { }
+                    catch (Exception error) { cleanupFatal = FatalException.Find(error); }
                 }
                 if (client is not null)
                 {
@@ -273,42 +289,52 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
                     }
                     catch (Exception error)
                     {
-                        termination = error is OperationCanceledException
+                        var fatal = FatalException.Find(error);
+                        cleanupFatal ??= fatal;
+                        termination = fatal is null && error is OperationCanceledException
                             ? ConfigurationTermination.DependencyCanceled : ConfigurationTermination.Faulted;
-                        status = SecretStatus.Unknown;
-                        reason = SecretFailureReason.None;
-                        collectionObservation.Termination = cancellationToken.IsCancellationRequested
-                            ? ConfigurationTermination.CallerCanceled : termination;
+                        // Cleanup failure is primary only when validation otherwise succeeded.
+                        if (failureCode is null)
+                        {
+                            failureCode = SecretErrorCode.Unknown;
+                            collectionObservation.Termination = termination;
+                        }
                         lock (_gate)
                         {
                             _retirementFailed = true;
-                            if (IsCurrent()) _lastStatus = SecretStatus.Unknown;
+                            _fatalRetirement ??= fatal;
+                            if (IsCurrent() && _lastAttempt.State == SecretCollectionState.Succeeded)
+                                _lastAttempt = (SecretCollectionState.Failed, SecretErrorCode.Unknown);
                         }
                     }
                     finally
                     {
                         ConfigurationDiagnostics.Emit(ConfigurationOperation.Retirement,
-                            failed ? SecretStatus.Unknown : SecretStatus.Success, SecretFailureReason.None, termination,
+                            failed ? SecretErrorCode.Unknown : null, false, termination,
                             failed ? ConfigurationState.RetirementFailed : ConfigurationState.Retired,
                             ConfigurationDiagnostics.Complete(retirement, _time), diagnostics);
                     }
                 }
+                if (primaryFatal is null && cleanupFatal is not null) ExceptionDispatchInfo.Throw(cleanupFatal);
             }
             finally
             {
-                lock (_gate) _collections.Remove(finished.Task);
-                finished.TrySetResult();
                 ConfigurationState state;
                 lock (_gate)
+                {
+                    finished.TrySetResult();
+                    _collections.Remove(finished.Task);
                     state = _disposed || !IsCurrent() ? ConfigurationState.Superseded :
-                        ObserveLocked().Freshness switch
+                        (primaryFatal is not null || cleanupFatal is not null
+                            ? SecretGenerationFreshness.None : GetFreshnessLocked()) switch
                         {
                             SecretGenerationFreshness.Fresh => ConfigurationState.Fresh,
                             SecretGenerationFreshness.Stale => ConfigurationState.Stale,
                             SecretGenerationFreshness.DeadlineElapsed => ConfigurationState.DeadlineElapsed,
-                            _ => status == SecretStatus.Success ? ConfigurationState.Validated : ConfigurationState.Rejected
+                            _ => failureCode is null ? ConfigurationState.Validated : ConfigurationState.Rejected
                         };
-                ConfigurationDiagnostics.Emit(ConfigurationOperation.Publication, status, reason, collectionObservation.Termination,
+                }
+                ConfigurationDiagnostics.Emit(ConfigurationOperation.Publication, failureCode, detailLimitExceeded, collectionObservation.Termination,
                     state, ConfigurationDiagnostics.Complete(started, _time), diagnostics);
             }
         }
@@ -324,12 +350,25 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
 
     private SecretGenerationObservation ObserveLocked()
     {
-        SecretGenerationFreshness freshness = _current is null ? SecretGenerationFreshness.None :
-            _time.GetUtcNow() >= _current.Deadline ? SecretGenerationFreshness.DeadlineElapsed :
-            _lastStatus == SecretStatus.Success ? SecretGenerationFreshness.Fresh : SecretGenerationFreshness.Stale;
+        var freshness = GetFreshnessLocked();
         return new(_desiredRevision, _observedRevision, _enabled,
-            _enabled && _current is not null && freshness != SecretGenerationFreshness.DeadlineElapsed,
-            _lastStatus, freshness, _current?.CollectedAt, _current?.Deadline);
+            _enabled && freshness is SecretGenerationFreshness.Fresh or SecretGenerationFreshness.Stale,
+            _lastAttempt.State, _lastAttempt.Code, freshness, _current?.CollectedAt, _current?.Deadline);
+    }
+
+    private SecretGenerationFreshness GetFreshnessLocked()
+    {
+        if (_current is null) return SecretGenerationFreshness.None;
+        try
+        {
+            if (_time.GetUtcNow() >= _current.Deadline) return SecretGenerationFreshness.DeadlineElapsed;
+        }
+        catch (Exception error) when (FatalException.Find(error) is null)
+        {
+            // Unverified freshness cannot authorize use. Retain the accepted revision and deadline.
+            return SecretGenerationFreshness.None;
+        }
+        return _lastAttempt.State == SecretCollectionState.Succeeded ? SecretGenerationFreshness.Fresh : SecretGenerationFreshness.Stale;
     }
 
     private SecretClientGeneration<TClient>? Detach()
@@ -339,16 +378,19 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
         return previous;
     }
 
-    private void ObserveRetirement(SecretClientGeneration<TClient> generation, bool failed)
+    private void ObserveRetirement(SecretClientGeneration<TClient> generation, Exception? failure)
     {
         lock (_gate)
         {
-            _generations.Remove(generation);
-            if (failed)
+            if (failure is not null)
             {
                 _retirementFailed = true;
-                if (_current is null) _lastStatus = SecretStatus.Unknown;
+                _fatalRetirement ??= FatalException.Find(failure);
+                if (_current is null && _lastAttempt.State == SecretCollectionState.Succeeded)
+                    _lastAttempt = (SecretCollectionState.Failed, SecretErrorCode.Unknown);
             }
+            generation.FinishRetirement(failure);
+            _generations.Remove(generation);
         }
     }
 
@@ -378,20 +420,21 @@ public sealed class SecretGenerationCoordinator<TClient> : IAsyncDisposable wher
         if (ownsDisposal)
         {
             await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            Exception? joinFailure = null;
             try
             {
                 Task release = retired?.ReleaseAsync(diagnostics).AsTask() ?? Task.CompletedTask;
                 await Task.WhenAll(pending.Append(release)).ConfigureAwait(false);
-                lock (_gate)
-                {
-                    if (_retirementFailed)
-                        throw new InvalidOperationException("Application client retirement failed.");
-                }
-                completion.TrySetResult();
             }
-            catch (Exception)
+            catch (Exception error) { joinFailure = error; }
+            lock (_gate)
             {
-                completion.TrySetException(new InvalidOperationException("Application client retirement failed."));
+                if (_fatalRetirement is { } fatal) completion.TrySetException(fatal);
+                else if (joinFailure is not null && FatalException.Find(joinFailure) is { } joinFatal)
+                    completion.TrySetException(joinFatal);
+                else if (_retirementFailed || joinFailure is not null)
+                    completion.TrySetException(new InvalidOperationException("Application client retirement failed."));
+                else completion.TrySetResult();
             }
         }
         await completion.Task.ConfigureAwait(false);

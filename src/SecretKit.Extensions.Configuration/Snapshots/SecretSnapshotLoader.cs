@@ -1,5 +1,7 @@
-using SecretKit.Telemetry.Internal;
 using SecretKit.Core;
+using SecretKit.Extensions.Configuration.Internal.Generations;
+using SecretKit.Extensions.Configuration.Internal.Snapshots;
+using SecretKit.Telemetry.Internal;
 
 namespace SecretKit.Extensions.Configuration;
 
@@ -65,13 +67,13 @@ public sealed class SecretSnapshotLoader : IDisposable
     {
         using var diagnostics = ConfigurationDiagnostics.Hold();
         var started = ConfigurationDiagnostics.Capture(_time);
-        SecretStatus status = SecretStatus.Unknown;
-        SecretFailureReason reason = SecretFailureReason.None;
+        SecretErrorCode? failureCode = SecretErrorCode.Unknown;
+        bool detailLimitExceeded = false;
         try
         {
             var result = await _scheduler.RefreshAsync(_publisher, observation, diagnostics, cancellationToken).ConfigureAwait(false);
-            status = result.Status;
-            reason = result.Reason;
+            failureCode = result.Error?.Code;
+            detailLimitExceeded = result.Error?.ResponseDetailLimitExceeded == true;
             return result;
         }
         catch (OperationCanceledException)
@@ -89,8 +91,8 @@ public sealed class SecretSnapshotLoader : IDisposable
         {
             // The core has either drained the window or reserved it for late settlement.
             var interval = ConfigurationDiagnostics.Complete(started, _time);
-            ConfigurationDiagnostics.Emit(ConfigurationOperation.Collection, status, reason, observation.Termination,
-                status == SecretStatus.Success ? ConfigurationState.Published : ConfigurationState.Rejected, interval, diagnostics);
+            ConfigurationDiagnostics.Emit(ConfigurationOperation.Collection, failureCode, detailLimitExceeded, observation.Termination,
+                failureCode is null ? ConfigurationState.Published : ConfigurationState.Rejected, interval, diagnostics);
             diagnostics.Finish(destination);
         }
     }

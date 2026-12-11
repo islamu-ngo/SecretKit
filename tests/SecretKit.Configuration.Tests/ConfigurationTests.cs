@@ -91,14 +91,14 @@ public sealed class ConfigurationTests
         await loader.RefreshAsync();
         using var previous = loader.Acquire();
         reader.Value = NewMaterial();
-        reader.FailureOnSecond = SecretStatus.Denied;
+        reader.FailureOnSecond = new(SecretErrorCode.Denied);
         SecretOutcome<long> result = await loader.RefreshAsync();
         using var current = loader.Acquire();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.Denied);
         await Assert.That(current.Generation).IsEqualTo(previous.Generation);
         using SecretRead read = current.Read("first");
         await Assert.That(read.Material.Reveal()).IsNotEqualTo(reader.Value);
-        await Assert.That(loader.LastAttempt!.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(loader.LastAttempt!.ErrorCode).IsEqualTo(SecretErrorCode.Denied);
         await Assert.That(() => reader.LastDelivered!.Material.Reveal()).Throws<ObjectDisposedException>();
     }
 
@@ -206,7 +206,7 @@ public sealed class ConfigurationTests
         await Assert.That(async () => await loader.RefreshAsync(cancellation.Token))
             .Throws<OperationCanceledException>();
         await Assert.That(reader.LastDelivered is null).IsTrue();
-        reader.FailureOnSecond = SecretStatus.Absent;
+        reader.FailureOnSecond = new(SecretErrorCode.Absent);
         await loader.RefreshAsync();
         await Assert.That(() => loader.Acquire()).Throws<InvalidOperationException>();
     }
@@ -216,9 +216,9 @@ public sealed class ConfigurationTests
     {
         var reader = new ControlledReader { Validity = SecretValidity.Expired };
         using var loader = CreateLoader(reader);
-        await Assert.That((await loader.RefreshAsync()).Status).IsEqualTo(SecretStatus.Expired);
+        await Assert.That((await loader.RefreshAsync()).Error?.Code).IsEqualTo(SecretErrorCode.Expired);
         reader.Validity = SecretValidity.Unknown;
-        await Assert.That((await loader.RefreshAsync()).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await loader.RefreshAsync()).Error?.Code).IsEqualTo(SecretErrorCode.Invalid);
         await Assert.That(() => loader.Acquire()).Throws<InvalidOperationException>();
     }
 
@@ -266,14 +266,14 @@ public sealed class ConfigurationTests
     {
         var reader = new ControlledReader { ThrowOnSecond = true };
         using var loader = CreateLoader(reader);
-        await Assert.That((await loader.RefreshAsync()).Status).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That((await loader.RefreshAsync()).Error?.Code).IsEqualTo(SecretErrorCode.TransportFailure);
         string json = JsonSerializer.Serialize(loader.LastAttempt);
         await Assert.That(json.Contains(reader.Value, StringComparison.Ordinal)).IsFalse();
         reader.ThrowOnSecond = false;
-        reader.FailureOnSecond = SecretStatus.Throttled;
+        reader.FailureOnSecond = new(SecretErrorCode.Throttled, TimeSpan.FromMinutes(1));
         SecretOutcome<long> result = await loader.RefreshAsync();
-        await Assert.That(result.RetryAfter).IsEqualTo(TimeSpan.FromMinutes(1));
-        await Assert.That(loader.LastAttempt!.RetryAfter).IsEqualTo(result.RetryAfter);
+        await Assert.That(result.Error!.RetryAfter).IsEqualTo(TimeSpan.FromMinutes(1));
+        await Assert.That(loader.LastAttempt!.RetryAfter).IsEqualTo(result.Error!.RetryAfter);
     }
 
     [Test]
@@ -305,7 +305,8 @@ public sealed class ConfigurationTests
         reader.Release.TrySetResult();
         await Assert.That(async () => await refresh).Throws<OperationCanceledException>();
         await Assert.That(() => reader.LastDelivered!.Material.Reveal()).Throws<ObjectDisposedException>();
-        await Assert.That(loader.LastAttempt!.WasCanceled).IsTrue();
+        await Assert.That(loader.LastAttempt!.State).IsEqualTo(SecretCollectionState.Canceled);
+        await Assert.That(loader.LastAttempt.ErrorCode).IsNull();
         await Assert.That(() => loader.Acquire()).Throws<InvalidOperationException>();
     }
 
@@ -339,7 +340,7 @@ public sealed class ConfigurationTests
             ExpiresAt = time.GetUtcNow().AddMinutes(2)
         };
         using var loader = CreateLoader(reader, time);
-        await Assert.That((await loader.RefreshAsync()).Status).IsEqualTo(SecretStatus.Expired);
+        await Assert.That((await loader.RefreshAsync()).Error?.Code).IsEqualTo(SecretErrorCode.Expired);
         await Assert.That(() => loader.Acquire()).Throws<InvalidOperationException>();
     }
 
@@ -695,8 +696,8 @@ public sealed class ConfigurationTests
 
         SecretOutcome<long> result = await loader.RefreshAsync();
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(loader.LastAttempt!.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.AuthorityMismatch);
+        await Assert.That(loader.LastAttempt!.ErrorCode).IsEqualTo(SecretErrorCode.AuthorityMismatch);
         await Assert.That(() => reader.LastDelivered!.Material.Reveal()).Throws<ObjectDisposedException>();
         using var current = loader.Acquire();
         await Assert.That(current.Generation).IsEqualTo(previous.Generation);
@@ -734,7 +735,7 @@ public sealed class ConfigurationTests
         public string Value { get; set; } = NewMaterial();
         public string Version { get; } = Guid.NewGuid().ToString("N");
         public SecretValidity Validity { get; set; } = SecretValidity.Valid;
-        public SecretStatus? FailureOnSecond { get; set; }
+        public SecretError? FailureOnSecond { get; set; }
         public bool ThrowOnSecond { get; set; }
         public DateTimeOffset? ExpiresAt { get; set; }
         public bool BlockSecond { get; set; }
@@ -759,8 +760,7 @@ public sealed class ConfigurationTests
             Time?.Advance();
             if (second && ThrowOnSecond) throw new InvalidOperationException(Value);
             if (second && FailureOnSecond is { } failure)
-                return SecretOutcome<SecretRead>.Failure(failure,
-                    failure == SecretStatus.Throttled ? TimeSpan.FromMinutes(1) : null);
+                return SecretOutcome<SecretRead>.Failure(failure);
             LastDelivered = new SecretRead(SecretMaterial.FromText(Value),
                 new SecretObservation(ReturnedReference ?? reference, Version, Time?.GetUtcNow() ?? DateTimeOffset.UnixEpoch,
                     Validity, ExpiresAt));

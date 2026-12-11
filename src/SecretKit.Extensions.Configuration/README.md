@@ -84,8 +84,8 @@ duration in seconds. Both instruments and activities use only these closed tags:
 | Tag | Values and meaning |
 | --- | --- |
 | `operation` | `Collection`, `Publication`, `Retirement` |
-| `outcome` | The local `SecretStatus` |
-| `reason` | The local `SecretFailureReason` |
+| `outcome` | Bounded success or failure-category label |
+| `reason` | Bounded detail label, including observed response-detail overflow |
 | `termination` | `Completed`, `CallerCanceled`, `DeadlineExceeded`, `DependencyCanceled`, `Faulted` |
 | `state` | `Published`, `Rejected`, `Validated`, `Superseded`, `Fresh`, `Stale`, `DeadlineElapsed`, `Retired`, `RetirementFailed` |
 
@@ -147,7 +147,8 @@ rejected as Invalid before material is copied. Rejected reads are disposed and
 previously acquired generations and copies remain valid.
 
 `RefreshAsync` returns a bounded `SecretOutcome<long>`; `LastAttempt` retains only
-timing, status, closed failure reason, retry timing and cancellation evidence. An unexpected reader
+timing, attempt disposition, selected error code, retry advice and the rejection-detail
+overflow flag. It never retains protected correlation. An unexpected reader
 exception becomes Unavailable without its message or inner exception.
 Cancellation propagates, clears candidate storage and preserves the prior
 generation. Cancelling a queued collection does not cancel another collection.

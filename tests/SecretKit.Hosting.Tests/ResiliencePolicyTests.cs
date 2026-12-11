@@ -155,7 +155,7 @@ public sealed class ResiliencePolicyTests
         var read = reader.ReadAsync(target).AsTask();
         await retired.Task.WaitAsync(TimeSpan.FromSeconds(5));
         clock.Advance(TimeSpan.FromSeconds(2));
-        await Assert.That((await read.WaitAsync(TimeSpan.FromSeconds(5))).Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+        await Assert.That((await read.WaitAsync(TimeSpan.FromSeconds(5))).Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
         await Assert.That(attempts).IsEqualTo(1);
     }
 
@@ -227,7 +227,7 @@ public sealed class ResiliencePolicyTests
             var target = new SecretReference(runtime.Connection.Authority, new InfisicalSecretAddress("project", "test", "/", "key"));
             var reader = provider.GetRequiredKeyedService<ISecretReader>(key);
             var result = await reader.ReadAsync(target);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             var inventory = provider.GetRequiredKeyedService<InfisicalInventoryClient>(key);
             var scan = await inventory.InspectNativeAsync(new(runtime.Connection.Authority, "project", "test", "/", maximumRequests: 1));
             await Assert.That(scan.IsSuccess && scan.Value.IsComplete).IsFalse();

@@ -126,7 +126,7 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.Configuration": "[10.0.13, )",
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       },
       "Microsoft.Extensions.Configuration": {

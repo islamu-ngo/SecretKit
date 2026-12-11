@@ -2,9 +2,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using SecretKit.Extensions.Hosting.Infisical.Internal.Lifecycle;
 using SecretKit.Infisical;
 
-namespace SecretKit.Extensions.Hosting.Infisical;
+namespace SecretKit.Extensions.Hosting.Infisical.Internal.Registration;
 
 internal sealed class InfisicalRuntimeBuilder(IServiceCollection services, object? key, string optionsName, TimeProvider runtimeClock)
     : ISecretKitInfisicalBuilder
@@ -36,7 +37,7 @@ internal sealed class InfisicalRuntimeBuilder(IServiceCollection services, objec
         _admission = true;
         services.AddSingleton<IHostedService>(provider => new InfisicalStartupAdmissionService(Runtime(provider),
             provider.GetService<TimeProvider>() ?? runtimeClock,
-            provider.GetService<ILogger<InfisicalStartupAdmissionService>>() ?? NullLogger<InfisicalStartupAdmissionService>.Instance));
+            provider.GetService<ILoggerFactory>()?.CreateLogger(InfisicalStartupAdmissionService.LogCategory) ?? NullLogger.Instance));
         return this;
     }
 

@@ -15,13 +15,13 @@ public sealed class BoundedCollectionTests
     {
         var time = new CollectionTime();
         using var earlier = new SelectionReader { Expiry = time.GetUtcNow() };
-        using var later = new SelectionReader { Status = SecretStatus.Denied };
+        using var later = new SelectionReader { Error = new(SecretErrorCode.Denied) };
         using var loader = new SecretSnapshotLoader([earlier.Select("first"), later.Select("second")],
             time, new SecretCollectionOptions(maximumConcurrency: concurrency));
 
         SecretOutcome<long> result = await loader.RefreshAsync();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Expired);
-        await Assert.That(loader.LastAttempt!.Status).IsEqualTo(SecretStatus.Expired);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.Expired);
+        await Assert.That(loader.LastAttempt!.ErrorCode).IsEqualTo(SecretErrorCode.Expired);
         await Assert.That(() => loader.Acquire()).Throws<InvalidOperationException>();
         await Assert.That(() => earlier.Delivered.Single().Material.Reveal()).Throws<ObjectDisposedException>();
         if (concurrency == 1) await Assert.That(later.Reads).IsEqualTo(0);
@@ -63,15 +63,12 @@ public sealed class BoundedCollectionTests
         var release1 = Signal();
         var first = new SelectionReader
         {
-            Status = SecretStatus.Unavailable,
-            Reason = SecretFailureReason.TransportFailure,
-            RetryAfter = TimeSpan.FromSeconds(7),
+            Error = new(SecretErrorCode.TransportFailure, TimeSpan.FromSeconds(7)),
             BeforeRead = async token => { entered0.SetResult(); await release0.Task.WaitAsync(token); }
         };
         var second = new SelectionReader
         {
-            Status = SecretStatus.Denied,
-            Reason = SecretFailureReason.CredentialUnavailable,
+            Error = new(SecretErrorCode.AuthenticationRejected),
             BeforeRead = async token => { entered1.SetResult(); await release1.Task.WaitAsync(token); }
         };
         var third = new SelectionReader();
@@ -92,9 +89,7 @@ public sealed class BoundedCollectionTests
         release0.TrySetResult();
         release1.TrySetResult();
         SecretOutcome<long> result = await refresh.WaitAsync(Bound);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
-        await Assert.That(result.Reason).IsEqualTo(first.Reason);
-        await Assert.That(result.RetryAfter).IsEqualTo(first.RetryAfter);
+        await Assert.That(result.Error).IsSameReferenceAs(first.Error);
         await Assert.That(third.Reads).IsEqualTo(0);
     }
 
@@ -113,7 +108,7 @@ public sealed class BoundedCollectionTests
                 await release.Task;
             }
         };
-        var second = new SelectionReader { Status = SecretStatus.Denied };
+        var second = new SelectionReader { Error = new(SecretErrorCode.Denied) };
         var third = new SelectionReader();
         using var loader = new SecretSnapshotLoader([first.Select("0"), second.Select("1"), third.Select("2")],
             options: new SecretCollectionOptions(maximumConcurrency: 2));
@@ -121,7 +116,7 @@ public sealed class BoundedCollectionTests
         await entered.Task.WaitAsync(Bound);
         await Assert.That(earlierCanceled).IsFalse();
         release.SetResult();
-        await Assert.That((await refresh.WaitAsync(Bound)).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await refresh.WaitAsync(Bound)).Error?.Code).IsEqualTo(SecretErrorCode.Denied);
         await Assert.That(third.Reads).IsEqualTo(0);
         await Assert.That(earlierCanceled).IsFalse();
         await Assert.That(() => first.Delivered.Single().Material.Reveal()).Throws<ObjectDisposedException>();
@@ -162,8 +157,7 @@ public sealed class BoundedCollectionTests
         await entered.Task.WaitAsync(Bound);
         release.SetResult();
         SecretOutcome<long> result = await refresh.WaitAsync(Bound);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.CollectionLimitExceeded);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.CollectionLimitExceeded);
         await Assert.That(() => loader.Acquire()).Throws<InvalidOperationException>();
         foreach (var read in first.Delivered.Concat(second.Delivered))
             await Assert.That(() => read.Material.Reveal()).Throws<ObjectDisposedException>();
@@ -183,7 +177,7 @@ public sealed class BoundedCollectionTests
         await entered.Task.WaitAsync(Bound);
         time.Advance(TimeSpan.FromSeconds(2));
         release.SetResult();
-        await Assert.That((await refresh.WaitAsync(Bound)).Status).IsEqualTo(SecretStatus.Expired);
+        await Assert.That((await refresh.WaitAsync(Bound)).Error?.Code).IsEqualTo(SecretErrorCode.Expired);
         await Assert.That(() => loader.Acquire()).Throws<InvalidOperationException>();
     }
 
@@ -220,8 +214,8 @@ public sealed class BoundedCollectionTests
         else
         {
             SecretOutcome<long> result = await refresh.WaitAsync(Bound);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
         }
         await Assert.That(() => reader.Delivered.Single().Material.Reveal()).Throws<ObjectDisposedException>();
         await Assert.That(() => loader.Acquire()).Throws<InvalidOperationException>();
@@ -243,9 +237,8 @@ public sealed class BoundedCollectionTests
         SecretOutcome<long> result = await loader.RefreshAsync();
         // Invalid UTF-16 now fails inside the reader at material construction,
         // before it can deliver a SecretRead to the loader.
-        await Assert.That(result.Status).IsEqualTo(fault >= 2 ? SecretStatus.Unavailable : SecretStatus.Invalid);
-        await Assert.That(result.Reason).IsEqualTo(fault >= 2 ? SecretFailureReason.TransportFailure :
-            fault == 0 ? SecretFailureReason.AuthorityMismatch : SecretFailureReason.InvalidResponse);
+        await Assert.That(result.Error?.Code).IsEqualTo(fault >= 2 ? SecretErrorCode.TransportFailure :
+            fault == 0 ? SecretErrorCode.AuthorityMismatch : SecretErrorCode.InvalidResponse);
         foreach (var read in reader.Delivered)
             await Assert.That(() => read.Material.Reveal()).Throws<ObjectDisposedException>();
     }

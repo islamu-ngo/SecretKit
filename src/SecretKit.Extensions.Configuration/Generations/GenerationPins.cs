@@ -1,4 +1,4 @@
-namespace SecretKit.Extensions.Configuration;
+namespace SecretKit.Extensions.Configuration.Internal.Generations;
 
 // The initial reference belongs to publication. Retain requires a live owner;
 // only the caller that changes one to zero may retire the payload.

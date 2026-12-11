@@ -1,8 +1,10 @@
-using SecretKit.Telemetry.Internal;
+using System.Runtime.ExceptionServices;
 using System.Threading.Channels;
 using SecretKit.Core;
+using SecretKit.Extensions.Configuration.Internal.Generations;
+using SecretKit.Telemetry.Internal;
 
-namespace SecretKit.Extensions.Configuration;
+namespace SecretKit.Extensions.Configuration.Internal.Snapshots;
 
 internal sealed class SnapshotRefreshScheduler(SecretSelection[] selections, SecretCollectionOptions options, TimeProvider time)
 {
@@ -39,10 +41,19 @@ internal sealed class SnapshotRefreshScheduler(SecretSelection[] selections, Sec
         var window = new ReadWindow(options.MaximumConcurrency, time, diagnostics, collection.Token);
         try
         {
+            bool reductionFailed = false;
+            Exception? reductionFatal = null;
             try
             {
                 publisher.CheckOpen();
                 await window.ReduceAsync(selections, candidate, observation).ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                reductionFailed = true;
+                reductionFatal = FatalException.Find(error);
+                if (reductionFatal is not null) ExceptionDispatchInfo.Throw(reductionFatal);
+                throw;
             }
             finally
             {
@@ -51,7 +62,17 @@ internal sealed class SnapshotRefreshScheduler(SecretSelection[] selections, Sec
                 if (!_settlement.IsCompleted)
                 {
                     try { await _settlement.WaitAsync(DrainGrace, time, CancellationToken.None).ConfigureAwait(false); }
+                    catch (Exception error) when (FatalException.Find(error) is { } fatal)
+                    {
+                        // Outstanding deliveries stay owned by settlement, even if the grace timer fails.
+                        if (reductionFatal is null) ExceptionDispatchInfo.Throw(fatal);
+                    }
                     catch (TimeoutException) { /* Keep admission reserved until the last cleanup. */ }
+                    catch (Exception) when (reductionFailed || candidate.Failure is not null || collection.IsCancellationRequested)
+                    {
+                        // Failed grace setup cannot replace the selected operation failure.
+                        // The existing settlement still owns outstanding deliveries.
+                    }
                 }
             }
             return publisher.Complete(candidate, started, observation, caller, deadline.Token);

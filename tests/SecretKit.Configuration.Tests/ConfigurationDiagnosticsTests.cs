@@ -90,8 +90,102 @@ public sealed class ConfigurationDiagnosticsTests
     }
 
     [Test]
+    [Arguments("deadline", SecretErrorCode.Denied, SecretGenerationFreshness.DeadlineElapsed)]
+    [Arguments("clock", SecretErrorCode.Denied, SecretGenerationFreshness.None)]
+    [Arguments("retained-clock", SecretErrorCode.Denied, SecretGenerationFreshness.None)]
+    [Arguments("late-success", SecretErrorCode.Expired, SecretGenerationFreshness.None)]
+    public async Task ValidationRejectionIsIndependentOfGenerationFreshness(string mode,
+        SecretErrorCode expected, SecretGenerationFreshness freshness)
+    {
+        var clock = new Clock();
+        var reader = new Reader();
+        var previous = new Client();
+        var late = new Client();
+        bool retained = mode is "deadline" or "retained-clock";
+        bool replace = !retained;
+        var rejection = new SecretError(SecretErrorCode.Denied, correlationId: new("validation-correlation-canary"))
+            .WithResponseDetailLimitExceeded();
+        using var capture = new Capture();
+        await using var owner = new SecretGenerationCoordinator<Client>(reader,
+            new Dictionary<string, SecretReference> { ["key"] = reader.Select("key").Reference },
+            (_, _) =>
+            {
+                if (!replace) return ValueTask.FromResult(SecretOutcome<Client>.Success(previous));
+                if (mode is "clock" or "retained-clock") clock.ThrowUtc = true;
+                else clock.Advance(TimeSpan.FromHours(1));
+                return ValueTask.FromResult(mode == "late-success"
+                    ? SecretOutcome<Client>.Success(late) : SecretOutcome<Client>.Failure(rejection));
+            }, SecretGenerationStalePolicy.BoundedLastKnown, TimeSpan.FromHours(1), clock);
+        var accepted = retained ? await owner.EnableAsync() : null;
+        replace = true;
+
+        var observation = await owner.EnableAsync();
+
+        await Assert.That(observation.LastAttemptState).IsEqualTo(SecretCollectionState.Failed);
+        await Assert.That(observation.LastErrorCode).IsEqualTo(expected);
+        await Assert.That(observation.Freshness).IsEqualTo(freshness);
+        await Assert.That(observation.Active).IsFalse();
+        await Assert.That(owner.Acquire()).IsNull();
+        if (accepted is not null)
+        {
+            await Assert.That(owner.Observe()).IsEqualTo(observation);
+            await Assert.That(observation.ObservedRevision).IsEqualTo(accepted.ObservedRevision);
+            await Assert.That(observation.CollectedAt).IsEqualTo(accepted.CollectedAt);
+            await Assert.That(observation.UsableUntil).IsEqualTo(accepted.UsableUntil);
+            await Assert.That(previous.Disposed).IsFalse();
+        }
+        var publication = capture.Spans.Last(s => Operation(s) == "Publication");
+        await Assert.That(publication.GetTagItem("reason") as string)
+            .IsEqualTo(mode == "late-success" ? "None" : "ResponseTooLarge");
+        await Assert.That(late.Disposed).IsEqualTo(mode == "late-success");
+        await Closed(capture);
+    }
+
+    [Test]
+    [Arguments("nonfatal")]
+    [Arguments("direct")]
+    [Arguments("wrapped")]
+    public async Task ValidatorFaultFailsClosedButOnlyFatalCauseEscapes(string mode)
+    {
+        var reader = new Reader();
+        var client = new Client();
+        bool fail = false;
+        var fatal = new OutOfMemoryException("fatal-canary");
+        Exception defect = mode switch
+        {
+            "direct" => fatal,
+            "wrapped" => new AggregateException(new InvalidOperationException("wrapper-canary"), fatal),
+            _ => new InvalidOperationException("validator-canary")
+        };
+        using var capture = new Capture();
+        await using var owner = new SecretGenerationCoordinator<Client>(reader,
+            new Dictionary<string, SecretReference> { ["key"] = reader.Select("key").Reference },
+            (_, _) => fail ? throw defect : ValueTask.FromResult(SecretOutcome<Client>.Success(client)),
+            SecretGenerationStalePolicy.FailClosed, TimeSpan.FromHours(1), new Clock());
+        await owner.EnableAsync();
+        fail = true;
+
+        if (mode == "nonfatal") await owner.EnableAsync();
+        else
+        {
+            var failure = await Assert.That(async () => await owner.EnableAsync()).Throws<OutOfMemoryException>();
+            await Assert.That(failure).IsSameReferenceAs(fatal);
+        }
+
+        var observation = owner.Observe();
+        await Assert.That(observation.LastAttemptState).IsEqualTo(SecretCollectionState.Failed);
+        await Assert.That(observation.LastErrorCode).IsEqualTo(SecretErrorCode.Unknown);
+        await Assert.That(owner.Acquire()).IsNull();
+        await Assert.That(client.Disposed).IsTrue();
+        var publication = capture.Spans.Last(s => Operation(s) == "Publication");
+        await Assert.That(publication.GetTagItem("termination") as string).IsEqualTo("Faulted");
+        await Closed(capture);
+    }
+
+    [Test]
     [Arguments("completed", "Completed", "Success")]
     [Arguments("denied", "Completed", "Denied")]
+    [Arguments("overflow", "Completed", "Denied")]
     [Arguments("dependency", "DependencyCanceled", "Unavailable")]
     [Arguments("fault", "Faulted", "Unavailable")]
     [Arguments("deadline", "DeadlineExceeded", "Unavailable")]
@@ -111,7 +205,13 @@ public sealed class ConfigurationDiagnosticsTests
                 if (mode == "fault") throw new InvalidOperationException("exception-canary");
                 return Task.CompletedTask;
             },
-            Failure = mode == "denied" ? SecretStatus.Denied : null
+            Failure = mode switch
+            {
+                "denied" => new(SecretErrorCode.Denied),
+                "overflow" => new SecretError(SecretErrorCode.Denied, correlationId: new("diagnostic-canary"))
+                    .WithResponseDetailLimitExceeded(),
+                _ => null
+            }
         };
         using var capture = new Capture();
         using var loader = new SecretSnapshotLoader([reader.Select("key-canary")], clock,
@@ -121,11 +221,12 @@ public sealed class ConfigurationDiagnosticsTests
         else
         {
             var result = await loader.RefreshAsync(caller.Token);
-            await Assert.That(result.Status.ToString()).IsEqualTo(outcome);
-            if (mode is "fault" or "dependency") await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.TransportFailure);
-            if (mode == "deadline") await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+            await Assert.That(result.IsSuccess ? "Success" : result.Error!.Category.ToString()).IsEqualTo(outcome);
+            if (mode is "fault" or "dependency") await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.TransportFailure);
+            if (mode == "deadline") await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
         }
         var span = capture.Spans.Single();
+        if (mode == "overflow") await Assert.That(span.GetTagItem("reason") as string).IsEqualTo("ResponseTooLarge");
         await Assert.That(span.GetTagItem("termination") as string).IsEqualTo(termination);
         await Assert.That(span.GetTagItem("outcome") as string).IsEqualTo(outcome);
         await Closed(capture);
@@ -145,7 +246,7 @@ public sealed class ConfigurationDiagnosticsTests
                 await held.Task;
                 if (dependencyFirst) throw new OperationCanceledException("first-canary");
             },
-            Failure = SecretStatus.Denied
+            Failure = new(SecretErrorCode.Denied)
         };
         var second = new Reader
         {
@@ -155,7 +256,7 @@ public sealed class ConfigurationDiagnosticsTests
                 if (!dependencyFirst) throw new OperationCanceledException("later-canary");
                 return Task.CompletedTask;
             },
-            Failure = SecretStatus.Denied
+            Failure = new(SecretErrorCode.Denied)
         };
         using var capture = new Capture();
         using var loader = new SecretSnapshotLoader([first.Select("first"), second.Select("second")],
@@ -164,7 +265,7 @@ public sealed class ConfigurationDiagnosticsTests
         await later.Task.WaitAsync(Bound);
         held.SetResult();
         var result = await pending.WaitAsync(Bound);
-        await Assert.That(result.Status).IsEqualTo(dependencyFirst ? SecretStatus.Unavailable : SecretStatus.Denied);
+        await Assert.That(result.Error?.Code).IsEqualTo(dependencyFirst ? SecretErrorCode.TransportFailure : SecretErrorCode.Denied);
         await Assert.That(capture.Spans.Single().GetTagItem("termination") as string)
             .IsEqualTo(dependencyFirst ? "DependencyCanceled" : "Completed");
     }
@@ -336,11 +437,14 @@ public sealed class ConfigurationDiagnosticsTests
         private readonly CollectionTime _timers = new();
         private long _timestamp, _utc;
         internal bool ThrowTimestamp;
+        internal bool ThrowUtc;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => ThrowTimestamp
             ? throw new InvalidOperationException("diagnostic-clock-canary")
             : Interlocked.Read(ref _timestamp);
-        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddTicks(Interlocked.Read(ref _utc));
+        public override DateTimeOffset GetUtcNow() => ThrowUtc
+            ? throw new InvalidOperationException("utc-clock-canary")
+            : DateTimeOffset.UnixEpoch.AddTicks(Interlocked.Read(ref _utc));
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
             _timers.CreateTimer(callback, state, dueTime, period);
         internal void Advance(TimeSpan amount)
@@ -366,7 +470,7 @@ public sealed class ConfigurationDiagnosticsTests
     private sealed class Reader : ISecretReader
     {
         internal Func<CancellationToken, Task>? Before;
-        internal SecretStatus? Failure;
+        internal SecretError? Failure;
         internal readonly ConcurrentBag<SecretMaterial> Delivered = new();
         public SecretAuthority Authority { get; } = new();
         internal SecretSelection Select(string key) => new(key, this, new(Authority, new Address()));

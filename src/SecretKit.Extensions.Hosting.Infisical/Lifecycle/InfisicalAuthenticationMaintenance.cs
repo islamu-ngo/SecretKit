@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using SecretKit.Core;
+using SecretKit.Extensions.Hosting.Infisical.Internal.Diagnostics;
 using SecretKit.Infisical;
 
 namespace SecretKit.Extensions.Hosting.Infisical;
@@ -79,7 +80,7 @@ public sealed class InfisicalAuthenticationMaintenance : IHostedService, IHealth
     public Task StartAsync(CancellationToken cancellationToken)
     {
         var started = HostingDiagnosticStart.Capture(_session.TimeProvider);
-        var completed = new HostingCompletion(SecretStatus.Unknown, SecretFailureReason.None,
+        var completed = new HostingCompletion(SecretErrorCode.Unknown,
             HostingTermination.Faulted, HostingLifecycleState.Unknown);
         try
         {
@@ -96,7 +97,7 @@ public sealed class InfisicalAuthenticationMaintenance : IHostedService, IHealth
                 }
             }
             if (worker is not null) _ = RunMaintenanceAsync(worker);
-            completed = completed with { Outcome = SecretStatus.Success, Termination = HostingTermination.Completed };
+            completed = completed with { FailureCode = null, Termination = HostingTermination.Completed };
             return Task.CompletedTask;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -119,7 +120,7 @@ public sealed class InfisicalAuthenticationMaintenance : IHostedService, IHealth
     private async Task RunMaintenanceAsync(TaskCompletionSource completion)
     {
         var started = HostingDiagnosticStart.Capture(_session.TimeProvider);
-        var completed = new HostingCompletion(SecretStatus.Unknown, SecretFailureReason.None,
+        var completed = new HostingCompletion(SecretErrorCode.Unknown,
             HostingTermination.Faulted, HostingLifecycleState.Unknown);
         bool faulted = false;
         try
@@ -155,10 +156,10 @@ public sealed class InfisicalAuthenticationMaintenance : IHostedService, IHealth
             {
                 InfisicalTokenSessionState state = _session.State;
                 if (state == InfisicalTokenSessionState.Expired)
-                    return new(SecretStatus.Expired, SecretFailureReason.None,
+                    return new(SecretErrorCode.Expired,
                         HostingTermination.Completed, HostingLifecycleState.Expired);
                 if (state == InfisicalTokenSessionState.RecoveryRequired)
-                    return new(SecretStatus.RecoveryRequired, SecretFailureReason.None,
+                    return new(SecretErrorCode.RecoveryRequired,
                         HostingTermination.Completed, HostingLifecycleState.RecoveryRequired);
                 if (state == InfisicalTokenSessionState.Stopped)
                     break;
@@ -173,15 +174,15 @@ public sealed class InfisicalAuthenticationMaintenance : IHostedService, IHealth
                 }
                 SecretOutcome<InfisicalTokenRenewal> outcome = await _session.RenewAsync(_stop.Token).ConfigureAwait(false);
                 if (!outcome.IsSuccess)
-                    return new(outcome.Status, outcome.Reason,
-                        HostingTermination.Completed, HostingLifecycleState.RecoveryRequired);
+                    return new(outcome.Error!.Code, HostingTermination.Completed, HostingLifecycleState.RecoveryRequired,
+                        outcome.Error.ResponseDetailLimitExceeded);
             }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested ||
             _session.State == InfisicalTokenSessionState.Stopped)
         { }
         catch (ObjectDisposedException) when (_session.State == InfisicalTokenSessionState.Stopped) { }
-        return new(SecretStatus.Unknown, SecretFailureReason.None,
+        return new(SecretErrorCode.Unknown,
             HostingTermination.ShutdownCanceled, HostingLifecycleState.Stopped);
     }
 
@@ -219,7 +220,7 @@ public sealed class InfisicalAuthenticationMaintenance : IHostedService, IHealth
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             HostingDiagnostics.Emit(HostingOperation.MaintenanceStop,
-                new(SecretStatus.Unknown, SecretFailureReason.None, HostingTermination.CallerCanceled, HostingLifecycleState.Stopped),
+                new(SecretErrorCode.Unknown, HostingTermination.CallerCanceled, HostingLifecycleState.Stopped),
                 started?.Complete(_session.TimeProvider));
             throw;
         }
@@ -256,14 +257,14 @@ public sealed class InfisicalAuthenticationMaintenance : IHostedService, IHealth
                 cleanup.TrySetResult(succeeded);
             }
         });
-        var completed = new HostingCompletion(SecretStatus.Unknown, SecretFailureReason.None,
+        var completed = new HostingCompletion(SecretErrorCode.Unknown,
             HostingTermination.Faulted, HostingLifecycleState.Stopped);
         try
         {
             if (bounded is not null)
             {
                 if (await bounded.ConfigureAwait(false))
-                    completed = completed with { Outcome = SecretStatus.Success, Termination = HostingTermination.Completed };
+                    completed = completed with { FailureCode = null, Termination = HostingTermination.Completed };
                 else
                     failure = new InvalidOperationException("Authentication maintenance shutdown failed.");
             }
@@ -272,8 +273,7 @@ public sealed class InfisicalAuthenticationMaintenance : IHostedService, IHealth
         {
             completed = completed with
             {
-                Outcome = SecretStatus.Unavailable,
-                Reason = SecretFailureReason.DeadlineExceeded,
+                FailureCode = SecretErrorCode.DeadlineExceeded,
                 Termination = HostingTermination.DeadlineExceeded
             };
             failure = new TimeoutException("Authentication maintenance shutdown timed out.");

@@ -1,6 +1,7 @@
 using SecretKit.Core;
+using SecretKit.Extensions.Configuration.Internal.Generations;
 
-namespace SecretKit.Extensions.Configuration;
+namespace SecretKit.Extensions.Configuration.Internal.Snapshots;
 
 internal sealed class SnapshotPublisher(SecretSelection[] _selections, TimeProvider _time) : IDisposable
 {
@@ -33,22 +34,20 @@ internal sealed class SnapshotPublisher(SecretSelection[] _selections, TimeProvi
     internal SecretOutcome<long> CapacityRejected()
     {
         var now = _time.GetUtcNow();
-        lock (_gate) _lastAttempt = new SecretCollectionAttempt(now, now, SecretStatus.Unavailable,
-            reason: SecretFailureReason.CollectionLimitExceeded);
-        return SecretOutcome<long>.Failure(SecretStatus.Unavailable, reason: SecretFailureReason.CollectionLimitExceeded);
+        return RecordFailure(now, now, Failure(SecretErrorCode.CollectionCapacityUnavailable));
     }
 
     internal void Canceled(DateTimeOffset started)
     {
-        lock (_gate) _lastAttempt = new SecretCollectionAttempt(started, _time.GetUtcNow(), SecretStatus.Unknown, wasCanceled: true);
+        lock (_gate) _lastAttempt = new SecretCollectionAttempt(started, _time.GetUtcNow(), SecretCollectionState.Canceled);
     }
 
     internal SecretOutcome<long> Complete(SnapshotCollector collector, DateTimeOffset started,
         ConfigurationCollectionObservation observation, CancellationToken caller, CancellationToken deadline)
     {
         caller.ThrowIfCancellationRequested();
-        if (deadline.IsCancellationRequested) return Fail(SecretStatus.Unavailable);
-        if (collector.Failure is { } failure) return Fail(failure.Status, failure.RetryAfter, failure.Reason, failure.CorrelationId);
+        if (collector.Failure is { } failure) return Fail(failure);
+        if (deadline.IsCancellationRequested) return DeadlineExceeded();
 
         lock (_gate)
         {
@@ -59,37 +58,43 @@ internal sealed class SnapshotPublisher(SecretSelection[] _selections, TimeProvi
                 SecretRead? read = collector[selection.ConsumerKey];
                 if (read is null) continue;
                 if (!ReferenceEquals(read.Observation.Reference, selection.Reference))
-                    return Fail(SecretStatus.Invalid, reason: SecretFailureReason.AuthorityMismatch);
+                    return Fail(Failure(SecretErrorCode.AuthorityMismatch));
                 if (read.Observation.Validity != SecretValidity.Valid)
-                    return Fail(read.Observation.Validity == SecretValidity.Expired ? SecretStatus.Expired : SecretStatus.Invalid);
-                if (read.Observation.ExpiresAt is { } expiry && expiry <= completed) return Fail(SecretStatus.Expired);
+                    return Fail(Failure(read.Observation.Validity == SecretValidity.Expired ? SecretErrorCode.Expired : SecretErrorCode.Invalid));
+                if (read.Observation.ExpiresAt is { } expiry && expiry <= completed) return Fail(Failure(SecretErrorCode.Expired));
             }
             caller.ThrowIfCancellationRequested();
-            if (deadline.IsCancellationRequested) return Fail(SecretStatus.Unavailable);
+            if (deadline.IsCancellationRequested) return DeadlineExceeded();
             var next = collector.Transfer(++_generation, started, completed);
             var old = _current;
             _current = next;
-            _lastAttempt = new SecretCollectionAttempt(started, completed, SecretStatus.Success);
+            _lastAttempt = new SecretCollectionAttempt(started, completed, SecretCollectionState.Succeeded);
             old?.Release();
             return SecretOutcome<long>.Success(_generation);
         }
 
-        SecretOutcome<long> Fail(SecretStatus status, TimeSpan? retryAfter = null,
-            SecretFailureReason reason = SecretFailureReason.None, SecretCorrelationId? correlationId = null)
+        SecretOutcome<long> Fail(SecretOutcome<long> selected)
         {
             caller.ThrowIfCancellationRequested();
-            if (deadline.IsCancellationRequested)
-            {
-                observation.Termination = ConfigurationTermination.DeadlineExceeded;
-                status = SecretStatus.Unavailable;
-                retryAfter = null;
-                reason = SecretFailureReason.DeadlineExceeded;
-                correlationId = null;
-            }
-            lock (_gate)
-                _lastAttempt = new SecretCollectionAttempt(started, _time.GetUtcNow(), status, retryAfter, reason: reason);
-            return SecretOutcome<long>.Failure(status, retryAfter, reason, correlationId);
+            return deadline.IsCancellationRequested ? DeadlineExceeded() : RecordFailure(started, _time.GetUtcNow(), selected);
         }
+
+        SecretOutcome<long> DeadlineExceeded()
+        {
+            caller.ThrowIfCancellationRequested();
+            observation.Termination = ConfigurationTermination.DeadlineExceeded;
+            return RecordFailure(started, _time.GetUtcNow(), Failure(SecretErrorCode.DeadlineExceeded));
+        }
+    }
+
+    private static SecretOutcome<long> Failure(SecretErrorCode code) => SecretOutcome<long>.Failure(new SecretError(code));
+
+    private SecretOutcome<long> RecordFailure(DateTimeOffset started, DateTimeOffset completed, SecretOutcome<long> failure)
+    {
+        // The attempt is observable after the call. Keep protected evidence only on the returned outcome.
+        lock (_gate)
+            _lastAttempt = new SecretCollectionAttempt(started, completed, SecretCollectionState.Failed, failure.Error);
+        return failure;
     }
 
     public void Dispose()

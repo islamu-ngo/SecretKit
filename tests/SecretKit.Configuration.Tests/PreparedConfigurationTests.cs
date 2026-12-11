@@ -36,14 +36,10 @@ public sealed class PreparedConfigurationTests
         var first = new SelectionReader();
         var failed = new SelectionReader
         {
-            Status = SecretStatus.Unavailable,
-            Reason = SecretFailureReason.DeadlineExceeded,
-            RetryAfter = TimeSpan.FromSeconds(1)
+            Error = new(SecretErrorCode.DeadlineExceeded, TimeSpan.FromSeconds(1))
         };
         var result = await PreparedSecretConfiguration.PrepareAsync([first.Select("0"), failed.Select("1")]);
-        await Assert.That(result.Status).IsEqualTo(failed.Status);
-        await Assert.That(result.Reason).IsEqualTo(failed.Reason);
-        await Assert.That(result.RetryAfter).IsEqualTo(failed.RetryAfter);
+        await Assert.That(result.Error).IsSameReferenceAs(failed.Error);
         await Assert.That(() => first.Delivered.Single().Material.Reveal()).Throws<ObjectDisposedException>();
         await Assert.That(first.Disposed || failed.Disposed).IsFalse();
     }
@@ -65,10 +61,10 @@ public sealed class PreparedConfigurationTests
     [Test]
     public async Task MaterialOnlyPreparationAcceptsAbsenceWithoutBuildingConfiguration()
     {
-        var reader = new SelectionReader { Status = SecretStatus.Absent };
+        var reader = new SelectionReader { Error = new(SecretErrorCode.Absent) };
         using var prepared = (await PreparedSecretConfiguration.PrepareAsync(
             [reader.Select("optional", SecretPresencePolicy.Optional)])).Value;
-        await Assert.That(prepared.ReadOutcome("optional").Status).IsEqualTo(SecretStatus.Absent);
+        await Assert.That(prepared.ReadOutcome("optional").Error?.Code).IsEqualTo(SecretErrorCode.Absent);
         await Assert.That(() => prepared.Read("optional")).Throws<InvalidOperationException>();
         IConfigurationRoot root = prepared.Export([new("optional", "Value")]);
         await Assert.That(root.Providers.Single().TryGet("Value", out string? value)).IsTrue();

@@ -15,6 +15,9 @@ public sealed class SecretGenerationCoordinatorTests
             clients.Add(client);
             return ValueTask.FromResult(SecretOutcome<Client>.Success(client));
         });
+        var initial = coordinator.Observe();
+        await Assert.That(initial.LastAttemptState).IsEqualTo(SecretCollectionState.NotAttempted);
+        await Assert.That(initial.LastErrorCode).IsNull();
         await coordinator.EnableAsync();
         SecretGenerationLease<Client> old = coordinator.Acquire()!;
         await coordinator.EnableAsync();
@@ -125,6 +128,128 @@ public sealed class SecretGenerationCoordinatorTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task FinalPinRetirementCannotReplaceCallbackFailure(bool cancel)
+    {
+        using var caller = new CancellationTokenSource();
+        var defect = new ArgumentException("Application callback failed.");
+        var client = new Client { FailDisposal = true };
+        var owner = Create((_, _) => ValueTask.FromResult(SecretOutcome<Client>.Success(client)));
+        await owner.EnableAsync();
+        var lease = owner.Acquire()!;
+        async ValueTask<int> Call(Client _, CancellationToken token)
+        {
+            await owner.DisableAsync();
+            await lease.DisposeAsync();
+            if (!cancel) throw defect;
+            caller.Cancel();
+            token.ThrowIfCancellationRequested();
+            return 0;
+        }
+
+        try
+        {
+            if (cancel)
+            {
+                var failure = await Assert.That(async () => await lease.ExecuteAsync(Call, caller.Token))
+                    .Throws<OperationCanceledException>();
+                await Assert.That(failure!.CancellationToken).IsEqualTo(caller.Token);
+            }
+            else
+            {
+                var failure = await Assert.That(async () => await lease.ExecuteAsync(Call, caller.Token))
+                    .Throws<ArgumentException>();
+                await Assert.That(failure).IsSameReferenceAs(defect);
+            }
+            await Assert.That(client.Disposals).IsEqualTo(1);
+        }
+        finally { await Assert.That(async () => await owner.DisposeAsync()).Throws<InvalidOperationException>(); }
+    }
+
+    [Test]
+    [Arguments("candidate", false)]
+    [Arguments("candidate", true)]
+    [Arguments("lease", false)]
+    [Arguments("lease", true)]
+    [Arguments("operation", false)]
+    [Arguments("operation", true)]
+    [Arguments("shutdown", false)]
+    [Arguments("shutdown", true)]
+    public async Task FatalRetirementPreservesExactCauseAndIsLatchedAtShutdown(string boundary, bool wrapped)
+    {
+        var fatal = new OutOfMemoryException("fixture fatal retirement");
+        Exception failure = wrapped ? new AggregateException(new InvalidOperationException("wrapper-canary"), fatal) : fatal;
+        var client = new Client { OnDispose = () => throw failure };
+        var owner = Create((_, _) => ValueTask.FromResult(SecretOutcome<Client>.Success(client)));
+        async Task Retire()
+        {
+            if (boundary == "candidate") { await owner.CheckAgainAsync(); return; }
+            await owner.EnableAsync();
+            if (boundary == "shutdown") { await owner.DisposeAsync(); return; }
+            var lease = owner.Acquire()!;
+            await owner.DisableAsync();
+            if (boundary == "lease") { await lease.DisposeAsync(); return; }
+            using var caller = new CancellationTokenSource();
+            await lease.ExecuteAsync<int>(async (_, token) =>
+            {
+                await lease.DisposeAsync();
+                caller.Cancel();
+                token.ThrowIfCancellationRequested();
+                return 0;
+            }, caller.Token);
+        }
+
+        var surfaced = await Assert.That(async () => await Retire().WaitAsync(TimeSpan.FromSeconds(5)))
+            .Throws<OutOfMemoryException>();
+        await Assert.That(surfaced).IsSameReferenceAs(fatal);
+        var latched = await Assert.That(async () => await owner.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)))
+            .Throws<OutOfMemoryException>();
+        await Assert.That(latched).IsSameReferenceAs(fatal);
+        await Assert.That(client.Disposals).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task FirstFatalDuringValidationSurvivesFatalRetirement()
+    {
+        var primary = new OutOfMemoryException("fixture validator");
+        var cleanup = new OutOfMemoryException("fixture retirement");
+        var client = new Client { OnDispose = () => throw cleanup };
+        bool reject = false;
+        var owner = Create((_, _) => reject ? throw primary : ValueTask.FromResult(SecretOutcome<Client>.Success(client)));
+        await owner.EnableAsync();
+        reject = true;
+
+        var surfaced = await Assert.That(async () => await owner.EnableAsync()).Throws<OutOfMemoryException>();
+        await Assert.That(surfaced).IsSameReferenceAs(primary);
+        var latched = await Assert.That(async () => await owner.DisposeAsync()).Throws<OutOfMemoryException>();
+        await Assert.That(latched).IsSameReferenceAs(cleanup);
+        await Assert.That(client.Disposals).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task FinalPinRetirementWithoutCallbackFailureRemainsObservable()
+    {
+        var client = new Client { FailDisposal = true };
+        var owner = Create((_, _) => ValueTask.FromResult(SecretOutcome<Client>.Success(client)));
+        await owner.EnableAsync();
+        var lease = owner.Acquire()!;
+
+        try
+        {
+            var failure = await Assert.That(async () => await lease.ExecuteAsync(async (_, _) =>
+            {
+                await owner.DisableAsync();
+                await lease.DisposeAsync();
+                return 42;
+            })).Throws<InvalidOperationException>();
+            await Assert.That(failure!.Message).IsEqualTo("Application client retirement failed.");
+            await Assert.That(failure.InnerException).IsNull();
+        }
+        finally { await Assert.That(async () => await owner.DisposeAsync()).Throws<InvalidOperationException>(); }
+    }
+
+    [Test]
     public async Task CheckOnlyCandidateIsDisposedAndRetirementFailureFailsClosedWithoutLeakingDetails()
     {
         var client = new Client { FailDisposal = true };
@@ -132,7 +257,7 @@ public sealed class SecretGenerationCoordinatorTests
             ValueTask.FromResult(SecretOutcome<Client>.Success(client)));
         SecretGenerationObservation observation = await coordinator.CheckAgainAsync();
         await Assert.That(observation.Active).IsFalse();
-        await Assert.That(observation.LastStatus).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(observation.LastErrorCode).IsEqualTo(SecretErrorCode.Unknown);
         await Assert.That(client.Disposals).IsEqualTo(1);
         try
         {
@@ -143,6 +268,40 @@ public sealed class SecretGenerationCoordinatorTests
         {
             await Assert.That(exception.ToString().Contains("canary-disposal-detail", StringComparison.Ordinal)).IsFalse();
         }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CleanupFailureDoesNotReplaceTheSelectedAttempt(bool cancel)
+    {
+        using var caller = new CancellationTokenSource();
+        var client = new Client { FailDisposal = true };
+        bool reject = false;
+        var owner = Create((_, _) =>
+        {
+            if (cancel) caller.Cancel();
+            return ValueTask.FromResult(reject
+                ? SecretOutcome<Client>.Failure(new SecretError(SecretErrorCode.Pending, correlationId: new("pending-canary")))
+                : SecretOutcome<Client>.Success(client));
+        });
+        try
+        {
+            if (cancel)
+                await Assert.That(async () => await owner.EnableAsync(caller.Token)).Throws<OperationCanceledException>();
+            else
+            {
+                await owner.EnableAsync();
+                reject = true;
+                await owner.EnableAsync();
+            }
+            var attempt = owner.Observe();
+            await Assert.That(attempt.LastAttemptState).IsEqualTo(cancel ? SecretCollectionState.Canceled : SecretCollectionState.Failed);
+            await Assert.That(attempt.LastErrorCode).IsEqualTo(cancel ? null : SecretErrorCode.Pending);
+            await Assert.That(attempt.Active).IsFalse();
+            await Assert.That(client.Disposals).IsEqualTo(1);
+        }
+        finally { await Assert.That(async () => await owner.DisposeAsync()).Throws<InvalidOperationException>(); }
     }
 
     [Test]
@@ -187,7 +346,7 @@ public sealed class SecretGenerationCoordinatorTests
         var reader = new Reader { Text = new string('x', 2000) };
         await using var coordinator = Controlled(reader, new(maximumMaterialBytes: 1024), TimeProvider.System);
         var result = await (checkOnly ? coordinator.CheckAgainAsync() : coordinator.EnableAsync());
-        await Assert.That(result.LastStatus).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.LastErrorCode).IsEqualTo(SecretErrorCode.CollectionLimitExceeded);
         await Assert.That(coordinator.Acquire()).IsNull();
         await Assert.That(() => reader.LastMaterial!.Reveal()).Throws<ObjectDisposedException>();
     }
@@ -210,7 +369,7 @@ public sealed class SecretGenerationCoordinatorTests
         time.Advance(TimeSpan.FromSeconds(3));
         release.SetResult();
         var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(result.LastStatus).IsEqualTo(SecretStatus.Unavailable);
+        await Assert.That(result.LastErrorCode).IsEqualTo(SecretErrorCode.DeadlineExceeded);
         await Assert.That(coordinator.Acquire()).IsNull();
         await Assert.That(() => reader.LastMaterial!.Reveal()).Throws<ObjectDisposedException>();
     }

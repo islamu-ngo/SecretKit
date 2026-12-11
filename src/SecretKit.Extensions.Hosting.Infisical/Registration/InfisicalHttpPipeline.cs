@@ -1,6 +1,6 @@
 using SecretKit.Infisical;
 
-namespace SecretKit.Extensions.Hosting.Infisical;
+namespace SecretKit.Extensions.Hosting.Infisical.Internal.Registration;
 
 internal sealed class InfisicalHttpPipeline : IDisposable
 {

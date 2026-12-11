@@ -1,14 +1,18 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using SecretKit.Core;
+using SecretKit.Extensions.Hosting.Infisical.Internal.Diagnostics;
 using SecretKit.Infisical;
 using SecretKit.Telemetry.Internal;
 
-namespace SecretKit.Extensions.Hosting.Infisical;
+namespace SecretKit.Extensions.Hosting.Infisical.Internal.Lifecycle;
 
 internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession runtime, TimeProvider time,
-    ILogger<InfisicalStartupAdmissionService> logger) : IHostedLifecycleService, IAsyncDisposable
+    ILogger logger) : IHostedLifecycleService, IAsyncDisposable
 {
+    // Keep host log filters independent of the implementation namespace.
+    internal const string LogCategory = "SecretKit.Extensions.Hosting.Infisical.InfisicalStartupAdmissionService";
+
     private int _stopping;
 
     public async Task StartingAsync(CancellationToken cancellationToken)
@@ -28,20 +32,26 @@ internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession r
     {
         var started = HostingDiagnosticStart.Capture(time);
         HostingDiagnosticInterval? interval = null;
-        var completed = new HostingCompletion(SecretStatus.Unknown, SecretFailureReason.None,
+        var completed = new HostingCompletion(SecretErrorCode.Unknown,
             HostingTermination.Faulted, HostingLifecycleState.Unknown);
         try
         {
             var outcome = await runtime.EnsureAuthenticatedAsync(cancellationToken).ConfigureAwait(false);
-            completed = new(outcome.Status, outcome.Reason,
-                outcome.Reason == SecretFailureReason.DeadlineExceeded
-                    ? HostingTermination.DeadlineExceeded : HostingTermination.Completed,
-                outcome.IsSuccess ? HostingLifecycleState.Authenticated : HostingLifecycleState.Unknown);
+            var code = outcome.Error?.Code;
+            completed = new(code, code is SecretErrorCode.DeadlineExceeded or SecretErrorCode.DispatchDeadlineExceeded
+                ? HostingTermination.DeadlineExceeded : HostingTermination.Completed,
+                outcome.IsSuccess ? HostingLifecycleState.Authenticated : HostingLifecycleState.Unknown,
+                outcome.Error?.ResponseDetailLimitExceeded == true);
             interval = started?.Complete(time);
             try
             {
-                InfisicalHostingLog.Authentication(logger, outcome.Status, outcome.Reason,
-                    runtime.OpeningAttempt.LoginReceipt?.Evidence ?? DispatchEvidence.NotDispatched);
+                if (logger.IsEnabled(LogLevel.Information))
+                {
+                    string status = OperationFailureTags.Outcome(code);
+                    string reason = OperationFailureTags.Reason(code, completed.ResponseDetailLimitExceeded);
+                    InfisicalHostingLog.Authentication(logger, status, reason,
+                        runtime.OpeningAttempt.LoginReceipt?.Evidence ?? DispatchEvidence.NotDispatched);
+                }
             }
             catch (Exception) { } // A host logger cannot change authentication evidence or expose its own exception.
             _ = outcome.GetValueOrThrow();
@@ -79,12 +89,12 @@ internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession r
             return;
         }
         var started = HostingDiagnosticStart.Capture(time);
-        var completed = new HostingCompletion(SecretStatus.Unknown, SecretFailureReason.None,
+        var completed = new HostingCompletion(SecretErrorCode.Unknown,
             HostingTermination.Faulted, HostingLifecycleState.Stopped);
         try
         {
             await runtime.StopAsync().ConfigureAwait(false);
-            completed = completed with { Outcome = SecretStatus.Success, Termination = HostingTermination.Completed };
+            completed = completed with { FailureCode = null, Termination = HostingTermination.Completed };
         }
         catch (OperationCanceledException)
         {
@@ -98,8 +108,7 @@ internal sealed class InfisicalStartupAdmissionService(InfisicalRuntimeSession r
         {
             completed = completed with
             {
-                Outcome = SecretStatus.Unavailable,
-                Reason = SecretFailureReason.DeadlineExceeded,
+                FailureCode = SecretErrorCode.DeadlineExceeded,
                 Termination = HostingTermination.DeadlineExceeded
             };
             throw;

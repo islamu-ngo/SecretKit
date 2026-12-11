@@ -67,7 +67,7 @@ public sealed class SnapshotMetadataTests
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (Absent) return ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(SecretStatus.Absent));
+            if (Absent) return ValueTask.FromResult(SecretOutcome<SecretRead>.Failure(new SecretError(SecretErrorCode.Absent)));
             return ValueTask.FromResult(SecretOutcome<SecretRead>.Success(new(seed.Copy(),
                 new SecretObservation(reference, null, DateTimeOffset.UtcNow, SecretValidity.Valid))));
         }

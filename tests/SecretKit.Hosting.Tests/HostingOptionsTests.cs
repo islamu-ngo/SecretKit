@@ -68,9 +68,9 @@ public sealed class HostingOptionsTests
             clock.Advance(options.Runtime!.Network.OperationTimeout);
             await Assert.That(factoryToken.IsCancellationRequested).IsTrue();
             var result = await authentication.WaitAsync(TimeSpan.FromSeconds(5));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
-            await Assert.That((await runtime.EnsureAuthenticatedAsync()).Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unavailable);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
+            await Assert.That((await runtime.EnsureAuthenticatedAsync()).Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
             await Assert.That(wire.Requests).IsEqualTo(0);
         }
         finally
@@ -113,10 +113,11 @@ public sealed class HostingOptionsTests
         clock.Advance(options.Runtime!.Network.OperationTimeout);
         release.TrySetResult();
         var result = await authentication.WaitAsync(TimeSpan.FromSeconds(5));
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+        var expected = lateLogin ? SecretErrorCode.DispatchDeadlineExceeded : SecretErrorCode.DeadlineExceeded;
+        await Assert.That(result.Error?.Code).IsEqualTo(expected);
         await Assert.That(runtime.IsAuthenticated).IsFalse();
         await Assert.That(() => bootstrap!.Reveal()).Throws<ObjectDisposedException>();
-        await Assert.That((await runtime.EnsureAuthenticatedAsync()).Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+        await Assert.That((await runtime.EnsureAuthenticatedAsync()).Error?.Code).IsEqualTo(expected);
         await Assert.That(wire.Requests).IsEqualTo(lateLogin ? 1 : 0);
     }
 

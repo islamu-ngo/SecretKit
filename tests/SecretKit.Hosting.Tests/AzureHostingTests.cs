@@ -126,10 +126,10 @@ public sealed class AzureHostingTests
             var eastClient = provider.GetRequiredKeyedService<AzureKeyVaultClient>("east");
             var westReference = new SecretReference(westClient.Authority, new AzureSecretAddress("item"));
             var eastReader = provider.GetRequiredKeyedService<ISecretReader>("east");
-            await Assert.That((await eastReader.ReadAsync(westReference)).Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That((await eastReader.ReadAsync(westReference)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             var inventory = provider.GetRequiredKeyedService<ISecretInventory>("east");
-            await Assert.That((await inventory.InspectAsync(new AzureInventoryScope(westClient.Authority))).Status)
-                .IsEqualTo(SecretStatus.Invalid);
+            await Assert.That((await inventory.InspectAsync(new AzureInventoryScope(westClient.Authority))).Error?.Category)
+                .IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(east.Requests + west.Requests).IsEqualTo(0);
             foreach (var (key, client, wire) in new[] { ("west", westClient, west), ("east", eastClient, east), ("west", westClient, west) })
             {

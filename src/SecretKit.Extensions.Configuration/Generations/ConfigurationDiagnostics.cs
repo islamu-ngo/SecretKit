@@ -2,7 +2,7 @@ using System.Diagnostics;
 using SecretKit.Core;
 using SecretKit.Telemetry.Internal;
 
-namespace SecretKit.Extensions.Configuration;
+namespace SecretKit.Extensions.Configuration.Internal.Generations;
 
 internal enum ConfigurationOperation { Collection, Publication, Retirement }
 internal enum ConfigurationTermination { Completed, CallerCanceled, DeadlineExceeded, DependencyCanceled, Faulted }
@@ -57,14 +57,14 @@ internal static class ConfigurationDiagnostics
         await client.DisposeAsync().ConfigureAwait(false);
     }
 
-    internal static void Emit(ConfigurationOperation operation, SecretStatus status, SecretFailureReason reason,
+    internal static void Emit(ConfigurationOperation operation, SecretErrorCode? failureCode, bool detailLimitExceeded,
         ConfigurationTermination termination, ConfigurationState state, ConfigurationDiagnosticInterval? interval, DiagnosticPublication.Scope? destination = null)
     {
         if (interval is not { } measured) return;
         TagList tags = new()
         {
-            { "operation", operation.ToString() }, { "outcome", status.ToString() },
-            { "reason", reason.ToString() }, { "termination", termination.ToString() },
+            { "operation", operation.ToString() }, { "outcome", OperationFailureTags.Outcome(failureCode) },
+            { "reason", OperationFailureTags.Reason(failureCode, detailLimitExceeded) }, { "termination", termination.ToString() },
             { "state", state.ToString() }
         };
         Publication.Emit(tags, measured.Utc, measured.Duration, measured.Parent, destination);
