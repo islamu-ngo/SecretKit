@@ -169,14 +169,14 @@ public sealed class AuthenticationDispatchBranchTests
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         var rejected = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, denied), receipt);
-        await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Observed).IsFalse();
 
         var grant = authority.IssueGrant(request.OperationId, approved);
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.Observed).IsTrue();
         await Assert.That(tokens.Acquired).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -205,7 +205,7 @@ public sealed class AuthenticationDispatchBranchTests
         await Assert.That(JsonSerializer.Serialize(receipt).Contains("canary", StringComparison.Ordinal)).IsFalse();
         await Assert.That(() => request.CopyBody()).Throws<ObjectDisposedException>();
         var replay = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
     }
 

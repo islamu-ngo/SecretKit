@@ -1,20 +1,17 @@
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.Infisical.Management;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Wire;
-
-internal interface ISqlRotationEvidence : IWireResponse
-{
-    SqlRotationWire Body { get; }
-}
 
 internal sealed partial class SqlRotationWire
 {
     private bool _closed = true;
     internal void RequireClosed()
     {
-        if (!_closed) throw new ManagementContractException(SecretStatus.Unknown);
+        if (!_closed) throw new ManagementContractException(SecretErrorCode.Unknown);
     }
     private delegate SqlRotationWire ReadRow(ref Utf8JsonReader reader, JsonSerializerOptions options, string? subset);
     private static MembershipField<SqlRotationWire[]> ReadRows(ref Utf8JsonReader reader, JsonSerializerOptions options,

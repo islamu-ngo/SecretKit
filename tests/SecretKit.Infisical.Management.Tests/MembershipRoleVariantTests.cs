@@ -35,7 +35,7 @@ public sealed class MembershipRoleVariantTests
         var start = instant.ToOffset(TimeSpan.FromMinutes(offsetMinutes));
         MembershipRole[] roles = [new("viewer", start, "1m")];
         MembershipRole[] approved = [new("viewer", instant, "1m")];
-        var wire = await Run(operation, roles, approved, SecretStatus.Success);
+        var wire = await Run(operation, roles, approved, null);
         using var body = JsonDocument.Parse(wire.Body!);
         var timestamp = body.RootElement.GetProperty("roles")[0].GetProperty("temporaryAccessStartTime");
         await Assert.That(timestamp.GetString()).IsEqualTo("2026-10-13T12:34:56.1234567Z");
@@ -48,7 +48,7 @@ public sealed class MembershipRoleVariantTests
     [Arguments("add-group")]
     public async Task AdmittedEmptyArraysRemainExplicit(string operation)
     {
-        var wire = await Run(operation, [], [], SecretStatus.Success);
+        var wire = await Run(operation, [], [], null);
         using var body = JsonDocument.Parse(wire.Body!);
         await Assert.That(body.RootElement.GetProperty("roles").GetArrayLength()).IsEqualTo(0);
     }
@@ -64,7 +64,7 @@ public sealed class MembershipRoleVariantTests
     [Arguments("update-user")]
     public async Task ChangedRoleCannotReuseIndependentApproval(string operation)
     {
-        await Run(operation, [new("admin")], [new("viewer")], SecretStatus.Denied);
+        await Run(operation, [new("admin")], [new("viewer")], SecretErrorCategory.Denied);
     }
 
     [Test]
@@ -84,7 +84,7 @@ public sealed class MembershipRoleVariantTests
             new("member", omitPermanentDiscriminator: true),
             new("admin", DateTimeOffset.UnixEpoch, "1h")
         ];
-        var wire = await Run(operation, roles, roles, SecretStatus.Success);
+        var wire = await Run(operation, roles, roles, null);
         using var body = JsonDocument.Parse(wire.Body!);
         var values = body.RootElement.GetProperty("roles");
         await Assert.That(values.GetArrayLength()).IsEqualTo(3);
@@ -122,7 +122,7 @@ public sealed class MembershipRoleVariantTests
             [new("admin"), new("viewer", DateTimeOffset.UnixEpoch, "1h")],
             [new("viewer", DateTimeOffset.UnixEpoch, "1h")]
         ];
-        foreach (var change in changes) await Run(operation, change, approved, SecretStatus.Denied);
+        foreach (var change in changes) await Run(operation, change, approved, SecretErrorCategory.Denied);
     }
 
     [Test]
@@ -146,7 +146,7 @@ public sealed class MembershipRoleVariantTests
         var request = group
             ? MembershipOperations.AddProjectGroup(Org, "project", principal, roles: null)
             : MembershipOperations.AddProjectIdentity(Org, "project", principal, roles: null);
-        var wire = await Execute(request, group ? "add-group" : "add-identity", target, SecretStatus.Success);
+        var wire = await Execute(request, group ? "add-group" : "add-identity", target, null);
         await Assert.That(wire.Body).IsEqualTo("{}");
     }
 
@@ -169,10 +169,10 @@ public sealed class MembershipRoleVariantTests
             """{"role":"viewer","roles":[{"role":"viewer","isTemporary":false}]}"""];
         for (int i = 0; i < selections.Length; i++)
         {
-            var wire = await RunSelection(group, selections[i], selections[i], SecretStatus.Success);
+            var wire = await RunSelection(group, selections[i], selections[i], null);
             await Assert.That(wire.Body).IsEqualTo(expected[i]);
             var different = selections[(i + 1) % selections.Length];
-            await RunSelection(group, selections[i], different, SecretStatus.Denied);
+            await RunSelection(group, selections[i], different, SecretErrorCategory.Denied);
         }
     }
 
@@ -180,12 +180,12 @@ public sealed class MembershipRoleVariantTests
     public async Task CreationOmissionDoesNotManufactureProviderRole()
     {
         var wire = await Execute(IdentityOperations.CreateProjectIdentity(Org, "project", "service"),
-            "create-identity", IdentityOperations.ProjectIdentityCreateTarget(Org, "project", "service"), SecretStatus.Success);
+            "create-identity", IdentityOperations.ProjectIdentityCreateTarget(Org, "project", "service"), null);
         using var body = JsonDocument.Parse(wire.Body!);
         await Assert.That(body.RootElement.TryGetProperty("roles", out _)).IsFalse();
         await Assert.That(body.RootElement.TryGetProperty("role", out _)).IsFalse();
         await Execute(IdentityOperations.CreateProjectIdentity(Org, "project", "service", []),
-            "create-identity", IdentityOperations.ProjectIdentityCreateTarget(Org, "project", "service"), SecretStatus.Denied);
+            "create-identity", IdentityOperations.ProjectIdentityCreateTarget(Org, "project", "service"), SecretErrorCategory.Denied);
     }
 
     [Test]
@@ -194,18 +194,18 @@ public sealed class MembershipRoleVariantTests
         var approved = IdentityOperations.ProjectIdentityCreateTarget(Org, "project", "service", [new("viewer")],
             deleteProtection: true, metadata: [new("key", "value")]);
         await Execute(IdentityOperations.CreateProjectIdentity(Org, "project", "service", [new("viewer")],
-            deleteProtection: true, metadata: [new("key", "value")]), "create-identity", approved, SecretStatus.Success);
+            deleteProtection: true, metadata: [new("key", "value")]), "create-identity", approved, null);
         await Execute(IdentityOperations.CreateProjectIdentity(Org, "project", "other", [new("viewer")],
-            deleteProtection: true, metadata: [new("key", "value")]), "create-identity", approved, SecretStatus.Denied);
+            deleteProtection: true, metadata: [new("key", "value")]), "create-identity", approved, SecretErrorCategory.Denied);
         await Execute(IdentityOperations.CreateProjectIdentity(Org, "project", "service", [new("viewer")],
-            metadata: [new("key", "value")]), "create-identity", approved, SecretStatus.Denied);
+            metadata: [new("key", "value")]), "create-identity", approved, SecretErrorCategory.Denied);
         await Execute(IdentityOperations.CreateProjectIdentity(Org, "project", "service", [new("viewer")],
-            deleteProtection: true, metadata: [new("different", "value")]), "create-identity", approved, SecretStatus.Denied);
+            deleteProtection: true, metadata: [new("different", "value")]), "create-identity", approved, SecretErrorCategory.Denied);
         await Execute(IdentityOperations.CreateProjectIdentity(Org, "project", "service", [new("viewer")],
-            deleteProtection: true, metadata: [new("key", "different")]), "create-identity", approved, SecretStatus.Denied);
+            deleteProtection: true, metadata: [new("key", "different")]), "create-identity", approved, SecretErrorCategory.Denied);
         var absent = IdentityOperations.ProjectIdentityCreateTarget(Org, "project", "service", []);
         await Execute(IdentityOperations.CreateProjectIdentity(Org, "project", "service", [], metadata: []),
-            "create-identity", absent, SecretStatus.Denied);
+            "create-identity", absent, SecretErrorCategory.Denied);
     }
 
     [Test]
@@ -213,7 +213,7 @@ public sealed class MembershipRoleVariantTests
     {
         await Execute(MembershipOperations.UpdateProjectGroupRoles(Org, "project", Group, Membership, [new("viewer")]),
             "update-group", MembershipOperations.RoleChangeTarget(Org, "project", Group, [new("viewer")], "other"),
-            SecretStatus.Denied);
+            SecretErrorCategory.Denied);
     }
 
     [Test]
@@ -223,7 +223,7 @@ public sealed class MembershipRoleVariantTests
         var selection = new MembershipRoleSelection(roles: source);
         var approved = new MembershipRoleSelection(roles: [new("viewer", omitPermanentDiscriminator: true)]);
         source[0] = new("admin");
-        var wire = await RunSelection(true, selection, approved, SecretStatus.Success);
+        var wire = await RunSelection(true, selection, approved, null);
         await Assert.That(wire.Body).IsEqualTo("""{"roles":[{"role":"viewer"}]}""");
         MembershipRole[] roles = [new("viewer")];
         IdentityAttribute[] metadata = [new("key", "value")];
@@ -232,7 +232,7 @@ public sealed class MembershipRoleVariantTests
         metadata[0] = new("other", "changed");
         var identityWire = await Execute(request, "create-identity",
             IdentityOperations.ProjectIdentityCreateTarget(Org, "project", "service", [new("viewer")],
-                metadata: [new("key", "value")]), SecretStatus.Success);
+                metadata: [new("key", "value")]), null);
         using var body = JsonDocument.Parse(identityWire.Body!);
         await Assert.That(body.RootElement.GetProperty("roles")[0].GetProperty("role").GetString()).IsEqualTo("viewer");
         await Assert.That(body.RootElement.GetProperty("metadata")[0].GetProperty("value").GetString()).IsEqualTo("value");
@@ -249,7 +249,7 @@ public sealed class MembershipRoleVariantTests
     [Arguments("update-user")]
     public async Task RequiredNonemptyArraysRemainEndpointSpecific(string operation)
     {
-        await Assert.That(() => { _ = Run(operation, [], [], SecretStatus.Success); }).Throws<ArgumentException>();
+        await Assert.That(() => { _ = Run(operation, [], [], null); }).Throws<ArgumentException>();
     }
 
     [Test]
@@ -262,13 +262,13 @@ public sealed class MembershipRoleVariantTests
         await Assert.That(() => new MembershipRole("viewer", relativeDuration: "1h")).Throws<ArgumentException>();
         await Assert.That(() => new MembershipRole("viewer", DateTimeOffset.UnixEpoch, "1h", true)).Throws<ArgumentException>();
         var max = Enumerable.Repeat(new MembershipRole("viewer"), 100).ToArray();
-        var wire = await RunSelection(false, new(roles: max), new(roles: max), SecretStatus.Success);
+        var wire = await RunSelection(false, new(roles: max), new(roles: max), null);
         using var body = JsonDocument.Parse(wire.Body!);
         await Assert.That(body.RootElement.GetProperty("roles").GetArrayLength()).IsEqualTo(100);
     }
 
     private static Task<Wire> RunSelection(bool group, MembershipRoleSelection roles,
-        MembershipRoleSelection approved, SecretStatus expected)
+        MembershipRoleSelection approved, SecretErrorCategory? expected)
     {
         string operation = group ? "add-group" : "add-identity";
         string principal = group ? Group : Identity;
@@ -278,7 +278,7 @@ public sealed class MembershipRoleVariantTests
     }
 
     private static Task<Wire> Run(string operation, IReadOnlyList<MembershipRole> roles,
-        IReadOnlyList<MembershipRole> approved, SecretStatus expected)
+        IReadOnlyList<MembershipRole> approved, SecretErrorCategory? expected)
     {
         var target = ApprovedTarget(operation, approved);
         return operation switch
@@ -296,7 +296,7 @@ public sealed class MembershipRoleVariantTests
     }
 
     private static async Task<Wire> Execute<T>(ManagementRequest<T> request, string operation,
-        ManagementTarget approved, SecretStatus expected) where T : notnull
+        ManagementTarget approved, SecretErrorCategory? expected) where T : notnull
     {
         using var owned = request;
         var wire = new Wire();
@@ -307,8 +307,8 @@ public sealed class MembershipRoleVariantTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(OperationId(operation), approved), receipt);
-        await Assert.That(result.Status).IsEqualTo(expected);
-        if (expected == SecretStatus.Denied)
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
+        if (expected == SecretErrorCategory.Denied)
         {
             await Assert.That(tokens.Acquired).IsFalse();
             await Assert.That(wire.Body is null).IsTrue();

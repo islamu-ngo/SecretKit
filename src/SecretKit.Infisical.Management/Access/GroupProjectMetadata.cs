@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Identities;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;

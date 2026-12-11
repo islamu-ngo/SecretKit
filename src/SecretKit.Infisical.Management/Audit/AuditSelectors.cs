@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Management.Internal.Audit;
 
 namespace SecretKit.Infisical.Management;
 

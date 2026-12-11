@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -165,18 +167,18 @@ public static partial class IdentityTemplateOperations
 {
     /// <summary>Returns a marker without method-specific fields or material.</summary>
     public static ManagementRequest<IdentityTemplateSummary> CreateLdapIdentityTemplate(
-        string organizationId, string name, IdentityTemplateLdapFields fields) => Create(organizationId, name, fields);
+        string organizationId, string name, IdentityTemplateLdapFields fields) => Create(ManagementDescriptors.IdentityTemplateOperations.CreateLdapIdentityTemplate, organizationId, name, fields);
 
     /// <summary>Selects explicit JSON null rather than omitting the field.</summary>
     public static ManagementRequest<IdentityTemplateSummary> CreateKubernetesIdentityTemplate(
-        string organizationId, string name, IdentityTemplateKubernetesFields fields) => Create(organizationId, name, fields);
+        string organizationId, string name, IdentityTemplateKubernetesFields fields) => Create(ManagementDescriptors.IdentityTemplateOperations.CreateKubernetesIdentityTemplate, organizationId, name, fields);
 
     /// <summary>Selects a validated nonempty native string value.</summary>
     public static ManagementRequest<IdentityTemplateSummary> UpdateIdentityTemplateConfiguration(
         string organizationId, string templateId, IdentityTemplateFields fields, string? name = null)
     {
         ArgumentNullException.ThrowIfNull(fields);
-        return Update(organizationId, templateId, name, fields);
+        return Update(ManagementDescriptors.IdentityTemplateOperations.UpdateIdentityTemplateConfiguration, organizationId, templateId, name, fields);
     }
 
     /// <summary>Build from independently approved fields, never from an untrusted request's Target.</summary>
@@ -207,26 +209,27 @@ public static partial class IdentityTemplateOperations
 
     /// <summary>Copies optional LDAP bind material; creation later requires URL, DN, password and search base.</summary>
     public static ManagementRequest<ManagementPage<IdentityTemplateUsage>> DeleteIdentityTemplateUsages(
+        string organizationId, string templateId, IReadOnlyList<string> identityIds) =>
+        DeleteUsages(ManagementDescriptors.IdentityTemplateOperations.DeleteIdentityTemplateUsages,
+            organizationId, templateId, identityIds);
+
+    private static ManagementRequest<ManagementPage<IdentityTemplateUsage>> DeleteUsages(
+        ManagementDescriptor<ManagementPage<IdentityTemplateUsage>, DeleteIdentityAuthTemplateUsageEvidence> descriptor,
         string organizationId, string templateId, IReadOnlyList<string> identityIds)
     {
         string[] identities = CopyIdentities(identityIds);
         return ManagementRequest<ManagementPage<IdentityTemplateUsage>>.Create<DeleteIdentityAuthTemplateUsageEvidence>(
-            "infisical.post.v1.identity.templates.by.templateId.delete.usage", body => ManagementWire.DeleteIdentityAuthTemplateUsage(templateId, body!),
-            HttpMethod.Post, TemplatePath(templateId) + "/delete-usage", IdentityTemplateUnlinkTarget(organizationId, templateId, identities),
+            descriptor, body => ManagementWire.DeleteIdentityAuthTemplateUsage(templateId, body!), TemplatePath(templateId) + "/delete-usage", IdentityTemplateUnlinkTarget(organizationId, templateId, identities),
             writer => WriteUnlink(writer, identities), (wire, _) => wire.Body.Usage(identities));
     }
 
-    private static ManagementRequest<IdentityTemplateSummary> Create(string organizationId, string name, IdentityTemplateFields fields) =>
-        ManagementRequest<IdentityTemplateSummary>.Create<CreateIdentityAuthTemplateEvidence>(
-            "infisical.post.v1.identity.templates", body => ManagementWire.CreateIdentityAuthTemplate(body!),
-            HttpMethod.Post, "/api/v1/identity-templates", IdentityTemplateCreateTarget(organizationId, name, fields),
+    private static ManagementRequest<IdentityTemplateSummary> Create(ManagementDescriptor<IdentityTemplateSummary, CreateIdentityAuthTemplateEvidence> descriptor, string organizationId, string name, IdentityTemplateFields fields) =>
+        ManagementRequest<IdentityTemplateSummary>.Create<CreateIdentityAuthTemplateEvidence>(descriptor, body => ManagementWire.CreateIdentityAuthTemplate(body!), "/api/v1/identity-templates", IdentityTemplateCreateTarget(organizationId, name, fields),
             writer => WriteChange(writer, name, fields, true), (wire, _) => wire.Body.Single(organizationId, name: name, method: fields.Method));
 
-    private static ManagementRequest<IdentityTemplateSummary> Update(string organizationId, string templateId,
+    private static ManagementRequest<IdentityTemplateSummary> Update(ManagementDescriptor<IdentityTemplateSummary, UpdateIdentityAuthTemplateEvidence> descriptor, string organizationId, string templateId,
         string? name, IdentityTemplateFields? fields) =>
-        ManagementRequest<IdentityTemplateSummary>.Create<UpdateIdentityAuthTemplateEvidence>(
-            "infisical.patch.v1.identity.templates.by.templateId", body => ManagementWire.UpdateIdentityAuthTemplate(templateId, body!),
-            HttpMethod.Patch, TemplatePath(templateId), IdentityTemplateUpdateTarget(organizationId, templateId, name, fields),
+        ManagementRequest<IdentityTemplateSummary>.Create<UpdateIdentityAuthTemplateEvidence>(descriptor, body => ManagementWire.UpdateIdentityAuthTemplate(templateId, body!), TemplatePath(templateId), IdentityTemplateUpdateTarget(organizationId, templateId, name, fields),
             writer => WriteChange(writer, name, fields, false), (wire, _) => wire.Body.Single(organizationId, templateId, name, fields?.Method));
 
     private static void WriteChange(Utf8JsonWriter writer, string? name, IdentityTemplateFields? fields, bool create)
@@ -262,40 +265,4 @@ public static partial class IdentityTemplateOperations
         writer.WriteEndArray();
         writer.WriteEndObject();
     }
-}
-
-internal static class IdentityTemplateWire
-{
-    internal static void Text(string? value, int maximum)
-    {
-        if (value?.Length > maximum) throw new ArgumentException("Identity template field exceeds its local budget.");
-    }
-    internal static void String(Utf8JsonWriter writer, string name, string? value)
-    {
-        if (value is not null) writer.WriteString(name, value);
-    }
-    internal static void Nullable(Utf8JsonWriter writer, string name, IdentityTemplateNullableText? value)
-    {
-        if (value is not null) writer.WriteString(name, value.Value);
-    }
-    internal static void ValidateSecret(SecretMaterial material, int maximum, bool allowEmpty)
-    {
-        material.Use((maximum, allowEmpty), static (characters, state) =>
-        {
-            if (characters.Length > state.maximum || !state.allowEmpty && characters.Length == 0)
-                throw new ArgumentException("Invalid identity template credential length.");
-        });
-    }
-    internal static void Secret(Utf8JsonWriter writer, string name, SecretMaterial? material)
-    {
-        material?.Use((writer, name), static (characters, state) => state.writer.WriteString(state.name, characters));
-    }
-    internal static ManagementTarget Intent(string organizationId, string resourceId, string? method, Action<Utf8JsonWriter> write) =>
-        new(organizationId, resourceId: resourceId, secondaryId: ManagementJson.IntentFingerprint(writer =>
-        {
-            writer.WriteStartArray();
-            writer.WriteStringValue(method);
-            write(writer);
-            writer.WriteEndArray();
-        }, "identity template"));
 }

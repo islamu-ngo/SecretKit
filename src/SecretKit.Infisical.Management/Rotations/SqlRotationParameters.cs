@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Rotations;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -48,7 +50,7 @@ public sealed class SqlRotationParameters : IDisposable
         if (value.RotationStatement.Present)
         {
             var statement = value.RotationStatement.Required;
-            if (statement.GetUtf8ByteCount() == 0) throw new ManagementContractException(SecretStatus.Unknown);
+            if (statement.GetUtf8ByteCount() == 0) throw new ManagementContractException(SecretErrorCode.Unknown);
             _statement = statement;
         }
     }

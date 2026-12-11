@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -53,7 +54,7 @@ public sealed class WorkloadIdentityAuthenticationTests
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, Approved(strategy, method)), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.Observed).IsTrue();
         await Assert.That(wire.Method).IsEqualTo(method);
         await Assert.That(wire.Path).IsEqualTo($"/api/v1/auth/{strategy}-auth/identities/{IdentityId}");
@@ -71,7 +72,7 @@ public sealed class WorkloadIdentityAuthenticationTests
             var malformedReceipt = request.IsMutation ? malformedClient.CreateReceipt(request) : null;
             var malformed = await malformedClient.ExecuteAsync(request, malformedAuthority,
                 malformedAuthority.IssueGrant(request.OperationId, Approved(strategy, method)), malformedReceipt);
-            await Assert.That(malformed.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(malformed.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             if (malformedReceipt is not null)
                 await Assert.That(malformedReceipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         }
@@ -93,7 +94,7 @@ public sealed class WorkloadIdentityAuthenticationTests
             var uuidResult = await uuidClient.ExecuteAsync(request, uuidAuthority,
                 uuidAuthority.IssueGrant(request.OperationId, Approved(strategy, method)), uuidReceipt);
             (uuidResult.IsSuccess ? uuidResult.Value as IDisposable : null)?.Dispose();
-            await Assert.That(uuidResult.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(uuidResult.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             if (uuidReceipt is not null)
                 await Assert.That(uuidReceipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         }
@@ -137,19 +138,19 @@ public sealed class WorkloadIdentityAuthenticationTests
                 var result = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, Approved(strategy, "DELETE")), receipt);
                 (result.IsSuccess ? result.Value as IDisposable : null)?.Dispose();
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
             }
         }
     }
 
     [Test]
-    [Arguments("date-kind", SecretStatus.Invalid)]
-    [Arguments("missing-date", SecretStatus.Invalid)]
-    [Arguments("extra", SecretStatus.Unknown)]
-    [Arguments("flag-false", SecretStatus.Unknown)]
-    [Arguments("flag-null", SecretStatus.Unknown)]
-    public async Task WorkloadClosureButNotTimestampKindPrecedesIdentity(string defect, SecretStatus expected)
+    [Arguments("date-kind", SecretErrorCategory.Invalid)]
+    [Arguments("missing-date", SecretErrorCategory.Invalid)]
+    [Arguments("extra", SecretErrorCategory.Unknown)]
+    [Arguments("flag-false", SecretErrorCategory.Unknown)]
+    [Arguments("flag-null", SecretErrorCategory.Unknown)]
+    public async Task WorkloadClosureButNotTimestampKindPrecedesIdentity(string defect, SecretErrorCategory? expected)
     {
         var root = JsonNode.Parse(Response("kubernetes"))!.AsObject();
         var row = root["identityKubernetesAuth"]!.AsObject();
@@ -171,7 +172,7 @@ public sealed class WorkloadIdentityAuthenticationTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, Approved("kubernetes", "PATCH")), receipt);
         if (result.IsSuccess) result.Value.Dispose();
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -556,7 +557,7 @@ public sealed class WorkloadIdentityAuthenticationTests
     {
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
 

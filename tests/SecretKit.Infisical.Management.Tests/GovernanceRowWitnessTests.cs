@@ -131,7 +131,7 @@ public sealed class GovernanceRowWitnessTests
                 await Assert.That(request.OperationId).IsEqualTo(id);
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(id, approved), receipt);
-                await Assert.That(result.Status).IsEqualTo(malformed ? SecretStatus.Unknown : SecretStatus.Success);
+                await Assert.That(result.Error?.Category).IsEqualTo(malformed ? SecretErrorCategory.Unknown : null);
                 await Assert.That(wire.Method).IsEqualTo(method);
                 await Assert.That(wire.Path).IsEqualTo(path);
                 if (receipt is not null)

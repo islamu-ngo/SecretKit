@@ -1,4 +1,4 @@
-namespace SecretKit.Infisical.Management;
+namespace SecretKit.Infisical.Management.Internal.Audit;
 
 // Owned validation table of functional enum facts: wire-facts-0471, observed 2026-10-09.
 internal static class AuditEventTypeNames

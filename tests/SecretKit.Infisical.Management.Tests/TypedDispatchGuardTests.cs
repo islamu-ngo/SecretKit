@@ -48,7 +48,7 @@ public sealed class TypedDispatchGuardTests
         SecretOutcome<string> result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new("organization-fixture")));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.AuthorizedRequestObserved).IsFalse();
         await Assert.That(content.Disposed).IsTrue();
@@ -76,7 +76,7 @@ public sealed class TypedDispatchGuardTests
         SecretOutcome<string> result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant("infisical.delete.v1.projects.by.projectId", new("organization-fixture")));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(constructed).IsFalse();
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.AuthorizedRequestObserved).IsFalse();

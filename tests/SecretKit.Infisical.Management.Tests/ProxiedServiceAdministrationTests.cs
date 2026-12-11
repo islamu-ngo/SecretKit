@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -35,7 +36,7 @@ public sealed class ProxiedServiceAdministrationTests
             using var request = ProxiedServiceAdministrationOperations.List(Org, Project, EnvironmentName);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(
                 "infisical.get.v1.proxied.services", ProxiedServiceAdministrationOperations.ListTarget(Org, Project, EnvironmentName)));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             using var value = result.Value;
             await Assert.That(value.Services.Single().CanProxy).IsTrue();
             await Assert.That(wire.Path).IsEqualTo("/api/v1/proxied-services?projectId=" + Project + "&environment=" + EnvironmentName);
@@ -46,10 +47,10 @@ public sealed class ProxiedServiceAdministrationTests
             var target = Target(route, creation, update);
             var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             using var value = result.Value;
             await Assert.That(value.Id).IsEqualTo(Id);
-            await Assert.That(value.HasCredentials).IsEqualTo(route != 4);
+            await Assert.That(value.Credentials.IsPresent).IsEqualTo(route != 4);
             if (route == 1)
             {
                 await Assert.That(wire.Stored!["projectId"]!.GetValue<string>()).IsEqualTo(Project);
@@ -60,7 +61,7 @@ public sealed class ProxiedServiceAdministrationTests
             if (receipt is not null)
             {
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
-                await Assert.That((await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+                await Assert.That((await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
                 await Assert.That(wire.Revision).IsEqualTo(1);
             }
         }
@@ -140,27 +141,28 @@ public sealed class ProxiedServiceAdministrationTests
         using var ownedList = list;
         json.Dispose();
         await Assert.That(service.Id).IsEqualTo(Id);
-        await Assert.That(service.HasLastUsedAt).IsTrue();
-        await Assert.That(service.LastUsedAt).IsNull();
-        await Assert.That(service.HasIsEnabled).IsFalse();
-        await Assert.That(service.IsEnabled).IsNull();
-        await Assert.That(service.HasCredentials).IsEqualTo(route != 4);
+        await Assert.That(service.LastUsedAt.IsPresent).IsTrue();
+        await Assert.That(service.LastUsedAt.IsNull).IsTrue();
+        await Assert.That(service.IsEnabled.IsPresent).IsFalse();
+        await Assert.That(service.IsEnabled.IsNull).IsFalse();
+        await Assert.That(service.Credentials.IsPresent).IsEqualTo(route != 4);
         await Assert.That(service.CanProxy).IsEqualTo(route is 0 or 2 or 5 ? true : null);
         if (route != 4)
         {
-            var metadata = service.Credentials.Single();
+            var metadata = service.Credentials.Value.Single();
             await Assert.That(metadata.Role).IsEqualTo("future-role");
-            await Assert.That(metadata.HeaderPurpose).IsEqualTo("future-purpose");
-            await Assert.That(metadata.SubstitutionSurfaces!.Single()).IsEqualTo("future-surface");
-            await Assert.That(metadata.HasDynamicSecretName).IsTrue();
-            await Assert.That(metadata.DynamicSecretName).IsNull();
-            await Assert.That(metadata.HasSecretKey).IsFalse();
-            await Assert.That(metadata.PlaceholderValue!.Reveal()).IsEqualTo("placeholder-private");
-            await Assert.That(metadata.CallerCanLease).IsEqualTo(route is 0 or 2 or 5 ? false : null);
+            await Assert.That(metadata.HeaderPurpose.Value).IsEqualTo("future-purpose");
+            await Assert.That(metadata.SubstitutionSurfaces.Value.Single()).IsEqualTo("future-surface");
+            await Assert.That(metadata.DynamicSecretName.IsPresent).IsTrue();
+            await Assert.That(metadata.DynamicSecretName.IsNull).IsTrue();
+            await Assert.That(metadata.SecretKey.IsPresent).IsFalse();
+            await Assert.That(metadata.PlaceholderValue.Value.Reveal()).IsEqualTo("placeholder-private");
+            await Assert.That(metadata.CallerCanLease.IsPresent).IsEqualTo(route is 0 or 2 or 5);
+            if (route is 0 or 2 or 5) await Assert.That(metadata.CallerCanLease.Value).IsFalse();
             await Assert.That(JsonSerializer.Serialize(metadata)).IsEqualTo("{}");
             await Assert.That(metadata.ToString().Contains("private", StringComparison.Ordinal)).IsFalse();
             service.Dispose();
-            await Assert.That(() => metadata.PlaceholderValue.Reveal()).Throws<ObjectDisposedException>();
+            await Assert.That(() => metadata.PlaceholderValue.Value.Reveal()).Throws<ObjectDisposedException>();
         }
         await Assert.That(JsonSerializer.Serialize(service)).IsEqualTo("{}");
         await Assert.That(service.ToString().Contains("private", StringComparison.Ordinal)).IsFalse();
@@ -257,18 +259,23 @@ public sealed class ProxiedServiceAdministrationTests
         using var request = ProxiedServiceAdministrationOperations.Get(Org, Project, Id);
         using var json = JsonDocument.Parse(new JsonObject { ["service"] = service }.ToJsonString());
         using var result = await request.ReadFixtureAsync(json.RootElement);
-        var value = result.Credentials.Single();
-        foreach (bool present in new[] { value.HasDynamicSecretField, value.HasDynamicSecretName, value.HasHeaderName,
-            value.HasHeaderPrefix, value.HasHeaderPurpose, value.HasPlaceholderKey, value.HasPlaceholderValue,
-            value.HasSecretKey, value.HasSubstitutionSurfaces }) await Assert.That(present).IsEqualTo(variant > 0);
-        await Assert.That(value.SubstitutionSurfaces?.Count).IsEqualTo(variant == 2 ? 0 : null);
-        await Assert.That(value.PlaceholderValue?.Reveal()).IsEqualTo(variant == 2 ? "" : null);
+        var value = result.Credentials.Value.Single();
+        foreach (bool present in new[] { value.DynamicSecretField.IsPresent, value.DynamicSecretName.IsPresent, value.HeaderName.IsPresent,
+            value.HeaderPrefix.IsPresent, value.HeaderPurpose.IsPresent, value.PlaceholderKey.IsPresent, value.PlaceholderValue.IsPresent,
+            value.SecretKey.IsPresent, value.SubstitutionSurfaces.IsPresent }) await Assert.That(present).IsEqualTo(variant > 0);
+        await Assert.That(value.SubstitutionSurfaces.IsNull).IsEqualTo(variant == 1);
+        await Assert.That(value.PlaceholderValue.IsNull).IsEqualTo(variant == 1);
+        if (variant == 2)
+        {
+            await Assert.That(value.SubstitutionSurfaces.Value.Count).IsEqualTo(0);
+            await Assert.That(value.PlaceholderValue.Value.Reveal()).IsEqualTo("");
+        }
     }
 
     [Test]
-    [Arguments(true, SecretStatus.Invalid)]
-    [Arguments(false, SecretStatus.Unknown)]
-    public async Task CredentialRowsKeepCorrespondenceAndMaterialFailureInResponseOrder(bool foreignFirst, SecretStatus expected)
+    [Arguments(true, SecretErrorCategory.Invalid)]
+    [Arguments(false, SecretErrorCategory.Unknown)]
+    public async Task CredentialRowsKeepCorrespondenceAndMaterialFailureInResponseOrder(bool foreignFirst, SecretErrorCategory? expected)
     {
         var row = Metadata(true, false);
         var credentials = row["credentials"]!.AsArray();
@@ -288,7 +295,7 @@ public sealed class ProxiedServiceAdministrationTests
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             ProxiedServiceAdministrationOperations.UpdateTarget(Org, Project, Id, update)), receipt);
         if (result.IsSuccess) result.Value.Dispose();
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -407,7 +414,7 @@ public sealed class ProxiedServiceAdministrationTests
             defect == 1 ? new ManagementAuthority(client.Authority, tokens, Org, "another-private") : authority;
         if (defect == 1) target = new(Org, "another-private", Name, target.SecondaryId);
         var grant = issuer.IssueGrant(defect == 3 ? "infisical.patch.v1.proxied.services.by.serviceId" : request.OperationId, target);
-        await Assert.That((await client.ExecuteAsync(request, authority, grant, client.CreateReceipt(request))).Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((await client.ExecuteAsync(request, authority, grant, client.CreateReceipt(request))).Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Revision).IsEqualTo(0);
     }
@@ -427,7 +434,7 @@ public sealed class ProxiedServiceAdministrationTests
         cancel.Cancel();
         await Assert.That(async () => await client.ExecuteAsync(request, authority, grant, receipt, cancel.Token)).Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
-        await Assert.That((await client.ExecuteAsync(request, authority, grant)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ExecuteAsync(request, authority, grant)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Revision).IsEqualTo(0);
     }
@@ -455,9 +462,9 @@ public sealed class ProxiedServiceAdministrationTests
             cancellation.Cancel();
             await Assert.That(async () => await result).Throws<OperationCanceledException>();
         }
-        else await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        else await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Revision).IsEqualTo(1);
     }
 

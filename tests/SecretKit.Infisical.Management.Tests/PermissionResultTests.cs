@@ -25,9 +25,9 @@ public sealed class PermissionResultTests
         var result = await Execute(request, new(Org, resourceId: Id), RoleResponse(
             $$"""{"action":["read-private"],"subject":"secrets-private","inverted":false,"conditions":{{Conditions}}}"""));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
-        await Assert.That(result.Value.Permissions![0].HasConditions).IsTrue();
-        await Assert.That(result.Value.Permissions[0].IncludesConditionValues).IsTrue();
+        await Assert.That(result.IsSuccess).IsTrue();
+        await Assert.That(result.Value.Permissions![0].Conditions.IsPresent).IsTrue();
+        await Assert.That(result.Value.Permissions[0].Conditions.IsPresent && !result.Value.Permissions[0].Conditions.IsNull).IsTrue();
         await AssertConditions(result.Value.Permissions[0].Conditions, Conditions);
     }
 
@@ -47,11 +47,11 @@ public sealed class PermissionResultTests
         string permission = Permission(json);
         using var roleRequest = ScopedAccessOperations.GetOrganizationRole(Org, Id);
         var role = await Execute(roleRequest, new(Org, resourceId: Id), RoleResponse(permission));
-        await Assert.That(role.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(role.IsSuccess).IsTrue();
         var rolePermission = role.Value.Permissions![0];
         await AssertConditions(rolePermission.Conditions, json);
-        await Assert.That(rolePermission.HasConditions).IsEqualTo(json is not null);
-        await Assert.That(rolePermission.IncludesConditionValues).IsEqualTo(json is not null and not "null");
+        await Assert.That(rolePermission.Conditions.IsPresent).IsEqualTo(json is not null);
+        await Assert.That(rolePermission.Conditions.IsPresent && !rolePermission.Conditions.IsNull).IsEqualTo(json is not null and not "null");
         await Assert.That(rolePermission.Action.IsScalar).IsFalse();
         await Assert.That(rolePermission.Action.Values.SequenceEqual(new[] { "read-private", "" })).IsTrue();
         await Assert.That(rolePermission.Subject!.IsScalar).IsTrue();
@@ -60,11 +60,11 @@ public sealed class PermissionResultTests
 
         using var templateRequest = ProjectTemplateOperations.GetProjectTemplate(Org, Id);
         var template = await Execute(templateRequest, new(Org, resourceId: Id), TemplateResponse(permission));
-        await Assert.That(template.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(template.IsSuccess).IsTrue();
         var templatePermission = template.Value.Roles[0].Permissions[0];
         await AssertConditions(templatePermission.Conditions, json);
-        await Assert.That(templatePermission.HasConditions).IsEqualTo(json is not null);
-        await Assert.That(templatePermission.IncludesConditionValues).IsEqualTo(json is not null and not "null");
+        await Assert.That(templatePermission.Conditions.IsPresent).IsEqualTo(json is not null);
+        await Assert.That(templatePermission.Conditions.IsPresent && !templatePermission.Conditions.IsNull).IsEqualTo(json is not null and not "null");
         await Assert.That(templatePermission.Action.IsScalar).IsFalse();
         await Assert.That(templatePermission.Action.Values.SequenceEqual(new[] { "read-private", "" })).IsTrue();
         await Assert.That(templatePermission.Subject!.IsScalar).IsTrue();
@@ -73,7 +73,7 @@ public sealed class PermissionResultTests
 
         using var privilegeRequest = IdentityPrivilegeOperations.GetProjectPrivilege(Org, Project, Identity, Id);
         var privilege = await Execute(privilegeRequest, new(Org, Project, Identity, Id), PrivilegeResponse(permission));
-        await Assert.That(privilege.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(privilege.IsSuccess).IsTrue();
         await AssertConditions(privilege.Value.Permissions![0].Conditions, json);
         await AssertRedacted(privilege);
         await AssertRedacted(privilege.Value);
@@ -82,7 +82,7 @@ public sealed class PermissionResultTests
         using var legacyRequest = LegacyIdentityPrivilegeOperations.GetPrivilege(selection, "privilege-private");
         var legacy = await Execute(legacyRequest, selection.GrantTarget("privilege-private"),
             PrivilegeResponse(permission, legacy: true));
-        await Assert.That(legacy.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(legacy.IsSuccess).IsTrue();
         await AssertConditions(legacy.Value.Permissions![0].Conditions, json);
         await AssertRedacted(legacy);
         await AssertRedacted(legacy.Value);
@@ -126,14 +126,14 @@ public sealed class PermissionResultTests
     {
         using var roleRequest = ScopedAccessOperations.GetOrganizationRole(Org, Id);
         var role = await Execute(roleRequest, new(Org, resourceId: Id), RoleResponse("""{"action":"read"}"""));
-        await Assert.That(role.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(role.IsSuccess).IsTrue();
         await Assert.That(role.Value.Permissions![0].Subject).IsNull();
         await Assert.That(role.Value.Permissions[0].Inverted).IsNull();
         await AssertConditions(role.Value.Permissions[0].Conditions, null);
 
         using var templateRequest = ProjectTemplateOperations.GetProjectTemplate(Org, Id);
         var template = await Execute(templateRequest, new(Org, resourceId: Id), TemplateResponse("""{"action":"read"}"""));
-        await Assert.That(template.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(template.IsSuccess).IsTrue();
         await Assert.That(template.Value.Roles[0].Permissions[0].Subject).IsNull();
         await Assert.That(template.Value.Roles[0].Permissions[0].Inverted).IsNull();
         await AssertConditions(template.Value.Roles[0].Permissions[0].Conditions, null);
@@ -142,8 +142,8 @@ public sealed class PermissionResultTests
         var list = await Execute(listRequest, new(Org, Project, Identity), $$$"""
             {"privileges":[{"id":"{{{Id}}}","slug":"privilege-private","createdAt":"{{{Time}}}","updatedAt":"{{{Time}}}"}]}
             """);
-        await Assert.That(list.Status).IsEqualTo(SecretStatus.Success);
-        await Assert.That(list.Value.Items[0].IncludesPermissions).IsFalse();
+        await Assert.That(list.IsSuccess).IsTrue();
+        await Assert.That(list.Value.Items[0].Permissions is not null).IsFalse();
         await Assert.That(list.Value.Items[0].Permissions).IsNull();
     }
 
@@ -162,24 +162,24 @@ public sealed class PermissionResultTests
     {
         using var roleRequest = ScopedAccessOperations.GetOrganizationRole(Org, Id);
         var role = await Execute(roleRequest, new(Org, resourceId: Id), RoleResponse(permission));
-        await Assert.That(role.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(role.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await AssertRedacted(role);
 
         using var templateRequest = ProjectTemplateOperations.GetProjectTemplate(Org, Id);
         var template = await Execute(templateRequest, new(Org, resourceId: Id), TemplateResponse(permission));
-        await Assert.That(template.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(template.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await AssertRedacted(template);
 
         using var privilegeRequest = IdentityPrivilegeOperations.GetProjectPrivilege(Org, Project, Identity, Id);
         var privilege = await Execute(privilegeRequest, new(Org, Project, Identity, Id), PrivilegeResponse(permission));
-        await Assert.That(privilege.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(privilege.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await AssertRedacted(privilege);
 
         var selection = new LegacyPrivilegeSelection(Org, Project, "project-private", Identity, Membership);
         using var legacyRequest = LegacyIdentityPrivilegeOperations.GetPrivilege(selection, "privilege-private");
         var legacy = await Execute(legacyRequest, selection.GrantTarget("privilege-private"),
             PrivilegeResponse(permission, legacy: true));
-        await Assert.That(legacy.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(legacy.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await AssertRedacted(legacy);
     }
 
@@ -188,7 +188,7 @@ public sealed class PermissionResultTests
     {
         using var roleRequest = ScopedAccessOperations.GetOrganizationRole(Org, Id);
         var role = await Execute(roleRequest, new(Org, resourceId: Id), RoleResponse(Permission(Conditions)));
-        await Assert.That(role.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(role.IsSuccess).IsTrue();
         var permission = role.Value.Permissions![0];
         foreach (object value in new object[]
         {
@@ -199,7 +199,7 @@ public sealed class PermissionResultTests
 
         using var templateRequest = ProjectTemplateOperations.GetProjectTemplate(Org, Id);
         var template = await Execute(templateRequest, new(Org, resourceId: Id), TemplateResponse(Permission(Conditions)));
-        await Assert.That(template.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(template.IsSuccess).IsTrue();
         var templatePermission = template.Value.Roles[0].Permissions[0];
         foreach (object value in new object[]
         {

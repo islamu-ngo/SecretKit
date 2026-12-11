@@ -53,8 +53,8 @@ public sealed class GovernanceContractVariantTests
         var receipt = client.CreateReceipt(incoming);
         var result = await client.ExecuteAsync(incoming, authority,
             authority.IssueGrant(incoming.OperationId, selected.Target), receipt);
-        if (result.Status == SecretStatus.Success) result.Value.Dispose();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        if (result.IsSuccess) result.Value.Dispose();
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(server.Dispatched).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -70,7 +70,7 @@ public sealed class GovernanceContractVariantTests
         using var request = SharingOperations.GetShare(Org, "share");
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Org, resourceId: "share")));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -143,7 +143,7 @@ public sealed class GovernanceContractVariantTests
         var receipt = client.CreateReceipt(incoming);
         var result = await client.ExecuteAsync(incoming, authority,
             authority.IssueGrant(incoming.OperationId, selected), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(server.Dispatched).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -245,13 +245,13 @@ public sealed class GovernanceContractVariantTests
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             GovernanceOperations.AuditReadTarget(Org, DateTimeOffset.UnixEpoch,
                 DateTimeOffset.UnixEpoch.AddDays(1), offset: 7)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items.Count).IsEqualTo(3);
         for (int index = 0; index < 3; index++)
         {
             await Assert.That(result.Value.Items[index].Ordinal).IsEqualTo(7 + index);
-            await Assert.That(result.Value.Items[index].Outcome.Status).IsEqualTo(
-                index == 1 ? SecretStatus.Unknown : SecretStatus.Success);
+            await Assert.That(result.Value.Items[index].Outcome.Error?.Category).IsEqualTo(
+                index == 1 ? SecretErrorCategory.Unknown : null);
         }
     }
 
@@ -284,7 +284,7 @@ public sealed class GovernanceContractVariantTests
             GovernanceOperations.AuditReadTarget(Org, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(1), offset: 7)));
         var first = result.Value.Items[0];
         await Assert.That(first.Ordinal).IsEqualTo(7);
-        await Assert.That(first.Outcome.Status).IsEqualTo(value == "123" ? SecretStatus.Unknown : SecretStatus.Success);
+        await Assert.That(first.Outcome.Error?.Category).IsEqualTo(value == "123" ? SecretErrorCategory.Unknown : null);
         await Assert.That(result.Value.Items[1].Ordinal).IsEqualTo(8);
         await Assert.That(result.Value.Items[1].Outcome.Value.ExpiresAt.IsPresent).IsFalse();
         if (value != "123")
@@ -323,7 +323,7 @@ public sealed class GovernanceContractVariantTests
                 var receipt = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, SharingOperations.AccessShareTarget(Org, "share")), receipt);
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
             }
             else
@@ -331,7 +331,7 @@ public sealed class GovernanceContractVariantTests
                 using var request = SharingOperations.GetShare(Org, "share");
                 var result = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, new(Org, resourceId: "share")));
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             }
         }
         var nullableFields = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(ShareResponse("access"))!;

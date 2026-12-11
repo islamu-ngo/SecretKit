@@ -43,13 +43,13 @@ public sealed class MembershipMetadataVariantTests
         };
         string body = JsonSerializer.Serialize(new Dictionary<string, object?> { [group ? "groupMembership" : "identityMembership"] = row });
         var result = await Execute(request, body);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.CreatedAt.Value).IsEqualTo(Time);
         await Assert.That(result.Value.UpdatedAt.Value).IsEqualTo(Time);
         await Assert.That(result.Value.Group is null).IsTrue();
         await Assert.That(result.Value.Roles.IsPresent).IsFalse();
-        await Assert.That(result.Value.IncludesRoles).IsFalse();
-        await Assert.That(JsonSerializer.Serialize(result.Value)).IsEqualTo("""{"IncludesRoles":false}""");
+        await Assert.That(result.Value.Roles.IsPresent).IsFalse();
+        await Assert.That(JsonSerializer.Serialize(result.Value)).IsEqualTo("""{}""");
     }
 
     [Test]
@@ -69,27 +69,27 @@ public sealed class MembershipMetadataVariantTests
         {
             using var request = MembershipOperations.UpdateProjectGroupRoles(Org, "project", GroupId, Membership, [new("viewer")]);
             var result = await Execute(request, body);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             var assignment = result.Value.Items.Single();
             await Assert.That(assignment.CreatedAt.Value).IsEqualTo(Time);
             await Assert.That(assignment.UpdatedAt.Value).IsEqualTo(Time);
             await Assert.That(assignment.IsTemporary is null).IsTrue();
-            await Assert.That(assignment.CustomRoleIdField.IsNull).IsTrue();
-            await Assert.That(assignment.RangeField.Value).IsEqualTo("");
-            await Assert.That(assignment.ModeField.IsPresent).IsFalse();
+            await Assert.That(assignment.CustomRoleId.IsNull).IsTrue();
+            await Assert.That(assignment.Range.Value).IsEqualTo("");
+            await Assert.That(assignment.Mode.IsPresent).IsFalse();
             await Assert.That(JsonSerializer.Serialize(assignment)).IsEqualTo("""{"IsTemporary":null}""");
         }
         else
         {
             using var request = ProjectMembershipOperations.UpdateProjectMembershipRoles(Org, "project", Membership, [new("viewer")]);
             var result = await Execute(request, body);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             var assignment = result.Value.Items.Single();
-            await Assert.That(assignment.CreatedAtField.Value).IsEqualTo(Time);
-            await Assert.That(assignment.UpdatedAtField.Value).IsEqualTo(Time);
+            await Assert.That(assignment.CreatedAt.Value).IsEqualTo(Time);
+            await Assert.That(assignment.UpdatedAt.Value).IsEqualTo(Time);
             await Assert.That(assignment.IsTemporary is null).IsTrue();
-            await Assert.That(assignment.CustomRoleIdField.IsNull).IsTrue();
-            await Assert.That(assignment.RangeField.Value).IsEqualTo("");
+            await Assert.That(assignment.CustomRoleId.IsNull).IsTrue();
+            await Assert.That(assignment.Range.Value).IsEqualTo("");
             await Assert.That(JsonSerializer.Serialize(assignment)).IsEqualTo("{}");
         }
     }
@@ -105,7 +105,7 @@ public sealed class MembershipMetadataVariantTests
         row[field] = JsonSerializer.Deserialize<JsonElement>(json);
         using var request = MembershipOperations.GetProjectGroup(Org, "project", GroupId);
         var result = await Execute(request, JsonSerializer.Serialize(new { groupMembership = row }));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -116,7 +116,7 @@ public sealed class MembershipMetadataVariantTests
         identity["activeLockoutAuthMethods"] = new[] { "private-lockout" };
         using var request = ProjectMembershipOperations.ListProjectIdentityMemberships(Org, "project");
         var result = await Execute(request, JsonSerializer.Serialize(new { identityMemberships = new[] { IdentityMembership(identity) }, totalCount = 1 }));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var returned = result.Value.Items.Single().IdentityMetadata;
         await Assert.That(returned.AuthMethods.Value[0]).IsEqualTo("");
         await Assert.That(returned.AuthMethods.Value[1]).IsEqualTo("private-auth");
@@ -153,14 +153,14 @@ public sealed class MembershipMetadataVariantTests
         {
             using var detailRequest = ProjectMembershipOperations.InspectProjectMembershipByUsername(Org, "project", "private-user");
             var result = await Execute(detailRequest, JsonSerializer.Serialize(new { membership = row }));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             returned = result.Value.User;
         }
         else
         {
             using var listRequest = ProjectMembershipOperations.ListProjectMemberships(Org, "project");
             var result = await Execute(listRequest, JsonSerializer.Serialize(new { memberships = new[] { row } }));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             returned = result.Value.Items.Single().User;
         }
         await Assert.That(returned.AuthMethods.IsPresent).IsEqualTo(variant != "missing");
@@ -212,33 +212,33 @@ public sealed class MembershipMetadataVariantTests
             _ => MembershipOperations.UpdateOrganizationGroupRoles(Org, GroupId, [new("viewer")])
         };
         var result = await Execute(request, JsonSerializer.Serialize(new { groupMembership = row }));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var returned = result.Value;
         await Assert.That(returned.Group!.Name.Value).IsEqualTo("private-group");
         await Assert.That(returned.Group.Slug.Value).IsEqualTo("private-slug");
         await Assert.That(returned.CreatedAt.Value).IsEqualTo(Time);
         await Assert.That(returned.UpdatedAt.Value).IsEqualTo(Time);
-        await Assert.That(returned.IncludesRoles).IsTrue();
+        await Assert.That(returned.Roles.IsPresent).IsTrue();
         var assignment = returned.Roles.Value.Single();
         await Assert.That(assignment.Role).IsEqualTo("viewer");
         await Assert.That(assignment.IsTemporary).IsFalse();
-        await Assert.That(assignment.CustomRoleIdField.IsNull).IsTrue();
-        await Assert.That(assignment.CustomRoleNameField.Value).IsEqualTo("");
-        await Assert.That(assignment.RangeField.Value).IsEqualTo("");
-        await Assert.That(assignment.ModeField.IsNull).IsTrue();
-        await Assert.That(assignment.StartsAtField.IsNull).IsTrue();
-        await Assert.That(assignment.EndsAtField.Value).IsEqualTo(Time);
-        await Assert.That(assignment.CreatedAtField.Value).IsEqualTo(Time);
-        await Assert.That(assignment.UpdatedAtField.Value).IsEqualTo(Time);
+        await Assert.That(assignment.CustomRoleId.IsNull).IsTrue();
+        await Assert.That(assignment.CustomRoleName.Value).IsEqualTo("");
+        await Assert.That(assignment.Range.Value).IsEqualTo("");
+        await Assert.That(assignment.Mode.IsNull).IsTrue();
+        await Assert.That(assignment.StartsAt.IsNull).IsTrue();
+        await Assert.That(assignment.EndsAt.Value).IsEqualTo(Time);
+        await Assert.That(assignment.CreatedAt.Value).IsEqualTo(Time);
+        await Assert.That(assignment.UpdatedAt.Value).IsEqualTo(Time);
         await Assert.That(((IList<ProjectMembershipRole>)returned.Roles.Value).IsReadOnly).IsTrue();
-        await Assert.That(JsonSerializer.Serialize(returned)).IsEqualTo("""{"IncludesRoles":true}""");
+        await Assert.That(JsonSerializer.Serialize(returned)).IsEqualTo("""{}""");
         await Assert.That(JsonSerializer.Serialize(assignment)).IsEqualTo("{}");
         await Assert.That(JsonSerializer.Serialize(returned.Group)).IsEqualTo("{}");
         if (route.StartsWith("org", StringComparison.Ordinal))
         {
             row["orgId"] = Org;
-            await Assert.That((await Execute(request, JsonSerializer.Serialize(new { groupMembership = row }))).Status)
-                .IsEqualTo(SecretStatus.Unknown);
+            await Assert.That((await Execute(request, JsonSerializer.Serialize(new { groupMembership = row }))).Error?.Category)
+                .IsEqualTo(SecretErrorCategory.Unknown);
         }
     }
 
@@ -264,7 +264,7 @@ public sealed class MembershipMetadataVariantTests
         {
             using var request = MembershipOperations.ListOrganizationGroups(Org);
             var result = await Execute(request, JsonSerializer.Serialize(new { groupMemberships = new[] { row }, totalCount = 1 }));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             returned = result.Value.Items.Single();
         }
         else
@@ -276,7 +276,7 @@ public sealed class MembershipMetadataVariantTests
                 _ => MembershipOperations.UpdateOrganizationGroupRoles(Org, GroupId, [new("viewer")])
             };
             var result = await Execute(request, JsonSerializer.Serialize(new { groupMembership = row }));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             returned = result.Value;
         }
         await Assert.That(returned.PrincipalId).IsEqualTo(GroupId);
@@ -302,7 +302,7 @@ public sealed class MembershipMetadataVariantTests
         var response = new Dictionary<string, object?> { ["groupMemberships"] = new[] { row } };
         if (organization) response["totalCount"] = 1;
         var result = await Execute(request, JsonSerializer.Serialize(response));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var returned = result.Value.Items.Single();
         await Assert.That(returned.Roles.IsPresent).IsTrue();
         await Assert.That(returned.Roles.Value.Count).IsEqualTo(0);
@@ -311,8 +311,8 @@ public sealed class MembershipMetadataVariantTests
         if (!organization)
         {
             response["totalCount"] = 1;
-            await Assert.That((await Execute(request, JsonSerializer.Serialize(response))).Status)
-                .IsEqualTo(SecretStatus.Unknown);
+            await Assert.That((await Execute(request, JsonSerializer.Serialize(response))).Error?.Category)
+                .IsEqualTo(SecretErrorCategory.Unknown);
         }
     }
 
@@ -338,7 +338,7 @@ public sealed class MembershipMetadataVariantTests
         }
         using var request = MembershipOperations.GetProjectIdentityMembership(Org, "project", IdentityId);
         var result = await Execute(request, JsonSerializer.Serialize(new { identityMembership = row }));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var returned = result.Value;
         await Assert.That(returned.Id).IsEqualTo(Membership);
         await Assert.That(returned.Identity.Id).IsEqualTo(IdentityId);
@@ -361,11 +361,11 @@ public sealed class MembershipMetadataVariantTests
     }
 
     [Test]
-    [Arguments("org", SecretStatus.Invalid)]
-    [Arguments("id", SecretStatus.Invalid)]
-    [Arguments("login", SecretStatus.Unknown)]
-    [Arguments("metadata", SecretStatus.Unknown)]
-    public async Task IdentityDetailsRejectForeignScopeAndMalformedMetadata(string defect, SecretStatus expected)
+    [Arguments("org", SecretErrorCategory.Invalid)]
+    [Arguments("id", SecretErrorCategory.Invalid)]
+    [Arguments("login", SecretErrorCategory.Unknown)]
+    [Arguments("metadata", SecretErrorCategory.Unknown)]
+    public async Task IdentityDetailsRejectForeignScopeAndMalformedMetadata(string defect, SecretErrorCategory? expected)
     {
         var identity = Identity();
         identity.Remove("activeLockoutAuthMethods");
@@ -377,7 +377,7 @@ public sealed class MembershipMetadataVariantTests
         if (defect == "login") row["lastLoginTime"] = false;
         using var request = MembershipOperations.GetProjectIdentityMembership(Org, "project", IdentityId);
         var result = await Execute(request, JsonSerializer.Serialize(new { identityMembership = row }));
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -391,7 +391,7 @@ public sealed class MembershipMetadataVariantTests
         user[field] = JsonSerializer.Deserialize<JsonElement>(json);
         using var request = ProjectMembershipOperations.ListProjectMemberships(Org, "project");
         var result = await Execute(request, JsonSerializer.Serialize(new { memberships = new[] { UserMembership(user) } }));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -403,7 +403,7 @@ public sealed class MembershipMetadataVariantTests
         group[field] = JsonSerializer.Deserialize<JsonElement>(json);
         using var request = MembershipOperations.GetProjectGroup(Org, "project", GroupId);
         var result = await Execute(request, JsonSerializer.Serialize(new { groupMembership = GroupMembership(group) }));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -419,7 +419,7 @@ public sealed class MembershipMetadataVariantTests
             identityMemberships = new[] { IdentityMembership(identity) },
             totalCount = 1
         }));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     private static Dictionary<string, object?> User() => new()

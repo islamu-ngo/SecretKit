@@ -2,6 +2,9 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -20,10 +23,10 @@ public static class ScopedAccessOperations
         string[]? filters = copy?.Select(MemberType).ToArray() ??
             (members == GroupMemberFilter.All ? null : [MemberType(members)]);
         return ManagementRequest<ManagementPage<GroupMemberMetadata>>.Create<ListGroupMembersEvidence>(
-            "infisical.get.v1.groups.by.id.members", _ => ManagementWire.ListGroupMembers(groupId, offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture), "name", order == ManagementListOrder.Ascending ? "asc" : "desc", search, filters), HttpMethod.Get,
+            ManagementDescriptors.ScopedAccessOperations.ListGroupMembers, _ => ManagementWire.ListGroupMembers(groupId, offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture), "name", order == ManagementListOrder.Ascending ? "asc" : "desc", search, filters),
             "/api/v1/groups/" + ManagementJson.Escape(groupId) + "/members?" + query,
             InventorySelectorWire.Intent(organizationId, null, query, copy is null ? null : true, groupId), null,
-            (wire, _) => wire.Rows.Page(static row => new GroupMemberMetadata(row), offset: offset, limit: limit), mutation: false, repeatedQueryKeys: ["memberTypeFilter"], reader: new ListGroupMembersEvidence.Reader(offset, limit));
+            (wire, _) => wire.Rows.Page(static row => new GroupMemberMetadata(row), offset: offset, limit: limit), reader: new ListGroupMembersEvidence.Reader(offset, limit));
     }
 
     private static string MemberType(GroupMemberFilter value) => value switch
@@ -83,10 +86,10 @@ public static class ScopedAccessOperations
             _ => null
         };
         return ManagementRequest<ManagementPage<GroupProjectMetadata>>.Create<ListGroupProjectsEvidence>(
-            "infisical.get.v1.groups.by.id.projects", _ => ManagementWire.ListGroupProjects(groupId, offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture), "name", order == ManagementListOrder.Ascending ? "asc" : "desc", search, filter), HttpMethod.Get,
+            ManagementDescriptors.ScopedAccessOperations.ListGroupProjects, _ => ManagementWire.ListGroupProjects(groupId, offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture), "name", order == ManagementListOrder.Ascending ? "asc" : "desc", search, filter),
             "/api/v1/groups/" + ManagementJson.Escape(groupId) + "/projects?" + query,
             InventorySelectorWire.Intent(organizationId, null, query, resourceId: groupId), null,
-            (wire, _) => wire.Rows.Page(static row => new GroupProjectMetadata(row), offset: offset, limit: limit), mutation: false, reader: new ListGroupProjectsEvidence.Reader(offset, limit));
+            (wire, _) => wire.Rows.Page(static row => new GroupProjectMetadata(row), offset: offset, limit: limit), reader: new ListGroupProjectsEvidence.Reader(offset, limit));
     }
 
     /// <summary>Builds independent approval for exact project-assignment filter and all inventory selectors.</summary>
@@ -127,17 +130,17 @@ public static class ScopedAccessOperations
     /// <summary>Builds bounded unpaged organization-group inventory.</summary>
     public static ManagementRequest<ManagementPage<GroupMetadata>> ListGroups(string organizationId) =>
         ManagementRequest<ManagementPage<GroupMetadata>>.Create<ListGroupsEvidence>(
-            "infisical.get.v1.groups", static _ => ManagementWire.ListGroups(), HttpMethod.Get,
+            ManagementDescriptors.ScopedAccessOperations.ListGroups, static _ => ManagementWire.ListGroups(),
             "/api/v1/groups", new(organizationId), null,
-            (wire, _) => wire.Rows.Page(static row => new GroupMetadata(row.Id, row.OrgId, row.Name, row.Slug, row.CreatedAt, row.UpdatedAt, row.Role, row.RoleId), org: organizationId), mutation: false);
+            (wire, _) => wire.Rows.Page(static row => new GroupMetadata(row.Id, row.OrgId, row.Name, row.Slug, row.CreatedAt, row.UpdatedAt, row.Role, row.RoleId), org: organizationId));
 
     /// <summary>Builds exact group inspection requiring returned custom-role slug presence.</summary>
     public static ManagementRequest<GroupMetadata> GetGroup(string organizationId, string groupId) =>
         ManagementRequest<GroupMetadata>.Create<GetGroupByIdEvidence>(
-            "infisical.get.v1.groups.by.id", _ => ManagementWire.GetGroupById(groupId), HttpMethod.Get,
+            ManagementDescriptors.ScopedAccessOperations.GetGroup, _ => ManagementWire.GetGroupById(groupId),
             "/api/v1/groups/" + ManagementJson.Escape(groupId), new(organizationId, resourceId: groupId), null,
             (wire, _) => wire.Rows.Single(static row => new GroupMetadata(row.Id, row.OrgId, row.Name, row.Slug, row.CreatedAt, row.UpdatedAt, row.Role, row.RoleId,
-                row.CustomRoleSlug is null ? ProjectField<string>.Null() : ProjectField<string>.Present(CloudAuthJson.Text(row.CustomRoleSlug))), organizationId, groupId), mutation: false);
+                row.CustomRoleSlug is null ? ProjectField<string>.Null() : ProjectField<string>.Present(CloudAuthJson.Text(row.CustomRoleSlug))), organizationId, groupId));
 
     /// <summary>Builds group creation; null optional slug and role remain omitted.</summary>
     public static ManagementRequest<GroupMetadata> CreateGroup(string organizationId, string name,
@@ -145,7 +148,7 @@ public static class ScopedAccessOperations
     {
         ValidateGroupFields(name, slug, role);
         return ManagementRequest<GroupMetadata>.Create<CreateGroupEvidence>(
-            "infisical.post.v1.groups", body => ManagementWire.CreateGroup(body!), HttpMethod.Post,
+            ManagementDescriptors.ScopedAccessOperations.CreateGroup, body => ManagementWire.CreateGroup(body!),
             "/api/v1/groups", GroupCreationTarget(organizationId, name, slug, role), writer => WriteGroup(writer, name, slug, role),
             (wire, _) => wire.Rows.Single(static row => new GroupMetadata(row.Id, row.OrgId, row.Name, row.Slug, row.CreatedAt, row.UpdatedAt), organizationId));
     }
@@ -160,7 +163,7 @@ public static class ScopedAccessOperations
         }
         ValidateGroupFields(name, slug, role);
         return ManagementRequest<GroupMetadata>.Create<UpdateGroupEvidence>(
-            "infisical.patch.v1.groups.by.id", body => ManagementWire.UpdateGroup(groupId, body!), HttpMethod.Patch,
+            ManagementDescriptors.ScopedAccessOperations.UpdateGroup, body => ManagementWire.UpdateGroup(groupId, body!),
             "/api/v1/groups/" + ManagementJson.Escape(groupId), GroupUpdateTarget(organizationId, groupId, name, slug, role), writer => WriteGroup(writer, name, slug, role),
             (wire, _) => wire.Rows.Single(static row => new GroupMetadata(row.Id, row.OrgId, row.Name, row.Slug, row.CreatedAt, row.UpdatedAt), organizationId, groupId));
     }
@@ -200,7 +203,7 @@ public static class ScopedAccessOperations
     /// <summary>Builds exact group deletion; retain the mutation receipt across uncertain execution.</summary>
     public static ManagementRequest<GroupMetadata> DeleteGroup(string organizationId, string groupId) =>
         ManagementRequest<GroupMetadata>.Create<DeleteGroupEvidence>(
-            "infisical.delete.v1.groups.by.id", _ => ManagementWire.DeleteGroup(groupId), HttpMethod.Delete,
+            ManagementDescriptors.ScopedAccessOperations.DeleteGroup, _ => ManagementWire.DeleteGroup(groupId),
             "/api/v1/groups/" + ManagementJson.Escape(groupId), new(organizationId, resourceId: groupId), null,
             (wire, _) => wire.Rows.Single(static row => new GroupMetadata(row.Id, row.OrgId, row.Name, row.Slug, row.CreatedAt, row.UpdatedAt), organizationId, groupId));
 
@@ -217,9 +220,9 @@ public static class ScopedAccessOperations
             _ => null
         };
         return ManagementRequest<ManagementPage<GroupIdentity>>.Create<ListGroupMachineIdentitiesEvidence>(
-            "infisical.get.v1.groups.by.id.machine.identities", _ => ManagementWire.ListGroupMachineIdentities(groupId, offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture), nativeFilter, search), HttpMethod.Get,
+            ManagementDescriptors.ScopedAccessOperations.ListGroupIdentities, _ => ManagementWire.ListGroupMachineIdentities(groupId, offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture), nativeFilter, search),
             "/api/v1/groups/" + ManagementJson.Escape(groupId) + "/machine-identities?" + query, InventorySelectorWire.Intent(organizationId, null, query, resourceId: groupId), null,
-            (wire, _) => wire.Rows.Page(static row => new GroupIdentity(row), offset: offset, limit: limit), mutation: false, reader: new ListGroupMachineIdentitiesEvidence.Reader(offset, limit));
+            (wire, _) => wire.Rows.Page(static row => new GroupIdentity(row), offset: offset, limit: limit), reader: new ListGroupMachineIdentitiesEvidence.Reader(offset, limit));
     }
 
     /// <summary>Builds independent machine-identity inventory approval preserving filter and search omission.</summary>
@@ -264,10 +267,10 @@ public static class ScopedAccessOperations
             _ => null
         };
         return ManagementRequest<ManagementPage<GroupUser>>.Create<ListGroupUsersEvidence>(
-            "infisical.get.v1.groups.by.id.users", _ => ManagementWire.ListGroupUsers(groupId, offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture), nativeFilter, search, username), HttpMethod.Get,
+            ManagementDescriptors.ScopedAccessOperations.ListGroupUsers, _ => ManagementWire.ListGroupUsers(groupId, offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture), nativeFilter, search, username),
             "/api/v1/groups/" + ManagementJson.Escape(groupId) + "/users?" + query,
             InventorySelectorWire.Intent(organizationId, null, query, resourceId: groupId), null,
-            (wire, _) => wire.Rows.Page(static row => new GroupUser(row.Id, row.Username, row.Email, row.FirstName, row.LastName, row.IsPartOfGroup, row.JoinedGroupAt), offset: offset, limit: limit), mutation: false, reader: new ListGroupUsersEvidence.Reader(offset, limit));
+            (wire, _) => wire.Rows.Page(static row => new GroupUser(row.Id, row.Username, row.Email, row.FirstName, row.LastName, row.IsPartOfGroup, row.JoinedGroupAt), offset: offset, limit: limit), reader: new ListGroupUsersEvidence.Reader(offset, limit));
     }
 
     /// <summary>Builds independent user inventory approval including every selector and paging field.</summary>
@@ -301,9 +304,9 @@ public static class ScopedAccessOperations
     /// <summary>Builds bounded available-group inventory; availability is not authorization or membership proof.</summary>
     public static ManagementRequest<ManagementPage<AccessCandidate>> AvailableGroups(string organizationId) =>
         ManagementRequest<ManagementPage<AccessCandidate>>.Create<ListAvailableOrganizationGroupsEvidence>(
-            "infisical.get.v1.organization.available.groups", static _ => ManagementWire.ListAvailableOrganizationGroups(), HttpMethod.Get,
+            ManagementDescriptors.ScopedAccessOperations.AvailableGroups, static _ => ManagementWire.ListAvailableOrganizationGroups(),
             "/api/v1/organization/available-groups", new(organizationId), null,
-            static (wire, _) => wire.Rows.Page(static row => new AccessCandidate(row.Id, row.Name, GroupText.Optional(row.Slug))), mutation: false);
+            static (wire, _) => wire.Rows.Page(static row => new AccessCandidate(row.Id, row.Name, GroupText.Optional(row.Slug))));
 
     /// <summary>Builds bounded available-identity inventory; a full page requires another explicit read.</summary>
     public static ManagementRequest<ManagementPage<AccessCandidate>> AvailableIdentities(string organizationId,
@@ -311,9 +314,9 @@ public static class ScopedAccessOperations
     {
         string query = AvailableIdentityQuery(offset, limit, identityName);
         return ManagementRequest<ManagementPage<AccessCandidate>>.Create<ListAvailableOrganizationIdentitiesEvidence>(
-            "infisical.get.v1.organization.available.identities", _ => ManagementWire.ListAvailableOrganizationIdentities(offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture), identityName), HttpMethod.Get,
+            ManagementDescriptors.ScopedAccessOperations.AvailableIdentities, _ => ManagementWire.ListAvailableOrganizationIdentities(offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture), identityName),
             "/api/v1/organization/available-identities?" + query, InventorySelectorWire.Intent(organizationId, null, query), null,
-            (wire, _) => wire.Rows.Page(static row => new AccessCandidate(row.Id, row.Name), offset: offset, limit: limit), mutation: false, reader: new ListAvailableOrganizationIdentitiesEvidence.Reader(offset, limit));
+            (wire, _) => wire.Rows.Page(static row => new AccessCandidate(row.Id, row.Name), offset: offset, limit: limit), reader: new ListAvailableOrganizationIdentitiesEvidence.Reader(offset, limit));
     }
 
     /// <summary>Builds independent available-identity inventory approval with exact paging and optional name.</summary>
@@ -327,28 +330,28 @@ public static class ScopedAccessOperations
     /// <summary>Builds bounded organization-role inventory with native metadata projections.</summary>
     public static ManagementRequest<ManagementPage<RoleSummary>> ListOrganizationRoles(string organizationId) =>
         ManagementRequest<ManagementPage<RoleSummary>>.Create<ListOrganizationRolesEvidence>(
-            "infisical.get.v1.organization.roles", static _ => ManagementWire.ListOrganizationRoles(), HttpMethod.Get,
+            ManagementDescriptors.ScopedAccessOperations.ListOrganizationRoles, static _ => ManagementWire.ListOrganizationRoles(),
             "/api/v1/organization/roles", new(organizationId), null,
-            (wire, _) => wire.Rows.Page(static row => new RoleSummary(row), org: organizationId), mutation: false);
+            (wire, _) => wire.Rows.Page(static row => new RoleSummary(row), org: organizationId));
 
     /// <summary>Builds exact organization-role lookup by identifier.</summary>
     public static ManagementRequest<RoleSummary> GetOrganizationRole(string organizationId, string roleId) =>
-        ManagementRequest<RoleSummary>.Create<GetOrganizationRoleByIdEvidence>("infisical.get.v1.organization.roles.by.roleId",
-            _ => ManagementWire.GetOrganizationRoleById(roleId), HttpMethod.Get,
+        ManagementRequest<RoleSummary>.Create<GetOrganizationRoleByIdEvidence>(ManagementDescriptors.ScopedAccessOperations.GetOrganizationRole,
+            _ => ManagementWire.GetOrganizationRoleById(roleId),
             "/api/v1/organization/roles/" + ManagementJson.Escape(roleId), new(organizationId, resourceId: roleId),
-            null, (wire, _) => new(wire, organizationId, roleId), mutation: false);
+            null, (wire, _) => new(wire, organizationId, roleId));
 
     /// <summary>Builds exact organization-role lookup by native slug.</summary>
     public static ManagementRequest<RoleSummary> GetOrganizationRoleBySlug(string organizationId, string roleSlug) =>
         ManagementRequest<RoleSummary>.Create<GetOrganizationRoleBySlugEvidence>(
-            "infisical.get.v1.organization.roles.slug.by.roleSlug", _ => ManagementWire.GetOrganizationRoleBySlug(roleSlug), HttpMethod.Get,
+            ManagementDescriptors.ScopedAccessOperations.GetOrganizationRoleBySlug, _ => ManagementWire.GetOrganizationRoleBySlug(roleSlug),
             "/api/v1/organization/roles/slug/" + ManagementJson.Escape(roleSlug), new(organizationId, resourceId: roleSlug), null,
-            (wire, _) => new(wire.Body, organizationId, slug: roleSlug), mutation: false);
+            (wire, _) => new(wire.Body, organizationId, slug: roleSlug));
 
     /// <summary>Builds exact organization-role deletion; construction performs no provider mutation.</summary>
     public static ManagementRequest<RoleSummary> DeleteOrganizationRole(string organizationId, string roleId) =>
         ManagementRequest<RoleSummary>.Create<DeleteOrganizationRoleEvidence>(
-            "infisical.delete.v1.organization.roles.by.roleId", _ => ManagementWire.DeleteOrganizationRole(roleId), HttpMethod.Delete,
+            ManagementDescriptors.ScopedAccessOperations.DeleteOrganizationRole, _ => ManagementWire.DeleteOrganizationRole(roleId),
             "/api/v1/organization/roles/" + ManagementJson.Escape(roleId), new(organizationId, resourceId: roleId), null,
             (wire, _) => new(wire.Body, organizationId, roleId));
 
@@ -356,24 +359,16 @@ public static class ScopedAccessOperations
     {
         string path = "/api/v1/groups/" + ManagementJson.Escape(group) + "/machine-identities/" + ManagementJson.Escape(identity);
         var target = new ManagementTarget(org, resourceId: group, secondaryId: identity);
-        return add ? ManagementRequest<MembershipIdentifier>.Create<AddMachineIdentityToGroupEvidence>(
-                "infisical.post.v1.groups.by.id.machine.identities.by.machineIdentityId", _ => ManagementWire.AddMachineIdentityToGroup(group, identity),
-                HttpMethod.Post, path, target, null, static (wire, _) => wire.Rows.Single(static row => new MembershipIdentifier(CloudAuthJson.Text(row.Id)))) :
-            ManagementRequest<MembershipIdentifier>.Create<RemoveMachineIdentityFromGroupEvidence>(
-                "infisical.delete.v1.groups.by.id.machine.identities.by.machineIdentityId", _ => ManagementWire.RemoveMachineIdentityFromGroup(group, identity),
-                HttpMethod.Delete, path, target, null, static (wire, _) => wire.Rows.Single(static row => new MembershipIdentifier(CloudAuthJson.Text(row.Id))));
+        return add ? ManagementRequest<MembershipIdentifier>.Create<AddMachineIdentityToGroupEvidence>(ManagementDescriptors.ScopedAccessOperations.AddGroupIdentity, _ => ManagementWire.AddMachineIdentityToGroup(group, identity), path, target, null, static (wire, _) => wire.Rows.Single(static row => new MembershipIdentifier(CloudAuthJson.Text(row.Id)))) :
+            ManagementRequest<MembershipIdentifier>.Create<RemoveMachineIdentityFromGroupEvidence>(ManagementDescriptors.ScopedAccessOperations.RemoveGroupIdentity, _ => ManagementWire.RemoveMachineIdentityFromGroup(group, identity), path, target, null, static (wire, _) => wire.Rows.Single(static row => new MembershipIdentifier(CloudAuthJson.Text(row.Id))));
     }
 
     private static ManagementRequest<GroupUser> GroupUserChange(string org, string group, string username, bool add)
     {
         string path = "/api/v1/groups/" + ManagementJson.Escape(group) + "/users/" + ManagementJson.Escape(username);
         var target = new ManagementTarget(org, resourceId: group, secondaryId: username);
-        return add ? ManagementRequest<GroupUser>.Create<AddUserToGroupEvidence>(
-                "infisical.post.v1.groups.by.id.users.by.username", _ => ManagementWire.AddUserToGroup(group, username),
-                HttpMethod.Post, path, target, null, (wire, _) => wire.Rows.Single(static row => new GroupUser(row.Id, row.Username, row.Email, row.FirstName, row.LastName), username: username)) :
-            ManagementRequest<GroupUser>.Create<RemoveUserFromGroupEvidence>(
-                "infisical.delete.v1.groups.by.id.users.by.username", _ => ManagementWire.RemoveUserFromGroup(group, username),
-                HttpMethod.Delete, path, target, null, (wire, _) => wire.Rows.Single(static row => new GroupUser(row.Id, row.Username, row.Email, row.FirstName, row.LastName), username: username));
+        return add ? ManagementRequest<GroupUser>.Create<AddUserToGroupEvidence>(ManagementDescriptors.ScopedAccessOperations.AddGroupUser, _ => ManagementWire.AddUserToGroup(group, username), path, target, null, (wire, _) => wire.Rows.Single(static row => new GroupUser(row.Id, row.Username, row.Email, row.FirstName, row.LastName), username: username)) :
+            ManagementRequest<GroupUser>.Create<RemoveUserFromGroupEvidence>(ManagementDescriptors.ScopedAccessOperations.RemoveGroupUser, _ => ManagementWire.RemoveUserFromGroup(group, username), path, target, null, (wire, _) => wire.Rows.Single(static row => new GroupUser(row.Id, row.Username, row.Email, row.FirstName, row.LastName), username: username));
     }
 
     private static void ValidateGroupFields(string? name, string? slug, string? role)
@@ -398,7 +393,7 @@ public static class ScopedAccessOperations
 
     internal static ManagementPage<T> BoundedPage<T>(T[] items, int offset, int limit) where T : notnull
     {
-        if (items.Length > limit) throw new ManagementContractException(Core.SecretStatus.Unknown);
+        if (items.Length > limit) throw new ManagementContractException(Core.SecretErrorCode.Unknown);
         return new(items, items.Length < limit, items.Length == limit ? offset + items.Length : null);
     }
 
@@ -409,7 +404,7 @@ public static class ScopedAccessOperations
         int count = ManagementJson.Integer(root, "totalCount");
         if (count < 0 || items.Length != Math.Min(limit, Math.Max(0, count - offset)))
         {
-            throw new ManagementContractException(Core.SecretStatus.Unknown);
+            throw new ManagementContractException(Core.SecretErrorCode.Unknown);
         }
         bool complete = offset + items.Length >= count;
         return new(items, complete, complete ? null : offset + items.Length);

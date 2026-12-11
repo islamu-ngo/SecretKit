@@ -23,7 +23,7 @@ public sealed class GovernanceAuditWitnessTests
             {
                 var root = Settings(eventClass, enabled);
                 var result = await ExecuteSettings(route, root);
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+                await Assert.That(result.IsSuccess).IsTrue();
                 await Assert.That(result.Value.Classes.Single().EventClass).IsEqualTo(eventClass);
                 await Assert.That(result.Value.Classes.Single().IsEnabled).IsEqualTo(enabled);
                 await Assert.That(result.Value.UsesNewPrivilegeSystem).IsEqualTo(enabled);
@@ -43,7 +43,7 @@ public sealed class GovernanceAuditWitnessTests
                 case "missing-policy": settings.Remove("shouldUseNewPrivilegeSystem"); break;
                 default: settings["shouldUseNewPrivilegeSystem"] = 42; break;
             }
-            await Assert.That((await ExecuteSettings(route, root)).Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That((await ExecuteSettings(route, root)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         }
     }
 
@@ -182,7 +182,7 @@ public sealed class GovernanceAuditWitnessTests
             {
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
-                await Assert.That(result.Status).IsEqualTo(valid ? SecretStatus.Success : SecretStatus.Unknown);
+                await Assert.That(result.Error?.Category).IsEqualTo(valid ? null : SecretErrorCategory.Unknown);
                 if (receipt is not null)
                     await Assert.That(receipt.Evidence).IsEqualTo(valid ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
                 if (result.IsSuccess)
@@ -218,7 +218,7 @@ public sealed class GovernanceAuditWitnessTests
         using var request = GovernanceOperations.ReadAudit(Org, from, from.AddDays(1));
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             GovernanceOperations.AuditReadTarget(Org, from, from.AddDays(1))));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var value = result.Value.Items.Single().Outcome.Value;
         await Assert.That(value.EventClass).IsEqualTo(AuditEventClass.DataAccess);
         await Assert.That(value.EventType).IsEqualTo("get-secrets");
@@ -233,9 +233,9 @@ public sealed class GovernanceAuditWitnessTests
     }
 
     [Test]
-    [Arguments(true, SecretStatus.Invalid)]
-    [Arguments(false, SecretStatus.Unknown)]
-    public async Task ShareCorrespondencePrecedesInconsistentCountButCannotAdmitPage(bool foreign, SecretStatus expected)
+    [Arguments(true, SecretErrorCategory.Invalid)]
+    [Arguments(false, SecretErrorCategory.Unknown)]
+    public async Task ShareCorrespondencePrecedesInconsistentCountButCannotAdmitPage(bool foreign, SecretErrorCategory? expected)
     {
         var row = Share(0);
         row["orgId"] = foreign ? Project : Org;
@@ -244,14 +244,14 @@ public sealed class GovernanceAuditWitnessTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         using var request = SharingOperations.ListShares(Org);
         var outcome = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, SharingOperations.ListSharesTarget(Org)));
-        await Assert.That(outcome.Status).IsEqualTo(expected);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
-    [Arguments(false, false, SecretStatus.Denied)]
-    [Arguments(true, false, SecretStatus.Invalid)]
-    [Arguments(false, true, SecretStatus.Unknown)]
-    public async Task AccessSeparatesMissingMaterialFromFinalDateAndScopeChecks(bool foreign, bool supplied, SecretStatus expected)
+    [Arguments(false, false, SecretErrorCategory.Denied)]
+    [Arguments(true, false, SecretErrorCategory.Invalid)]
+    [Arguments(false, true, SecretErrorCategory.Unknown)]
+    public async Task AccessSeparatesMissingMaterialFromFinalDateAndScopeChecks(bool foreign, bool supplied, SecretErrorCategory? expected)
     {
         var row = Share(4);
         row["orgId"] = foreign ? Project : Org;
@@ -265,7 +265,7 @@ public sealed class GovernanceAuditWitnessTests
         var outcome = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             SharingOperations.AccessShareTarget(Org, "share")), receipt);
         if (outcome.IsSuccess) outcome.Value.Dispose();
-        await Assert.That(outcome.Status).IsEqualTo(expected);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(expected);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -291,9 +291,9 @@ public sealed class GovernanceAuditWitnessTests
             GovernanceOperations.AuditReadTarget(Org, from, from.AddDays(1), offset: 7, limit: 3)));
         await Assert.That(result.Value.NextOffset).IsEqualTo(10);
         await Assert.That(result.Value.Items.Select(item => item.Ordinal).ToArray()).IsEquivalentTo(new[] { 7, 8, 9 });
-        await Assert.That(result.Value.Items[0].Outcome.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(result.Value.Items[1].Outcome.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(result.Value.Items[2].Outcome.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.Value.Items[0].Outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(result.Value.Items[1].Outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(result.Value.Items[2].Outcome.IsSuccess).IsTrue();
     }
 
     private static ManagementTransport Transport(JsonObject root) =>

@@ -2,6 +2,9 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -36,7 +39,7 @@ public sealed class GroupMemberMetadata
             PrincipalId = machine.MachineIdentity.Id;
             Name = CloudAuthJson.Text(machine.MachineIdentity.Name);
         }
-        else throw new ManagementContractException(SecretStatus.Unknown);
+        else throw new ManagementContractException(SecretErrorCode.Unknown);
     }
 
     /// <summary>Gets the returned principal kind.</summary>

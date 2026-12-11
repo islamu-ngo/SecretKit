@@ -123,7 +123,7 @@ public sealed class ManagementBoundaryTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(operationId, new(OrgId)));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(tokens.Acquired).IsFalse();
     }
 
@@ -159,7 +159,7 @@ public sealed class ManagementBoundaryTests
 
         SecretOutcome<GroupMetadata> result = await client.ExecuteAsync(request, authority, grant, receipt);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(backend.Groups.Count).IsEqualTo(0);
@@ -200,10 +200,10 @@ public sealed class ManagementBoundaryTests
     }
 
     [Test]
-    [Arguments(403, SecretStatus.Denied, DispatchEvidence.Rejected)]
-    [Arguments(202, SecretStatus.Pending, DispatchEvidence.Pending)]
-    [Arguments(409, SecretStatus.Conflict, DispatchEvidence.Conflict)]
-    public async Task NativeFailureEvidenceDoesNotPretendMutationApplied(int status, SecretStatus outcome, DispatchEvidence evidence)
+    [Arguments(403, SecretErrorCode.Denied, DispatchEvidence.Rejected)]
+    [Arguments(202, SecretErrorCode.Pending, DispatchEvidence.Pending)]
+    [Arguments(409, SecretErrorCode.Conflict, DispatchEvidence.Conflict)]
+    public async Task NativeFailureEvidenceDoesNotPretendMutationApplied(int status, SecretErrorCode outcome, DispatchEvidence evidence)
     {
         var backend = new Backend { MutationStatus = status };
         using var transport = Transport(backend);
@@ -213,7 +213,7 @@ public sealed class ManagementBoundaryTests
         var receipt = client.CreateReceipt(create);
         var result = await client.ExecuteAsync(create, authority,
             authority.IssueGrant(create.OperationId, ScopedAccessOperations.GroupCreationTarget(OrgId, "first", "group")), receipt);
-        await Assert.That(result.Status).IsEqualTo(outcome);
+        await Assert.That(result.Error?.Code).IsEqualTo(outcome);
         await Assert.That(receipt.Evidence).IsEqualTo(evidence);
         await Assert.That(backend.Groups.Count).IsEqualTo(0);
     }
@@ -232,8 +232,8 @@ public sealed class ManagementBoundaryTests
         var result = await client.ExecuteAsync(create, authority, grant, receipt);
         var replay = await client.ExecuteAsync(create, authority, grant, receipt);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(backend.Groups[backend.CreatedGroupId]).IsEqualTo("first");
         await Assert.That(backend.Revision).IsEqualTo(1);
@@ -255,8 +255,8 @@ public sealed class ManagementBoundaryTests
         await tokens.BothEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         tokens.Release.SetResult();
         SecretOutcome<GroupMetadata>[] outcomes = await Task.WhenAll(first, second);
-        await Assert.That(outcomes.Count(result => result.Status == SecretStatus.Success)).IsEqualTo(1);
-        await Assert.That(outcomes.Count(result => result.Status == SecretStatus.Invalid)).IsEqualTo(1);
+        await Assert.That(outcomes.Count(result => result.IsSuccess)).IsEqualTo(1);
+        await Assert.That(outcomes.Count(result => result.Error?.Category == SecretErrorCategory.Invalid)).IsEqualTo(1);
         await Assert.That(backend.Revision).IsEqualTo(1);
         await Assert.That(backend.Groups[backend.CreatedGroupId]).IsEqualTo("first");
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
@@ -390,7 +390,7 @@ public sealed class ManagementBoundaryTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, ScopedAccessOperations.GroupCreationTarget(OrgId, "first", "group")), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(backend.Groups[backend.CreatedGroupId]).IsEqualTo("first");
     }
@@ -407,7 +407,7 @@ public sealed class ManagementBoundaryTests
         var receipt = client.CreateReceipt(first);
         var result = await client.ExecuteAsync(second, authority,
             authority.IssueGrant(second.OperationId, ScopedAccessOperations.GroupCreationTarget(OrgId, "second", "group")), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(tokens.Acquired).IsFalse();
     }
 
@@ -426,7 +426,7 @@ public sealed class ManagementBoundaryTests
             using var request = ScopedAccessOperations.GetGroup(OrgId, GroupId);
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, new(OrgId, resourceId: GroupId)));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         }
     }
 
@@ -452,8 +452,8 @@ public sealed class ManagementBoundaryTests
                 DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(1), "project", offset: 7)));
         await Assert.That(result.Value.Items.Select(item => item.Ordinal).ToArray()).IsEquivalentTo(new[] { 7, 8, 9 });
         await Assert.That(result.Value.Items[0].Outcome.Value.Id).IsEqualTo(AuditId);
-        await Assert.That(result.Value.Items[1].Outcome.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(result.Value.Items[2].Outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Value.Items[1].Outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(result.Value.Items[2].Outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(JsonSerializer.Serialize(result).Contains(ForeignId, StringComparison.Ordinal)).IsFalse();
     }
 
@@ -537,7 +537,7 @@ public sealed class ManagementBoundaryTests
         using var limited = ScopedAccessOperations.AvailableIdentities(OrgId, limit: 1);
         var invalid = await client.ExecuteAsync(limited, authority,
             authority.IssueGrant(limited.OperationId, ScopedAccessOperations.AvailableIdentityListTarget(OrgId, limit: 1)));
-        await Assert.That(invalid.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(invalid.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         using var page = ScopedAccessOperations.AvailableIdentities(OrgId, limit: 2);
         var result = await client.ExecuteAsync(page, authority, authority.IssueGrant(page.OperationId,
             ScopedAccessOperations.AvailableIdentityListTarget(OrgId, limit: 2)));
@@ -595,7 +595,7 @@ public sealed class ManagementBoundaryTests
             Entered.SetResult();
             await Release.Task;
             if (completion == "throw") throw new InvalidOperationException("Private token-source text.");
-            if (completion == "failure") return SecretOutcome<InfisicalAccessToken>.Failure(SecretStatus.Denied);
+            if (completion == "failure") return SecretOutcome<InfisicalAccessToken>.Failure(new SecretError(SecretErrorCode.Denied));
             Material = SecretMaterial.FromText("test-only-token");
             return SecretOutcome<InfisicalAccessToken>.Success(new(Material));
         }

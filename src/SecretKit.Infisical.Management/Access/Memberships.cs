@@ -2,6 +2,9 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -109,12 +112,12 @@ public sealed class MembershipSummary
         CreatedAt = value.CreatedAt.Field();
         UpdatedAt = value.UpdatedAt.Field();
         if (!CreatedAt.IsPresent || !UpdatedAt.IsPresent)
-            throw new ManagementContractException(SecretStatus.Unknown);
+            throw new ManagementContractException(SecretErrorCode.Unknown);
         if (groupDetails)
         {
             Group = new(value.Group.Required);
             Roles = ProjectField<IReadOnlyList<ProjectMembershipRole>>.Present(ProjectMembershipOperations.ReadRoleArray(value.Roles.Required, groupMetadata: true));
-            if (!Roles.IsPresent) throw new ManagementContractException(SecretStatus.Unknown);
+            if (!Roles.IsPresent) throw new ManagementContractException(SecretErrorCode.Unknown);
         }
     }
     /// <summary>Gets the returned membership identifier.</summary>
@@ -129,8 +132,6 @@ public sealed class MembershipSummary
     [JsonIgnore] public MembershipGroupDetails? Group { get; }
     /// <summary>Gets returned role metadata when present; omission differs from an empty array.</summary>
     [JsonIgnore] public ProjectField<IReadOnlyList<ProjectMembershipRole>> Roles { get; }
-    /// <summary>Gets whether role metadata is included, not whether roles are effective.</summary>
-    public bool IncludesRoles => Roles.IsPresent;
     /// <summary>Returns a marker without membership details.</summary>
     public override string ToString() => "[MembershipSummary]";
 }
@@ -145,8 +146,8 @@ public static class MembershipOperations
     {
         ManagementJson.Text(expectedMembershipId);
         MembershipRole[] copy = MembershipRole.Copy(roles);
-        return ManagementRequest<ManagementPage<MembershipRoleMetadata>>.Create<UpdateProjectGroupMembershipEvidence>("infisical.patch.v1.projects.by.projectId.memberships.groups.by.groupId",
-            body => ManagementWire.UpdateProjectGroupMembership(projectId, groupId, body!), HttpMethod.Patch,
+        return ManagementRequest<ManagementPage<MembershipRoleMetadata>>.Create<UpdateProjectGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.UpdateProjectGroupRoles,
+            body => ManagementWire.UpdateProjectGroupMembership(projectId, groupId, body!),
             ProjectGroupPath(projectId, groupId), RoleChangeTarget(organizationId, projectId, groupId,
                 copy, expectedMembershipId),
             writer => WriteRoles(writer, copy), (wire, _) => wire.Body.Page(value => new MembershipRoleMetadata(value, expectedMembershipId)));
@@ -155,59 +156,78 @@ public static class MembershipOperations
     /// <summary>Builds identity membership creation; null omits the role array and empty explicitly sends it.</summary>
     public static ManagementRequest<MembershipSummary> AddProjectIdentity(string organizationId, string projectId,
         string identityId, IReadOnlyList<MembershipRole>? roles = null) =>
-        AddProjectIdentityWithRoleSelection(organizationId, projectId, identityId, new MembershipRoleSelection(roles: roles));
+        AddIdentity(ManagementDescriptors.MembershipOperations.AddProjectIdentity,
+            organizationId, projectId, identityId, new MembershipRoleSelection(roles: roles));
 
     /// <summary>Builds identity membership creation preserving independently selected scalar and array role fields.</summary>
     public static ManagementRequest<MembershipSummary> AddProjectIdentityWithRoleSelection(string organizationId, string projectId,
         string identityId, MembershipRoleSelection roles)
     {
         ArgumentNullException.ThrowIfNull(roles);
-        return ChangeProjectIdentity(organizationId, projectId, identityId, roles, HttpMethod.Post);
+        return AddIdentity(ManagementDescriptors.MembershipOperations.AddProjectIdentityWithRoleSelection,
+            organizationId, projectId, identityId, roles);
     }
 
     /// <summary>Builds identity-role replacement with a nonempty explicit role array.</summary>
     public static ManagementRequest<MembershipSummary> UpdateProjectIdentityRoles(string organizationId, string projectId,
         string identityId, IReadOnlyList<MembershipRole> roles) =>
-        ChangeProjectIdentity(organizationId, projectId, identityId, new MembershipRoleSelection(roles: roles), HttpMethod.Patch);
+        ChangeProjectIdentity(ManagementDescriptors.MembershipOperations.UpdateProjectIdentityRoles,
+            body => ManagementWire.UpdateProjectIdentityMembership(projectId, identityId, body!),
+            organizationId, projectId, identityId, new MembershipRoleSelection(roles: roles), (wire, project) => wire.Body.Single(project));
 
     /// <summary>Builds removal of one project identity membership; execution needs a fresh receipt.</summary>
     public static ManagementRequest<MembershipSummary> RemoveProjectIdentity(string organizationId, string projectId,
-        string identityId) => ChangeProjectIdentity(organizationId, projectId, identityId, null, HttpMethod.Delete);
+        string identityId) => ChangeProjectIdentity(ManagementDescriptors.MembershipOperations.RemoveProjectIdentity,
+            _ => ManagementWire.DeleteProjectIdentityMembership(projectId, identityId),
+            organizationId, projectId, identityId, null, (wire, project) => wire.Body.Single(project));
+
+    private static ManagementRequest<MembershipSummary> AddIdentity(
+        ManagementDescriptor<MembershipSummary, CreateProjectIdentityMembershipEvidence> descriptor,
+        string organizationId, string projectId, string identityId, MembershipRoleSelection roles) =>
+        ChangeProjectIdentity(descriptor, body => ManagementWire.CreateProjectIdentityMembership(projectId, identityId, body!),
+            organizationId, projectId, identityId, roles, (wire, project) => wire.Body.Single(project));
 
     /// <summary>Builds an exact identity-membership detail lookup without inferring lockout metadata.</summary>
     public static ManagementRequest<ProjectIdentityMembershipSummary> GetProjectIdentityMembership(string organizationId, string projectId, string identityId) =>
-        ManagementRequest<ProjectIdentityMembershipSummary>.Create<GetProjectIdentityMembershipByIdEvidence>("infisical.get.v1.projects.by.projectId.memberships.identities.by.identityId",
-            _ => ManagementWire.GetProjectIdentityMembershipById(projectId, identityId), HttpMethod.Get,
+        ManagementRequest<ProjectIdentityMembershipSummary>.Create<GetProjectIdentityMembershipByIdEvidence>(ManagementDescriptors.MembershipOperations.GetProjectIdentityMembership,
+            _ => ManagementWire.GetProjectIdentityMembershipById(projectId, identityId),
             ProjectIdentityPath(projectId, identityId), new(organizationId, projectId, identityId), null,
-            (wire, _) => wire.Body.Single(value => new ProjectIdentityMembershipSummary(value, organizationId, projectId, identityId)), mutation: false);
+            (wire, _) => wire.Body.Single(value => new ProjectIdentityMembershipSummary(value, organizationId, projectId, identityId)));
 
     /// <summary>Builds removal of the selected project group membership.</summary>
     public static ManagementRequest<MembershipSummary> RemoveProjectGroup(string organizationId, string projectId, string groupId) =>
-        ManagementRequest<MembershipSummary>.Create<RemoveProjectGroupMembershipEvidence>("infisical.delete.v1.projects.by.projectId.memberships.groups.by.groupId",
-            _ => ManagementWire.RemoveProjectGroupMembership(projectId, groupId), HttpMethod.Delete,
+        ManagementRequest<MembershipSummary>.Create<RemoveProjectGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.RemoveProjectGroup,
+            _ => ManagementWire.RemoveProjectGroupMembership(projectId, groupId),
             ProjectGroupPath(projectId, groupId), new(organizationId, projectId, groupId), null,
             (wire, _) => wire.Body.Single(value => new MembershipSummary(value, "groupId", groupId, "projectId", projectId)));
 
     /// <summary>Builds a project group-membership detail lookup with group correspondence checks.</summary>
     public static ManagementRequest<MembershipSummary> GetProjectGroup(string organizationId, string projectId, string groupId) =>
-        ManagementRequest<MembershipSummary>.Create<GetProjectGroupMembershipEvidence>("infisical.get.v1.projects.by.projectId.memberships.groups.by.groupId",
-            _ => ManagementWire.GetProjectGroupMembership(projectId, groupId), HttpMethod.Get,
+        ManagementRequest<MembershipSummary>.Create<GetProjectGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.GetProjectGroup,
+            _ => ManagementWire.GetProjectGroupMembership(projectId, groupId),
             ProjectGroupPath(projectId, groupId), new(organizationId, projectId, groupId), null,
-            (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, organizationId, projectId, groupId)), mutation: false);
+            (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, organizationId, projectId, groupId)));
 
     /// <summary>Builds project group membership creation; null roles omit the array.</summary>
     public static ManagementRequest<MembershipSummary> AddProjectGroup(string organizationId, string projectId,
         string groupId, IReadOnlyList<MembershipRole>? roles = null) =>
-        AddProjectGroupWithRoleSelection(organizationId, projectId, groupId, new MembershipRoleSelection(roles: roles));
+        AddGroup(ManagementDescriptors.MembershipOperations.AddProjectGroup,
+            organizationId, projectId, groupId, new MembershipRoleSelection(roles: roles));
 
     /// <summary>Builds project group creation preserving scalar, array, empty and omitted role intent.</summary>
     public static ManagementRequest<MembershipSummary> AddProjectGroupWithRoleSelection(string organizationId, string projectId,
-        string groupId, MembershipRoleSelection roles)
+        string groupId, MembershipRoleSelection roles) =>
+        AddGroup(ManagementDescriptors.MembershipOperations.AddProjectGroupWithRoleSelection,
+            organizationId, projectId, groupId, roles);
+
+    private static ManagementRequest<MembershipSummary> AddGroup(
+        ManagementDescriptor<MembershipSummary, CreateProjectGroupMembershipEvidence> descriptor,
+        string organizationId, string projectId, string groupId, MembershipRoleSelection roles)
     {
         ArgumentNullException.ThrowIfNull(roles);
         roles.Validate(scalarAllowed: true, omissionAllowed: true, emptyAllowed: true);
-        return ManagementRequest<MembershipSummary>.Create<CreateProjectGroupMembershipEvidence>("infisical.post.v1.projects.by.projectId.memberships.groups.by.groupId",
-            body => ManagementWire.CreateProjectGroupMembership(projectId, groupId, body!), HttpMethod.Post,
+        return ManagementRequest<MembershipSummary>.Create(descriptor,
+            body => ManagementWire.CreateProjectGroupMembership(projectId, groupId, body!),
             ProjectGroupPath(projectId, groupId), RoleSelectionTarget(organizationId, projectId, groupId, roles),
             roles.WriteObject,
             (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, organizationId, projectId, groupId)));
@@ -215,24 +235,24 @@ public static class MembershipOperations
 
     /// <summary>Builds a bounded unpaged project-group inventory request.</summary>
     public static ManagementRequest<ManagementPage<MembershipSummary>> ListProjectGroups(string organizationId, string projectId) =>
-        ManagementRequest<ManagementPage<MembershipSummary>>.Create<ListProjectGroupMembershipsEvidence>("infisical.get.v1.projects.by.projectId.memberships.groups",
-            _ => ManagementWire.ListProjectGroupMemberships(projectId), HttpMethod.Get,
+        ManagementRequest<ManagementPage<MembershipSummary>>.Create<ListProjectGroupMembershipsEvidence>(ManagementDescriptors.MembershipOperations.ListProjectGroups,
+            _ => ManagementWire.ListProjectGroupMemberships(projectId),
             ProjectOperations.ProjectPath(projectId) + "/memberships/groups", new(organizationId, projectId), null,
-            (wire, _) => wire.Body.Page(value => ParseGroupMembership(value, organizationId, projectId, null)), mutation: false);
+            (wire, _) => wire.Body.Page(value => ParseGroupMembership(value, organizationId, projectId, null)));
 
     /// <summary>Builds removal of an organization group membership, not deletion of the group itself.</summary>
     public static ManagementRequest<MembershipSummary> RemoveOrganizationGroup(string organizationId, string groupId) =>
-        ManagementRequest<MembershipSummary>.Create<DeleteOrganizationGroupMembershipEvidence>("infisical.delete.v1.organizations.memberships.groups.by.groupId",
-            _ => ManagementWire.DeleteOrganizationGroupMembership(groupId), HttpMethod.Delete,
+        ManagementRequest<MembershipSummary>.Create<DeleteOrganizationGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.RemoveOrganizationGroup,
+            _ => ManagementWire.DeleteOrganizationGroupMembership(groupId),
             OrganizationGroupPath(groupId), new(organizationId, resourceId: groupId), null,
             (wire, _) => wire.Body.Single(value => new MembershipSummary(value, "groupId", groupId, "orgId", organizationId)));
 
     /// <summary>Builds organization group-membership detail lookup; owner metadata may name a parent organization.</summary>
     public static ManagementRequest<MembershipSummary> GetOrganizationGroup(string organizationId, string groupId) =>
-        ManagementRequest<MembershipSummary>.Create<GetOrganizationGroupMembershipEvidence>("infisical.get.v1.organizations.memberships.groups.by.groupId",
-            _ => ManagementWire.GetOrganizationGroupMembership(groupId), HttpMethod.Get,
+        ManagementRequest<MembershipSummary>.Create<GetOrganizationGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.GetOrganizationGroup,
+            _ => ManagementWire.GetOrganizationGroupMembership(groupId),
             OrganizationGroupPath(groupId), new(organizationId, resourceId: groupId), null,
-            (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, organizationId, null, groupId)), mutation: false);
+            (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, organizationId, null, groupId)));
 
     /// <summary>Builds organization group membership creation with explicit nonempty role assignments.</summary>
     public static ManagementRequest<MembershipSummary> AddOrganizationGroup(string organizationId, string groupId,
@@ -262,13 +282,13 @@ public static class MembershipOperations
             ManagementListOrder.Descending => "desc",
             _ => null
         };
-        return ManagementRequest<ManagementPage<MembershipSummary>>.Create<ListOrganizationGroupMembershipsEvidence>("infisical.get.v1.organizations.memberships.groups",
+        return ManagementRequest<ManagementPage<MembershipSummary>>.Create<ListOrganizationGroupMembershipsEvidence>(ManagementDescriptors.MembershipOperations.ListOrganizationGroups,
             _ => ManagementWire.ListOrganizationGroupMemberships(offset: offset.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 limit: limit.ToString(System.Globalization.CultureInfo.InvariantCulture), orderBy: column,
-                orderDirection: direction, search: search, roles: roleValues), HttpMethod.Get,
+                orderDirection: direction, search: search, roles: roleValues),
             "/api/v1/organizations/memberships/groups?" + query,
             InventorySelectorWire.Intent(organizationId, null, query, roles?.IsArray), null,
-            (wire, _) => wire.Body.Page(value => ParseGroupMembership(value, organizationId, null, null), offset, limit), mutation: false, repeatedQueryKeys: ["roles"], reader: new ListOrganizationGroupMembershipsEvidence.Reader(offset, limit));
+            (wire, _) => wire.Body.Page(value => ParseGroupMembership(value, organizationId, null, null), offset, limit), reader: new ListOrganizationGroupMembershipsEvidence.Reader(offset, limit));
     }
 
     /// <summary>Independently selected complete inventory intent; role scalar, array and omission differ.</summary>
@@ -307,32 +327,26 @@ public static class MembershipOperations
     {
         MembershipRole[] copy = MembershipRole.Copy(roles);
         var target = RoleChangeTarget(org, null, group, copy);
-        return update ? ManagementRequest<MembershipSummary>.Create<UpdateOrganizationGroupMembershipEvidence>(
-            "infisical.patch.v1.organizations.memberships.groups.by.groupId", body => ManagementWire.UpdateOrganizationGroupMembership(group, body!),
-            HttpMethod.Patch, OrganizationGroupPath(group), target, writer => WriteRoles(writer, copy),
+        return update ? ManagementRequest<MembershipSummary>.Create<UpdateOrganizationGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.UpdateOrganizationGroupRoles, body => ManagementWire.UpdateOrganizationGroupMembership(group, body!), OrganizationGroupPath(group), target, writer => WriteRoles(writer, copy),
             (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, org, null, group))) :
-            ManagementRequest<MembershipSummary>.Create<CreateOrganizationGroupMembershipEvidence>(
-                "infisical.post.v1.organizations.memberships.groups.by.groupId", body => ManagementWire.CreateOrganizationGroupMembership(group, body!),
-                HttpMethod.Post, OrganizationGroupPath(group), target, writer => WriteRoles(writer, copy),
+            ManagementRequest<MembershipSummary>.Create<CreateOrganizationGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.AddOrganizationGroup, body => ManagementWire.CreateOrganizationGroupMembership(group, body!), OrganizationGroupPath(group), target, writer => WriteRoles(writer, copy),
                 (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, org, null, group)));
     }
 
-    private static ManagementRequest<MembershipSummary> ChangeProjectIdentity(string org, string project, string identity,
-        MembershipRoleSelection? roles, HttpMethod method)
+    private static ManagementRequest<MembershipSummary> ChangeProjectIdentity<TWire>(
+        ManagementDescriptor<MembershipSummary, TWire> descriptor, Func<HttpContent?, HttpRequestMessage> build,
+        string org, string project, string identity, MembershipRoleSelection? roles,
+        Func<TWire, Func<MembershipWireRow, MembershipSummary>, MembershipSummary> read)
+        where TWire : class, IWireResponse
     {
-        roles?.Validate(scalarAllowed: method == HttpMethod.Post, omissionAllowed: method == HttpMethod.Post,
-            emptyAllowed: method == HttpMethod.Post);
-        string operation = $"infisical.{method.Method.ToLowerInvariant()}.v1.projects.by.projectId.memberships.identities.by.identityId";
+        bool create = descriptor.Method == HttpMethod.Post;
+        roles?.Validate(scalarAllowed: create, omissionAllowed: create, emptyAllowed: create);
         string path = ProjectIdentityPath(project, identity);
         ManagementTarget target = roles is null ? new(org, project, identity) : RoleSelectionTarget(org, project, identity, roles);
         MembershipSummary Project(MembershipWireRow row) => new(row, "identityId", identity, "projectId", project);
         Action<Utf8JsonWriter>? write = roles is null ? null : roles.WriteObject;
-        if (method == HttpMethod.Post) return ManagementRequest<MembershipSummary>.Create<CreateProjectIdentityMembershipEvidence>(operation,
-            body => ManagementWire.CreateProjectIdentityMembership(project, identity, body!), method, path, target, write, (wire, _) => wire.Body.Single(Project));
-        if (method == HttpMethod.Patch) return ManagementRequest<MembershipSummary>.Create<UpdateProjectIdentityMembershipEvidence>(operation,
-            body => ManagementWire.UpdateProjectIdentityMembership(project, identity, body!), method, path, target, write, (wire, _) => wire.Body.Single(Project));
-        return ManagementRequest<MembershipSummary>.Create<DeleteProjectIdentityMembershipEvidence>(operation,
-            _ => ManagementWire.DeleteProjectIdentityMembership(project, identity), method, path, target, write, (wire, _) => wire.Body.Single(Project));
+        return ManagementRequest<MembershipSummary>.Create(descriptor, build, path, target, write,
+            (wire, _) => read(wire, Project));
     }
 
     /// <summary>Build from independently approved fields, never from an incoming request's Target.
@@ -356,7 +370,7 @@ public static class MembershipOperations
         string? returnedOrg = MembershipWireRow.Optional(group.OrgId);
         // Organization membership details report the group's owner, which may be a parent organization.
         if (project is not null && returnedOrg is not null && returnedOrg != org)
-            throw new ManagementContractException(SecretStatus.Invalid);
+            throw new ManagementContractException(SecretErrorCode.Invalid);
         MembershipWireRow.Equal(group.Id, value.GroupId.Required);
         return new(value, "groupId", groupId, project is null ? null : "projectId", project, groupDetails: true);
     }
@@ -385,17 +399,12 @@ public sealed class MembershipRoleMetadata
         Id = value.Id.Required;
         MembershipId = expectedMembershipId;
         Role = value.Role.Required;
-        CustomRoleId = MembershipWireRow.Optional(value.CustomRoleId);
-        CustomRoleIdField = value.CustomRoleId.Field(nullable: true);
+        CustomRoleId = value.CustomRoleId.Field(nullable: true);
         IsTemporary = value.IsTemporary.Present ? value.IsTemporary.Required : null;
-        StartsAt = MembershipWireRow.Optional(value.TemporaryAccessStartTime);
-        EndsAt = MembershipWireRow.Optional(value.TemporaryAccessEndTime);
-        Mode = MembershipWireRow.Optional(value.TemporaryMode);
-        Range = MembershipWireRow.Optional(value.TemporaryRange);
-        StartsAtField = value.TemporaryAccessStartTime.Field(nullable: true);
-        EndsAtField = value.TemporaryAccessEndTime.Field(nullable: true);
-        ModeField = value.TemporaryMode.Field(nullable: true);
-        RangeField = value.TemporaryRange.Field(nullable: true);
+        StartsAt = value.TemporaryAccessStartTime.Field(nullable: true);
+        EndsAt = value.TemporaryAccessEndTime.Field(nullable: true);
+        Mode = value.TemporaryMode.Field(nullable: true);
+        Range = value.TemporaryRange.Field(nullable: true);
         CreatedAt = value.CreatedAt.Field();
         UpdatedAt = value.UpdatedAt.Field();
     }
@@ -405,28 +414,18 @@ public sealed class MembershipRoleMetadata
     [JsonIgnore] public string MembershipId { get; }
     /// <summary>Gets the returned role label.</summary>
     [JsonIgnore] public string Role { get; }
-    /// <summary>Gets the custom-role identifier, or null when omitted or explicitly null.</summary>
-    [JsonIgnore] public string? CustomRoleId { get; }
     /// <summary>Gets custom-role identifier presence, preserving explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> CustomRoleIdField { get; }
+    [JsonIgnore] public ProjectField<string> CustomRoleId { get; }
     /// <summary>Gets the returned temporary flag, or null when absent.</summary>
     public bool? IsTemporary { get; }
-    /// <summary>Gets the temporary-access start time, or null when not supplied.</summary>
-    [JsonIgnore] public string? StartsAt { get; }
-    /// <summary>Gets the temporary-access end time, or null when not supplied.</summary>
-    [JsonIgnore] public string? EndsAt { get; }
-    /// <summary>Gets the temporary validity mode, or null when not supplied.</summary>
-    [JsonIgnore] public string? Mode { get; }
-    /// <summary>Gets the native validity duration, or null when not supplied.</summary>
-    [JsonIgnore] public string? Range { get; }
     /// <summary>Gets start-time presence, distinguishing omission from explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> StartsAtField { get; }
+    [JsonIgnore] public ProjectField<string> StartsAt { get; }
     /// <summary>Gets end-time presence, distinguishing omission from explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> EndsAtField { get; }
+    [JsonIgnore] public ProjectField<string> EndsAt { get; }
     /// <summary>Gets validity-mode presence, distinguishing omission from explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> ModeField { get; }
+    [JsonIgnore] public ProjectField<string> Mode { get; }
     /// <summary>Gets duration presence, distinguishing omission from explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> RangeField { get; }
+    [JsonIgnore] public ProjectField<string> Range { get; }
     /// <summary>Gets creation-time presence without manufacturing a timestamp.</summary>
     [JsonIgnore] public ProjectField<string> CreatedAt { get; }
     /// <summary>Gets update-time presence without manufacturing a timestamp.</summary>

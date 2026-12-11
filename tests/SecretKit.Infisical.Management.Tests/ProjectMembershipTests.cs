@@ -26,7 +26,7 @@ public sealed class ProjectMembershipTests
         using var request = ProjectMembershipOperations.ListProjectMemberships(Org, Project);
         var wire = new Wire("GET", Prefix, JsonSerializer.Serialize(new { memberships = new[] { UserRow() } }));
         var result = await Execute(request, wire, new(Org, Project));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsTrue();
         await Assert.That(result.Value.NextOffset is null).IsTrue();
         var row = result.Value.Items[0];
@@ -49,11 +49,11 @@ public sealed class ProjectMembershipTests
         row.Remove("createdAt");
         var result = await Execute(request, new Wire("GET", Prefix,
             JsonSerializer.Serialize(new { memberships = new[] { row } })), new(Org, Project));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         row["createdAt"] = false;
         result = await Execute(request, new Wire("GET", Prefix,
             JsonSerializer.Serialize(new { memberships = new[] { row } })), new(Org, Project));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -70,7 +70,7 @@ public sealed class ProjectMembershipTests
         await Assert.That(() => client.CreateReceipt(request)).Throws<ArgumentException>();
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant("infisical.post.v1.projects.by.projectId.memberships.details", new(Org, Project, Username)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.CreatedAt is null).IsTrue();
         await Assert.That(result.Value.User.Username).IsEqualTo(Username);
         using var body = JsonDocument.Parse(wire.Body!);
@@ -93,7 +93,7 @@ public sealed class ProjectMembershipTests
             MembershipOperations.RoleChangeTarget(Org, Project, Member,
                 [new("viewer"), new("admin", DateTimeOffset.Parse("2026-01-01T00:00:00Z"), "1h")]));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(result.Value.Items[0].Role).IsEqualTo("viewer");
         using var body = JsonDocument.Parse(wire.Body!);
@@ -107,7 +107,7 @@ public sealed class ProjectMembershipTests
         await Assert.That(temporary.GetProperty("temporaryRange").GetString()).IsEqualTo("1h");
         await Assert.That(temporary.GetProperty("temporaryAccessStartTime").GetDateTimeOffset())
             .IsEqualTo(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
-        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -121,7 +121,7 @@ public sealed class ProjectMembershipTests
             JsonSerializer.Serialize(new { identities = Enumerable.Repeat(new { id = Identity, name = "private-service" }, count) }));
         var result = await Execute(request, wire, ProjectMembershipOperations.AvailableProjectIdentityListTarget(
             Org, Project, 7, 1, "private+service"));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsEqualTo(complete);
         await Assert.That(result.Value.NextOffset).IsEqualTo(complete ? (int?)null : 8);
         if (count > 0)
@@ -142,13 +142,14 @@ public sealed class ProjectMembershipTests
             IdentityBody(owner: owner, count: 2));
         var result = await Execute(request, wire, ProjectMembershipOperations.ProjectIdentityMembershipListTarget(
             Org, Project, 0, 1, "private+service", "viewer,admin"));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsFalse();
         await Assert.That(result.Value.NextOffset).IsEqualTo(1);
         var row = result.Value.Items[0];
         await Assert.That(row.IdentityId).IsEqualTo(Identity);
         await Assert.That(row.Identity.Id).IsEqualTo(Identity);
-        await Assert.That(row.Identity.ProjectId).IsEqualTo(owner);
+        await Assert.That(row.Identity.ProjectId.IsPresent && !row.Identity.ProjectId.IsNull).IsEqualTo(owner is not null);
+        if (owner is not null) await Assert.That(row.Identity.ProjectId.Value).IsEqualTo(owner);
         await Assert.That(row.Roles[0].Role).IsEqualTo("viewer");
         await Assert.That(JsonSerializer.Serialize(row)).IsEqualTo("{}");
     }
@@ -187,25 +188,25 @@ public sealed class ProjectMembershipTests
                 new ManagementTarget(org, project, mismatch == "principal" ? "other" : principal));
         ManagementReceipt? receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That((SecretStatus)result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That((SecretErrorCategory?)result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Observed).IsFalse();
         if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
 
     [Test]
-    [Arguments("list", "projectId", "other", SecretStatus.Invalid)]
-    [Arguments("list", "userId", OtherUser, SecretStatus.Invalid)]
-    [Arguments("list", "createdAt", null, SecretStatus.Unknown)]
-    [Arguments("list", "roles", null, SecretStatus.Unknown)]
-    [Arguments("details", "projectId", "other", SecretStatus.Invalid)]
-    [Arguments("details", "username", "other", SecretStatus.Invalid)]
-    [Arguments("details", "userId", OtherUser, SecretStatus.Invalid)]
-    [Arguments("details", "user", null, SecretStatus.Unknown)]
-    [Arguments("patch", "projectMembershipId", OtherMember, SecretStatus.Invalid)]
-    [Arguments("patch", "projectMembershipId", null, SecretStatus.Unknown)]
-    [Arguments("patch", "createdAt", null, SecretStatus.Unknown)]
-    public async Task UserAndRoleCoordinatesFailClosed(string route, string field, string? value, SecretStatus expected)
+    [Arguments("list", "projectId", "other", SecretErrorCategory.Invalid)]
+    [Arguments("list", "userId", OtherUser, SecretErrorCategory.Invalid)]
+    [Arguments("list", "createdAt", null, SecretErrorCategory.Unknown)]
+    [Arguments("list", "roles", null, SecretErrorCategory.Unknown)]
+    [Arguments("details", "projectId", "other", SecretErrorCategory.Invalid)]
+    [Arguments("details", "username", "other", SecretErrorCategory.Invalid)]
+    [Arguments("details", "userId", OtherUser, SecretErrorCategory.Invalid)]
+    [Arguments("details", "user", null, SecretErrorCategory.Unknown)]
+    [Arguments("patch", "projectMembershipId", OtherMember, SecretErrorCategory.Invalid)]
+    [Arguments("patch", "projectMembershipId", null, SecretErrorCategory.Unknown)]
+    [Arguments("patch", "createdAt", null, SecretErrorCategory.Unknown)]
+    public async Task UserAndRoleCoordinatesFailClosed(string route, string field, string? value, SecretErrorCategory? expected)
     {
         using var request = Request(route);
         var row = route == "patch" ? RoleRow(patch: true) : UserRow();
@@ -219,35 +220,35 @@ public sealed class ProjectMembershipTests
             _ => JsonSerializer.Serialize(new { roles = new[] { row } })
         };
         var result = await Execute(request, new Wire(Method(route), RoutePath(route), response), Target(route));
-        await Assert.That((SecretStatus)result.Status).IsEqualTo(expected);
+        await Assert.That((SecretErrorCategory?)result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
-    [Arguments("organization", SecretStatus.Invalid)]
-    [Arguments("owner", SecretStatus.Invalid)]
-    [Arguments("identity", SecretStatus.Invalid)]
-    [Arguments("missing-identity", SecretStatus.Unknown)]
-    [Arguments("negative-count", SecretStatus.Unknown)]
-    [Arguments("missing-count", SecretStatus.Unknown)]
-    public async Task IdentityInventoryRejectsForeignCoordinatesAndMalformedPaging(string defect, SecretStatus expected)
+    [Arguments("organization", SecretErrorCategory.Invalid)]
+    [Arguments("owner", SecretErrorCategory.Invalid)]
+    [Arguments("identity", SecretErrorCategory.Invalid)]
+    [Arguments("missing-identity", SecretErrorCategory.Unknown)]
+    [Arguments("negative-count", SecretErrorCategory.Unknown)]
+    [Arguments("missing-count", SecretErrorCategory.Unknown)]
+    public async Task IdentityInventoryRejectsForeignCoordinatesAndMalformedPaging(string defect, SecretErrorCategory? expected)
     {
         using var request = ProjectMembershipOperations.ListProjectIdentityMemberships(Org, Project, limit: 1);
         var result = await Execute(request, new Wire("GET", Prefix + "/identities?offset=0&limit=1",
             IdentityBody(defect)), ProjectMembershipOperations.ProjectIdentityMembershipListTarget(Org, Project, limit: 1));
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
-    [Arguments(0, SecretStatus.Success)]
-    [Arguments(1000, SecretStatus.Success)]
-    [Arguments(1001, SecretStatus.Unknown)]
-    public async Task UnpaginatedInventoryNeverTruncates(int count, SecretStatus expected)
+    [Arguments(0, null)]
+    [Arguments(1000, null)]
+    [Arguments(1001, SecretErrorCategory.Unknown)]
+    public async Task UnpaginatedInventoryNeverTruncates(int count, SecretErrorCategory? expected)
     {
         using var request = ProjectMembershipOperations.ListProjectMemberships(Org, Project);
         var result = await Execute(request, new Wire("GET", Prefix,
             JsonSerializer.Serialize(new { memberships = Enumerable.Repeat(UserRow(), count) })), new(Org, Project));
-        await Assert.That(result.Status).IsEqualTo(expected);
-        if (expected == SecretStatus.Success) await Assert.That(result.Value.Items.Count).IsEqualTo(count);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
+        if (expected is null) await Assert.That(result.Value.Items.Count).IsEqualTo(count);
     }
 
     [Test]
@@ -260,7 +261,7 @@ public sealed class ProjectMembershipTests
             ? JsonSerializer.Serialize(new { identities = new[] { new { id = Identity, name = "a" }, new { id = OtherIdentity, name = "b" } } })
             : IdentityBody(rows: 2, count: 2);
         var result = await Execute(request, new Wire("GET", RoutePath(route), response), Target(route));
-        await Assert.That((SecretStatus)result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((SecretErrorCategory?)result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -274,7 +275,7 @@ public sealed class ProjectMembershipTests
         using var request = Request(route);
         var result = await Execute(request, new Wire(Method(route), RoutePath(route), new string('x', 1025)),
             Target(route), responseLimit: 1024);
-        await Assert.That((SecretStatus)result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((SecretErrorCategory?)result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -326,12 +327,12 @@ public sealed class ProjectMembershipTests
         var grant = authority.IssueGrant(patch.OperationId,
             MembershipOperations.RoleChangeTarget(Org, Project, Member, [new("admin")]));
         var result = await client.ExecuteAsync(patch, authority, grant, receipt);
-        await Assert.That(result.Status).IsEqualTo(drop ? SecretStatus.Unknown : SecretStatus.Success);
+        await Assert.That(result.Error?.Category).IsEqualTo(drop ? SecretErrorCategory.Unknown : null);
         await Assert.That(receipt.Evidence).IsEqualTo(drop ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied);
-        await Assert.That((await client.ExecuteAsync(patch, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ExecuteAsync(patch, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         using var list = ProjectMembershipOperations.ListProjectMemberships(Org, Project);
         var observed = await client.ExecuteAsync(list, authority, authority.IssueGrant(list.OperationId, new(Org, Project)));
-        await Assert.That(observed.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(observed.IsSuccess).IsTrue();
         await Assert.That(observed.Value.Items[0].Roles[0].Role).IsEqualTo("admin");
         await Assert.That(wire.Revision).IsEqualTo(1);
     }
@@ -351,7 +352,7 @@ public sealed class ProjectMembershipTests
         row["roles"] = Enumerable.Repeat(RoleRow(), 101);
         var result = await Execute(request, new Wire("GET", Prefix, JsonSerializer.Serialize(new { memberships = new[] { row } })),
             new(Org, Project));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -376,7 +377,7 @@ public sealed class ProjectMembershipTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
                 MembershipOperations.RoleChangeTarget(Org, Project, Member, [new("viewer")])), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Observed).IsFalse();
     }
@@ -389,10 +390,10 @@ public sealed class ProjectMembershipTests
         row.Remove("isTemporary");
         var result = await Execute(request, new Wire("PATCH", Prefix + "/" + Member,
             JsonSerializer.Serialize(new { roles = new[] { row } })), new(Org, Project, Member));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items[0].IsTemporary is null).IsTrue();
-        await Assert.That(result.Value.Items[0].CustomRoleId is null).IsTrue();
-        await Assert.That(result.Value.Items[0].Mode is null).IsTrue();
+        await Assert.That(!result.Value.Items[0].CustomRoleId.IsPresent || result.Value.Items[0].CustomRoleId.IsNull).IsTrue();
+        await Assert.That(!result.Value.Items[0].Mode.IsPresent || result.Value.Items[0].Mode.IsNull).IsTrue();
     }
 
     [Test]
@@ -412,13 +413,13 @@ public sealed class ProjectMembershipTests
         row["roles"] = new[] { role };
         var result = await Execute(request, new Wire("GET", Prefix,
             JsonSerializer.Serialize(new { memberships = new[] { row } })), new(Org, Project));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var returned = result.Value.Items[0].Roles[0];
         await Assert.That(returned.IsTemporary).IsTrue();
-        await Assert.That(returned.CustomRoleName).IsEqualTo("private-role");
-        await Assert.That(returned.CustomRoleSlug).IsEqualTo("private-slug");
-        await Assert.That(returned.Range).IsEqualTo("1h");
-        await Assert.That(returned.EndsAt).IsEqualTo("2026-01-01T01:00:00Z");
+        await Assert.That(returned.CustomRoleName.Value).IsEqualTo("private-role");
+        await Assert.That(returned.CustomRoleSlug.Value).IsEqualTo("private-slug");
+        await Assert.That(returned.Range.Value).IsEqualTo("1h");
+        await Assert.That(returned.EndsAt.Value).IsEqualTo("2026-01-01T01:00:00Z");
         await Assert.That(JsonSerializer.Serialize(returned)).IsEqualTo("{}");
     }
 
@@ -440,7 +441,7 @@ public sealed class ProjectMembershipTests
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId,
                     MembershipOperations.RoleChangeTarget(Org, project, member, [new("viewer")])), receipt);
-            await Assert.That(result.Status).IsEqualTo(member == Member ? SecretStatus.Success : SecretStatus.Unknown);
+            await Assert.That(result.Error?.Category).IsEqualTo(member == Member ? null : SecretErrorCategory.Unknown);
             await Assert.That(receipt.Evidence).IsEqualTo(member == Member ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
             await Assert.That(wire.Observed).IsTrue();
             await Assert.That(JsonSerializer.Serialize(request.Target)).IsEqualTo("{}");

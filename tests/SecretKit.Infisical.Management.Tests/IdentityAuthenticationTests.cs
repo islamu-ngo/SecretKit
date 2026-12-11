@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management.Tests;
@@ -37,7 +38,7 @@ public sealed class IdentityAuthenticationTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new("org", resourceId: IdentityId)), receipt);
-        await Assert.That(result.Status).IsEqualTo(valid ? SecretStatus.Success : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(valid ? null : SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(valid ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
         if (valid) await Assert.That(result.Value.Deleted!.Value.Export()).IsEqualTo(number);
     }
@@ -74,7 +75,7 @@ public sealed class IdentityAuthenticationTests
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(
             "infisical." + method.Method.ToLowerInvariant() + ".v1.auth." + (universal ? "universal" : "token") +
             ".auth.identities.by.identityId", approved), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.AccessTokenPeriod?.GetDecimal()).IsEqualTo(120m);
         await Assert.That(result.Value.AccessTokenMaxTTL?.GetDecimal()).IsEqualTo(20m);
         await Assert.That(JsonSerializer.Serialize(result.Value)).IsEqualTo("{}");
@@ -247,7 +248,7 @@ public sealed class IdentityAuthenticationTests
             using (request)
             {
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
-                await Assert.That(result.Status).IsEqualTo(matchingId ? SecretStatus.Success : SecretStatus.Invalid);
+                await Assert.That(result.Error?.Category).IsEqualTo(matchingId ? null : SecretErrorCategory.Invalid);
                 if (matchingId)
                     await Assert.That(rowId(result.Value)).IsEqualTo(requestedId);
             }
@@ -341,11 +342,11 @@ public sealed class IdentityAuthenticationTests
             IdentityAuthenticationOperations.TokenRenameTarget("org", "token", "renamed-canary"));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
         // The token-only route echoes no selected identity; that missing scope cannot be invented.
-        await Assert.That(result.Status).IsEqualTo(mode == "foreign-identity" ? SecretStatus.Success :
-            mode == "foreign-token" ? SecretStatus.Invalid : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(mode == "foreign-identity" ? null :
+            mode == "foreign-token" ? SecretErrorCategory.Invalid : SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(mode == "foreign-identity" ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
         var replay = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Requests).IsEqualTo(1);
     }
 
@@ -360,7 +361,7 @@ public sealed class IdentityAuthenticationTests
         using var request = IdentityAuthenticationOperations.ListTokens("org", TokenIdentity);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant("infisical.get.v1.auth.token.auth.identities.by.identityId.tokens", new("org", resourceId: TokenIdentity)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -383,14 +384,14 @@ public sealed class IdentityAuthenticationTests
         await Assert.That(async () => await pending).Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         var replay = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Requests).IsEqualTo(1);
     }
 
     [Test]
-    [Arguments(false, SecretStatus.Invalid)]
-    [Arguments(true, SecretStatus.Unknown)]
-    public async Task RejectedTokenPageClassifiesTheFirstFailedRow(bool malformedFirst, SecretStatus expected)
+    [Arguments(false, SecretErrorCategory.Invalid)]
+    [Arguments(true, SecretErrorCategory.Unknown)]
+    public async Task RejectedTokenPageClassifiesTheFirstFailedRow(bool malformedFirst, SecretErrorCategory? expected)
     {
         string malformed = Token.Replace("\"accessTokenTTL\":0", "\"accessTokenTTL\":null", StringComparison.Ordinal);
         string foreign = Token.Replace(TokenIdentity, "foreign", StringComparison.Ordinal);
@@ -401,7 +402,7 @@ public sealed class IdentityAuthenticationTests
         using var request = IdentityAuthenticationOperations.ListTokens("org", TokenIdentity);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new("org", resourceId: TokenIdentity)));
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -454,7 +455,7 @@ public sealed class IdentityAuthenticationTests
         var foreign = authority.IssueGrant(request.OperationId,
             IdentityAuthenticationOperations.TokenCreateTarget("org", "other"));
         var denied = await client.ExecuteAsync(request, authority, foreign, client.CreateReceipt(request));
-        await Assert.That(denied.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         var result = await Execute(client, authority, request,
             IdentityAuthenticationOperations.TokenCreateTarget("org", TokenIdentity));
@@ -513,7 +514,7 @@ public sealed class IdentityAuthenticationTests
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, approved), receipt);
             (result.IsSuccess ? result.Value as IDisposable : null)?.Dispose();
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             if (receipt is not null)
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         }
@@ -533,7 +534,7 @@ public sealed class IdentityAuthenticationTests
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, approved), receipt);
             (result.IsSuccess ? result.Value as IDisposable : null)?.Dispose();
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             if (receipt is not null)
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         }
@@ -544,7 +545,7 @@ public sealed class IdentityAuthenticationTests
     {
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         return result;
     }
@@ -553,7 +554,7 @@ public sealed class IdentityAuthenticationTests
     {
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
     private static ManagementTransport Transport(Wire handler) => new(new("https://management.test"), 1024 * 1024, null, false, handler);

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management;
 
@@ -28,7 +29,7 @@ public readonly struct ManagementNumber
     internal ManagementNumber(JsonElement value, bool nonnegative = false)
     {
         if (value.ValueKind != JsonValueKind.Number)
-            throw new ManagementContractException(SecretStatus.Unknown);
+            throw new ManagementContractException(SecretErrorCode.Unknown);
         _token = value.GetRawText();
         if (nonnegative) RequireNonnegative();
     }
@@ -42,7 +43,7 @@ public readonly struct ManagementNumber
             {
                 if (digit is 'e' or 'E') break;
                 if (digit is >= '1' and <= '9')
-                    throw new ManagementContractException(SecretStatus.Unknown);
+                    throw new ManagementContractException(SecretErrorCode.Unknown);
             }
         }
         return this;
@@ -50,7 +51,7 @@ public readonly struct ManagementNumber
 
     internal double FiniteDouble() => double.TryParse(Export(), System.Globalization.NumberStyles.Float,
         System.Globalization.CultureInfo.InvariantCulture, out double value) && double.IsFinite(value)
-        ? value : throw new ManagementContractException(SecretStatus.Unknown);
+        ? value : throw new ManagementContractException(SecretErrorCode.Unknown);
 
     /// <summary>Gets whether a response supplied this number; default is uninitialized.</summary>
     [JsonIgnore] public bool IsInitialized => _token is not null;

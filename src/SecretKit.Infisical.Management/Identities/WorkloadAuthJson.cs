@@ -1,15 +1,16 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Management;
+namespace SecretKit.Infisical.Management.Internal.Identities;
 
 internal static class WorkloadAuthJson
 {
     // The public certificate contract explicitly returns text; the wire owner stays in custody.
     internal static string Certificate(SecretMaterial value) => value.Use(static text => text.Length <= 16384
-        ? new string(text) : throw new ManagementContractException(SecretStatus.Unknown));
+        ? new string(text) : throw new ManagementContractException(SecretErrorCode.Unknown));
 
     internal static void Text(string? value, int maximum = 16384)
     {
@@ -99,8 +100,8 @@ internal static class WorkloadAuthJson
     {
         var array = ManagementJson.Array(value, field);
         var copy = array.Select(item => item.ValueKind == JsonValueKind.String && item.GetString()!.Length <= 16384
-            ? item.GetString()! : throw new ManagementContractException(SecretStatus.Unknown)).Take(101).ToArray();
-        if (copy.Length > 100) throw new ManagementContractException(SecretStatus.Unknown);
+            ? item.GetString()! : throw new ManagementContractException(SecretErrorCode.Unknown)).Take(101).ToArray();
+        if (copy.Length > 100) throw new ManagementContractException(SecretErrorCode.Unknown);
         return Array.AsReadOnly(copy);
     }
 }

@@ -160,11 +160,11 @@ public sealed class GroupIntentTests
             var original = group[field]!.GetValue<string>();
             group[field] = field == "orgId" || (!list && request.OperationId != "infisical.post.v1.groups")
                 ? ForeignId : null;
-            await Assert.That(await Status(request, target, Envelope())).IsEqualTo(group[field] is null ? SecretStatus.Unknown : SecretStatus.Invalid);
+            await Assert.That(await Status(request, target, Envelope())).IsEqualTo(group[field] is null ? SecretErrorCategory.Unknown : SecretErrorCategory.Invalid);
             group[field] = original;
         }
         group["name"] = false;
-        await Assert.That(await Status(request, target, Envelope())).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(await Status(request, target, Envelope())).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -184,10 +184,10 @@ public sealed class GroupIntentTests
                 await Assert.That(JsonSerializer.Serialize(value)).IsEqualTo("{}");
             });
         }
-        await Assert.That(await Status(request, target, Group)).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(await Status(request, target, Group)).IsEqualTo(SecretErrorCategory.Unknown);
         var malformed = JsonNode.Parse(Group)!.AsObject();
         malformed["customRoleSlug"] = false;
-        await Assert.That(await Status(request, target, malformed.ToJsonString())).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(await Status(request, target, malformed.ToJsonString())).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -212,7 +212,7 @@ public sealed class GroupIntentTests
                 "infisical.delete.v1.groups.by.id.machine.identities.by.machineIdentityId");
             await Accept(request, target, new Wire("""{"id":"membership"}"""), async value =>
                 await Assert.That(value.Id).IsEqualTo("membership"));
-            await Assert.That(await Status(request, target, """{"id":null}""")).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(await Status(request, target, """{"id":null}""")).IsEqualTo(SecretErrorCategory.Unknown);
         }
         else if (route < 4)
         {
@@ -223,8 +223,8 @@ public sealed class GroupIntentTests
                 "infisical.post.v1.groups.by.id.users.by.username" : "infisical.delete.v1.groups.by.id.users.by.username");
             await Accept(request, target, new Wire($$$$"""{"id":"{{{{UserId}}}}","username":"user"}"""), async value =>
                 await Assert.That(value.Username).IsEqualTo("user"));
-            await Assert.That(await Status(request, target, $$$$"""{"id":"{{{{UserId}}}}","username":"foreign"}""")).IsEqualTo(SecretStatus.Invalid);
-            await Assert.That(await Status(request, target, """{"username":"user"}""")).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(await Status(request, target, $$$$"""{"id":"{{{{UserId}}}}","username":"foreign"}""")).IsEqualTo(SecretErrorCategory.Invalid);
+            await Assert.That(await Status(request, target, """{"username":"user"}""")).IsEqualTo(SecretErrorCategory.Unknown);
         }
         else if (route == 4)
         {
@@ -232,7 +232,7 @@ public sealed class GroupIntentTests
             await Assert.That(request.OperationId).IsEqualTo("infisical.get.v1.organization.available.groups");
             await Accept(request, new(OrgId), new Wire($$$$"""{"groups":[{"id":"{{{{GroupId}}}}","name":"Reviewed"}]}"""), async value =>
                 await Assert.That(value.Items[0].Id).IsEqualTo(GroupId));
-            await Assert.That(await Status(request, new(OrgId), """{"groups":[{"id":null,"name":"Reviewed"}]}""")).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(await Status(request, new(OrgId), """{"groups":[{"id":null,"name":"Reviewed"}]}""")).IsEqualTo(SecretErrorCategory.Unknown);
         }
         else if (route == 5)
         {
@@ -241,7 +241,7 @@ public sealed class GroupIntentTests
             var target = ScopedAccessOperations.GroupIdentityListTarget(OrgId, GroupId);
             await Accept(request, target, new Wire($$$$"""{"machineIdentities":[{"id":"{{{{IdentityId}}}}","name":"Reviewed","isPartOfGroup":false,"joinedGroupAt":null}],"totalCount":1}"""),
                 async value => await Assert.That(value.Items[0].IsMember).IsFalse());
-            await Assert.That(await Status(request, target, $$$$"""{"machineIdentities":[{"id":"{{{{IdentityId}}}}","name":"Reviewed","isPartOfGroup":null,"joinedGroupAt":null}],"totalCount":1}""")).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(await Status(request, target, $$$$"""{"machineIdentities":[{"id":"{{{{IdentityId}}}}","name":"Reviewed","isPartOfGroup":null,"joinedGroupAt":null}],"totalCount":1}""")).IsEqualTo(SecretErrorCategory.Unknown);
         }
         else if (route == 6)
         {
@@ -250,7 +250,7 @@ public sealed class GroupIntentTests
             var target = ScopedAccessOperations.GroupMemberListTarget(OrgId, GroupId);
             await Accept(request, target, new Wire($$$$"""{"members":[{"id":"membership","type":"machineIdentity","joinedGroupAt":null,"machineIdentity":{"id":"{{{{IdentityId}}}}","name":"Reviewed"}}],"totalCount":1}"""),
                 async value => await Assert.That(value.Items[0].PrincipalId).IsEqualTo(IdentityId));
-            await Assert.That(await Status(request, target, """{"members":[{"id":"membership","type":"machineIdentity","joinedGroupAt":null,"machineIdentity":null}],"totalCount":1}""")).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(await Status(request, target, """{"members":[{"id":"membership","type":"machineIdentity","joinedGroupAt":null,"machineIdentity":null}],"totalCount":1}""")).IsEqualTo(SecretErrorCategory.Unknown);
         }
         else if (route == 7)
         {
@@ -259,7 +259,7 @@ public sealed class GroupIntentTests
             var target = ScopedAccessOperations.GroupProjectListTarget(OrgId, GroupId, GroupProjectSelection.Assigned);
             await Accept(request, target, new Wire("""{"projects":[{"id":"project","name":"Reviewed","slug":"project","type":"secret-manager","joinedGroupAt":null}],"totalCount":1}"""),
                 async value => await Assert.That(value.Items[0].Id).IsEqualTo("project"));
-            await Assert.That(await Status(request, target, """{"projects":[{"id":"project","name":"Reviewed","slug":"project","joinedGroupAt":null}],"totalCount":1}""")).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(await Status(request, target, """{"projects":[{"id":"project","name":"Reviewed","slug":"project","joinedGroupAt":null}],"totalCount":1}""")).IsEqualTo(SecretErrorCategory.Unknown);
         }
         else
         {
@@ -268,7 +268,7 @@ public sealed class GroupIntentTests
             var target = ScopedAccessOperations.GroupUserListTarget(OrgId, GroupId);
             await Accept(request, target, new Wire($$$$"""{"users":[{"id":"{{{{UserId}}}}","username":"user","isPartOfGroup":false,"joinedGroupAt":null}],"totalCount":1}"""),
                 async value => await Assert.That(value.Items[0].IsMember).IsFalse());
-            await Assert.That(await Status(request, target, $$$$"""{"users":[{"id":"{{{{UserId}}}}","username":"user","isPartOfGroup":"false","joinedGroupAt":null}],"totalCount":1}""")).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(await Status(request, target, $$$$"""{"users":[{"id":"{{{{UserId}}}}","username":"user","isPartOfGroup":"false","joinedGroupAt":null}],"totalCount":1}""")).IsEqualTo(SecretErrorCategory.Unknown);
         }
     }
 
@@ -325,19 +325,19 @@ public sealed class GroupIntentTests
                 });
             }
             item.Remove("joinedGroupAt");
-            await Assert.That(await Status(request, target, envelope.ToJsonString())).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(await Status(request, target, envelope.ToJsonString())).IsEqualTo(SecretErrorCategory.Unknown);
             item["joinedGroupAt"] = false;
-            await Assert.That(await Status(request, target, envelope.ToJsonString())).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(await Status(request, target, envelope.ToJsonString())).IsEqualTo(SecretErrorCategory.Unknown);
         }
     }
 
-    private static async Task<SecretStatus> Status<T>(ManagementRequest<T> request, ManagementTarget target, string json) where T : notnull
+    private static async Task<SecretErrorCategory?> Status<T>(ManagementRequest<T> request, ManagementTarget target, string json) where T : notnull
     {
         using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false, new Wire(json));
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId);
         return (await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target),
-            request.IsMutation ? client.CreateReceipt(request) : null)).Status;
+            request.IsMutation ? client.CreateReceipt(request) : null)).Error?.Category;
     }
 
     private static async Task Accept<T>(ManagementRequest<T> request, ManagementTarget target, Wire wire,
@@ -348,7 +348,7 @@ public sealed class GroupIntentTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), OrgId);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target),
             request.IsMutation ? client.CreateReceipt(request) : null);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         transport.Dispose();
         await verify(result.Value);
     }
@@ -379,7 +379,7 @@ public sealed class GroupIntentTests
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId);
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Sent).IsFalse();
         if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);

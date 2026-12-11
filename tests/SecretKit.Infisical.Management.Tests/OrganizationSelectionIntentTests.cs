@@ -59,7 +59,7 @@ public sealed class OrganizationSelectionIntentTests
         {
             var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-            await Assert.That(result.Status).IsEqualTo(changed == "same" ? SecretStatus.Success : SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(changed == "same" ? null : SecretErrorCategory.Denied);
             if (receipt is not null)
                 await Assert.That(receipt.Evidence).IsEqualTo(changed == "same" ? DispatchEvidence.Applied : DispatchEvidence.NotDispatched);
         }
@@ -97,7 +97,7 @@ public sealed class OrganizationSelectionIntentTests
             {
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+                await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
                 if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
             }
         }

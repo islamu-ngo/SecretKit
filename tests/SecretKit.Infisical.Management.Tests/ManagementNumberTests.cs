@@ -24,7 +24,7 @@ public sealed class ManagementNumberTests
         var result = await Execute(request, "{\"identityTokenAuth\":{" + Common +
             ",\"accessTokenNumUsesLimit\":" + token + "}}");
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.AccessTokenNumUsesLimit!.Value.GetDecimal())
             .IsEqualTo(decimal.Parse(token, CultureInfo.InvariantCulture));
     }
@@ -36,7 +36,7 @@ public sealed class ManagementNumberTests
         var result = await Execute(request, "{\"identityTokenAuth\":{" + Common +
             ",\"accessTokenNumUsesLimit\":1e999}}");
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.AccessTokenNumUsesLimit!.Value.Export()).IsEqualTo("1e999");
     }
 
@@ -172,7 +172,7 @@ public sealed class ManagementNumberTests
         using var request = IdentityAuthenticationOperations.GetTokenAuth("org", IdentityId);
         var result = await Execute(request, "{\"identityTokenAuth\":{" + Common +
             ",\"accessTokenTTL\":1e" + new string('9', 2048) + "}}", responseLimit: 1024);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -226,7 +226,7 @@ public sealed class ManagementNumberTests
             "{\"profile\":\"https_web_bundle\",\"endpointUrl\":\"\",\"caCert\":\"\"" + Member(field, node) + "}}}",
             required: true, signed: true, ("refreshHintSeconds", value => value.TrustBundleDistribution.RefreshHintSeconds));
         var result = await Execute(request, prefix + "{\"profile\":\"static\",\"bundle\":\"fixture-bundle\"}}}");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         using var configuration = result.Value;
         await Assert.That(configuration.TrustBundleDistribution.RefreshHintSeconds).IsNull();
     }
@@ -242,7 +242,7 @@ public sealed class ManagementNumberTests
                 var result = await Execute(request, response(field.Name, node));
                 bool rejected = node is null && required || node is "null" or "false" or "\"1\"" or "[]" or "{}" ||
                     !signed && node is not null && node.StartsWith('-') && node != "-0";
-                await Assert.That(result.Status).IsEqualTo(rejected ? SecretStatus.Unknown : SecretStatus.Success);
+                await Assert.That(result.Error?.Category).IsEqualTo(rejected ? SecretErrorCategory.Unknown : null);
                 if (rejected) continue;
                 using (result.Value as IDisposable)
                 {
@@ -259,7 +259,7 @@ public sealed class ManagementNumberTests
     {
         using var request = ExternalIdentityAuthenticationOperations.ClearLdapAuthLockouts("org", IdentityId);
         var result = await Execute(request, "{\"deleted\":" + token + "}");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         return result.Value.Deleted;
     }
 

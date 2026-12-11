@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -16,14 +18,11 @@ public sealed class OrganizationIdentityMembershipSummary
         Id = value.Id.Required;
         IdentityId = value.IdentityId.Required;
         Role = value.Role.Required;
-        RoleId = MembershipWireRow.Optional(value.RoleId);
         CreatedAt = value.CreatedAt.Required;
         UpdatedAt = value.UpdatedAt.Required;
-        LastLoginAuthMethod = MembershipWireRow.Optional(value.LastLoginAuthMethod);
-        LastLoginTime = MembershipWireRow.Optional(value.LastLoginTime);
-        RoleIdField = value.RoleId.IdentityField(nullable: true);
-        LastLoginAuthMethodField = value.LastLoginAuthMethod.IdentityField(nullable: true);
-        LastLoginTimeField = value.LastLoginTime.IdentityField(nullable: true);
+        RoleId = value.RoleId.IdentityField(nullable: true);
+        LastLoginAuthMethod = value.LastLoginAuthMethod.IdentityField(nullable: true);
+        LastLoginTime = value.LastLoginTime.IdentityField(nullable: true);
         CustomRole = value.CustomRole.Present ? IdentityField<IdentityCustomRoleMetadata>.Present(value.CustomRole.Required.CustomRoleMetadata()) : default;
         Identity = new IdentitySummary(value.Identity.Required, organizationId, null, IdentityId, requireAuthMethods: true);
     }
@@ -34,22 +33,16 @@ public sealed class OrganizationIdentityMembershipSummary
     [JsonIgnore] public string IdentityId { get; }
     /// <summary>Gets the returned role label, not effective permissions.</summary>
     [JsonIgnore] public string Role { get; }
-    /// <summary>Gets the role identifier, or null when omitted or explicitly null.</summary>
-    [JsonIgnore] public string? RoleId { get; }
     /// <summary>Gets the returned membership creation timestamp.</summary>
     [JsonIgnore] public string CreatedAt { get; }
     /// <summary>Gets the returned membership update timestamp.</summary>
     [JsonIgnore] public string UpdatedAt { get; }
-    /// <summary>Gets the last-login method, or null when omitted or explicitly null.</summary>
-    [JsonIgnore] public string? LastLoginAuthMethod { get; }
-    /// <summary>Gets the last-login time, or null when omitted or explicitly null.</summary>
-    [JsonIgnore] public string? LastLoginTime { get; }
     /// <summary>Gets role-identifier presence to distinguish omission from explicit null.</summary>
-    [JsonIgnore] public IdentityField<string> RoleIdField { get; }
+    [JsonIgnore] public IdentityField<string> RoleId { get; }
     /// <summary>Gets last-login method presence, preserving explicit null.</summary>
-    [JsonIgnore] public IdentityField<string> LastLoginAuthMethodField { get; }
+    [JsonIgnore] public IdentityField<string> LastLoginAuthMethod { get; }
     /// <summary>Gets last-login time presence, preserving explicit null.</summary>
-    [JsonIgnore] public IdentityField<string> LastLoginTimeField { get; }
+    [JsonIgnore] public IdentityField<string> LastLoginTime { get; }
     /// <summary>Gets custom-role metadata when supplied, without permission values.</summary>
     [JsonIgnore] public IdentityField<IdentityCustomRoleMetadata> CustomRole { get; }
     /// <summary>Gets identity metadata whose identifier matches this membership.</summary>
@@ -68,12 +61,11 @@ public static class OrganizationIdentityMembershipOperations
         ManagementListOrder order = ManagementListOrder.Ascending, string? search = null)
     {
         string query = OrganizationIdentityMembershipQuery(offset, limit, orderBy, order, search);
-        return ManagementRequest<ManagementPage<OrganizationIdentityMembershipSummary>>.Create<ListOrgIdentityMembershipsEvidence>("infisical.get.v2.organizations.by.orgId.identity.memberships",
+        return ManagementRequest<ManagementPage<OrganizationIdentityMembershipSummary>>.Create<ListOrgIdentityMembershipsEvidence>(ManagementDescriptors.OrganizationIdentityMembershipOperations.ListOrganizationIdentityMemberships,
             _ => ManagementWire.ListOrgIdentityMemberships(organizationId, offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit.ToString(System.Globalization.CultureInfo.InvariantCulture), orderBy == OrganizationIdentityOrder.Name ? "name" : "role", order == ManagementListOrder.Ascending ? "asc" : "desc", search),
-            HttpMethod.Get,
             "/api/v2/organizations/" + ManagementJson.Escape(organizationId) + "/identity-memberships?" + query,
             InventorySelectorWire.Intent(organizationId, null, query), null,
-            (wire, _) => wire.Body.Page(value => new OrganizationIdentityMembershipSummary(value, organizationId), offset, limit), mutation: false, reader: new ListOrgIdentityMembershipsEvidence.Reader(offset, limit));
+            (wire, _) => wire.Body.Page(value => new OrganizationIdentityMembershipSummary(value, organizationId), offset, limit), reader: new ListOrgIdentityMembershipsEvidence.Reader(offset, limit));
     }
 
     /// <summary>Independently select the organization and every paging, search and order input.</summary>
@@ -102,29 +94,5 @@ public static class OrganizationIdentityMembershipOperations
         string query = ManagementJson.Paging(offset, limit) + "&orderBy=" + column + "&orderDirection=" + direction;
         if (search is not null) query += "&search=" + InventorySelectorWire.Escape(search);
         return query;
-    }
-}
-
-internal static class InventorySelectorWire
-{
-    internal static string Escape(string value)
-    {
-        ArgumentNullException.ThrowIfNull(value);
-        if (value.Length > 1024 || value.Any(char.IsControl))
-            throw new ArgumentException("Invalid protected inventory selector.");
-        return Uri.EscapeDataString(value);
-    }
-
-    internal static ManagementTarget Intent(string organizationId, string? projectId, string query,
-        bool? roleArray = null, string? resourceId = null)
-    {
-        return new(organizationId, projectId, resourceId, secondaryId: ManagementJson.IntentFingerprint(writer =>
-        {
-            writer.WriteStartObject();
-            writer.WriteString("query", query);
-            if (roleArray is { } array) writer.WriteBoolean("roleArray", array);
-            else writer.WriteNull("roleArray");
-            writer.WriteEndObject();
-        }));
     }
 }

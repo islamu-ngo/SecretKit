@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -144,7 +146,7 @@ public sealed class KubernetesAuthConfiguration : WorkloadAuthConfiguration, IDi
         if (reviewer.HasValue)
         {
             if (reviewer.Value.Use(static text => text.Length) > 16384)
-                throw new ManagementContractException(SecretStatus.Unknown);
+                throw new ManagementContractException(SecretErrorCode.Unknown);
             TokenReviewerJwt = ProjectField<SecretMaterial>.Present(reviewer.Value);
             scope.Transfer(reviewer.Value); // Last step: only the completed result now owns it.
         }

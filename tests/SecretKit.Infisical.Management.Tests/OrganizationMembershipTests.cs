@@ -14,9 +14,9 @@ public sealed class OrganizationMembershipTests
     private const string Path = "/api/v2/organizations/" + Org + "/memberships";
 
     [Test]
-    [Arguments("2026-01-01T12:00:00", SecretStatus.Unknown)]
-    [Arguments("2026-01-01T12:00:00.1200+00:00", SecretStatus.Invalid)]
-    public async Task LoginDateIsValidatedBeforeNestedUserCorrespondence(string login, SecretStatus expected)
+    [Arguments("2026-01-01T12:00:00", SecretErrorCategory.Unknown)]
+    [Arguments("2026-01-01T12:00:00.1200+00:00", SecretErrorCategory.Invalid)]
+    public async Task LoginDateIsValidatedBeforeNestedUserCorrespondence(string login, SecretErrorCategory? expected)
     {
         var row = Row(list: true);
         row["lastLoginTime"] = login;
@@ -26,7 +26,7 @@ public sealed class OrganizationMembershipTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, new(Org)));
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -39,7 +39,7 @@ public sealed class OrganizationMembershipTests
         using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant("infisical.get.v2.organizations.by.organizationId.memberships", new(Org)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items.Count).IsEqualTo(1);
         await Assert.That(result.Value.IsComplete).IsTrue();
         await Assert.That(result.Value.NextOffset is null).IsTrue();
@@ -80,7 +80,7 @@ public sealed class OrganizationMembershipTests
                     [new("private-key", "private-value")])
                 : new(Org, resourceId: Membership));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Id).IsEqualTo(Membership);
         await Assert.That(result.Value.OrganizationId).IsEqualTo(Org);
         await Assert.That(result.Value.UserId).IsEqualTo(User);
@@ -100,7 +100,7 @@ public sealed class OrganizationMembershipTests
         }
         else await Assert.That(wire.Body is null).IsTrue();
         var replay = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(JsonSerializer.Serialize(request).Contains(Org, StringComparison.Ordinal)).IsFalse();
         await Assert.That(JsonSerializer.Serialize(request.Target)).IsEqualTo("{}");
     }
@@ -119,7 +119,7 @@ public sealed class OrganizationMembershipTests
             approved: OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(Org, Membership,
                 role: field == "role" ? "custom-role" : null, isActive: field == "active" ? false : null,
                 metadata: field == "metadata" ? [] : null));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         using JsonDocument body = JsonDocument.Parse(wire.Body!);
         await Assert.That(body.RootElement.EnumerateObject().Count()).IsEqualTo(1);
         if (field == "role")
@@ -154,7 +154,7 @@ public sealed class OrganizationMembershipTests
         {
             using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
             var result = await client.ExecuteAsync(request, authority, issuer.IssueGrant(request.OperationId, target));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         else
         {
@@ -162,7 +162,7 @@ public sealed class OrganizationMembershipTests
             var receipt = client.CreateReceipt(request);
             var result = await client.ExecuteAsync(request, authority, mismatch == "missing" ? null :
                 issuer.IssueGrant(mismatch == "operation" ? "other" : request.OperationId, target), receipt);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         }
         await Assert.That(tokens.Acquired).IsFalse();
@@ -170,16 +170,16 @@ public sealed class OrganizationMembershipTests
     }
 
     [Test]
-    [Arguments("PATCH", "orgId", "90000000-0000-4000-8000-000000000009", SecretStatus.Invalid)]
-    [Arguments("DELETE", "orgId", "90000000-0000-4000-8000-000000000009", SecretStatus.Invalid)]
-    [Arguments("PATCH", "id", "90000000-0000-4000-8000-000000000009", SecretStatus.Invalid)]
-    [Arguments("DELETE", "id", "90000000-0000-4000-8000-000000000009", SecretStatus.Invalid)]
-    [Arguments("PATCH", "orgId", null, SecretStatus.Unknown)]
-    [Arguments("DELETE", "createdAt", null, SecretStatus.Unknown)]
-    [Arguments("PATCH", "updatedAt", null, SecretStatus.Unknown)]
-    [Arguments("DELETE", "role", null, SecretStatus.Unknown)]
+    [Arguments("PATCH", "orgId", "90000000-0000-4000-8000-000000000009", SecretErrorCategory.Invalid)]
+    [Arguments("DELETE", "orgId", "90000000-0000-4000-8000-000000000009", SecretErrorCategory.Invalid)]
+    [Arguments("PATCH", "id", "90000000-0000-4000-8000-000000000009", SecretErrorCategory.Invalid)]
+    [Arguments("DELETE", "id", "90000000-0000-4000-8000-000000000009", SecretErrorCategory.Invalid)]
+    [Arguments("PATCH", "orgId", null, SecretErrorCategory.Unknown)]
+    [Arguments("DELETE", "createdAt", null, SecretErrorCategory.Unknown)]
+    [Arguments("PATCH", "updatedAt", null, SecretErrorCategory.Unknown)]
+    [Arguments("DELETE", "role", null, SecretErrorCategory.Unknown)]
     public async Task ReturnedMutationCoordinatesAndRequiredFieldsFailClosed(
-        string method, string field, string? value, SecretStatus expected)
+        string method, string field, string? value, SecretErrorCategory? expected)
     {
         var fields = Row();
         if (value is null) fields.Remove(field);
@@ -192,20 +192,20 @@ public sealed class OrganizationMembershipTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, SingleTarget(method)), receipt);
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
     [Test]
-    [Arguments("organization", SecretStatus.Invalid)]
-    [Arguments("user", SecretStatus.Invalid)]
-    [Arguments("missing-user", SecretStatus.Unknown)]
-    [Arguments("missing-username", SecretStatus.Unknown)]
-    [Arguments("active-type", SecretStatus.Unknown)]
-    [Arguments("missing-id", SecretStatus.Unknown)]
-    [Arguments("missing-role", SecretStatus.Unknown)]
-    [Arguments("missing-orgId", SecretStatus.Unknown)]
-    public async Task InventoryRejectsForeignScopeAndMalformedUser(string defect, SecretStatus expected)
+    [Arguments("organization", SecretErrorCategory.Invalid)]
+    [Arguments("user", SecretErrorCategory.Invalid)]
+    [Arguments("missing-user", SecretErrorCategory.Unknown)]
+    [Arguments("missing-username", SecretErrorCategory.Unknown)]
+    [Arguments("active-type", SecretErrorCategory.Unknown)]
+    [Arguments("missing-id", SecretErrorCategory.Unknown)]
+    [Arguments("missing-role", SecretErrorCategory.Unknown)]
+    [Arguments("missing-orgId", SecretErrorCategory.Unknown)]
+    public async Task InventoryRejectsForeignScopeAndMalformedUser(string defect, SecretErrorCategory? expected)
     {
         var fields = Row(list: true);
         if (defect == "organization") fields["orgId"] = "90000000-0000-4000-8000-000000000009";
@@ -216,7 +216,7 @@ public sealed class OrganizationMembershipTests
         if (defect is "missing-id" or "missing-role" or "missing-orgId") fields.Remove(defect[8..]);
         using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
         var result = await Execute(request, new Wire("GET", Path, ListBody(fields)));
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -226,7 +226,7 @@ public sealed class OrganizationMembershipTests
         foreach (string field in new[] { "userId", "isActive", "status", "roleId", "inviteEmail" }) fields.Remove(field);
         using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
         var result = await Execute(request, new Wire("GET", Path, ListBody(fields)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var summary = result.Value.Items[0];
         await Assert.That(summary.UserId is null).IsTrue();
         await Assert.That(summary.IsActive is null).IsTrue();
@@ -235,16 +235,16 @@ public sealed class OrganizationMembershipTests
     }
 
     [Test]
-    [Arguments(0, SecretStatus.Success)]
-    [Arguments(1000, SecretStatus.Success)]
-    [Arguments(1001, SecretStatus.Unknown)]
-    public async Task UnpaginatedCollectionHasExplicitItemBound(int count, SecretStatus expected)
+    [Arguments(0, null)]
+    [Arguments(1000, null)]
+    [Arguments(1001, SecretErrorCategory.Unknown)]
+    public async Task UnpaginatedCollectionHasExplicitItemBound(int count, SecretErrorCategory? expected)
     {
         string response = JsonSerializer.Serialize(new { users = Enumerable.Repeat(Row(list: true), count) });
         using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
         var result = await Execute(request, new Wire("GET", Path, response));
-        await Assert.That(result.Status).IsEqualTo(expected);
-        if (expected == SecretStatus.Success)
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
+        if (expected is null)
         {
             await Assert.That(result.Value.Items.Count).IsEqualTo(count);
             await Assert.That(result.Value.IsComplete).IsTrue();
@@ -324,13 +324,13 @@ public sealed class OrganizationMembershipTests
             ? OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(Org, Membership, role: "admin", isActive: true)
             : new(Org, resourceId: Membership));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(result.Status).IsEqualTo(drop ? SecretStatus.Unknown : SecretStatus.Success);
+        await Assert.That(result.Error?.Category).IsEqualTo(drop ? SecretErrorCategory.Unknown : null);
         await Assert.That(receipt.Evidence).IsEqualTo(drop ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied);
         var replay = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         using var list = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
         var observed = await client.ExecuteAsync(list, authority, authority.IssueGrant(list.OperationId, new(Org)));
-        await Assert.That(observed.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(observed.IsSuccess).IsTrue();
         await Assert.That(observed.Value.Items.Count).IsEqualTo(method == "PATCH" ? 1 : 0);
         if (method == "PATCH")
         {
@@ -364,7 +364,7 @@ public sealed class OrganizationMembershipTests
             authority.IssueGrant(request.OperationId, method == "PATCH"
                 ? OrganizationMembershipOperations.OrganizationMembershipUpdateTarget(organization, membership, isActive: false)
                 : new(organization, resourceId: membership)), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.Observed).IsTrue();
     }
@@ -415,7 +415,7 @@ public sealed class OrganizationMembershipTests
         // When the named public adapter dispatches through its HTTP boundary.
         var result = await ExecuteDateRow(method, row);
         // Then the date cannot become verified membership metadata.
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -446,7 +446,7 @@ public sealed class OrganizationMembershipTests
         // When the transport has finished and been disposed.
         var result = await ExecuteDateRow(method, row);
         // Then native presence and the complete original offset text are copied.
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         foreach (var field in new[] { result.Value.LastInvitedAt, result.Value.LastLoginTime })
         {
             await Assert.That(field.IsPresent).IsEqualTo(shape != "absent");
@@ -463,7 +463,7 @@ public sealed class OrganizationMembershipTests
             using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
             var result = await Execute(request, new Wire(method, Path, ListBody(row)));
             return result.IsSuccess ? SecretOutcome<OrganizationMembershipSummary>.Success(result.Value.Items.Single())
-                : SecretOutcome<OrganizationMembershipSummary>.Failure(result.Status);
+                : result.ConvertFailure<OrganizationMembershipSummary>();
         }
         using var single = Single(method);
         return await Execute(single, new Wire(method, Path + "/" + Membership, MutationBody(row)),

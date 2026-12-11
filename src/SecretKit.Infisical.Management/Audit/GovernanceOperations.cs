@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Projects;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -48,13 +50,13 @@ public static class GovernanceOperations
         string[]? classes = selectors?.EventClass?.CopyValues();
         string[]? types = selectors?.EventType?.CopyValues();
         return ManagementRequest<ManagementPage<AuditRow>>.Create<ListOrganizationAuditLogsEvidence>(
-            "infisical.get.v1.organization.audit.logs", _ => ManagementWire.ListOrganizationAuditLogs(
+            ManagementDescriptors.GovernanceOperations.ReadAudit, _ => ManagementWire.ListOrganizationAuditLogs(
                 offset: offset.ToString(CultureInfo.InvariantCulture), limit: limit.ToString(CultureInfo.InvariantCulture),
                 startDate: from.ToString("O", CultureInfo.InvariantCulture), endDate: until.ToString("O", CultureInfo.InvariantCulture),
                 projectId: projectId, actor: selectors?.Actor, actorType: selectors?.ActorType, environment: selectors?.Environment,
                 eventMetadata: selectors?.EventMetadata, secretKey: selectors?.SecretKey, secretPath: selectors?.SecretPath,
-                userAgentType: selectors?.UserAgentType, eventClass: classes, eventType: types, inventoryOrder: true), HttpMethod.Get, path, scope, null,
-            (wire, _) => wire.Page(scope, offset, limit), false, repeatedQueryKeys: ["eventClass", "eventType"]);
+                userAgentType: selectors?.UserAgentType, eventClass: classes, eventType: types, inventoryOrder: true), path, scope, null,
+            (wire, _) => wire.Page(scope, offset, limit));
     }
 
     /// <summary>Builds independent approval intent for exact time bounds, paging and selector shapes.</summary>
@@ -115,23 +117,22 @@ public static class GovernanceOperations
             writer.WriteEndArray();
             writer.WriteEndObject();
         }
-        string operation = $"infisical.{(copy is null ? "get" : "put")}.v1.{kind}.audit.log.settings";
         string path = route + "/audit-log-settings";
         if (copy is null)
             return project is null
-                ? ManagementRequest<AuditSettings>.Create<GetOrganizationAuditLogSettingsResult>(operation,
-                    _ => ManagementWire.GetOrganizationAuditLogSettings(), HttpMethod.Get, path, new(org), null,
-                    static (wire, _) => new(wire.AuditLogSettings), false)
-                : ManagementRequest<AuditSettings>.Create<GetProjectAuditLogSettingsResult>(operation,
-                    _ => ManagementWire.GetProjectAuditLogSettings(project), HttpMethod.Get, path, new(org, project), null,
-                    static (wire, _) => new(wire.AuditLogSettings), false);
+                ? ManagementRequest<AuditSettings>.Create<GetOrganizationAuditLogSettingsResult>(ManagementDescriptors.GovernanceOperations.GetOrganizationAuditSettings,
+                    _ => ManagementWire.GetOrganizationAuditLogSettings(), path, new(org), null,
+                    static (wire, _) => new(wire.AuditLogSettings))
+                : ManagementRequest<AuditSettings>.Create<GetProjectAuditLogSettingsResult>(ManagementDescriptors.GovernanceOperations.GetProjectAuditSettings,
+                    _ => ManagementWire.GetProjectAuditLogSettings(project), path, new(org, project), null,
+                    static (wire, _) => new(wire.AuditLogSettings));
         ManagementTarget target = ProjectWire.Intent(org, project, null, Write);
         return project is null
-            ? ManagementRequest<AuditSettings>.Create<UpdateOrganizationAuditLogSettingsResult>(operation,
-                body => ManagementWire.UpdateOrganizationAuditLogSettings(body!), HttpMethod.Put, path, target, Write,
+            ? ManagementRequest<AuditSettings>.Create<UpdateOrganizationAuditLogSettingsResult>(ManagementDescriptors.GovernanceOperations.SetOrganizationAuditSettings,
+                body => ManagementWire.UpdateOrganizationAuditLogSettings(body!), path, target, Write,
                 static (wire, _) => new(wire.AuditLogSettings))
-            : ManagementRequest<AuditSettings>.Create<UpdateProjectAuditLogSettingsResult>(operation,
-                body => ManagementWire.UpdateProjectAuditLogSettings(project, body!), HttpMethod.Put, path, target, Write,
+            : ManagementRequest<AuditSettings>.Create<UpdateProjectAuditLogSettingsResult>(ManagementDescriptors.GovernanceOperations.SetProjectAuditSettings,
+                body => ManagementWire.UpdateProjectAuditLogSettings(project, body!), path, target, Write,
                 static (wire, _) => new(wire.AuditLogSettings));
     }
 
@@ -150,6 +151,6 @@ public static class GovernanceOperations
         "authentication" => AuditEventClass.Authentication,
         "authorization" => AuditEventClass.Authorization,
         "data-access" => AuditEventClass.DataAccess,
-        _ => throw new ManagementContractException(SecretStatus.Unknown)
+        _ => throw new ManagementContractException(SecretErrorCode.Unknown)
     };
 }

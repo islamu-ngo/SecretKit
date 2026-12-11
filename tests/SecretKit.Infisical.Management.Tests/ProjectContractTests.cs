@@ -36,7 +36,7 @@ public sealed class ProjectContractTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, request.Target), receipt);
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -54,7 +54,7 @@ public sealed class ProjectContractTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, request.Target));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items.Count).IsEqualTo(0);
         await Assert.That(result.Value.IsComplete).IsEqualTo(complete);
     }
@@ -78,7 +78,7 @@ public sealed class ProjectContractTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, request.Target));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -92,15 +92,15 @@ public sealed class ProjectContractTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, request.Target));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
-    [Arguments(404, SecretStatus.Unknown, SecretFailureReason.NotFoundOrInaccessible)]
-    [Arguments(403, SecretStatus.Denied, SecretFailureReason.PermissionDenied)]
-    [Arguments(429, SecretStatus.Throttled, SecretFailureReason.None)]
+    [Arguments(404, SecretErrorCode.NotFoundOrInaccessible)]
+    [Arguments(403, SecretErrorCode.PermissionDenied)]
+    [Arguments(429, SecretErrorCode.Throttled)]
     public async Task ProjectFailuresRetainAmbiguityAndPrivateSupportEvidence(
-        int code, SecretStatus expected, SecretFailureReason reason)
+        int code, SecretErrorCode expected)
     {
         string error = code == 403 ? "PermissionDenied" : code == 404 ? "NotFound" : "RateLimitExceeded";
         using var transport = Transport(new Server(JsonSerializer.Serialize(new
@@ -118,10 +118,9 @@ public sealed class ProjectContractTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Org, "project")));
 
-        await Assert.That(result.Status).IsEqualTo(expected);
-        await Assert.That(result.Reason).IsEqualTo(reason);
-        await Assert.That(result.CorrelationId!.Reveal()).IsEqualTo("management-private-canary");
-        await Assert.That(result.RetryAfter).IsEqualTo(code == 429 ? TimeSpan.FromSeconds(42) : (TimeSpan?)null);
+        await Assert.That(result.Error?.Code).IsEqualTo(expected);
+        await Assert.That(result.Error?.CorrelationId?.Reveal()).IsEqualTo("management-private-canary");
+        await Assert.That(result.Error?.RetryAfter).IsEqualTo(code == 429 ? TimeSpan.FromSeconds(42) : (TimeSpan?)null);
         await Assert.That(JsonSerializer.Serialize(result).Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -137,15 +136,15 @@ public sealed class ProjectContractTests
         using var request = ProjectOperations.GetEnvironment(Org, "project", Environment);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Org, "project", Environment)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(Convert.ToDouble(result.Value.Position)).IsEqualTo(1.5);
     }
 
     [Test]
-    [Arguments("9007199254740993", 9007199254740992d, SecretStatus.Success)]
-    [Arguments("1e-400", 0d, SecretStatus.Success)]
-    [Arguments("1e309", 0d, SecretStatus.Unknown)]
-    public async Task ReturnedPositionUsesFiniteBinary64NotExactDecimal(string token, double expected, SecretStatus status)
+    [Arguments("9007199254740993", 9007199254740992d, null)]
+    [Arguments("1e-400", 0d, null)]
+    [Arguments("1e309", 0d, SecretErrorCategory.Unknown)]
+    public async Task ReturnedPositionUsesFiniteBinary64NotExactDecimal(string token, double expected, SecretErrorCategory? status)
     {
         using var transport = Transport(new Server($$$"""
             {"environment":{"id":"{{{Environment}}}","projectId":"project","name":"dev","slug":"dev",
@@ -156,7 +155,7 @@ public sealed class ProjectContractTests
         using var request = ProjectOperations.GetEnvironment(Org, "project", Environment);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Org, "project", Environment)));
-        await Assert.That(result.Status).IsEqualTo(status);
+        await Assert.That(result.Error?.Category).IsEqualTo(status);
         if (result.IsSuccess)
         {
             await Assert.That(result.Value.Position).IsEqualTo(expected);
@@ -177,7 +176,7 @@ public sealed class ProjectContractTests
         var receipt = client.CreateReceipt(incoming);
         var result = await client.ExecuteAsync(incoming, authority,
             authority.IssueGrant(incoming.OperationId, expected.Target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(server.Dispatched).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -195,7 +194,7 @@ public sealed class ProjectContractTests
         using var request = ProjectOperations.GetProject(Org, "project");
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Org, "project")));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -229,7 +228,7 @@ public sealed class ProjectContractTests
             using var request = ProjectOperations.ListProjects(Org, type, roles);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
                 ProjectOperations.ProjectListTarget(Org, type, roles)));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items[0].Type).IsEqualTo(wireType ?? "kms");
             await Assert.That(server.Query!.ContainsKey("type")).IsEqualTo(type is not null);
             if (type is not null) await Assert.That(server.Query["type"]).IsEqualTo(wireType);
@@ -244,7 +243,7 @@ public sealed class ProjectContractTests
             await Assert.That(role.CreatedAt).IsEqualTo("2026-01-01T00:00:00Z");
             await Assert.That(role.UpdatedAt).IsEqualTo("2026-01-02T00:00:00Z");
             await Assert.That(role.Version.Value).IsEqualTo(1.5);
-            await Assert.That(role.HasPermissions).IsTrue();
+            await Assert.That(role.PermissionsPresence is not PermissionMetadataPresence.Absent).IsTrue();
             await AssertProtected(role);
         }
     }
@@ -259,7 +258,7 @@ public sealed class ProjectContractTests
         using var request = ProjectOperations.ListProjects(Org);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             ProjectOperations.ProjectListTarget(Org)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await AssertProjectMetadata(result.Value.Items[0], true);
         var role = result.Value.Items[0].Roles.Value[0];
         await Assert.That(role.Id).IsEqualTo(Role);
@@ -269,8 +268,8 @@ public sealed class ProjectContractTests
         await Assert.That(role.UpdatedAt).IsEqualTo("2026-01-02T00:00:00Z");
         await Assert.That(role.Version.Value).IsEqualTo(1.5);
         await Assert.That(role.Description.IsNull).IsTrue();
-        await Assert.That(role.HasPermissions).IsTrue();
-        await Assert.That(role.PermissionsIsNull).IsFalse();
+        await Assert.That(role.PermissionsPresence is not PermissionMetadataPresence.Absent).IsTrue();
+        await Assert.That(role.PermissionsPresence is not PermissionMetadataPresence.Null).IsTrue();
         await AssertProtected(role);
     }
 
@@ -291,7 +290,7 @@ public sealed class ProjectContractTests
             changed == "omittedRoles" ? null : changed == "roles");
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             ProjectOperations.ProjectListTarget(Org)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(server.Dispatched).IsFalse();
     }
@@ -326,7 +325,7 @@ public sealed class ProjectContractTests
         };
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await AssertProjectMetadata(result.Value, operation is "get" or "slug" or "create");
         await Assert.That(result.Value.Roles.IsPresent).IsFalse();
@@ -337,7 +336,7 @@ public sealed class ProjectContractTests
             var rejectedReceipt = request.IsMutation ? client.CreateReceipt(request) : null;
             var rejected = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, target), rejectedReceipt);
-            await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             if (rejectedReceipt is not null)
                 await Assert.That(rejectedReceipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         }
@@ -407,7 +406,7 @@ public sealed class ProjectContractTests
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             ProjectOperations.ProjectUpdateTarget(Org, "project", secretDetectionIgnoreValues: ["", "private-value\nline", "\u2603"])),
             client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(server.Body!.Count).IsEqualTo(1);
         await Assert.That(result.Value.SecretDetectionIgnoreValues.Value[1]).IsEqualTo("private-value\nline");
         using var read = ProjectOperations.GetProject(Org, "project");
@@ -419,7 +418,7 @@ public sealed class ProjectContractTests
         var cleared = await client.ExecuteAsync(clear, authority, authority.IssueGrant(clear.OperationId,
             ProjectOperations.ProjectUpdateTarget(Org, "project", secretSharing: false, secretDetectionIgnoreValues: [])),
             client.CreateReceipt(clear));
-        await Assert.That(cleared.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(cleared.IsSuccess).IsTrue();
         await Assert.That(cleared.Value.SecretDetectionIgnoreValues.Value.Count).IsEqualTo(0);
         await Assert.That(cleared.Value.SecretSharing.Value).IsFalse();
         await Assert.That(server.Body!.Count).IsEqualTo(2);
@@ -457,16 +456,16 @@ public sealed class ProjectContractTests
         using var request = ProjectOperations.GetProject(Org, "project");
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Org, "project")));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var value = result.Value;
         bool present = shape != "absent", nil = shape == "null";
-        foreach (bool actual in new[] { value.DescriptionField.IsPresent, value.AuditLogsRetentionDays.IsPresent,
+        foreach (bool actual in new[] { value.Description.IsPresent, value.AuditLogsRetentionDays.IsPresent,
             value.AutoCapitalization.IsPresent, value.DefaultProduct.IsPresent, value.KmsCertificateKeyId.IsPresent,
             value.KmsSecretManagerKeyId.IsPresent, value.HasDeleteProtection.IsPresent,
             value.EnforceEncryptedSecretManagerSecretMetadata.IsPresent, value.SecretDetectionIgnoreValues.IsPresent,
             value.UpgradeStatus.IsPresent })
             await Assert.That(actual).IsEqualTo(present);
-        foreach (bool actual in new[] { value.DescriptionField.IsNull, value.AuditLogsRetentionDays.IsNull,
+        foreach (bool actual in new[] { value.Description.IsNull, value.AuditLogsRetentionDays.IsNull,
             value.AutoCapitalization.IsNull, value.DefaultProduct.IsNull, value.KmsCertificateKeyId.IsNull,
             value.KmsSecretManagerKeyId.IsNull, value.HasDeleteProtection.IsNull,
             value.EnforceEncryptedSecretManagerSecretMetadata.IsNull, value.SecretDetectionIgnoreValues.IsNull,
@@ -474,7 +473,7 @@ public sealed class ProjectContractTests
             await Assert.That(actual).IsEqualTo(nil);
         if (shape == "value")
         {
-            await Assert.That(value.DescriptionField.Value).IsEqualTo("");
+            await Assert.That(value.Description.Value).IsEqualTo("");
             await Assert.That(value.AutoCapitalization.Value).IsFalse();
         }
         else await Assert.That(() => value.AutoCapitalization.Value).Throws<InvalidOperationException>();
@@ -514,14 +513,14 @@ public sealed class ProjectContractTests
         };
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Position).IsEqualTo(position);
         await Assert.That(result.Value.CreatedAt.Value).IsEqualTo("2026-01-01T00:00:00Z");
         await Assert.That(result.Value.UpdatedAt.Value).IsEqualTo("2026-01-02T00:00:00Z");
         await Assert.That(result.Value.DeletedByUserId.IsNull).IsTrue();
         await Assert.That(result.Value.DeletedByIdentityId.Value).IsEqualTo(DeletedIdentity);
-        await Assert.That(result.Value.DeleteAfterField.IsNull).IsTrue();
-        await Assert.That(result.Value.SoftDeletedAtField.IsNull).IsTrue();
+        await Assert.That(result.Value.DeleteAfter.IsNull).IsTrue();
+        await Assert.That(result.Value.SoftDeletedAt.IsNull).IsTrue();
         if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         if (operation is "create" or "update")
             await Assert.That(server.Body!["position"]!.GetValue<double>()).IsEqualTo(position);
@@ -532,7 +531,7 @@ public sealed class ProjectContractTests
             {
                 server.ExcludedMember = field;
                 var rejected = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
-                await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             }
         }
     }
@@ -556,7 +555,7 @@ public sealed class ProjectContractTests
             using var request = ProjectOperations.ListTags(Org, "project");
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, new(Org, "project")));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             value = result.Value.Items[0];
         }
         else
@@ -578,10 +577,10 @@ public sealed class ProjectContractTests
             };
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target),
                 request.IsMutation ? client.CreateReceipt(request) : null);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             value = result.Value;
         }
-        await Assert.That(value.Color).IsEqualTo("blue");
+        await Assert.That(value.Color.Value).IsEqualTo("blue");
         await Assert.That(value.Name).IsEqualTo(operation is "get" or "slug" ? "private-tag-name" : null);
         await Assert.That(value.CreatedAt.Value).IsEqualTo("2026-01-01T00:00:00Z");
         await Assert.That(value.UpdatedAt.Value).IsEqualTo("2026-01-02T00:00:00Z");
@@ -596,7 +595,7 @@ public sealed class ProjectContractTests
                 using var request = ProjectOperations.ListTags(Org, "project");
                 var rejected = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, new(Org, "project")));
-                await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             }
             else
             {
@@ -615,7 +614,7 @@ public sealed class ProjectContractTests
                 var receipt = client.CreateReceipt(request);
                 var rejected = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, target), receipt);
-                await Assert.That(rejected.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(rejected.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
             }
         }
@@ -669,7 +668,7 @@ public sealed class ProjectContractTests
         if (duringDispatch)
         {
             var replay = await client.ExecuteAsync(request, authority, grant, receipt);
-            await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         }
         else await Assert.That(tokens.Acquired).IsFalse();
     }
@@ -689,7 +688,7 @@ public sealed class ProjectContractTests
         using var request = ProjectOperations.GetProjectBySlug(Org, "project");
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Org, resourceId: "project")));
-        await Assert.That(result.Status).IsEqualTo(field == "id" ? SecretStatus.Success : SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(field == "id" ? null : SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -750,7 +749,7 @@ public sealed class ProjectContractTests
         using var request = ProjectOperations.ListProjects(Org);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             ProjectOperations.ProjectListTarget(Org)));
-        await Assert.That(result.Status).IsEqualTo(field == "roleScope" ? SecretStatus.Invalid : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(field == "roleScope" ? SecretErrorCategory.Invalid : SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -771,12 +770,12 @@ public sealed class ProjectContractTests
         using var request = ProjectOperations.ListProjects(Org);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             ProjectOperations.ProjectListTarget(Org)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var value = result.Value.Items[0];
         if (shape == "permissionNull")
         {
-            await Assert.That(value.Roles.Value[0].HasPermissions).IsTrue();
-            await Assert.That(value.Roles.Value[0].PermissionsIsNull).IsTrue();
+            await Assert.That(value.Roles.Value[0].PermissionsPresence is not PermissionMetadataPresence.Absent).IsTrue();
+            await Assert.That(value.Roles.Value[0].PermissionsPresence is PermissionMetadataPresence.Null).IsTrue();
         }
         else
         {
@@ -815,7 +814,7 @@ public sealed class ProjectContractTests
             : ProjectOperations.EnvironmentUpdateTarget(Org, "project", Environment, position: 1.5);
         var receipt = client.CreateReceipt(incoming);
         var result = await client.ExecuteAsync(incoming, authority, authority.IssueGrant(incoming.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(field == "scope" ? SecretStatus.Invalid : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(field == "scope" ? SecretErrorCategory.Invalid : SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -878,8 +877,8 @@ public sealed class ProjectContractTests
         using var request = ProjectOperations.GetEnvironment(Org, "project", Environment);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Org, "project", Environment)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
-        foreach (var field in new[] { result.Value.DeleteAfterField, result.Value.SoftDeletedAtField })
+        await Assert.That(result.IsSuccess).IsTrue();
+        foreach (var field in new[] { result.Value.DeleteAfter, result.Value.SoftDeletedAt })
         {
             await Assert.That(field.IsPresent).IsEqualTo(shape != "absent");
             await Assert.That(field.IsNull).IsEqualTo(shape == "null");
@@ -899,7 +898,7 @@ public sealed class ProjectContractTests
                 environment[field] = "";
                 var invalid = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, new(Org, "project", Environment)));
-                await Assert.That(invalid.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(invalid.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 environment[field] = "2026-01-03T03:04:05+02:30";
             }
             foreach (string field in new[] { "deletedByUserId", "deletedByIdentityId" })
@@ -907,7 +906,7 @@ public sealed class ProjectContractTests
                 environment[field] = "";
                 var invalid = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, new(Org, "project", Environment)));
-                await Assert.That(invalid.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(invalid.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 environment[field] = field == "deletedByUserId" ? DeletedUser : DeletedIdentity;
             }
         }
@@ -920,9 +919,9 @@ public sealed class ProjectContractTests
         using var getTag = ProjectOperations.GetTag(Org, "project", Tag);
         using var response = JsonDocument.Parse(new JsonObject { ["tag"] = tag }.ToJsonString());
         var value = await getTag.ReadFixtureAsync(response.RootElement);
-        await Assert.That(value.ColorField.IsPresent).IsEqualTo(shape != "absent");
-        await Assert.That(value.ColorField.IsNull).IsEqualTo(shape == "null");
-        if (shape == "empty") await Assert.That(value.ColorField.Value).IsEqualTo("");
+        await Assert.That(value.Color.IsPresent).IsEqualTo(shape != "absent");
+        await Assert.That(value.Color.IsNull).IsEqualTo(shape == "null");
+        if (shape == "empty") await Assert.That(value.Color.Value).IsEqualTo("");
         await Assert.That(value.CreatedBy.IsPresent).IsEqualTo(shape != "absent");
         await Assert.That(value.CreatedBy.IsNull).IsEqualTo(shape == "null");
         if (shape == "empty")
@@ -934,7 +933,7 @@ public sealed class ProjectContractTests
             var invalidAuthority = new ManagementAuthority(invalidClient.Authority, new Tokens(), Org, "project");
             var invalid = await invalidClient.ExecuteAsync(getTag, invalidAuthority,
                 invalidAuthority.IssueGrant(getTag.OperationId, new(Org, "project", Tag)));
-            await Assert.That(invalid.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(invalid.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         }
     }
 
@@ -948,7 +947,7 @@ public sealed class ProjectContractTests
         var authority = new ManagementAuthority(client.Authority, tokens, Org, project);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(server.Dispatched).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -970,7 +969,7 @@ public sealed class ProjectContractTests
     {
         await Assert.That(value.Id).IsEqualTo("project");
         await Assert.That(value.Name).IsEqualTo("private-project");
-        await Assert.That(value.Description).IsEqualTo("");
+        await Assert.That(value.Description.Value).IsEqualTo("");
         await Assert.That(value.CreatedAt.Value).IsEqualTo("2026-01-01T00:00:00Z");
         await Assert.That(value.UpdatedAt.Value).IsEqualTo("2026-01-02T00:00:00Z");
         await Assert.That(value.DefaultProduct.Value).IsEqualTo("private-product");

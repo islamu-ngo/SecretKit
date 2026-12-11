@@ -33,8 +33,8 @@ public sealed class AdministrationAuditWitnessTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant("infisical.get.v1.additional.privilege.identity", selection.GrantTarget()));
         await Assert.That(wire.Path).IsEqualTo("/api/v1/additional-privilege/identity");
-        await Assert.That(result.Status).IsEqualTo(defect == "valid" ? SecretStatus.Success :
-            defect == "foreign-membership" ? SecretStatus.Invalid : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(defect == "valid" ? null :
+            defect == "foreign-membership" ? SecretErrorCategory.Invalid : SecretErrorCategory.Unknown);
         if (result.IsSuccess) await Assert.That(result.Value.Items.Single().Slug).IsEqualTo("private-slug");
     }
 
@@ -58,7 +58,7 @@ public sealed class AdministrationAuditWitnessTests
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(
             "infisical.get.v1.organization.available.identities", ScopedAccessOperations.AvailableIdentityListTarget("org")));
         await Assert.That(wire.Path).IsEqualTo("/api/v1/organization/available-identities");
-        await Assert.That(result.Status).IsEqualTo(defect == "valid" ? SecretStatus.Success : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(defect == "valid" ? null : SecretErrorCategory.Unknown);
         if (result.IsSuccess) await Assert.That(result.Value.Items.Single().Id).IsEqualTo(identityId);
     }
 
@@ -111,7 +111,7 @@ public sealed class AdministrationAuditWitnessTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
         bool equal = change == "equal";
-        await Assert.That(result.Status).IsEqualTo(equal ? SecretStatus.Success : SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(equal ? null : SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsEqualTo(equal);
         await Assert.That(wire.Dispatched).IsEqualTo(equal);
         await Assert.That(receipt.Evidence).IsEqualTo(equal ? DispatchEvidence.Applied : DispatchEvidence.NotDispatched);
@@ -130,7 +130,7 @@ public sealed class AdministrationAuditWitnessTests
         using var request = SharingOperations.ListShares("org", 0, changed ? 3 : 2);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, SharingOperations.ListSharesTarget("org", 0, 2)));
-        await Assert.That(result.Status).IsEqualTo(changed ? SecretStatus.Denied : SecretStatus.Success);
+        await Assert.That(result.Error?.Category).IsEqualTo(changed ? SecretErrorCategory.Denied : null);
         await Assert.That(tokens.Acquired).IsEqualTo(!changed);
         await Assert.That(wire.Dispatched).IsEqualTo(!changed);
     }
@@ -155,7 +155,7 @@ public sealed class AdministrationAuditWitnessTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             SharingOperations.AccessShareTarget("org", "share", trusted)), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Dispatched).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -177,7 +177,7 @@ public sealed class AdministrationAuditWitnessTests
         await Assert.That(request.Target.ResourceId).IsEqualTo(approved.ResourceId);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Dispatched).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -212,7 +212,7 @@ public sealed class AdministrationAuditWitnessTests
             using (request)
             {
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+                await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
                 await Assert.That(tokens.Acquired).IsFalse();
                 await Assert.That(wire.Dispatched).IsFalse();
             }
@@ -276,7 +276,7 @@ public sealed class AdministrationAuditWitnessTests
             using (request)
             {
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+                await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
                 await Assert.That(tokens.Acquired).IsFalse();
                 await Assert.That(wire.Dispatched).IsFalse();
             }

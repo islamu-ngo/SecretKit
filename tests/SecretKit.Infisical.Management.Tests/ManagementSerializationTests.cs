@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -77,7 +78,7 @@ public sealed class ManagementSerializationTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Organization, resourceId: Group)));
 
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Requests).IsEqualTo(0);
     }
 

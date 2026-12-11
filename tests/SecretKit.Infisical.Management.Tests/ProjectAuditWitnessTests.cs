@@ -357,8 +357,8 @@ public sealed class ProjectAuditWitnessTests
             await Assert.That(result.Value.UpdatedAt.Value).IsEqualTo(Updated);
             await Assert.That(result.Value.DeletedByUserId.IsPresent).IsFalse();
             await Assert.That(result.Value.DeletedByIdentityId.IsPresent).IsFalse();
-            await Assert.That(result.Value.SoftDeletedAtField.IsPresent).IsFalse();
-            await Assert.That(result.Value.DeleteAfterField.IsPresent).IsFalse();
+            await Assert.That(result.Value.SoftDeletedAt.IsPresent).IsFalse();
+            await Assert.That(result.Value.DeleteAfter.IsPresent).IsFalse();
         }
     }
 
@@ -559,7 +559,7 @@ public sealed class ProjectAuditWitnessTests
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         var receipt = client.CreateReceipt(incoming);
         var result = await client.ExecuteAsync(incoming, authority, authority.IssueGrant(incoming.OperationId, approved), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(server.Dispatched).IsFalse();
         await Assert.That(server.Body is null).IsTrue();
@@ -599,7 +599,7 @@ public sealed class ProjectAuditWitnessTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         var body = server.Body!;
         await Assert.That(body.Count).IsEqualTo(8);
@@ -666,7 +666,7 @@ public sealed class ProjectAuditWitnessTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "audit-template", configuration: configuration)), client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Type is null).IsTrue();
         await Assert.That(result.Value.Description is null).IsTrue();
         await Assert.That(server.Body!.ContainsKey("description")).IsFalse();
@@ -739,7 +739,7 @@ public sealed class ProjectAuditWitnessTests
         await Assert.That(value.CreatedAt.Value).IsEqualTo(Created);
         await Assert.That(value.UpdatedAt.Value).IsEqualTo(Updated);
         await Assert.That(value.Name).IsEqualTo(row is "get" or "slug" ? "audit-tag-name" : null);
-        await Assert.That(value.ColorField.IsPresent).IsFalse();
+        await Assert.That(value.Color.IsPresent).IsFalse();
         await Assert.That(value.CreatedBy.IsPresent).IsFalse();
         await Assert.That(value.CreatedByActorType.IsPresent).IsFalse();
     }
@@ -757,11 +757,11 @@ public sealed class ProjectAuditWitnessTests
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
         await Assert.That(tokens.Acquired).IsTrue();
         await Assert.That(server.Dispatched).IsTrue();
-        await Assert.That(result.Status).IsEqualTo(defect switch
+        await Assert.That(result.Error?.Category).IsEqualTo(defect switch
         {
-            "valid" => SecretStatus.Success,
-            "foreign" => SecretStatus.Invalid,
-            _ => SecretStatus.Unknown
+            "valid" => null,
+            "foreign" => SecretErrorCategory.Invalid,
+            _ => SecretErrorCategory.Unknown
         });
         if (receipt is not null)
             await Assert.That(receipt.Evidence).IsEqualTo(defect == "valid" ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);

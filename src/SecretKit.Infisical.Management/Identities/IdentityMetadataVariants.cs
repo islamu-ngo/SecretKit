@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -38,7 +40,7 @@ public sealed class IdentityMetadataEntry
         Key = IdentityMetadataWire.Checked(key);
         Value = IdentityMetadataWire.Checked(value);
         if (nonempty && (Id.Length == 0 || Key.Length == 0 || Value.Length == 0))
-            throw new ManagementContractException(SecretStatus.Unknown);
+            throw new ManagementContractException(SecretErrorCode.Unknown);
     }
     internal IdentityMetadataEntry(JsonElement value, bool nonempty)
     {
@@ -56,6 +58,17 @@ public sealed class IdentityMetadataEntry
     public override string ToString() => "[IdentityMetadataEntry]";
 }
 
+/// <summary>Describes a returned permissions node whose payload is not projected.</summary>
+public enum PermissionMetadataPresence
+{
+    /// <summary>The response omitted the permissions node.</summary>
+    Absent,
+    /// <summary>The response explicitly returned null for the permissions node.</summary>
+    Null,
+    /// <summary>The response included a non-null permissions node.</summary>
+    Present
+}
+
 /// <summary>Known custom-role metadata. The unspecified permissions node is deliberately unexported.</summary>
 public sealed class IdentityCustomRoleMetadata
 {
@@ -65,8 +78,8 @@ public sealed class IdentityCustomRoleMetadata
         Name = IdentityMetadataWire.Checked(row.Name);
         Slug = IdentityMetadataWire.Checked(row.Slug);
         Description = IdentityMetadataWire.TextField(row.Description);
-        HasPermissions = row.Permissions.HasValue || row.Permissions.IsNull;
-        PermissionsIsNull = row.Permissions.IsNull;
+        PermissionsPresence = row.Permissions.HasValue ? PermissionMetadataPresence.Present :
+            row.Permissions.IsNull ? PermissionMetadataPresence.Null : PermissionMetadataPresence.Absent;
     }
     internal IdentityCustomRoleMetadata(JsonElement value)
     {
@@ -74,8 +87,8 @@ public sealed class IdentityCustomRoleMetadata
         Name = IdentityMetadataWire.RequiredString(value, "name");
         Slug = IdentityMetadataWire.RequiredString(value, "slug");
         Description = IdentityMetadataWire.StringField(value, "description", nullable: true);
-        HasPermissions = value.TryGetProperty("permissions", out var permissions);
-        PermissionsIsNull = HasPermissions && permissions.ValueKind == JsonValueKind.Null;
+        PermissionsPresence = !value.TryGetProperty("permissions", out var permissions) ? PermissionMetadataPresence.Absent :
+            permissions.ValueKind == JsonValueKind.Null ? PermissionMetadataPresence.Null : PermissionMetadataPresence.Present;
     }
     /// <summary>Gets the custom-role identifier.</summary>
     [JsonIgnore] public string Id { get; }
@@ -85,10 +98,8 @@ public sealed class IdentityCustomRoleMetadata
     [JsonIgnore] public string Slug { get; }
     /// <summary>Gets description presence, preserving omitted and explicitly null descriptions.</summary>
     [JsonIgnore] public IdentityField<string> Description { get; }
-    /// <summary>Gets whether a permissions node was returned, not whether permissions are effective.</summary>
-    public bool HasPermissions { get; }
-    /// <summary>Gets whether the returned permissions node was explicitly null.</summary>
-    public bool PermissionsIsNull { get; }
+    /// <summary>Gets permissions-node presence without exposing payload or attesting effective access.</summary>
+    public PermissionMetadataPresence PermissionsPresence { get; }
     /// <summary>Returns a marker without role metadata.</summary>
     public override string ToString() => "[IdentityCustomRoleMetadata]";
 }
@@ -144,49 +155,4 @@ public sealed class IdentityMembershipMetadata
     [JsonIgnore] public IdentityField<IdentityCustomRoleMetadata> CustomRole { get; }
     /// <summary>Returns a marker without membership or identity coordinates.</summary>
     public override string ToString() => "[IdentityMembershipMetadata]";
-}
-
-internal static class IdentityMetadataWire
-{
-    internal static string Checked(string value) => value is { Length: <= 16384 } ? value :
-        throw new ManagementContractException(SecretStatus.Unknown);
-    internal static IdentityField<T> AsField<T>(WireOptional<T> value) where T : notnull =>
-        value.HasValue ? IdentityField<T>.Present(value.Value) : value.IsNull ? IdentityField<T>.Null() : default;
-    internal static IdentityField<string> TextField(string value) => IdentityField<string>.Present(Checked(value));
-    internal static IdentityField<string> TextField(WireOptional<string> value) =>
-        value.HasValue ? TextField(value.Value) : value.IsNull ? IdentityField<string>.Null() : default;
-    internal static IdentityField<IReadOnlyList<T>> Array<TWire, T>(WireOptional<TWire[]> values, Func<TWire, T> convert)
-        where TWire : class => values.HasValue ? Array(values.Value, convert) : default;
-    internal static IdentityField<IReadOnlyList<T>> Array<TWire, T>(TWire[] values, Func<TWire, T> convert) where TWire : class =>
-        IdentityField<IReadOnlyList<T>>.Present(System.Array.AsReadOnly(System.Array.ConvertAll(values, value =>
-            value is null ? throw new ManagementContractException(SecretStatus.Unknown) : convert(value))));
-    internal static IdentityField<T> Field<T>(JsonElement value, string field, Func<JsonElement, T> parse,
-        bool nullable = false) where T : notnull
-    {
-        if (value.ValueKind != JsonValueKind.Object)
-            throw new ManagementContractException(SecretStatus.Unknown);
-        if (!value.TryGetProperty(field, out var child)) return default;
-        if (child.ValueKind != JsonValueKind.Null) return IdentityField<T>.Present(parse(child));
-        if (nullable) return IdentityField<T>.Null();
-        throw new ManagementContractException(SecretStatus.Unknown);
-    }
-    internal static IdentityField<string> StringField(JsonElement value, string field, bool nullable = false) =>
-        Field(value, field, String, nullable);
-    internal static string String(JsonElement value)
-    {
-        if (value.ValueKind != JsonValueKind.String || value.GetString()!.Length > 16384)
-            throw new ManagementContractException(SecretStatus.Unknown);
-        return value.GetString()!;
-    }
-    internal static string RequiredString(JsonElement value, string field, bool nonempty = false)
-    {
-        var result = StringField(value, field);
-        if (!result.IsPresent || nonempty && result.Value.Length == 0)
-            throw new ManagementContractException(SecretStatus.Unknown);
-        return result.Value;
-    }
-    internal static IdentityField<IReadOnlyList<T>> Collection<T>(JsonElement value, string field,
-        Func<JsonElement, T> parse) where T : notnull =>
-        Field<IReadOnlyList<T>>(value, field,
-            child => System.Array.AsReadOnly(ManagementJson.Array(child).Select(parse).ToArray()));
 }

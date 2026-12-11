@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace SecretKit.Infisical.Management;
+namespace SecretKit.Infisical.Management.Internal.Access;
 
 internal static class RolePermissionWire
 {

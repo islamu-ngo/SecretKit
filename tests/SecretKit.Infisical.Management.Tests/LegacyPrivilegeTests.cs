@@ -34,7 +34,7 @@ public sealed class LegacyPrivilegeTests
         var authority = Authority(client);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, selection.GrantTarget()));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items[0].Id).IsEqualTo(Privilege);
         await Assert.That(result.Value.IsComplete).IsTrue();
         await Assert.That(JsonSerializer.Serialize(selection)).IsEqualTo("{}");
@@ -55,7 +55,7 @@ public sealed class LegacyPrivilegeTests
         var receipt = delete ? client.CreateReceipt(request) : null;
         var grant = authority.IssueGrant(request.OperationId, selection.GrantTarget("private-privilege"));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Slug).IsEqualTo("private-privilege");
         if (delete)
         {
@@ -81,15 +81,15 @@ public sealed class LegacyPrivilegeTests
         var receipt = delete ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, selection.GrantTarget("private-privilege")), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         if (delete) await Assert.That(receipt!.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
     [Test]
-    [Arguments("closure", SecretStatus.Invalid)]
-    [Arguments("date", SecretStatus.Invalid)]
-    [Arguments("action", SecretStatus.Unknown)]
-    public async Task InventoryRetainsPermissionProjectionBeforeDuplicateAndFinalValidation(string defect, SecretStatus expected)
+    [Arguments("closure", SecretErrorCategory.Invalid)]
+    [Arguments("date", SecretErrorCategory.Invalid)]
+    [Arguments("action", SecretErrorCategory.Unknown)]
+    public async Task InventoryRetainsPermissionProjectionBeforeDuplicateAndFinalValidation(string defect, SecretErrorCategory? expected)
     {
         string permission = defect switch
         {
@@ -104,7 +104,7 @@ public sealed class LegacyPrivilegeTests
         var client = new ManagementClient(transport);
         var authority = Authority(client);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, Selection().GrantTarget()));
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -117,7 +117,7 @@ public sealed class LegacyPrivilegeTests
         var authority = new ManagementAuthority(client.Authority, tokens, "org", "project-id");
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, Selection("other-slug").GrantTarget()));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
     }
 
@@ -131,7 +131,7 @@ public sealed class LegacyPrivilegeTests
         var authority = Authority(client);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, selection.GrantTarget("private-privilege")));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -145,10 +145,10 @@ public sealed class LegacyPrivilegeTests
         var authority = Authority(client);
         var receipt = client.CreateReceipt(request);
         var grant = authority.IssueGrant(request.OperationId, selection.GrantTarget("private-privilege"));
-        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.Exists).IsFalse();
-        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Revision).IsEqualTo(1);
     }
 

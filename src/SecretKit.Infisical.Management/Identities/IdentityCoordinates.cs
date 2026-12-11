@@ -1,8 +1,10 @@
 using System.Text.Json;
 using SecretKit.Core;
 using SecretKit.Infisical.Management;
+using SecretKit.Infisical.Management.Internal.Transport;
+using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Wire;
+namespace SecretKit.Infisical.Management.Internal.Identities;
 
 // Only the lexical facts examined before a possible correspondence failure.
 internal sealed class IdentityCoordinates
@@ -20,8 +22,8 @@ internal sealed class IdentityCoordinates
     private Text _org, _id, _identityId, _projectId, _scope, _name, _slug, _type;
     private IdentityCoordinates? _identity, _project, _organization;
     private bool _nonNullProject;
-    private static ManagementContractException Invalid() => new(SecretStatus.Invalid);
-    private static ManagementContractException Unknown() => new(SecretStatus.Unknown);
+    private static ManagementContractException Invalid() => new(SecretErrorCode.Invalid);
+    private static ManagementContractException Unknown() => new(SecretErrorCode.Unknown);
 
     internal static IdentityCoordinates Read(Utf8JsonReader reader) => Scan(ref reader, true);
 

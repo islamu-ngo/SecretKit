@@ -44,7 +44,7 @@ public sealed class RoleTimestampTests
                     "missing-zone" => JsonValue.Create("2026-01-01T03:04:05"),
                     _ => JsonValue.Create("not-a-date")
                 };
-                await Assert.That(await ExecuteRoute(route, Envelope(malformed, route))).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(await ExecuteRoute(route, Envelope(malformed, route))).IsEqualTo(SecretErrorCategory.Unknown);
             }
         }
         foreach (string field in route is 5 or 10 ? new[] { route < 6 ? "orgId" : "projectId", "slug" } :
@@ -53,7 +53,7 @@ public sealed class RoleTimestampTests
         {
             var foreign = role.DeepClone().AsObject();
             foreign[field] = field is "id" or "orgId" ? ForeignUuid : "foreign";
-            await Assert.That(await ExecuteRoute(route, Envelope(foreign, route))).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(await ExecuteRoute(route, Envelope(foreign, route))).IsEqualTo(SecretErrorCategory.Invalid);
         }
     }
 
@@ -100,13 +100,12 @@ public sealed class RoleTimestampTests
         await Assert.That(role.UpdatedAt).IsEqualTo(date);
         await Assert.That(role.Id).IsEqualTo(RoleId);
         await Assert.That(role.Slug).IsEqualTo("reader");
-        await Assert.That(role.IncludesPermissions).IsEqualTo(includesPermissions);
+        await Assert.That(role.Permissions is not null).IsEqualTo(includesPermissions);
         if (includesPermissions) await Assert.That(role.Permissions!.Count).IsEqualTo(0);
         else await Assert.That(role.Permissions).IsNull();
         await Assert.That(role.Description).IsEqualTo(date.EndsWith("+02:00", StringComparison.Ordinal) ?
             "private-description" : date.Contains('.') ? "" : null);
-        await Assert.That(JsonSerializer.Serialize(role)).IsEqualTo(
-            includesPermissions ? """{"IncludesPermissions":true}""" : """{"IncludesPermissions":false}""");
+        await Assert.That(JsonSerializer.Serialize(role)).IsEqualTo("{}");
         await Assert.That(role.ToString()).IsEqualTo("[RoleSummary]");
     }
 
@@ -144,7 +143,7 @@ public sealed class RoleTimestampTests
         _ => throw new ArgumentOutOfRangeException(nameof(route))
     };
 
-    private static async Task<SecretStatus> ExecuteRoute(int route, string json)
+    private static async Task<SecretErrorCategory?> ExecuteRoute(int route, string json)
     {
         if (route is 0 or 6)
         {
@@ -156,7 +155,7 @@ public sealed class RoleTimestampTests
         return await Execute(single, route, json);
     }
 
-    private static async Task<SecretStatus> Execute<T>(ManagementRequest<T> request, int route, string json,
+    private static async Task<SecretErrorCategory?> Execute<T>(ManagementRequest<T> request, int route, string json,
         Func<T, Task>? verify = null) where T : notnull
     {
         using var transport = new ManagementTransport(new Uri("https://management.test"), 1024 * 1024, null, false,
@@ -193,9 +192,9 @@ public sealed class RoleTimestampTests
         transport.Dispose();
         if (verify is not null)
         {
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await verify(result.Value);
         }
-        return result.Status;
+        return result.Error?.Category;
     }
 }

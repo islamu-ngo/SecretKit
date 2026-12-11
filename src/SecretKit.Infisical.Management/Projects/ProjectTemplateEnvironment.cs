@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Projects;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -39,7 +41,7 @@ public sealed class ProjectTemplateEnvironment
         Name = ProjectTemplateWire.Returned(row.Name, nonempty: true);
         Slug = ProjectTemplateWire.Returned(row.Slug, 64, true);
         Position = row.Position.FiniteDouble();
-        if (Position < 1) throw new ManagementContractException(SecretStatus.Unknown);
+        if (Position < 1) throw new ManagementContractException(SecretErrorCode.Unknown);
     }
     /// <summary>Returns a marker without environment coordinates.</summary>
     public override string ToString() => "[ProjectTemplateEnvironment]";

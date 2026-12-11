@@ -45,7 +45,7 @@ public sealed class PermissionAuditWitnessTests
             // Approval is constructed from separate host choices, not either request.Target.
             var denied = await client.ExecuteAsync(selected, authority,
                 authority.IssueGrant(RoleOperation(route), RoleTarget(route, choice, true)), receipt);
-            await Assert.That(denied.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(tokens.Acquired).IsFalse();
             await Assert.That(wire.Body).IsNull();
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -60,7 +60,7 @@ public sealed class PermissionAuditWitnessTests
                 var ownReceipt = client.CreateReceipt(request);
                 var result = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(RoleOperation(route), RoleTarget(route, choice, alternative)), ownReceipt);
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+                await Assert.That(result.IsSuccess).IsTrue();
                 await Assert.That(ownReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
                 await Assert.That(request.OperationId).IsEqualTo(RoleOperation(route));
                 await VerifyRoleBody(wire.Body!, route, choice, alternative);
@@ -177,7 +177,7 @@ public sealed class PermissionAuditWitnessTests
             var receipt = client.CreateReceipt(request);
             var denied = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(PrivilegeOperation(route), PrivilegeTarget(route, choice, true)), receipt);
-            await Assert.That(denied.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(denied.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(tokens.Acquired).IsFalse();
             await Assert.That(wire.Dispatched).IsFalse();
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -190,7 +190,7 @@ public sealed class PermissionAuditWitnessTests
                 var ownReceipt = client.CreateReceipt(own);
                 var result = await client.ExecuteAsync(own, authority,
                     authority.IssueGrant(PrivilegeOperation(route), PrivilegeTarget(route, choice, alternative)), ownReceipt);
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+                await Assert.That(result.IsSuccess).IsTrue();
                 await Assert.That(own.OperationId).IsEqualTo(PrivilegeOperation(route));
                 await Assert.That(ownReceipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
                 await VerifyPrivilegeBody(wire.Body!, route, choice, alternative);
@@ -501,7 +501,7 @@ public sealed class PermissionAuditWitnessTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, route < 2 ? null : Project);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(RoleOperation(route), target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         var permission = wire.Body!["permissions"]![0]!;
         await Assert.That(permission["action"]!.ToJsonString()).IsEqualTo("""["read","edit"]""");
@@ -563,7 +563,7 @@ public sealed class PermissionAuditWitnessTests
             var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, Project);
             var receipt = client.CreateReceipt(request);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(PrivilegeOperation(route), target), receipt);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             var details = route == 0 ? wire.Body!["privilegeDetails"]!.AsObject() : wire.Body!;
             if (route < 3)
@@ -778,8 +778,8 @@ public sealed class PermissionAuditWitnessTests
                 }
                 await Assert.That(summary.Inverted).IsEqualTo(shape == "inverted-false" ? false :
                     shape == "inverted-true" ? true : (bool?)null);
-                await Assert.That(summary.HasConditions).IsEqualTo(shape == "opaque-conditions");
-                await Assert.That(summary.IncludesConditionValues).IsEqualTo(shape == "opaque-conditions");
+                await Assert.That(summary.Conditions.IsPresent).IsEqualTo(shape == "opaque-conditions");
+                await Assert.That(summary.Conditions.IsPresent && !summary.Conditions.IsNull).IsEqualTo(shape == "opaque-conditions");
                 await Assert.That(() => ((IList<string>)summary.Action.Values).Clear()).Throws<NotSupportedException>();
                 await Private(summary, summary.Action);
             });
@@ -820,7 +820,7 @@ public sealed class PermissionAuditWitnessTests
                 var fixture = ResultFixture(row);
                 if (shape == "absent") fixture.Remove(field);
                 else fixture[field] = shape == "null" ? null : JsonValue.Create(false);
-                await ExecuteResultRow(row, fixture, _ => Task.CompletedTask, SecretStatus.Unknown);
+                await ExecuteResultRow(row, fixture, _ => Task.CompletedTask, SecretErrorCategory.Unknown);
             }
         }
     }
@@ -829,7 +829,7 @@ public sealed class PermissionAuditWitnessTests
         PrivilegeFixture(row < 6);
 
     private static async Task ExecuteResultRow(int row, JsonObject fixture,
-        Func<IReadOnlyList<RolePermissionSummary>?, Task> verify, SecretStatus expected = SecretStatus.Success)
+        Func<IReadOnlyList<RolePermissionSummary>?, Task> verify, SecretErrorCategory? expected = null)
     {
         if (row is 6 or 12)
         {
@@ -841,7 +841,7 @@ public sealed class PermissionAuditWitnessTests
                     await Assert.That(page.IsComplete).IsTrue();
                     await Assert.That(page.Items.Count).IsEqualTo(1);
                     await Assert.That(() => ((IList<RoleSummary>)page.Items).Clear()).Throws<NotSupportedException>();
-                    await Assert.That(page.Items[0].IncludesPermissions).IsFalse();
+                    await Assert.That(page.Items[0].Permissions is not null).IsFalse();
                     await verify(page.Items[0].Permissions);
                     await Private(page.Items[0]);
                 }, expected);
@@ -856,7 +856,7 @@ public sealed class PermissionAuditWitnessTests
                     await Assert.That(page.IsComplete).IsTrue();
                     await Assert.That(page.Items.Count).IsEqualTo(1);
                     await Assert.That(() => ((IList<IdentityPrivilegeSummary>)page.Items).Clear()).Throws<NotSupportedException>();
-                    await Assert.That(page.Items[0].IncludesPermissions).IsEqualTo(row == 1);
+                    await Assert.That(page.Items[0].Permissions is not null).IsEqualTo(row == 1);
                     await verify(page.Items[0].Permissions);
                     await Private(page.Items[0]);
                 }, expected);
@@ -876,7 +876,7 @@ public sealed class PermissionAuditWitnessTests
             {
                 await Assert.That(role.Id).IsEqualTo(Id);
                 await Assert.That(role.Slug).IsEqualTo(Slug);
-                await Assert.That(role.IncludesPermissions).IsTrue();
+                await Assert.That(role.Permissions is not null).IsTrue();
                 await verify(role.Permissions);
             }, expected);
         }
@@ -897,7 +897,7 @@ public sealed class PermissionAuditWitnessTests
             {
                 await Assert.That(privilege.Id).IsEqualTo(Id);
                 await Assert.That(privilege.Slug).IsEqualTo(Slug);
-                await Assert.That(privilege.IncludesPermissions).IsTrue();
+                await Assert.That(privilege.Permissions is not null).IsTrue();
                 await verify(privilege.Permissions);
             }, expected);
         }
@@ -934,7 +934,7 @@ public sealed class PermissionAuditWitnessTests
     };
 
     private static async Task ExecuteResult<T>(ManagementRequest<T> request, int row, JsonObject envelope,
-        ManagementTarget target, Func<T, Task> verify, SecretStatus expected = SecretStatus.Success) where T : notnull
+        ManagementTarget target, Func<T, Task> verify, SecretErrorCategory? expected = null) where T : notnull
     {
         var wire = new Wire(ResultPath(row), ResultMethod(row), envelope.ToJsonString());
         using var transport = Transport(wire);
@@ -944,10 +944,10 @@ public sealed class PermissionAuditWitnessTests
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(ResultOperation(row), target), receipt);
         await Assert.That(request.OperationId).IsEqualTo(ResultOperation(row));
         await Assert.That(wire.Dispatched).IsTrue();
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
         if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(
-            expected == SecretStatus.Success ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
-        if (expected != SecretStatus.Success) return;
+            expected is null ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
+        if (expected is not null) return;
         // All result assertions occur after response-document, request-body and transport ownership ends.
         request.Dispose();
         transport.Dispose();

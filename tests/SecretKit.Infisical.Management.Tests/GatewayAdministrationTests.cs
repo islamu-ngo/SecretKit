@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -29,13 +30,13 @@ public sealed class GatewayAdministrationTests
             var receipt = client.CreateReceipt(request);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(
                 "infisical.post.v3.gateways.by.gatewayId.token.auth.generate.enrollment.token", new(Org, resourceId: Id)), receipt);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             using var token = result.Value;
             await Assert.That(token.Material.Reveal()).IsEqualTo("enrollment-private");
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
             await Assert.That(wire.LastPath).IsEqualTo("/api/v3/gateways/" + Id + "/token-auth/generate-enrollment-token");
             await Assert.That((await client.ExecuteAsync(request, authority, authority.IssueGrant(
-                request.OperationId, new(Org, resourceId: Id)), receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+                request.OperationId, new(Org, resourceId: Id)), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(wire.Revision).IsEqualTo(1);
         }
         else
@@ -54,7 +55,7 @@ public sealed class GatewayAdministrationTests
             };
             var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Id).IsEqualTo(Id);
             await Assert.That(wire.LastPath).IsEqualTo(route == 0 ? "/api/v3/gateways" : "/api/v3/gateways/" + Id);
             if (route != 1)
@@ -62,7 +63,7 @@ public sealed class GatewayAdministrationTests
                 await Assert.That(wire.Stored!["name"]!.GetValue<string>()).IsEqualTo(Name);
                 await Assert.That(wire.Stored["authMethod"]!["method"]!.GetValue<string>()).IsEqualTo("token");
                 await Assert.That(receipt!.Evidence).IsEqualTo(DispatchEvidence.Applied);
-                await Assert.That((await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+                await Assert.That((await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
                 await Assert.That(wire.Revision).IsEqualTo(1);
             }
         }
@@ -121,9 +122,9 @@ public sealed class GatewayAdministrationTests
         var result = await request.ReadFixtureAsync(json.RootElement);
         await Assert.That(result.Id).IsEqualTo(Id);
         await Assert.That(result.Authentication.Method.ToString().ToLowerInvariant()).IsEqualTo(method);
-        await Assert.That(result.HeartbeatTTL).IsEqualTo(2.5);
-        await Assert.That(result.HasDirectAddress).IsTrue();
-        await Assert.That(result.DirectAddress).IsNull();
+        await Assert.That(result.HeartbeatTTL.Value).IsEqualTo(2.5);
+        await Assert.That(result.DirectAddress.IsPresent).IsTrue();
+        await Assert.That(result.DirectAddress.IsNull).IsTrue();
         if (method == "identity") await Assert.That(result.Authentication.IdentityName).IsNull();
         if (method == "gcp") await Assert.That(result.Authentication.Type).IsEqualTo("future-provider-type");
         if (method == "kubernetes")
@@ -133,10 +134,10 @@ public sealed class GatewayAdministrationTests
         }
         fixture["heartbeatTTL"] = null;
         using var nullable = JsonDocument.Parse(fixture.ToJsonString());
-        await Assert.That((await request.ReadFixtureAsync(nullable.RootElement)).HasHeartbeatTTL).IsTrue();
+        await Assert.That((await request.ReadFixtureAsync(nullable.RootElement)).HeartbeatTTL.IsPresent).IsTrue();
         fixture.Remove("heartbeatTTL");
         using var omitted = JsonDocument.Parse(fixture.ToJsonString());
-        await Assert.That((await request.ReadFixtureAsync(omitted.RootElement)).HasHeartbeatTTL).IsFalse();
+        await Assert.That((await request.ReadFixtureAsync(omitted.RootElement)).HeartbeatTTL.IsPresent).IsFalse();
         foreach (object value in new object[] { result, result.Authentication, request })
         {
             await Assert.That(value.ToString()!.Contains("private", StringComparison.Ordinal)).IsFalse();
@@ -257,9 +258,9 @@ public sealed class GatewayAdministrationTests
     }
 
     [Test]
-    [Arguments(false, SecretStatus.Unknown)]
-    [Arguments(true, SecretStatus.Invalid)]
-    public async Task GatewaySelectionPrecedesUnsupportedAuthentication(bool foreign, SecretStatus expected)
+    [Arguments(false, SecretErrorCategory.Unknown)]
+    [Arguments(true, SecretErrorCategory.Invalid)]
+    public async Task GatewaySelectionPrecedesUnsupportedAuthentication(bool foreign, SecretErrorCategory? expected)
     {
         var row = Metadata("token");
         if (foreign) row["id"] = Guid.Empty.ToString();
@@ -270,7 +271,7 @@ public sealed class GatewayAdministrationTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         using var request = GatewayAdministrationOperations.Get(Org, Id);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, new(Org, resourceId: Id)));
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -284,7 +285,7 @@ public sealed class GatewayAdministrationTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, new(Org, resourceId: Id)), receipt);
         if (result.IsSuccess) result.Value.Dispose();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -322,14 +323,19 @@ public sealed class GatewayAdministrationTests
         using var request = GatewayAdministrationOperations.Get(Org, Id);
         using var json = JsonDocument.Parse(metadata.ToJsonString());
         var value = await request.ReadFixtureAsync(json.RootElement);
-        await Assert.That(value.HasDirectAddress).IsEqualTo(variant > 0);
-        await Assert.That(value.HasDirectHeartbeat).IsEqualTo(variant > 0);
-        await Assert.That(value.HasHeartbeat).IsEqualTo(variant > 0);
-        await Assert.That(value.HasHeartbeatTTL).IsEqualTo(variant > 0);
-        await Assert.That(value.HasIdentityId).IsEqualTo(variant > 0);
-        await Assert.That(value.HasRelayId).IsEqualTo(variant > 0);
-        await Assert.That(value.HeartbeatTTL).IsEqualTo(variant == 2 ? 2.5 : null);
-        await Assert.That(value.IdentityId).IsEqualTo(variant == 2 ? Id : null);
+        await Assert.That(value.DirectAddress.IsPresent).IsEqualTo(variant > 0);
+        await Assert.That(value.DirectHeartbeat.IsPresent).IsEqualTo(variant > 0);
+        await Assert.That(value.Heartbeat.IsPresent).IsEqualTo(variant > 0);
+        await Assert.That(value.HeartbeatTTL.IsPresent).IsEqualTo(variant > 0);
+        await Assert.That(value.IdentityId.IsPresent).IsEqualTo(variant > 0);
+        await Assert.That(value.RelayId.IsPresent).IsEqualTo(variant > 0);
+        await Assert.That(value.HeartbeatTTL.IsNull).IsEqualTo(variant == 1);
+        await Assert.That(value.IdentityId.IsNull).IsEqualTo(variant == 1);
+        if (variant == 2)
+        {
+            await Assert.That(value.HeartbeatTTL.Value).IsEqualTo(2.5);
+            await Assert.That(value.IdentityId.Value).IsEqualTo(Id);
+        }
     }
 
     [Test]
@@ -371,7 +377,7 @@ public sealed class GatewayAdministrationTests
         cancel.Cancel();
         await Assert.That(async () => await client.ExecuteAsync(request, authority, grant, receipt, cancel.Token)).Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
-        await Assert.That((await client.ExecuteAsync(request, authority, grant)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ExecuteAsync(request, authority, grant)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Revision).IsEqualTo(0);
     }
@@ -395,7 +401,7 @@ public sealed class GatewayAdministrationTests
         var issuer = defect == 1 ? new ManagementAuthority(new(), tokens, Org) : authority;
         var grant = issuer.IssueGrant(defect == 2 ? "infisical.patch.v3.gateways.by.gatewayId" : request.OperationId, target);
         var result = await client.ExecuteAsync(request, authority, grant, client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Revision).IsEqualTo(0);
     }
@@ -425,9 +431,9 @@ public sealed class GatewayAdministrationTests
             cancellation.Cancel();
             await Assert.That(async () => await result).Throws<OperationCanceledException>();
         }
-        else await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Unknown);
+        else await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Revision).IsEqualTo(1);
     }
 

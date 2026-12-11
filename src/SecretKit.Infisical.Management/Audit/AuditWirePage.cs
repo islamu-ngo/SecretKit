@@ -2,20 +2,10 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
 using SecretKit.Infisical.Management;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Wire;
-
-[JsonConverter(typeof(AuditMetadataPresence.Reader))]
-internal readonly struct AuditMetadataPresence
-{
-    internal sealed class Reader : JsonConverter<AuditMetadataPresence>
-    {
-        public override AuditMetadataPresence Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
-        { reader.Skip(); return default; }
-        public override void Write(Utf8JsonWriter writer, AuditMetadataPresence value, JsonSerializerOptions options) =>
-            throw new NotSupportedException();
-    }
-}
 
 internal sealed partial class ListOrganizationAuditLogsEvidence
 {
@@ -23,7 +13,7 @@ internal sealed partial class ListOrganizationAuditLogsEvidence
     private readonly List<Row> _rows = [];
     internal ManagementPage<AuditRow> Page(ManagementTarget scope, int offset, int limit)
     {
-        if (_rows.Count > limit) throw new ManagementContractException(SecretStatus.Unknown);
+        if (_rows.Count > limit) throw new ManagementContractException(SecretErrorCode.Unknown);
         var rows = new AuditRow[_rows.Count];
         for (int i = 0; i < rows.Length; i++)
         {
@@ -33,9 +23,9 @@ internal sealed partial class ListOrganizationAuditLogsEvidence
             {
                 GroupText.Compare(row.Organization, scope.OrganizationId);
                 GroupText.Compare(row.Project, scope.ProjectId);
-                outcome = SecretOutcome<AuditEntry>.Success(new(row.Entry ?? throw new ManagementContractException(SecretStatus.Unknown)));
+                outcome = SecretOutcome<AuditEntry>.Success(new(row.Entry ?? throw new ManagementContractException(SecretErrorCode.Unknown)));
             }
-            catch (ManagementContractException error) { outcome = SecretOutcome<AuditEntry>.Failure(error.Status); }
+            catch (ManagementContractException error) { outcome = SecretOutcome<AuditEntry>.Failure(error.Error); }
             rows[i] = new(offset + i, outcome);
         }
         return ScopedAccessOperations.BoundedPage(rows, offset, limit);

@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Projects;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -18,11 +20,11 @@ public static class SharingOperations
     {
         if (offset > 100) throw new ArgumentException("The native sharing offset exceeds its published maximum.");
         string query = ManagementJson.Paging(offset, limit);
-        return ManagementRequest<ManagementPage<SharedSecretMetadata>>.Create<ListSharedSecretsEvidence>("infisical.get.v1.shared.secrets",
-            _ => ManagementWire.ListSharedSecrets(offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture)), HttpMethod.Get,
+        return ManagementRequest<ManagementPage<SharedSecretMetadata>>.Create<ListSharedSecretsEvidence>(ManagementDescriptors.SharingOperations.ListShares,
+            _ => ManagementWire.ListSharedSecrets(offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture)),
             "/api/v1/shared-secrets?" + query,
             ProjectWire.Intent(organizationId, null, null, writer => writer.WriteStringValue(query)), null,
-            (wire, _) => wire.Body.Page(organizationId, offset, limit), false);
+            (wire, _) => wire.Body.Page(organizationId, offset, limit));
     }
 
     /// <summary>Builds independent approval intent for the selected sharing inventory page.</summary>
@@ -34,15 +36,15 @@ public static class SharingOperations
 
     /// <summary>Builds share metadata inspection without retrieving the shared value.</summary>
     public static ManagementRequest<SharedSecretMetadata> GetShare(string organizationId, string shareId) =>
-        ManagementRequest<SharedSecretMetadata>.Create<GetSharedSecretByIdEvidence>("infisical.get.v1.shared.secrets.by.id",
-            _ => ManagementWire.GetSharedSecretById(shareId), HttpMethod.Get,
+        ManagementRequest<SharedSecretMetadata>.Create<GetSharedSecretByIdEvidence>(ManagementDescriptors.SharingOperations.GetShare,
+            _ => ManagementWire.GetSharedSecretById(shareId),
             "/api/v1/shared-secrets/" + ManagementJson.Escape(shareId), new(organizationId, resourceId: shareId),
-            null, (wire, _) => wire.Body.Metadata(organizationId, shareId, inspection: true), false);
+            null, (wire, _) => wire.Body.Metadata(organizationId, shareId, inspection: true));
 
     /// <summary>Builds deletion of the exact share; uncertain execution is retained in the caller receipt.</summary>
     public static ManagementRequest<SharedSecretMetadata> DeleteShare(string organizationId, string shareId) =>
-        ManagementRequest<SharedSecretMetadata>.Create<DeleteSharedSecretEvidence>("infisical.delete.v1.shared.secrets.by.id",
-            _ => ManagementWire.DeleteSharedSecret(shareId), HttpMethod.Delete,
+        ManagementRequest<SharedSecretMetadata>.Create<DeleteSharedSecretEvidence>(ManagementDescriptors.SharingOperations.DeleteShare,
+            _ => ManagementWire.DeleteSharedSecret(shareId),
             "/api/v1/shared-secrets/" + ManagementJson.Escape(shareId), new(organizationId, resourceId: shareId),
             null, (wire, _) => wire.Body.Metadata(organizationId, shareId));
 
@@ -91,8 +93,8 @@ public static class SharingOperations
             }
             writer.WriteEndObject();
         }
-        return ManagementRequest<CreatedShare>.Create<CreateSharedSecretEvidence>("infisical.post.v1.shared.secrets",
-            static body => ManagementWire.CreateSharedSecret(body!), HttpMethod.Post, "/api/v1/shared-secrets",
+        return ManagementRequest<CreatedShare>.Create<CreateSharedSecretEvidence>(ManagementDescriptors.SharingOperations.CreateShare,
+            static body => ManagementWire.CreateSharedSecret(body!), "/api/v1/shared-secrets",
             ProjectWire.Intent(organizationId, null, name, Write), Write,
             (wire, custody) => wire.Body.Created(organizationId, custody));
     }
@@ -123,8 +125,8 @@ public static class SharingOperations
             ownedProof?.Use(writer, static (characters, w) => w.WriteString("password", characters));
             writer.WriteEndObject();
         }
-        return ManagementRequest<SharedValue>.Create<AccessSharedSecretEvidence>("infisical.post.v1.shared.secrets.by.id.access",
-            body => ManagementWire.AccessSharedSecret(shareId, body!), HttpMethod.Post,
+        return ManagementRequest<SharedValue>.Create<AccessSharedSecretEvidence>(ManagementDescriptors.SharingOperations.AccessShare,
+            body => ManagementWire.AccessSharedSecret(shareId, body!),
             "/api/v1/shared-secrets/" + ManagementJson.Escape(shareId) + "/access",
             ProjectWire.Intent(organizationId, null, shareId, Write), Write,
             (wire, custody) => wire.Body.Accessed(organizationId, shareId, custody));

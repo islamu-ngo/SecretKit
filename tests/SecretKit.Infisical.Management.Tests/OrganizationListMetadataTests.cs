@@ -32,7 +32,7 @@ public sealed class OrganizationListMetadataTests
             user["publicKey"] = nil ? null : shape == "empty" ? "" : "private-key";
         }
         var result = await Execute(row);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var metadata = result.Value.Items.Single();
         await Assert.That(metadata.LastInvitedAt.IsPresent).IsEqualTo(shape != "absent");
         await Assert.That(metadata.LastInvitedAt.IsNull).IsEqualTo(shape == "null");
@@ -89,7 +89,7 @@ public sealed class OrganizationListMetadataTests
         if (field is "lastInvitedAt" or "lastLoginTime") target[field] = "not-a-date";
         else if (field.EndsWith("Element", StringComparison.Ordinal)) target[field[..^7]] = new JsonArray(123);
         else target[field] = 123;
-        await Assert.That((await Execute(row)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await Execute(row)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     private static JsonObject Row() => JsonNode.Parse(
@@ -114,7 +114,7 @@ public sealed class OrganizationListMetadataTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         using var request = OrganizationMembershipOperations.ListOrganizationMemberships(Org);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, new(Org)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var row = result.Value.Items.Single();
         await Assert.That(row.LastInvitedAt.IsPresent).IsTrue();
         await Assert.That(row.LastInvitedAt.Value).IsEqualTo("2026-10-10T00:00:00Z");

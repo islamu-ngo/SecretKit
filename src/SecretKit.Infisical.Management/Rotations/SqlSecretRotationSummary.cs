@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Rotations;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -46,14 +47,11 @@ public sealed class SqlSecretRotationSummary : IDisposable
         ActiveIndex = value.ActiveIndex.Present ? SqlSecretRotationShared.Number(value.ActiveIndex) : null;
         IsAutoRotationEnabled = value.IsAutoRotationEnabled.Present ? value.IsAutoRotationEnabled.Required : null;
         IsLastRotationManual = value.IsLastRotationManual.Present ? value.IsLastRotationManual.Required : null;
-        HasDescription = value.Description.Present;
-        Description = MembershipWireRow.Optional(value.Description);
-        HasLastRotationJobId = value.LastRotationJobId.Present;
-        LastRotationJobId = MembershipWireRow.Optional(value.LastRotationJobId);
-        HasLastRotationMessage = value.LastRotationMessage.Present;
-        LastRotationMessage = MembershipWireRow.Optional(value.LastRotationMessage);
-        HasNextRotationAt = value.NextRotationAt.Present;
-        NextRotationAt = SqlSecretRotationShared.Timestamp(value.NextRotationAt, false);
+        Description = value.Description.Field(nullable: true);
+        LastRotationJobId = value.LastRotationJobId.Field(nullable: true);
+        LastRotationMessage = value.LastRotationMessage.Field(nullable: true);
+        _ = SqlSecretRotationShared.Timestamp(value.NextRotationAt, false);
+        NextRotationAt = value.NextRotationAt.Field(nullable: true);
         RotateAtUtc = new(value.RotateAtUtc.Required, strictFields: true);
         RotationInterval = SqlSecretRotationShared.Number(value.RotationInterval);
         SecretsMapping = new(value.SecretsMapping.Required, strictFields: true);
@@ -96,22 +94,14 @@ public sealed class SqlSecretRotationSummary : IDisposable
     [JsonIgnore] public bool? IsAutoRotationEnabled { get; }
     /// <summary>Gets the reported manual-rotation flag, or null when omitted.</summary>
     [JsonIgnore] public bool? IsLastRotationManual { get; }
-    /// <summary>Gets whether description was returned, including explicit null.</summary>
-    [JsonIgnore] public bool HasDescription { get; }
-    /// <summary>Gets description text; use HasDescription to distinguish omission from explicit null.</summary>
-    [JsonIgnore] public string? Description { get; }
-    /// <summary>Gets whether a last-job identifier was returned, including explicit null.</summary>
-    [JsonIgnore] public bool HasLastRotationJobId { get; }
+    /// <summary>Gets description text, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> Description { get; }
     /// <summary>Gets the last-job identifier; it does not attribute a previous trigger.</summary>
-    [JsonIgnore] public string? LastRotationJobId { get; }
-    /// <summary>Gets whether a last-message field was returned, including explicit null.</summary>
-    [JsonIgnore] public bool HasLastRotationMessage { get; }
-    /// <summary>Gets the protected native message; use HasLastRotationMessage to distinguish absence.</summary>
-    [JsonIgnore] public string? LastRotationMessage { get; }
-    /// <summary>Gets whether a next-rotation timestamp was returned, including explicit null.</summary>
-    [JsonIgnore] public bool HasNextRotationAt { get; }
-    /// <summary>Gets the reported next timestamp; use HasNextRotationAt to distinguish absence.</summary>
-    [JsonIgnore] public string? NextRotationAt { get; }
+    [JsonIgnore] public ProjectField<string> LastRotationJobId { get; }
+    /// <summary>Gets the protected native message, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> LastRotationMessage { get; }
+    /// <summary>Gets the reported next timestamp, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> NextRotationAt { get; }
     /// <summary>Gets the returned UTC schedule fields.</summary>
     [JsonIgnore] public SqlRotationTime RotateAtUtc { get; }
     /// <summary>Gets the native returned rotation interval, not an SDK schedule.</summary>

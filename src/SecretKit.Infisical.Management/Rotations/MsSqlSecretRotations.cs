@@ -1,3 +1,4 @@
+using SecretKit.Infisical.Management.Internal.Rotations;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -11,16 +12,16 @@ public static class MsSqlSecretRotationOperations
 
     /// <summary>Builds a disposable native rotation inventory request for one project; successful lists own their items.</summary>
     public static ManagementRequest<SqlSecretRotationList> List(string organizationId, string projectId) =>
-        Family.List<ListMicrosoftSQLServerCredentialsRotationsEvidence>(ManagementWire.ListMicrosoftSQLServerCredentialsRotations, organizationId, projectId);
+        Family.List<ListMicrosoftSQLServerCredentialsRotationsEvidence>(ManagementDescriptors.MsSqlSecretRotationOperations.List, ManagementWire.ListMicrosoftSQLServerCredentialsRotations, organizationId, projectId);
 
     /// <summary>Builds exact rotation inspection using the profile-specific address; successful results require disposal.</summary>
     public static ManagementRequest<SqlSecretRotationSummary> Get(string organizationId, InfisicalRotationAddress address) =>
-        Family.Get<GetMicrosoftSQLServerCredentialsRotationEvidence>(ManagementWire.GetMicrosoftSQLServerCredentialsRotation, organizationId, address);
+        Family.Get<GetMicrosoftSQLServerCredentialsRotationEvidence>(ManagementDescriptors.MsSqlSecretRotationOperations.Get, ManagementWire.GetMicrosoftSQLServerCredentialsRotation, organizationId, address);
 
     /// <summary>Builds rotation lookup by name with exact project, environment and path correspondence.</summary>
     public static ManagementRequest<SqlSecretRotationSummary> GetByName(string organizationId, string projectId,
         string environment, string secretPath, string rotationName) =>
-        Family.GetByName<GetMicrosoftSQLServerCredentialsRotationByNameEvidence>(ManagementWire.GetMicrosoftSQLServerCredentialsRotationByName, organizationId, projectId, environment, secretPath, rotationName);
+        Family.GetByName<GetMicrosoftSQLServerCredentialsRotationByNameEvidence>(ManagementDescriptors.MsSqlSecretRotationOperations.GetByName, ManagementWire.GetMicrosoftSQLServerCredentialsRotationByName, organizationId, projectId, environment, secretPath, rotationName);
 
     /// <summary>Builds independent approval intent for the selected native name and coordinates.</summary>
     public static ManagementTarget NameTarget(string organizationId, string projectId, string environment,
@@ -29,7 +30,7 @@ public static class MsSqlSecretRotationOperations
 
     /// <summary>Builds rotation configuration creation; does not create a database connection or execute SQL locally.</summary>
     public static ManagementRequest<SqlSecretRotationSummary> Create(string organizationId, SqlSecretRotationCreation creation) =>
-        Family.Create<CreateMicrosoftSQLServerCredentialsRotationEvidence>(ManagementWire.CreateMicrosoftSQLServerCredentialsRotation, organizationId, creation);
+        Family.Create<CreateMicrosoftSQLServerCredentialsRotationEvidence>(ManagementDescriptors.MsSqlSecretRotationOperations.Create, ManagementWire.CreateMicrosoftSQLServerCredentialsRotation, organizationId, creation);
 
     /// <summary>Builds independent host approval for the complete serialized creation body.</summary>
     public static ManagementTarget CreationTarget(string organizationId, SqlSecretRotationCreation creation) =>
@@ -38,7 +39,7 @@ public static class MsSqlSecretRotationOperations
     /// <summary>Builds rotation configuration update; null fields remain omitted and empty patches remain explicit.</summary>
     public static ManagementRequest<SqlSecretRotationSummary> Update(string organizationId, InfisicalRotationAddress address,
         SqlSecretRotationUpdate update) =>
-        Family.Update<UpdateMicrosoftSQLServerCredentialsRotationEvidence>(ManagementWire.UpdateMicrosoftSQLServerCredentialsRotation, organizationId, address, update);
+        Family.Update<UpdateMicrosoftSQLServerCredentialsRotationEvidence>(ManagementDescriptors.MsSqlSecretRotationOperations.Update, ManagementWire.UpdateMicrosoftSQLServerCredentialsRotation, organizationId, address, update);
 
     /// <summary>Builds independent approval for the exact existing address and complete update body.</summary>
     public static ManagementTarget UpdateTarget(string organizationId, InfisicalRotationAddress address,
@@ -48,7 +49,7 @@ public static class MsSqlSecretRotationOperations
     /// <summary>Configuration deletion flags retain omission/true/false. Revocation effects require native verification.</summary>
     public static ManagementRequest<SqlSecretRotationSummary> Delete(string organizationId, InfisicalRotationAddress address,
         bool? deleteSecrets = null, bool? revokeGeneratedCredentials = null) =>
-        Family.Delete<DeleteMicrosoftSQLServerCredentialsRotationEvidence>(ManagementWire.DeleteMicrosoftSQLServerCredentialsRotation, organizationId, address, deleteSecrets, revokeGeneratedCredentials);
+        Family.Delete<DeleteMicrosoftSQLServerCredentialsRotationEvidence>(ManagementDescriptors.MsSqlSecretRotationOperations.Delete, ManagementWire.DeleteMicrosoftSQLServerCredentialsRotation, organizationId, address, deleteSecrets, revokeGeneratedCredentials);
 
     /// <summary>Builds independent deletion intent preserving omission, true and false for both deletion flags.</summary>
     public static ManagementTarget DeletionTarget(string organizationId, InfisicalRotationAddress address,
@@ -58,17 +59,17 @@ public static class MsSqlSecretRotationOperations
     /// <summary>Builds a receipt-bearing native credential-check request; a 204 acknowledgement does not prove convergence.</summary>
     public static ManagementRequest<SqlCredentialCheckAcknowledgement> CheckCredentials(string organizationId,
         InfisicalRotationAddress address) =>
-        Family.CheckCredentials(organizationId, address);
+        Family.CheckCredentials(ManagementDescriptors.MsSqlSecretRotationOperations.CheckCredentials, ManagementWire.CheckMicrosoftSQLServerCredentialsRotationCredentials, organizationId, address);
 
     /// <summary>Builds generated-credential retrieval; dispose the successful material-bearing result and protect explicit plaintext exports.</summary>
     public static ManagementRequest<SqlGeneratedCredentials> GetGeneratedCredentials(string organizationId,
         InfisicalRotationAddress address) =>
-        Family.GetGeneratedCredentials<GetMicrosoftSQLServerCredentialsRotationGeneratedCredentialsEvidence>(ManagementWire.GetMicrosoftSQLServerCredentialsRotationGeneratedCredentials, organizationId, address);
+        Family.GetGeneratedCredentials<GetMicrosoftSQLServerCredentialsRotationGeneratedCredentialsEvidence>(ManagementDescriptors.MsSqlSecretRotationOperations.GetGeneratedCredentials, ManagementWire.GetMicrosoftSQLServerCredentialsRotationGeneratedCredentials, organizationId, address);
 
     /// <summary>Builds a rotation move to exact selected destination coordinates.</summary>
     public static ManagementRequest<SqlSecretRotationSummary> Move(string organizationId, InfisicalRotationAddress address,
         SqlSecretRotationMove move) =>
-        Family.Move<MoveMicrosoftSQLServerCredentialsRotationEvidence>(ManagementWire.MoveMicrosoftSQLServerCredentialsRotation, organizationId, address, move);
+        Family.Move<MoveMicrosoftSQLServerCredentialsRotationEvidence>(ManagementDescriptors.MsSqlSecretRotationOperations.Move, ManagementWire.MoveMicrosoftSQLServerCredentialsRotation, organizationId, address, move);
 
     /// <summary>Builds independent approval intent binding both source address and complete destination body.</summary>
     public static ManagementTarget MoveTarget(string organizationId, InfisicalRotationAddress address,
@@ -81,9 +82,9 @@ public static class MsSqlSecretRotationOperations
 
     /// <summary>Explicitly Microsoft SQL Server-only projection of the mixed shared catalog.</summary>
     public static ManagementRequest<SqlSecretRotationList> ListMsSqlSubset(string organizationId, string projectId) =>
-        Family.ListSubset(organizationId, projectId);
+        Family.ListSubset(ManagementDescriptors.MsSqlSecretRotationOperations.ListMsSqlSubset, organizationId, projectId);
 
     /// <summary>Builds a profile-only options projection from the mixed catalog; successful results own protected statement templates.</summary>
     public static ManagementRequest<SqlSecretRotationOptions> MsSqlOptionsSubset(string organizationId) =>
-        Family.OptionsSubset(organizationId);
+        Family.OptionsSubset(ManagementDescriptors.MsSqlSecretRotationOperations.MsSqlOptionsSubset, organizationId);
 }

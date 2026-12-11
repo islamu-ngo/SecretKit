@@ -1,4 +1,6 @@
 using System.Text.Json;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -41,100 +43,100 @@ public static class CloudIdentityAuthenticationOperations
 
     /// <summary>Builds a disposable AWS authentication attachment request, not a cloud login.</summary>
     public static ManagementRequest<AwsAuthConfiguration> AttachAwsAuth(string organizationId, string identityId,
-        AwsAuthConfigurationInput input) => Configuration<AttachAwsAuthEvidence, AwsAuthConfiguration>("aws", HttpMethod.Post, identityId,
+        AwsAuthConfigurationInput input) => Configuration<AttachAwsAuthEvidence, AwsAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.AttachAwsAuth, "aws", identityId,
             body => ManagementWire.AttachAwsAuth(identityId, body!),
             AwsAuthConfigurationTarget(organizationId, identityId, input), input.Write,
             wire => new(wire.Require(identityId).IdentityAwsAuth));
     /// <summary>Builds an AWS configuration update preserving omitted fields.</summary>
     public static ManagementRequest<AwsAuthConfiguration> UpdateAwsAuth(string organizationId, string identityId,
-        AwsAuthConfigurationInput input) => Configuration<UpdateAwsAuthEvidence, AwsAuthConfiguration>("aws", HttpMethod.Patch, identityId,
+        AwsAuthConfigurationInput input) => Configuration<UpdateAwsAuthEvidence, AwsAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.UpdateAwsAuth, "aws", identityId,
             body => ManagementWire.UpdateAwsAuth(identityId, body!),
             AwsAuthConfigurationTarget(organizationId, identityId, input, true), input.Write,
             wire => new(wire.Require(identityId).IdentityAwsAuth));
     /// <summary>Builds an AWS configuration metadata lookup for the selected identity.</summary>
     public static ManagementRequest<AwsAuthConfiguration> GetAwsAuth(string organizationId, string identityId) =>
-        Configuration<GetAwsAuthEvidence, AwsAuthConfiguration>("aws", HttpMethod.Get, identityId,
+        Configuration<GetAwsAuthEvidence, AwsAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.GetAwsAuth, "aws", identityId,
             _ => ManagementWire.GetAwsAuth(identityId),
             new(organizationId, resourceId: identityId), null,
             wire => new(wire.Require(identityId).IdentityAwsAuth));
     /// <summary>Builds removal of AWS authentication configuration; retain a receipt during execution.</summary>
     public static ManagementRequest<AwsAuthConfiguration> DeleteAwsAuth(string organizationId, string identityId) =>
-        Configuration<DeleteAwsAuthEvidence, AwsAuthConfiguration>("aws", HttpMethod.Delete, identityId,
+        Configuration<DeleteAwsAuthEvidence, AwsAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.DeleteAwsAuth, "aws", identityId,
             _ => ManagementWire.DeleteAwsAuth(identityId),
             new(organizationId, resourceId: identityId), null,
             wire => new(wire.Require(identityId).IdentityAwsAuth));
 
     /// <summary>Builds Azure authentication attachment with explicit tenant and resource selection.</summary>
     public static ManagementRequest<AzureAuthConfiguration> AttachAzureAuth(string organizationId, string identityId,
-        AzureAuthConfigurationInput input) => Configuration<AttachAzureAuthEvidence, AzureAuthConfiguration>("azure", HttpMethod.Post, identityId,
+        AzureAuthConfigurationInput input) => Configuration<AttachAzureAuthEvidence, AzureAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.AttachAzureAuth, "azure", identityId,
             body => ManagementWire.AttachAzureAuth(identityId, body!),
             AzureAuthConfigurationTarget(organizationId, identityId, input), input.Write,
             wire => new(wire.Require(identityId).IdentityAzureAuth));
     /// <summary>Builds an Azure configuration update; null input fields remain omitted.</summary>
     public static ManagementRequest<AzureAuthConfiguration> UpdateAzureAuth(string organizationId, string identityId,
-        AzureAuthConfigurationInput input) => Configuration<UpdateAzureAuthEvidence, AzureAuthConfiguration>("azure", HttpMethod.Patch, identityId,
+        AzureAuthConfigurationInput input) => Configuration<UpdateAzureAuthEvidence, AzureAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.UpdateAzureAuth, "azure", identityId,
             body => ManagementWire.UpdateAzureAuth(identityId, body!),
             AzureAuthConfigurationTarget(organizationId, identityId, input, true), input.Write,
             wire => new(wire.Require(identityId).IdentityAzureAuth));
     /// <summary>Builds an Azure configuration metadata lookup, not permission validation.</summary>
     public static ManagementRequest<AzureAuthConfiguration> GetAzureAuth(string organizationId, string identityId) =>
-        Configuration<GetAzureAuthEvidence, AzureAuthConfiguration>("azure", HttpMethod.Get, identityId,
+        Configuration<GetAzureAuthEvidence, AzureAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.GetAzureAuth, "azure", identityId,
             _ => ManagementWire.GetAzureAuth(identityId),
             new(organizationId, resourceId: identityId), null,
             wire => new(wire.Require(identityId).IdentityAzureAuth));
     /// <summary>Builds removal of the selected identity's Azure authentication configuration.</summary>
     public static ManagementRequest<AzureAuthConfiguration> DeleteAzureAuth(string organizationId, string identityId) =>
-        Configuration<DeleteAzureAuthEvidence, AzureAuthConfiguration>("azure", HttpMethod.Delete, identityId,
+        Configuration<DeleteAzureAuthEvidence, AzureAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.DeleteAzureAuth, "azure", identityId,
             _ => ManagementWire.DeleteAzureAuth(identityId),
             new(organizationId, resourceId: identityId), null,
             wire => new(wire.Require(identityId).IdentityAzureAuth));
 
     /// <summary>Builds GCP authentication attachment with an explicit configuration type.</summary>
     public static ManagementRequest<GcpAuthConfiguration> AttachGcpAuth(string organizationId, string identityId,
-        GcpAuthConfigurationInput input) => Configuration<AttachGcpAuthEvidence, GcpAuthConfiguration>("gcp", HttpMethod.Post, identityId,
+        GcpAuthConfigurationInput input) => Configuration<AttachGcpAuthEvidence, GcpAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.AttachGcpAuth, "gcp", identityId,
             body => ManagementWire.AttachGcpAuth(identityId, body!),
             GcpAuthConfigurationTarget(organizationId, identityId, input), input.Write,
             wire => new(wire.Require(identityId).IdentityGcpAuth));
     /// <summary>Builds a GCP configuration update without inferring omitted settings.</summary>
     public static ManagementRequest<GcpAuthConfiguration> UpdateGcpAuth(string organizationId, string identityId,
-        GcpAuthConfigurationInput input) => Configuration<UpdateGcpAuthEvidence, GcpAuthConfiguration>("gcp", HttpMethod.Patch, identityId,
+        GcpAuthConfigurationInput input) => Configuration<UpdateGcpAuthEvidence, GcpAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.UpdateGcpAuth, "gcp", identityId,
             body => ManagementWire.UpdateGcpAuth(identityId, body!),
             GcpAuthConfigurationTarget(organizationId, identityId, input, true), input.Write,
             wire => new(wire.Require(identityId).IdentityGcpAuth));
     /// <summary>Builds a GCP configuration metadata lookup for one identity.</summary>
     public static ManagementRequest<GcpAuthConfiguration> GetGcpAuth(string organizationId, string identityId) =>
-        Configuration<GetGcpAuthEvidence, GcpAuthConfiguration>("gcp", HttpMethod.Get, identityId,
+        Configuration<GetGcpAuthEvidence, GcpAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.GetGcpAuth, "gcp", identityId,
             _ => ManagementWire.GetGcpAuth(identityId),
             new(organizationId, resourceId: identityId), null,
             wire => new(wire.Require(identityId).IdentityGcpAuth));
     /// <summary>Builds removal of the selected GCP authentication configuration.</summary>
     public static ManagementRequest<GcpAuthConfiguration> DeleteGcpAuth(string organizationId, string identityId) =>
-        Configuration<DeleteGcpAuthEvidence, GcpAuthConfiguration>("gcp", HttpMethod.Delete, identityId,
+        Configuration<DeleteGcpAuthEvidence, GcpAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.DeleteGcpAuth, "gcp", identityId,
             _ => ManagementWire.DeleteGcpAuth(identityId),
             new(organizationId, resourceId: identityId), null,
             wire => new(wire.Require(identityId).IdentityGcpAuth));
 
     /// <summary>Builds AliCloud authentication attachment with selected allowed ARNs.</summary>
     public static ManagementRequest<AliCloudAuthConfiguration> AttachAliCloudAuth(string organizationId, string identityId,
-        AliCloudAuthConfigurationInput input) => Configuration<AttachAlicloudAuthEvidence, AliCloudAuthConfiguration>("alicloud", HttpMethod.Post, identityId,
+        AliCloudAuthConfigurationInput input) => Configuration<AttachAlicloudAuthEvidence, AliCloudAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.AttachAliCloudAuth, "alicloud", identityId,
             body => ManagementWire.AttachAlicloudAuth(identityId, body!),
             AliCloudAuthConfigurationTarget(organizationId, identityId, input), input.Write,
             wire => new(wire.Require(identityId).IdentityAliCloudAuth));
     /// <summary>Builds an AliCloud configuration update retaining required allowed ARNs.</summary>
     public static ManagementRequest<AliCloudAuthConfiguration> UpdateAliCloudAuth(string organizationId, string identityId,
-        AliCloudAuthConfigurationInput input) => Configuration<UpdateAlicloudAuthEvidence, AliCloudAuthConfiguration>("alicloud", HttpMethod.Patch, identityId,
+        AliCloudAuthConfigurationInput input) => Configuration<UpdateAlicloudAuthEvidence, AliCloudAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.UpdateAliCloudAuth, "alicloud", identityId,
             body => ManagementWire.UpdateAlicloudAuth(identityId, body!),
             AliCloudAuthConfigurationTarget(organizationId, identityId, input, true), input.Write,
             wire => new(wire.Require(identityId).IdentityAliCloudAuth));
     /// <summary>Builds an AliCloud configuration metadata lookup, not a credential probe.</summary>
     public static ManagementRequest<AliCloudAuthConfiguration> GetAliCloudAuth(string organizationId, string identityId) =>
-        Configuration<GetAlicloudAuthEvidence, AliCloudAuthConfiguration>("alicloud", HttpMethod.Get, identityId,
+        Configuration<GetAlicloudAuthEvidence, AliCloudAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.GetAliCloudAuth, "alicloud", identityId,
             _ => ManagementWire.GetAlicloudAuth(identityId),
             new(organizationId, resourceId: identityId), null,
             wire => new(wire.Require(identityId).IdentityAliCloudAuth));
     /// <summary>Builds removal of the selected AliCloud authentication configuration.</summary>
     public static ManagementRequest<AliCloudAuthConfiguration> DeleteAliCloudAuth(string organizationId, string identityId) =>
-        Configuration<DeleteAlicloudAuthEvidence, AliCloudAuthConfiguration>("alicloud", HttpMethod.Delete, identityId,
+        Configuration<DeleteAlicloudAuthEvidence, AliCloudAuthConfiguration>(ManagementDescriptors.CloudIdentityAuthenticationOperations.DeleteAliCloudAuth, "alicloud", identityId,
             _ => ManagementWire.DeleteAlicloudAuth(identityId),
             new(organizationId, resourceId: identityId), null,
             wire => new(wire.Require(identityId).IdentityAliCloudAuth));
@@ -142,12 +144,11 @@ public static class CloudIdentityAuthenticationOperations
     private static ManagementTarget Intent(string organizationId, string identityId, string strategy, bool update,
         Action<Utf8JsonWriter> fields) => AuthenticationJson.Intent(organizationId, identityId,
             (update ? "patch-" : "attach-") + strategy, writer => Write(writer, fields));
-    private static ManagementRequest<T> Configuration<TWire, T>(string strategy, HttpMethod method, string identityId,
+    private static ManagementRequest<T> Configuration<TWire, T>(ManagementDescriptor<T, TWire> descriptor, string strategy, string identityId,
         Func<HttpContent?, HttpRequestMessage> build, ManagementTarget target, Action<Utf8JsonWriter>? fields,
         Func<TWire, T> project) where TWire : class, IWireResponse where T : notnull =>
-        ManagementRequest<T>.Create<TWire>($"infisical.{method.Method.ToLowerInvariant()}.v1.auth.{strategy}.auth.identities.by.identityId",
-            build, method, $"/api/v1/auth/{strategy}-auth/identities/" + ManagementJson.Escape(identityId), target,
-            fields is null ? null : writer => Write(writer, fields), (wire, _) => project(wire), mutation: method != HttpMethod.Get);
+        ManagementRequest<T>.Create<TWire>(descriptor, build, $"/api/v1/auth/{strategy}-auth/identities/" + ManagementJson.Escape(identityId), target,
+            fields is null ? null : writer => Write(writer, fields), (wire, _) => project(wire));
     private static void Write(Utf8JsonWriter writer, Action<Utf8JsonWriter> fields)
     {
         writer.WriteStartObject();

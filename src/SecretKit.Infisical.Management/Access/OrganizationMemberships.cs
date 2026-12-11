@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Projects;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -33,7 +35,7 @@ public sealed class OrganizationMembershipSummary
         {
             MembershipWireRow user = value.User.Required;
             string id = user.Id.Required;
-            if (UserId is not null && UserId != id) throw new ManagementContractException(SecretStatus.Invalid);
+            if (UserId is not null && UserId != id) throw new ManagementContractException(SecretErrorCode.Invalid);
             User = new OrganizationMembershipUser(user);
         }
     }
@@ -114,10 +116,10 @@ public static class OrganizationMembershipOperations
     /// <summary>The native endpoint is unpaginated; oversized collections fail closed, never truncate.</summary>
     public static ManagementRequest<ManagementPage<OrganizationMembershipSummary>> ListOrganizationMemberships(
         string organizationId) =>
-        ManagementRequest<ManagementPage<OrganizationMembershipSummary>>.Create<ListOrgMembershipsEvidence>("infisical.get.v2.organizations.by.organizationId.memberships",
-            _ => ManagementWire.ListOrgMemberships(organizationId), HttpMethod.Get,
+        ManagementRequest<ManagementPage<OrganizationMembershipSummary>>.Create<ListOrgMembershipsEvidence>(ManagementDescriptors.OrganizationMembershipOperations.ListOrganizationMemberships,
+            _ => ManagementWire.ListOrgMemberships(organizationId),
             MembershipPath(organizationId), new(organizationId), null,
-            (wire, _) => wire.Body.Page(value => new OrganizationMembershipSummary(value, organizationId)), mutation: false);
+            (wire, _) => wire.Body.Page(value => new OrganizationMembershipSummary(value, organizationId)));
 
     /// <summary>Builds a membership change; null omits each field and empty metadata is explicit.</summary>
     public static ManagementRequest<OrganizationMembershipSummary> UpdateOrganizationMembership(
@@ -150,9 +152,8 @@ public static class OrganizationMembershipOperations
             }
             writer.WriteEndObject();
         }
-        return ManagementRequest<OrganizationMembershipSummary>.Create<UpdateOrgMembershipEvidence>("infisical.patch.v2.organizations.by.organizationId.memberships.by.membershipId",
-            body => ManagementWire.UpdateOrgMembership(organizationId, membershipId, body!),
-            HttpMethod.Patch, MembershipPath(organizationId, membershipId),
+        return ManagementRequest<OrganizationMembershipSummary>.Create<UpdateOrgMembershipEvidence>(ManagementDescriptors.OrganizationMembershipOperations.UpdateOrganizationMembership,
+            body => ManagementWire.UpdateOrgMembership(organizationId, membershipId, body!), MembershipPath(organizationId, membershipId),
             ProjectWire.Intent(organizationId, null, membershipId, Write), Write,
             (wire, _) => wire.Body.Single(value => new OrganizationMembershipSummary(value, organizationId, membershipId)));
     }
@@ -170,9 +171,8 @@ public static class OrganizationMembershipOperations
         string organizationId, string membershipId)
     {
         ManagementJson.Text(membershipId);
-        return ManagementRequest<OrganizationMembershipSummary>.Create<DeleteOrgMembershipEvidence>("infisical.delete.v2.organizations.by.organizationId.memberships.by.membershipId",
-            _ => ManagementWire.DeleteOrgMembership(organizationId, membershipId),
-            HttpMethod.Delete, MembershipPath(organizationId, membershipId),
+        return ManagementRequest<OrganizationMembershipSummary>.Create<DeleteOrgMembershipEvidence>(ManagementDescriptors.OrganizationMembershipOperations.DeleteOrganizationMembership,
+            _ => ManagementWire.DeleteOrgMembership(organizationId, membershipId), MembershipPath(organizationId, membershipId),
             new(organizationId, resourceId: membershipId), null,
             (wire, _) => wire.Body.Single(value => new OrganizationMembershipSummary(value, organizationId, membershipId)));
     }

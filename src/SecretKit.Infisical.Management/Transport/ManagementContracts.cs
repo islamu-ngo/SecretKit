@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
@@ -59,36 +60,45 @@ public sealed class ManagementRequest<T> : IDisposable where T : notnull
     internal ValueTask<T> ReadAsync(HttpResponseMessage response, int maximumResponseBytes,
         CancellationToken cancellationToken) => _read(response, maximumResponseBytes, cancellationToken);
 
-    internal static ManagementRequest<T> Create<TWire>(string operationId,
-        Func<HttpContent?, HttpRequestMessage> build, HttpMethod method, string path,
+    internal static ManagementRequest<T> Create<TWire>(ManagementDescriptor<T, TWire> descriptor,
+        Func<HttpContent?, HttpRequestMessage> build, string path,
         ManagementTarget target, Action<Utf8JsonWriter>? writeBody,
-        Func<TWire, WireMaterialScope, T> project, bool mutation = true, string[]? repeatedQueryKeys = null,
-        JsonConverter<TWire>? reader = null)
-        where TWire : class, IWireResponse =>
-        new(operationId, (body, _) => Task.FromResult(build(body)), method, path, target, writeBody,
+        Func<TWire, WireMaterialScope, T> project, JsonConverter<TWire>? reader = null)
+        where TWire : class, IWireResponse
+    {
+        descriptor.VerifyRoute(path);
+        if (descriptor.ReadPolicy == ManagementDescriptorReadPolicy.NoContent)
+            throw new InvalidOperationException("The operation requires a no-content projection.");
+        return new(descriptor.GrantOperationId, (body, _) => Task.FromResult(build(body)), descriptor.Method, path, target, writeBody,
             async (response, maximum, token) =>
             {
                 using var scope = new WireMaterialScope(32);
                 if (reader is not null) scope.Options.Converters.Add(reader);
                 var context = InfisicalManagementJsonContext.WithCustody(scope);
                 var metadata = (JsonTypeInfo<TWire>)context.GetTypeInfo(typeof(TWire))!;
-                TWire? wire = mutation
+                TWire? wire = descriptor.ReadPolicy == ManagementDescriptorReadPolicy.Acknowledgement
                     ? await WireMaterialScope.ReadAcknowledgementAsync(response, maximum, metadata, token).ConfigureAwait(false)
                     : await WireMaterialScope.ReadAsync(response, maximum, metadata, token).ConfigureAwait(false);
-                if (wire is null) throw new ManagementContractException(SecretStatus.Unknown);
+                if (wire is null) throw new ManagementContractException(SecretErrorCode.Unknown);
                 // A projection transfers only material owned by its completed result.
                 // It must dispose that result if a later projection step fails.
                 return project(wire, scope);
-            }, TWire.SuccessStatus, mutation, repeatedQueryKeys);
+            }, descriptor.SuccessStatus, descriptor.IsMutation, descriptor.RepeatedQueryKeys.ToArray());
+    }
 
-    internal static ManagementRequest<T> CreateNoContent<TWire>(string operationId,
-        Func<HttpRequestMessage> build, HttpMethod method, string path, ManagementTarget target,
-        Func<T> project) where TWire : class, IWireResponse =>
-        new(operationId, (_, _) => Task.FromResult(build()), method, path, target, null,
-            (response, _, _) => (int)response.StatusCode == TWire.SuccessStatus
+    internal static ManagementRequest<T> CreateNoContent<TWire>(ManagementDescriptor<T, TWire> descriptor,
+        Func<HttpRequestMessage> build, string path, ManagementTarget target,
+        Func<T> project) where TWire : class, IWireResponse
+    {
+        descriptor.VerifyRoute(path);
+        if (descriptor.ReadPolicy != ManagementDescriptorReadPolicy.NoContent)
+            throw new InvalidOperationException("The operation requires a response body projection.");
+        return new(descriptor.GrantOperationId, (_, _) => Task.FromResult(build()), descriptor.Method, path, target, null,
+            (response, _, _) => (int)response.StatusCode == descriptor.SuccessStatus
                 ? ValueTask.FromResult(project())
-                : throw new ManagementContractException(SecretStatus.Unknown),
-            TWire.SuccessStatus, true, null);
+                : throw new ManagementContractException(SecretErrorCode.Unknown),
+            descriptor.SuccessStatus, descriptor.IsMutation, descriptor.RepeatedQueryKeys.ToArray());
+    }
 
 
     internal byte[]? CopyBody(int maximum = int.MaxValue)
@@ -127,7 +137,7 @@ public sealed class ManagementPage<T> where T : notnull
         T[] copy = items.Take(1001).ToArray();
         if (copy.Length > 1000)
         {
-            throw new ManagementContractException(SecretStatus.Unknown);
+            throw new ManagementContractException(SecretErrorCode.Unknown);
         }
         Items = Array.AsReadOnly(copy);
         IsComplete = isComplete;
@@ -142,191 +152,4 @@ public sealed class ManagementPage<T> where T : notnull
     public int? NextOffset { get; }
     /// <summary>Returns a marker without disclosing page contents.</summary>
     public override string ToString() => "[ManagementPage]";
-}
-
-internal sealed class ManagementContractException(SecretStatus status) : Exception("Invalid management response.")
-{
-    internal SecretStatus Status { get; } = status;
-}
-
-internal static class ManagementJson
-{
-    internal const int BodyBudget = 64 * 1024;
-
-    // Serialization uses one pooled, bounded writer whose storage is zeroed before release;
-    // only the exact returned copy (owned and cleared by its caller) leaves this method.
-    internal static byte[] Serialize(Action<Utf8JsonWriter> write, string subject)
-    {
-        using var buffer = new BoundedRequestBuffer(BodyBudget);
-        WriteBounded(buffer, write, subject);
-        return buffer.ToArray();
-    }
-
-    // The canonical bounded body is hashed in place, so intent material never leaves pooled storage.
-    internal static string IntentFingerprint(Action<Utf8JsonWriter> write, string subject = "management intent")
-    {
-        using var buffer = new BoundedRequestBuffer(BodyBudget);
-        WriteBounded(buffer, write, subject);
-        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
-        SHA256.HashData(buffer.WrittenSpan, digest);
-        return Convert.ToHexString(digest);
-    }
-
-    private static void WriteBounded(IBufferWriter<byte> buffer, Action<Utf8JsonWriter> write, string subject)
-    {
-        try
-        {
-            using var writer = new Utf8JsonWriter(buffer);
-            write(writer);
-        }
-        catch (RequestBodyBudgetExceededException)
-        {
-            throw new ArgumentException($"The {subject} input exceeds its byte budget.");
-        }
-        catch (Exception error) when (error is NotSupportedException or JsonException)
-        {
-            throw new ArgumentException("Invalid protected management input.");
-        }
-    }
-
-    internal static void Text(string value, int maximum = 1024)
-    {
-        if (string.IsNullOrWhiteSpace(value) || value.Length > maximum ||
-            value is "." or ".." || value.Any(char.IsControl))
-        {
-            throw new ArgumentException("Invalid protected management input.");
-        }
-    }
-
-    internal static string Escape(string value)
-    {
-        Text(value);
-        return Uri.EscapeDataString(value);
-    }
-
-    internal static string UuidInput(string value)
-    {
-        if (value is not { Length: 36 } || !Guid.TryParseExact(value, "D", out _))
-            throw new ArgumentException("Invalid management UUID coordinate.");
-        return value;
-    }
-
-    internal static JsonElement Object(JsonElement value, string field)
-    {
-        if (value.ValueKind != JsonValueKind.Object ||
-            !value.TryGetProperty(field, out JsonElement child) || child.ValueKind != JsonValueKind.Object)
-        {
-            throw new ManagementContractException(SecretStatus.Unknown);
-        }
-        return child;
-    }
-
-    internal static string Required(JsonElement value, string field)
-    {
-        string? result = Optional(value, field);
-        return result ?? throw new ManagementContractException(SecretStatus.Unknown);
-    }
-
-    internal static string? Optional(JsonElement value, string field, bool nullable = true)
-    {
-        if (value.ValueKind != JsonValueKind.Object)
-        {
-            throw new ManagementContractException(SecretStatus.Unknown);
-        }
-        if (!value.TryGetProperty(field, out JsonElement child))
-        {
-            return null;
-        }
-        if (child.ValueKind == JsonValueKind.Null && nullable) return null;
-        if (child.ValueKind != JsonValueKind.String)
-        {
-            throw new ManagementContractException(SecretStatus.Unknown);
-        }
-        string result = child.GetString()!;
-        if (result.Length > 16384)
-        {
-            throw new ManagementContractException(SecretStatus.Unknown);
-        }
-        return result;
-    }
-
-    internal static string Nonempty(JsonElement value, string field)
-    {
-        string result = Required(value, field);
-        return result.Length > 0 ? result : throw new ManagementContractException(SecretStatus.Unknown);
-    }
-
-    internal static double Number(JsonElement value, string field)
-    {
-        if (!value.TryGetProperty(field, out JsonElement child) || child.ValueKind != JsonValueKind.Number ||
-            !child.TryGetDouble(out double result) || !double.IsFinite(result))
-            throw new ManagementContractException(SecretStatus.Unknown);
-        return result;
-    }
-
-    internal static string? Timestamp(JsonElement value, string field, bool required)
-    {
-        string? text = required ? Required(value, field) : Optional(value, field);
-        if (text is not null && !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
-            DateTimeStyles.RoundtripKind, out _)) throw new ManagementContractException(SecretStatus.Unknown);
-        return text;
-    }
-
-    internal static string? RequiredNullableString(JsonElement value, string field)
-    {
-        if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(field, out _))
-            throw new ManagementContractException(SecretStatus.Unknown);
-        return Optional(value, field);
-    }
-
-    internal static bool Boolean(JsonElement value, string field)
-    {
-        if (!value.TryGetProperty(field, out JsonElement child) ||
-            child.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-        {
-            throw new ManagementContractException(SecretStatus.Unknown);
-        }
-        return child.GetBoolean();
-    }
-
-    internal static int Integer(JsonElement value, string field)
-    {
-        if (!value.TryGetProperty(field, out JsonElement child) || !child.TryGetInt32(out int result))
-        {
-            throw new ManagementContractException(SecretStatus.Unknown);
-        }
-        return result;
-    }
-
-    internal static void RequireEqual(JsonElement value, string field, string expected)
-    {
-        if (!string.Equals(Required(value, field), expected, StringComparison.Ordinal))
-        {
-            throw new ManagementContractException(SecretStatus.Invalid);
-        }
-    }
-
-    internal static JsonElement.ArrayEnumerator Array(JsonElement value, string? field = null)
-    {
-        JsonElement array = value;
-        if (field is not null && (value.ValueKind != JsonValueKind.Object ||
-            !value.TryGetProperty(field, out array)))
-        {
-            throw new ManagementContractException(SecretStatus.Unknown);
-        }
-        if (array.ValueKind != JsonValueKind.Array || array.GetArrayLength() > 1000)
-        {
-            throw new ManagementContractException(SecretStatus.Unknown);
-        }
-        return array.EnumerateArray();
-    }
-
-    internal static string Paging(int offset, int limit)
-    {
-        if (offset is < 0 or > 1000000 || limit is < 1 or > 100)
-        {
-            throw new ArgumentException("Invalid management page budget.");
-        }
-        return $"offset={offset.ToString(CultureInfo.InvariantCulture)}&limit={limit.ToString(CultureInfo.InvariantCulture)}";
-    }
 }

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 using SecretKit.Internal;
 
@@ -60,7 +61,7 @@ public sealed class CloudIdentityAuthenticationTests
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.Observed).IsTrue();
         await Assert.That(wire.Method).IsEqualTo(method);
         await Assert.That(wire.Path).IsEqualTo($"/api/v1/auth/{strategy}-auth/identities/{IdentityId}");
@@ -77,7 +78,7 @@ public sealed class CloudIdentityAuthenticationTests
             var malformedReceipt = request.IsMutation ? malformedClient.CreateReceipt(request) : null;
             var malformed = await malformedClient.ExecuteAsync(request, malformedAuthority,
                 malformedAuthority.IssueGrant(request.OperationId, target), malformedReceipt);
-            await Assert.That(malformed.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(malformed.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             if (malformedReceipt is not null)
                 await Assert.That(malformedReceipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         }
@@ -90,7 +91,7 @@ public sealed class CloudIdentityAuthenticationTests
         var uuidReceipt = request.IsMutation ? uuidClient.CreateReceipt(request) : null;
         var uuidResult = await uuidClient.ExecuteAsync(request, uuidAuthority,
             uuidAuthority.IssueGrant(request.OperationId, target), uuidReceipt);
-        await Assert.That(uuidResult.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(uuidResult.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         if (uuidReceipt is not null)
             await Assert.That(uuidReceipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
@@ -144,20 +145,20 @@ public sealed class CloudIdentityAuthenticationTests
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, target), receipt);
             await Assert.That(wire.Observed).IsTrue();
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             if (receipt is not null)
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         }
     }
 
     [Test]
-    [Arguments("root-extra", SecretStatus.Unknown)]
-    [Arguments("row-extra", SecretStatus.Unknown)]
-    [Arguments("createdAt-kind", SecretStatus.Unknown)]
-    [Arguments("updatedAt-missing", SecretStatus.Unknown)]
-    [Arguments("createdAt-format", SecretStatus.Invalid)]
-    [Arguments("number-kind", SecretStatus.Invalid)]
-    public async Task ForeignCloudIdentityOnlyWinsAfterClosureAndTimestampStringPresence(string defect, SecretStatus expected)
+    [Arguments("root-extra", SecretErrorCategory.Unknown)]
+    [Arguments("row-extra", SecretErrorCategory.Unknown)]
+    [Arguments("createdAt-kind", SecretErrorCategory.Unknown)]
+    [Arguments("updatedAt-missing", SecretErrorCategory.Unknown)]
+    [Arguments("createdAt-format", SecretErrorCategory.Invalid)]
+    [Arguments("number-kind", SecretErrorCategory.Invalid)]
+    public async Task ForeignCloudIdentityOnlyWinsAfterClosureAndTimestampStringPresence(string defect, SecretErrorCategory? expected)
     {
         var root = JsonNode.Parse(Response("aws"))!.AsObject();
         var row = root["identityAwsAuth"]!.AsObject();
@@ -178,7 +179,7 @@ public sealed class CloudIdentityAuthenticationTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, Approved("aws", "GET")));
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -194,10 +195,7 @@ public sealed class CloudIdentityAuthenticationTests
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
-        using var request = ManagementRequest<GetAwsAuthResult>.Create<GetAwsAuthResult>(
-            "infisical.get.v1.auth.aws.auth.identities.by.identityId", _ => ManagementWire.GetAwsAuth(IdentityId),
-            HttpMethod.Get, $"/api/v1/auth/aws-auth/identities/{IdentityId}",
-            new("org", resourceId: IdentityId), null, static (wire, _) => wire, mutation: false);
+        using var request = CloudIdentityAuthenticationOperations.GetAwsAuth("org", IdentityId);
 
         if (!accepted)
         {
@@ -207,7 +205,7 @@ public sealed class CloudIdentityAuthenticationTests
         }
 
         var result = await request.ReadAsync(response, 1024 * 1024, CancellationToken.None);
-        await Assert.That(result.IdentityAwsAuth.AccessTokenTrustedIps.Value.Value.GetRawText()).IsEqualTo(ips);
+        await Assert.That(result.AccessTokenTrustedIps.Value.GetRawText()).IsEqualTo(ips);
     }
 
     [Test]
@@ -225,7 +223,7 @@ public sealed class CloudIdentityAuthenticationTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             new("org", resourceId: identity)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -459,7 +457,7 @@ public sealed class CloudIdentityAuthenticationTests
     {
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
 

@@ -28,17 +28,17 @@ public sealed class RoleChangeTests
         var authority = Authority(client, route);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, Grant(authority, route), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Id).IsEqualTo(Role);
         await Assert.That(result.Value.Slug).IsEqualTo(Slug);
-        await Assert.That(result.Value.IncludesPermissions).IsTrue();
+        await Assert.That(result.Value.Permissions is not null).IsTrue();
         await Assert.That(result.Value.Permissions![0].Action.IsScalar).IsFalse();
         await Assert.That(result.Value.Permissions[0].Action.Values.Count).IsEqualTo(2);
         await Assert.That(result.Value.Permissions[0].Subject!.Values[0])
             .IsEqualTo(route < 2 ? "app-connections" : "secrets");
         await Assert.That(result.Value.Permissions[0].Inverted).IsTrue();
-        await Assert.That(result.Value.Permissions[0].HasConditions).IsTrue();
-        await Assert.That(result.Value.Permissions[0].IncludesConditionValues).IsTrue();
+        await Assert.That(result.Value.Permissions[0].Conditions.IsPresent).IsTrue();
+        await Assert.That(result.Value.Permissions[0].Conditions.IsPresent && !result.Value.Permissions[0].Conditions.IsNull).IsTrue();
         await Assert.That(wire.State["name"]!.GetValue<string>()).IsEqualTo("Reviewed role");
         await Assert.That(wire.State["slug"]!.GetValue<string>()).IsEqualTo(Slug);
         await Assert.That(wire.State["description"]!.GetValue<string>()).IsEqualTo("Reviewed description");
@@ -59,8 +59,8 @@ public sealed class RoleChangeTests
         }
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(wire.Revision).IsEqualTo(1);
-        await Assert.That((await client.ExecuteAsync(request, authority, Grant(authority, route), receipt)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ExecuteAsync(request, authority, Grant(authority, route), receipt)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Revision).IsEqualTo(1);
     }
 
@@ -88,7 +88,7 @@ public sealed class RoleChangeTests
                 : ProjectTarget(route, new(name: "Description choice", slug: Slug, description: description, permissions: []));
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(Operation(route), target), client.CreateReceipt(request));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(wire.State["permissions"]!.AsArray().Count).IsEqualTo(0);
             await Assert.That(wire.LastBody!.ContainsKey("description")).IsEqualTo(choice != 0);
             if (choice == 1) await Assert.That(wire.State["description"]).IsNull();
@@ -114,7 +114,7 @@ public sealed class RoleChangeTests
         var authority = Authority(client, route);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(Operation(route), target),
             client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.State["description"]!.GetValue<string>()).IsEqualTo("original-private");
         await Assert.That(wire.State["permissions"]!.AsArray().Count).IsEqualTo(1);
         await Assert.That(wire.State["slug"]!.GetValue<string>()).IsEqualTo(Slug);
@@ -162,7 +162,7 @@ public sealed class RoleChangeTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, defect == "missing" ? null :
             issuer.IssueGrant(defect == "operation" ? "other" : Operation(route), target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Revision).IsEqualTo(0);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -186,7 +186,7 @@ public sealed class RoleChangeTests
         var authority = Authority(client, route);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, Grant(authority, route), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.Revision).IsEqualTo(1);
     }
@@ -205,7 +205,7 @@ public sealed class RoleChangeTests
         using var request = Request(route);
         var wire = new Wire(route) { Missing = field };
         var result = await Execute(request, route, wire);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(wire.Revision).IsEqualTo(1);
     }
 
@@ -234,8 +234,8 @@ public sealed class RoleChangeTests
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.Revision).IsEqualTo(afterCommit ? 1 : 0);
         if (afterCommit) await Assert.That(wire.State["name"]!.GetValue<string>()).IsEqualTo("Reviewed role");
-        await Assert.That((await client.ExecuteAsync(request, authority, Grant(authority, route), receipt)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ExecuteAsync(request, authority, Grant(authority, route), receipt)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -259,11 +259,11 @@ public sealed class RoleChangeTests
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         var result = await client.ExecuteAsync(request, authority, Grant(authority, route), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(wire.State["name"]!.GetValue<string>()).IsEqualTo("Reviewed role");
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await client.ExecuteAsync(request, authority, Grant(authority, route), receipt)).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ExecuteAsync(request, authority, Grant(authority, route), receipt)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Revision).IsEqualTo(1);
     }
 
@@ -285,7 +285,7 @@ public sealed class RoleChangeTests
         foreach (ManagementReceipt foreign in new[] { client.CreateReceipt(otherRequest), otherClient.CreateReceipt(request) })
         {
             var result = await client.ExecuteAsync(request, authority, Grant(authority, route), foreign);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(foreign.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         }
         await Assert.That(tokens.Acquired).IsFalse();
@@ -311,8 +311,8 @@ public sealed class RoleChangeTests
         await tokens.BothEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         tokens.Release.TrySetResult();
         var results = await Task.WhenAll(first, second);
-        await Assert.That(results.Count(r => r.Status == SecretStatus.Success)).IsEqualTo(1);
-        await Assert.That(results.Count(r => r.Status == SecretStatus.Invalid)).IsEqualTo(1);
+        await Assert.That(results.Count(r => r.IsSuccess)).IsEqualTo(1);
+        await Assert.That(results.Count(r => r.Error?.Category == SecretErrorCategory.Invalid)).IsEqualTo(1);
         await Assert.That(wire.Revision).IsEqualTo(1);
     }
 
@@ -336,7 +336,7 @@ public sealed class RoleChangeTests
         var authority = Authority(client, 0);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(Operation(0), target),
             client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.State["permissions"]![0]!["action"]![0]!.GetValue<string>()).IsEqualTo("connect");
         await Assert.That(wire.State["permissions"]![0]!["conditions"]!["connectionId"]!["$in"]![0]!.GetValue<string>())
             .IsEqualTo("original-private");
@@ -403,7 +403,7 @@ public sealed class RoleChangeTests
         var authority = Authority(client, route);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(Operation(route), ProjectTarget(route, change)), client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         JsonNode entry = wire.State["permissions"]![0]!["conditions"]!["metadata"]!["$elemMatch"]!;
         await Assert.That(entry["key"]!["$eq"]!.GetValue<string>()).IsEqualTo("owner");
         await Assert.That(entry["key"]!["$ne"]!.GetValue<string>()).IsEqualTo("public");
@@ -462,7 +462,7 @@ public sealed class RoleChangeTests
             var result = await client.ExecuteAsync(route == 0 ? orgRequest : projectRequest, authority,
                 authority.IssueGrant(Operation(route), route == 0 ? OrganizationTarget(route, orgChange) :
                     ProjectTarget(route, projectChange)), client.CreateReceipt(route == 0 ? orgRequest : projectRequest));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             string[] subjects = wire.State["permissions"]!.AsArray().Select(p => p!["subject"]!.GetValue<string>()).ToArray();
             string[] expected = (route == 0
                 ? "workspace project role sub-organization member settings incident-contact sso scim github-org-sync github-org-sync-manual ldap groups secret-scanning billing identity kms audit-logs project-templates app-connections organization-admin-console secret-share kmip machine-identity-auth-template gateway gateway-pool relay kmip-server email-domains certificate-manager honey-tokens oauth-clients secrets-management-insights"
@@ -504,7 +504,7 @@ public sealed class RoleChangeTests
         var authority = Authority(client, 2);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(Operation(2), ProjectTarget(2, change)), client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var conditions = wire.State["permissions"]![0]!["conditions"]!.AsObject();
         await Assert.That(conditions.Count).IsEqualTo(1);
         var clause = conditions.First().Value!.AsObject();

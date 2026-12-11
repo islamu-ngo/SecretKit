@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Identities;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -339,7 +340,7 @@ public sealed class AuthenticationDateTimeTests
                     await Assert.That(wire.Observed).IsTrue();
                     await Assert.That(wire.Method).IsEqualTo(method);
                     await Assert.That(wire.Path).IsEqualTo(path);
-                    await Assert.That(result.Status).IsEqualTo(valid ? SecretStatus.Success : SecretStatus.Unknown);
+                    await Assert.That(result.Error?.Category).IsEqualTo(valid ? null : SecretErrorCategory.Unknown);
                     if (receipt is not null)
                         await Assert.That(receipt.Evidence).IsEqualTo(valid ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
                     return result.IsSuccess ? metadata(result.Value) : null;

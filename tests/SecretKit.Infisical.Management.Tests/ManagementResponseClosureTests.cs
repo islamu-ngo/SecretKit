@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management.Tests;
@@ -38,12 +39,12 @@ public sealed class ManagementResponseClosureTests
         using var request = ScopedAccessOperations.GetOrganizationRole(Org, Id);
         var target = new ManagementTarget(Org, resourceId: Id);
         var good = await Execute(request, target, root, "/api/v1/organization/roles/" + Id);
-        await Assert.That(good.Status).IsEqualTo(SecretStatus.Success);
-        await Assert.That(good.Value.Permissions![0].HasConditions).IsTrue();
-        await Assert.That(good.Value.Permissions[0].IncludesConditionValues).IsTrue();
+        await Assert.That(good.IsSuccess).IsTrue();
+        await Assert.That(good.Value.Permissions![0].Conditions.IsPresent).IsTrue();
+        await Assert.That(good.Value.Permissions[0].Conditions.IsPresent && !good.Value.Permissions[0].Conditions.IsNull).IsTrue();
         (node == "root" ? root : node == "role" ? role : permission)["undeclared-private"] = true;
-        await Assert.That((await Execute(request, target, root, "/api/v1/organization/roles/" + Id)).Status)
-            .IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await Execute(request, target, root, "/api/v1/organization/roles/" + Id)).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -59,11 +60,11 @@ public sealed class ManagementResponseClosureTests
         using var request = ScopedAccessOperations.ListGroupMembers(Org, Id);
         var target = ScopedAccessOperations.GroupMemberListTarget(Org, Id);
         string path = "/api/v1/groups/" + Id + "/members";
-        await Assert.That((await Execute(request, target, root, path)).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await Execute(request, target, root, path)).IsSuccess).IsTrue();
         if (crossBranch)
             member[kind == "user" ? "machineIdentity" : "user"] = new JsonObject { ["id"] = Principal };
         else principal["undeclared-private"] = true;
-        await Assert.That((await Execute(request, target, root, path)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await Execute(request, target, root, path)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -96,13 +97,15 @@ public sealed class ManagementResponseClosureTests
         using var request = GovernanceOperations.ReadAudit(Org, from, from.AddDays(1), offset: 7);
         var result = await Execute(request, GovernanceOperations.AuditReadTarget(Org, from, from.AddDays(1), offset: 7),
             root, "/api/v1/organization/audit-logs");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items.Count).IsEqualTo(4);
         for (int index = 0; index < 4; index++)
         {
             await Assert.That(result.Value.Items[index].Ordinal).IsEqualTo(7 + index);
-            await Assert.That(result.Value.Items[index].Outcome.Status).IsEqualTo(
-                index == 1 ? SecretStatus.Unknown : index == 2 ? SecretStatus.Invalid : SecretStatus.Success);
+            var outcome = result.Value.Items[index].Outcome;
+            await Assert.That(outcome.IsSuccess).IsEqualTo(index is 0 or 3);
+            await Assert.That(outcome.Error?.Code).IsEqualTo(
+                index == 1 ? SecretErrorCode.Unknown : index == 2 ? SecretErrorCode.Invalid : null);
         }
         await Assert.That(JsonSerializer.Serialize(result).Contains("private", StringComparison.Ordinal)).IsFalse();
     }
@@ -121,11 +124,11 @@ public sealed class ManagementResponseClosureTests
         };
         var root = new JsonArray(group);
         using var request = ScopedAccessOperations.ListGroups(Org);
-        await Assert.That((await Execute(request, new(Org), root, "/api/v1/groups")).Status)
-            .IsEqualTo(SecretStatus.Success);
+        await Assert.That((await Execute(request, new(Org), root, "/api/v1/groups")).IsSuccess)
+            .IsTrue();
         group["undeclared-private"] = true;
-        await Assert.That((await Execute(request, new(Org), root, "/api/v1/groups")).Status)
-            .IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await Execute(request, new(Org), root, "/api/v1/groups")).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -154,7 +157,7 @@ public sealed class ManagementResponseClosureTests
         }
         using var request = ScopedAccessOperations.GetOrganizationRole(Org, Id);
         await Assert.That((await Execute(request, new(Org, resourceId: Id), root,
-            "/api/v1/organization/roles/" + Id)).Status).IsEqualTo(SecretStatus.Invalid);
+            "/api/v1/organization/roles/" + Id)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -165,7 +168,7 @@ public sealed class ManagementResponseClosureTests
         string response = "{\"role\":{\"id\":\"" + Principal + "\",\"orgId\":\"" + Org + "\"}" + tail;
         using var request = ScopedAccessOperations.GetOrganizationRole(Org, Id);
         var result = await ExecuteRaw(request, new(Org, resourceId: Id), response, "/api/v1/organization/roles/" + Id);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -177,7 +180,7 @@ public sealed class ManagementResponseClosureTests
                      "createdAt":"{{{Time}}}","updatedAt":"{{{Time}}}"}}
             """;
         var result = await ExecuteRaw(request, new(Org, resourceId: Id), response, "/api/v1/organization/roles/" + Id);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Permissions).IsNull();
     }
 
@@ -234,9 +237,9 @@ public sealed class ManagementResponseClosureTests
         }
         async Task Verify<T>(ManagementRequest<T> request, ManagementTarget target, string path) where T : notnull
         {
-            await Assert.That((await Execute(request, target, root, path)).Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That((await Execute(request, target, root, path)).IsSuccess).IsTrue();
             row["permissions"] = new JsonArray();
-            await Assert.That((await Execute(request, target, root, path)).Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That((await Execute(request, target, root, path)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         }
     }
 
@@ -248,8 +251,8 @@ public sealed class ManagementResponseClosureTests
         byte[] body = native.CopyBody()!;
         SecretMaterial? captured = null;
         var target = SharingOperations.CreateShareTarget(Org, "private-share", input, 5, ShareAudience.Organization);
-        using var request = ManagementRequest<CreatedShare>.Create<CreateSharedSecretEvidence>(native.OperationId,
-            static content => ManagementWire.CreateSharedSecret(content!), native.Method, native.Path, target,
+        using var request = ManagementRequest<CreatedShare>.Create(ManagementDescriptors.SharingOperations.CreateShare,
+            static content => ManagementWire.CreateSharedSecret(content!), native.Path, native.Target,
             writer => writer.WriteRawValue(body), (wire, scope) =>
             {
                 captured = ShareCustodyWitness.SingleOwner(scope);
@@ -274,7 +277,7 @@ public sealed class ManagementResponseClosureTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             SharingOperations.CreateShareTarget(Org, "private-share", input, 5, ShareAudience.Organization)), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(wire.Observed).IsTrue();
         await Assert.That(captured).IsNotNull();
         await Assert.That(() => captured!.Reveal()).Throws<ObjectDisposedException>();

@@ -64,7 +64,7 @@ public sealed class ManagementUuidFormatTests
             string selectedId = field == "id" ? invalid : Id;
             var row = Row(selectedOrg, selectedId, family);
             await Assert.That(await Execute(family, selectedOrg, selectedId, row,
-                listTemplate: family == "project-template" && field == "id")).IsEqualTo(SecretStatus.Unknown);
+                listTemplate: family == "project-template" && field == "id")).IsEqualTo(SecretErrorCategory.Unknown);
         }
     }
 
@@ -77,10 +77,10 @@ public sealed class ManagementUuidFormatTests
         const string upperOrg = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
         const string upperId = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB";
         await Assert.That(await Execute(family, upperOrg, upperId, Row(upperOrg, upperId, family)))
-            .IsEqualTo(SecretStatus.Success);
+            .IsNull();
         var foreign = Row(upperOrg, upperId, family);
         foreign["orgId"] = Org;
-        await Assert.That(await Execute(family, upperOrg, upperId, foreign)).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(await Execute(family, upperOrg, upperId, foreign)).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -91,7 +91,7 @@ public sealed class ManagementUuidFormatTests
         row["slug"] = opaque;
         using var request = ScopedAccessOperations.GetOrganizationRoleBySlug(Org, opaque);
         await Assert.That(await Read(request, new(Org, resourceId: opaque), new JsonObject { ["role"] = row },
-            "/api/v1/organization/roles/slug/" + opaque)).IsEqualTo(SecretStatus.Success);
+            "/api/v1/organization/roles/slug/" + opaque)).IsNull();
     }
 
     private static JsonObject Row(string organization, string id, string family)
@@ -116,7 +116,7 @@ public sealed class ManagementUuidFormatTests
         return row;
     }
 
-    private static async Task<SecretStatus> Execute(string family, string organization, string id, JsonObject row,
+    private static async Task<SecretErrorCategory?> Execute(string family, string organization, string id, JsonObject row,
         bool listTemplate = false)
     {
         var target = new ManagementTarget(organization, resourceId: id);
@@ -142,7 +142,7 @@ public sealed class ManagementUuidFormatTests
         }
     }
 
-    private static async Task<SecretStatus> Read<T>(ManagementRequest<T> request, ManagementTarget target,
+    private static async Task<SecretErrorCategory?> Read<T>(ManagementRequest<T> request, ManagementTarget target,
         JsonObject response, string path) where T : notnull
     {
         using var transport = new ManagementTransport(new("https://management.test"), 1024 * 1024, null, false,
@@ -150,7 +150,7 @@ public sealed class ManagementUuidFormatTests
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), target.OrganizationId);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
-        return result.Status;
+        return result.Error?.Category;
     }
 
     private sealed class Wire(string response, string path) : HttpMessageHandler

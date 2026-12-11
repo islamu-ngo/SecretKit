@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management.Tests;
@@ -32,7 +33,7 @@ public sealed class IdentityPageBudgetTests
         {
             var rejection = await Assert.That(() => wire!.Body.Page(new(org, "opaque"), static value => value.Name, 0, 1))
                 .Throws<ManagementContractException>();
-            await Assert.That(rejection!.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(rejection!.Error.Code).IsEqualTo(SecretErrorCode.Unknown);
         }
     }
 

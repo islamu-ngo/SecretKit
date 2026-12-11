@@ -26,13 +26,13 @@ public sealed class ProjectTemplateVariantTests
         var created = await client.ExecuteAsync(create, authority, authority.IssueGrant(create.OperationId,
             ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "private-name",
                 description: "", configuration: Full())), receipt);
-        await Assert.That(created.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(created.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(handler.Body!.Count).IsEqualTo(9);
         await AssertConfiguration(created.Value);
         using var get = ProjectTemplateOperations.GetProjectTemplate(Org, Id);
         var read = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, new(Org, resourceId: Id)));
-        await Assert.That(read.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(read.IsSuccess).IsTrue();
         await AssertConfiguration(read.Value);
 
         var clear = new ProjectTemplateConfiguration(roles: [],
@@ -44,9 +44,9 @@ public sealed class ProjectTemplateVariantTests
         using var update = ProjectTemplateOperations.UpdateProjectTemplate(Org, Id, configuration: clear);
         var updated = await client.ExecuteAsync(update, authority, authority.IssueGrant(update.OperationId,
             ProjectTemplateOperations.ProjectTemplateUpdateTarget(Org, Id, configuration: clear)), client.CreateReceipt(update));
-        await Assert.That(updated.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(updated.IsSuccess).IsTrue();
         var after = await client.ExecuteAsync(get, authority, authority.IssueGrant(get.OperationId, new(Org, resourceId: Id)));
-        await Assert.That(after.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(after.IsSuccess).IsTrue();
         await Assert.That(after.Value.Roles.Count).IsEqualTo(0);
         await Assert.That(after.Value.IncludesPermissionConditionValues).IsFalse();
         await Assert.That(after.Value.Environments is null).IsTrue();
@@ -67,8 +67,8 @@ public sealed class ProjectTemplateVariantTests
         await Assert.That(permission.Subject!.IsScalar).IsTrue();
         await Assert.That(permission.Subject.Values[0]).IsEqualTo("secrets");
         await Assert.That(permission.Inverted).IsFalse();
-        await Assert.That(permission.HasConditions).IsTrue();
-        await Assert.That(permission.IncludesConditionValues).IsTrue();
+        await Assert.That(permission.Conditions.IsPresent).IsTrue();
+        await Assert.That(permission.Conditions.IsPresent && !permission.Conditions.IsNull).IsTrue();
         await Assert.That(value.IncludesPermissionConditionValues).IsTrue();
         await Assert.That(value.Environments![0].Position).IsEqualTo(1.5);
         await Assert.That(value.Users![0].Username).IsEqualTo("private-user");
@@ -113,7 +113,7 @@ public sealed class ProjectTemplateVariantTests
         var receipt = client.CreateReceipt(incoming);
         var expected = ProjectTemplateOperations.ProjectTemplateUpdateTarget(Org, Id, configuration: Full());
         var result = await client.ExecuteAsync(incoming, authority, authority.IssueGrant(incoming.OperationId, expected), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(handler.Body is null).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -334,7 +334,7 @@ public sealed class ProjectTemplateVariantTests
         if (duringDispatch)
         {
             var replay = await client.ExecuteAsync(request, authority, grant, receipt);
-            await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         }
         else await Assert.That(tokens.Acquired).IsFalse();
     }
@@ -356,7 +356,7 @@ public sealed class ProjectTemplateVariantTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "template", configuration: Full())), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -374,7 +374,7 @@ public sealed class ProjectTemplateVariantTests
         using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "template", configuration: Full());
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "template", configuration: Full())), client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(shape == "invalid" ? SecretStatus.Unknown : SecretStatus.Success);
+        await Assert.That(result.Error?.Category).IsEqualTo(shape == "invalid" ? SecretErrorCategory.Unknown : null);
         if (shape == "invalid") return;
         var permission = result.Value.Roles[0].Permissions[0];
         await Assert.That(permission.Action.IsScalar).IsEqualTo(shape == "absent");
@@ -382,14 +382,14 @@ public sealed class ProjectTemplateVariantTests
         {
             await Assert.That(permission.Subject is null).IsTrue();
             await Assert.That(permission.Inverted is null).IsTrue();
-            await Assert.That(permission.HasConditions).IsFalse();
+            await Assert.That(permission.Conditions.IsPresent).IsFalse();
         }
         else
         {
             await Assert.That(permission.Subject!.IsScalar).IsFalse();
             await Assert.That(permission.Subject.Values.Count).IsEqualTo(shape == "empty" ? 0 : 2);
-            await Assert.That(permission.IncludesConditionValues).IsEqualTo(shape != "empty");
-            await Assert.That(permission.HasConditions).IsTrue();
+            await Assert.That(permission.Conditions.IsPresent && !permission.Conditions.IsNull).IsEqualTo(shape != "empty");
+            await Assert.That(permission.Conditions.IsPresent).IsTrue();
         }
     }
 
@@ -409,7 +409,7 @@ public sealed class ProjectTemplateVariantTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             ProjectTemplateOperations.ProjectTemplateCreateTarget(Org, "template", configuration: Full())), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 

@@ -26,7 +26,7 @@ public sealed class ManagementBudgetTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
                 SharingOperations.AccessShareTarget(Organization, "share", password)), receipt);
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.RequestTooLarge);
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.RequestTooLarge);
         await Assert.That(tokens.Material is null).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
@@ -79,8 +79,7 @@ public sealed class ManagementBudgetTests
         else
         {
             var result = await pending.WaitAsync(TimeSpan.FromSeconds(10));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Unavailable);
-            await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+            await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.DeadlineExceeded);
         }
         if (stage == "build" || cooperative && stage == "credentials")
             await Assert.That(tokens.Material is null).IsTrue();
@@ -114,11 +113,10 @@ public sealed class ManagementBudgetTests
         else
         {
             var lost = await pending.WaitAsync(TimeSpan.FromSeconds(10));
-            await Assert.That(lost.Status).IsEqualTo(SecretStatus.Unknown);
-            await Assert.That(lost.Reason).IsEqualTo(SecretFailureReason.DeadlineExceeded);
+            await Assert.That(lost.Error?.Code).IsEqualTo(SecretErrorCode.DispatchDeadlineExceeded);
         }
         var replay = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Code).IsEqualTo(SecretErrorCode.Invalid);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.CreatedGroups.ToArray()).IsEquivalentTo(new[] { "created" });
     }
@@ -181,29 +179,90 @@ public sealed class ManagementBudgetTests
             ScopedAccessOperations.GroupCreationTarget(Organization, "created", "created"));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
         var replay = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(result.Status).IsEqualTo(status == 429 ? SecretStatus.Throttled : SecretStatus.Unavailable);
-        await Assert.That(result.RetryAfter).IsEqualTo(seconds < 0 ? null : TimeSpan.FromSeconds(seconds));
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Code).IsEqualTo(status == 429 ? SecretErrorCode.Throttled : SecretErrorCode.Unavailable);
+        await Assert.That(result.Error?.RetryAfter).IsEqualTo(seconds < 0 ? null : TimeSpan.FromSeconds(seconds));
+        await Assert.That(replay.Error?.Code).IsEqualTo(SecretErrorCode.Invalid);
         await Assert.That(wire.CreatedGroups.Count).IsEqualTo(0);
     }
 
     [Test]
-    public async Task TokenFailureRetainsClosedReasonAndSchedulingAdvice()
+    public async Task TokenFailureRetainsOriginalErrorWithoutDispatchingMutation()
     {
         using var wire = new Wire();
         using var transport = Transport(wire);
         var client = new ManagementClient(transport);
-        var tokens = new Tokens
-        {
-            Failure = SecretOutcome<InfisicalAccessToken>.Failure(
-            SecretStatus.Unavailable, TimeSpan.FromSeconds(7), SecretFailureReason.TransportFailure)
-        };
+        _ = SecretCorrelationId.TryCreate("offline-correlation", out var correlation);
+        var error = new SecretError(SecretErrorCode.TransportFailure, TimeSpan.FromSeconds(7), correlation);
+        var tokens = new Tokens { Failure = SecretOutcome<InfisicalAccessToken>.Failure(error) };
         var authority = new ManagementAuthority(client.Authority, tokens, Organization);
-        using var request = ScopedAccessOperations.GetGroup(Organization, Group);
+        using var request = ScopedAccessOperations.CreateGroup(Organization, "created", "created");
+        var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, new(Organization, resourceId: Group)));
-        await Assert.That(result.Reason).IsEqualTo(SecretFailureReason.TransportFailure);
-        await Assert.That(result.RetryAfter).IsEqualTo(TimeSpan.FromSeconds(7));
+            authority.IssueGrant(request.OperationId,
+                ScopedAccessOperations.GroupCreationTarget(Organization, "created", "created")), receipt);
+        await Assert.That(ReferenceEquals(error, result.Error)).IsTrue();
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
+    }
+
+    [Test]
+    [Arguments(true, true, SecretErrorCode.TransportFailure)]
+    [Arguments(false, true, SecretErrorCode.Unknown)]
+    [Arguments(true, false, SecretErrorCode.TransportFailure)]
+    [Arguments(false, false, SecretErrorCode.Unknown)]
+    public async Task ThrowingTokenSourcePreservesFatalCauseButBoundsOrdinaryFailures(
+        bool cancellation, bool wrapsFatal, SecretErrorCode ordinaryCode)
+    {
+        using var wire = new Wire();
+        using var transport = Transport(wire);
+        var client = new ManagementClient(transport, new Clock());
+        var fatal = new OutOfMemoryException("Synthetic fatal cause");
+        Exception cause = wrapsFatal ? fatal : new Exception("Synthetic private cause");
+        Exception failure = cancellation
+            ? new OperationCanceledException("Synthetic private cancellation", cause)
+            : new InvalidOperationException("Synthetic private failure", cause);
+        var authority = new ManagementAuthority(client.Authority, new ThrowingTokens(failure), Organization);
+        using var request = ScopedAccessOperations.CreateGroup(Organization, "created", "created");
+        var receipt = client.CreateReceipt(request);
+        var grant = authority.IssueGrant(request.OperationId,
+            ScopedAccessOperations.GroupCreationTarget(Organization, "created", "created"));
+        using var caller = new CancellationTokenSource();
+
+        if (wrapsFatal)
+        {
+            var observed = await Assert.That(async () =>
+                    await client.ExecuteAsync(request, authority, grant, receipt, caller.Token))
+                .Throws<OutOfMemoryException>();
+            await Assert.That(ReferenceEquals(observed, fatal)).IsTrue();
+        }
+        else
+        {
+            var outcome = await client.ExecuteAsync(request, authority, grant, receipt, caller.Token);
+            await Assert.That(outcome.Error?.Code).IsEqualTo(ordinaryCode);
+        }
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
+    }
+
+    [Test]
+    [Arguments(404, null, SecretErrorCode.NotFoundOrInaccessible, DispatchEvidence.Rejected)]
+    [Arguments(412, null, SecretErrorCode.Conflict, DispatchEvidence.Conflict)]
+    [Arguments(422, "ValidationFailure", SecretErrorCode.ValidationFailed, DispatchEvidence.Rejected)]
+    [Arguments(500, null, SecretErrorCode.Unknown, DispatchEvidence.PossiblyDispatched)]
+    public async Task HttpFailureKeepsClosedCodeAndIndependentReceiptEvidence(
+        int status, string? detail, SecretErrorCode code, DispatchEvidence evidence)
+    {
+        using var wire = new Wire { ReplyStatus = status, ErrorDetail = detail };
+        using var transport = Transport(wire);
+        var client = new ManagementClient(transport);
+        var authority = new ManagementAuthority(client.Authority, new Tokens(), Organization);
+        using var request = ScopedAccessOperations.CreateGroup(Organization, "created", "created");
+        var receipt = client.CreateReceipt(request);
+        var grant = authority.IssueGrant(request.OperationId,
+            ScopedAccessOperations.GroupCreationTarget(Organization, "created", "created"));
+
+        var result = await client.ExecuteAsync(request, authority, grant, receipt);
+
+        await Assert.That(result.Error?.Code).IsEqualTo(code);
+        await Assert.That(receipt.Evidence).IsEqualTo(evidence);
     }
 
     [Test]
@@ -243,6 +302,12 @@ public sealed class ManagementBudgetTests
         MaximumRequestBytes = 1024
     });
 
+    private sealed class ThrowingTokens(Exception failure) : IInfisicalTokenSource
+    {
+        public ValueTask<SecretOutcome<InfisicalAccessToken>> GetTokenAsync(CancellationToken cancellationToken) =>
+            throw failure;
+    }
+
     private sealed class Tokens : IInfisicalTokenSource
     {
         internal SecretOutcome<InfisicalAccessToken>? Failure { get; init; }
@@ -267,6 +332,7 @@ public sealed class ManagementBudgetTests
     {
         internal int ReplyStatus { get; init; } = 200;
         internal string Advice { get; init; } = "";
+        internal string? ErrorDetail { get; init; }
         private bool _adviceSent;
         internal bool Cooperative { get; init; }
         internal string Stage { get; init; } = "";
@@ -280,6 +346,7 @@ public sealed class ManagementBudgetTests
                 _adviceSent = true;
                 var response = new HttpResponseMessage((HttpStatusCode)ReplyStatus);
                 if (Advice.Length != 0) response.Headers.TryAddWithoutValidation("Retry-After", Advice);
+                if (ErrorDetail is { } detail) response.Content = new StringContent($$"""{"error":"{{detail}}"}""");
                 return response;
             }
             if (_adviceSent && request.Method == HttpMethod.Post) CreatedGroups.Add("created");

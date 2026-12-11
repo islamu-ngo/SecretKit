@@ -62,7 +62,7 @@ public sealed class IdentitySearchTests
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId,
                     IdentitySearchOperations.IdentityCountTarget(Org, IdentitySearchScope.Organization, filter)));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Organization).IsEqualTo(0);
         }
         else
@@ -73,7 +73,7 @@ public sealed class IdentitySearchTests
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId,
                     IdentitySearchOperations.IdentitySearchTarget(Org, IdentitySearchScope.Organization, filter)));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items.Count).IsEqualTo(0);
         }
         using var body = JsonDocument.Parse(wire.Body!);
@@ -147,7 +147,7 @@ public sealed class IdentitySearchTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, IdentitySearchOperations.IdentitySearchTarget(Org, scope,
                 filter, limit: 1, order: IdentitySearchOrder.LastLogin, direction: ManagementListOrder.Descending)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(request.IsMutation).IsFalse();
         await Assert.That(result.Value.IsComplete).IsFalse();
         await Assert.That(result.Value.NextOffset).IsEqualTo(1);
@@ -179,7 +179,7 @@ public sealed class IdentitySearchTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
                 IdentitySearchOperations.IdentityCountTarget(Org, IdentitySearchScope.Organization)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -198,7 +198,7 @@ public sealed class IdentitySearchTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             IdentitySearchOperations.IdentityCountTarget(Org, scope)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Organization).IsEqualTo(counts.ContainsKey("organization") ? (int?)2 : null);
         await Assert.That(result.Value.Projects).IsEqualTo(counts.ContainsKey("project") ? (int?)3 : null);
         await Assert.That(JsonSerializer.Serialize(result.Value)).IsEqualTo("{}");
@@ -227,7 +227,7 @@ public sealed class IdentitySearchTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
                 IdentitySearchOperations.IdentitySearchTarget(Org, IdentitySearchScope.Organization)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -243,7 +243,7 @@ public sealed class IdentitySearchTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
                 IdentitySearchOperations.IdentityCountTarget(Org, IdentitySearchScope.Organization)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -258,7 +258,7 @@ public sealed class IdentitySearchTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
                 IdentitySearchOperations.IdentitySearchTarget(Org, IdentitySearchScope.Organization)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
     }
 
@@ -324,7 +324,7 @@ public sealed class IdentitySearchTests
         // When the native public search adapter dispatches.
         var result = await ExecuteLoginRow(row);
         // Then the string cannot become verified login metadata.
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -341,7 +341,7 @@ public sealed class IdentitySearchTests
         // When the public search completes and its transport is disposed.
         var result = await ExecuteLoginRow(row);
         // Then presence and copied original text retain endpoint meaning.
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var date = result.Value.Items.Single().LastLoginTime;
         await Assert.That(date.IsPresent).IsEqualTo(shape != "absent");
         await Assert.That(date.IsNull).IsEqualTo(shape == "null");

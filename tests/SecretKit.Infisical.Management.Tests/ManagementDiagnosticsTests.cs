@@ -103,12 +103,13 @@ public sealed class ManagementDiagnosticsTests
     }
 
     [Test]
-    [Arguments("completed", "Completed")]
-    [Arguments("denied", "Completed")]
-    [Arguments("caller", "CallerCanceled")]
-    [Arguments("deadline", "DeadlineExceeded")]
-    [Arguments("dependency", "DependencyCanceled")]
-    public async Task CompletionDistinguishesOrdinaryFailureFromCancellation(string mode, string termination)
+    [Arguments("completed", "Completed", "Success", "None", null)]
+    [Arguments("denied", "Completed", "Denied", "None", SecretErrorCode.Denied)]
+    [Arguments("caller", "CallerCanceled", "Unknown", "None", null)]
+    [Arguments("deadline", "DeadlineExceeded", "Unavailable", "DeadlineExceeded", SecretErrorCode.DeadlineExceeded)]
+    [Arguments("dependency", "DependencyCanceled", "Unavailable", "TransportFailure", SecretErrorCode.TransportFailure)]
+    public async Task CompletionDistinguishesOrdinaryFailureFromCancellation(
+        string mode, string termination, string outcomeTag, string reasonTag, SecretErrorCode? errorCode)
     {
         using var probe = new Probe();
         using var caller = new CancellationTokenSource();
@@ -121,17 +122,35 @@ public sealed class ManagementDiagnosticsTests
         else
         {
             var result = await probe.ExecuteAsync();
-            await Assert.That(result.Status).IsEqualTo(mode switch
-            {
-                "completed" => SecretStatus.Success,
-                "denied" => SecretStatus.Denied,
-                _ => SecretStatus.Unavailable
-            });
+            await Assert.That(result.IsSuccess).IsEqualTo(errorCode is null);
+            await Assert.That(result.Error?.Code).IsEqualTo(errorCode);
         }
         var span = probe.Spans.Single();
         await Assert.That(span.GetTagItem("termination") as string).IsEqualTo(termination);
-        if (mode != "completed")
-            await Assert.That(span.GetTagItem("outcome") as string).IsNotEqualTo("Success");
+        await Assert.That(span.GetTagItem("outcome") as string).IsEqualTo(outcomeTag);
+        await Assert.That(span.GetTagItem("reason") as string).IsEqualTo(reasonTag);
+    }
+
+    [Test]
+    public async Task OversizedOptionalDetailChangesOnlyRejectionTelemetryReason()
+    {
+        using var probe = new Probe();
+        probe.Wire.RejectionDetail = new string('x', 1025);
+        var authority = new ManagementAuthority(probe.Client.Authority, probe.Tokens, Organization);
+        using var request = ScopedAccessOperations.CreateGroup(Organization, "group-canary", "group");
+        var grant = authority.IssueGrant(request.OperationId,
+            ScopedAccessOperations.GroupCreationTarget(Organization, "group-canary", "group"));
+        var receipt = probe.Client.CreateReceipt(request);
+
+        var result = await probe.Client.ExecuteAsync(request, authority, grant, receipt);
+
+        var span = probe.Spans.Single();
+        await Assert.That(result.Error?.Code).IsEqualTo(SecretErrorCode.Denied);
+        await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Rejected);
+        await Assert.That(span.GetTagItem("outcome") as string).IsEqualTo("Denied");
+        await Assert.That(span.GetTagItem("reason") as string).IsEqualTo("ResponseTooLarge");
+        await Assert.That(span.GetTagItem("dispatch") as string).IsEqualTo("Rejected");
+        await Assert.That(span.GetTagItem("termination") as string).IsEqualTo("Completed");
     }
 
     [Test]
@@ -195,7 +214,7 @@ public sealed class ManagementDiagnosticsTests
             ScopedAccessOperations.GroupCreationTarget(Organization, "group-canary", "group"));
         var receipt = probe.Client.CreateReceipt(request);
         probe.Wire.LoseResponse = !canceledAfterParse;
-        SecretStatus? replay = null;
+        SecretErrorCategory? replay = null;
         bool replayAttempted = false;
         probe.Callback = stage =>
         {
@@ -203,19 +222,19 @@ public sealed class ManagementDiagnosticsTests
             {
                 replayAttempted = true;
                 replay = probe.Client.ExecuteAsync(request, authority, grant, receipt)
-                    .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult().Status;
+                    .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult().Error?.Category;
             }
         };
         if (canceledAfterParse)
             await Assert.That(async () => await probe.Client.ExecuteAsync(request, authority, grant, receipt, caller.Token))
                 .Throws<OperationCanceledException>();
         else
-            await Assert.That((await probe.Client.ExecuteAsync(request, authority, grant, receipt)).Status)
-                .IsEqualTo(SecretStatus.Unknown);
+            await Assert.That((await probe.Client.ExecuteAsync(request, authority, grant, receipt)).Error?.Category)
+                .IsEqualTo(SecretErrorCategory.Unknown);
         var evidence = canceledAfterParse ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched;
         await Assert.That(receipt.Evidence).IsEqualTo(evidence);
         await Assert.That(probe.Spans.Single().GetTagItem("dispatch") as string).IsEqualTo(evidence.ToString());
-        await Assert.That(replay).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(probe.Wire.CreatedGroups.Count).IsEqualTo(1);
     }
 
@@ -273,7 +292,8 @@ public sealed class ManagementDiagnosticsTests
             _metrics.Start();
             _transport = new(new("https://origin-canary.invalid"), new()
             {
-                Transport = InfisicalTransportOptions.HostControlled(Wire)
+                Transport = InfisicalTransportOptions.HostControlled(Wire),
+                MaximumResponseBytes = 1024
             });
             Client = new(_transport, Time);
         }
@@ -307,7 +327,7 @@ public sealed class ManagementDiagnosticsTests
             BeforeAcquire?.Invoke();
             if (Mode == "dependency") throw new OperationCanceledException(new CancellationToken(true));
             if (Mode == "denied")
-                return ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Failure(SecretStatus.Denied));
+                return ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Failure(new SecretError(SecretErrorCode.Denied)));
             LastMaterial = SecretMaterial.FromText("token-canary");
             return ValueTask.FromResult(SecretOutcome<InfisicalAccessToken>.Success(new(LastMaterial)));
         }
@@ -317,6 +337,7 @@ public sealed class ManagementDiagnosticsTests
     {
         internal Func<CancellationToken, Task>? BeforeResponse { get; set; }
         internal bool LoseResponse { get; set; }
+        internal string? RejectionDetail { get; set; }
         internal List<string> CreatedGroups { get; } = [];
         internal string Json { get; init; } = """
             {"id":"22222222-2222-4222-8222-222222222222","orgId":"11111111-1111-4111-8111-111111111111","name":"group-canary","slug":"group","customRoleSlug":null,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}
@@ -324,6 +345,8 @@ public sealed class ManagementDiagnosticsTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (BeforeResponse is not null) await BeforeResponse(cancellationToken);
+            if (RejectionDetail is { } detail)
+                return new(HttpStatusCode.Forbidden) { Content = new StringContent(detail) };
             if (request.Method == HttpMethod.Post) CreatedGroups.Add("created");
             if (LoseResponse) throw new HttpRequestException("response-canary");
             string json = request.Method == HttpMethod.Post

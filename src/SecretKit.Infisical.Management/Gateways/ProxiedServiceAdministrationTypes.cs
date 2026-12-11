@@ -2,14 +2,18 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Gateways;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
 
 /// <summary>Native proxy credential placement strategy.</summary>
 public enum ProxiedServiceCredentialRole { /** <summary>Rewrites a selected outgoing header.</summary> */ HeaderRewrite, /** <summary>Substitutes selected credential placeholders.</summary> */ CredentialSubstitution }
+
 /// <summary>Native purpose of a rewritten credential header.</summary>
 public enum ProxiedServiceHeaderPurpose { /** <summary>Places the username component.</summary> */ Username, /** <summary>Places the password component.</summary> */ Password }
+
 /// <summary>Explicit request surfaces admitted for native substitution.</summary>
 public enum ProxiedServiceSubstitutionSurface { /** <summary>Substitutes within request headers.</summary> */ Header, /** <summary>Substitutes within the URL path.</summary> */ Path, /** <summary>Substitutes within URL query fields.</summary> */ Query, /** <summary>Substitutes within the request body.</summary> */ Body }
 
@@ -168,24 +172,6 @@ public sealed class ProxiedServiceUpdate : IDisposable
     public override string ToString() => "[ProxiedServiceUpdate]";
 }
 
-internal static class ProxiedServiceInput
-{
-    internal static ProxiedServiceCredentialInput[] Copy(IEnumerable<ProxiedServiceCredentialInput> credentials)
-    {
-        ArgumentNullException.ThrowIfNull(credentials);
-        var copy = credentials.Take(1001).ToArray();
-        if (copy.Length is 0 or > 1000 || copy.Any(value => value is null))
-            throw new ArgumentException("Invalid proxied service credential count.");
-        return copy;
-    }
-    internal static void WriteCredentials(Utf8JsonWriter writer, ProxiedServiceCredentialInput[] credentials)
-    {
-        writer.WriteStartArray("credentials");
-        foreach (var credential in credentials) credential.Write(writer);
-        writer.WriteEndArray();
-    }
-}
-
 /// <summary>Native credential metadata; open response role/purpose/surface strings are not restricted to input enums.</summary>
 public sealed class ProxiedServiceCredentialSummary : IDisposable
 {
@@ -195,27 +181,16 @@ public sealed class ProxiedServiceCredentialSummary : IDisposable
         ServiceId = GatewayJson.Uuid(value.ServiceId);
         MembershipWireRow.Equal(value.ServiceId, serviceId);
         Role = value.Role.Required;
-        HasCallerCanLease = access && value.CallerCanLease.Present;
-        if (HasCallerCanLease) CallerCanLease = value.CallerCanLease.Required;
-        HasDynamicSecretField = value.DynamicSecretField.Present;
-        DynamicSecretField = GatewayJson.Text(value.DynamicSecretField);
-        HasDynamicSecretName = value.DynamicSecretName.Present;
-        DynamicSecretName = GatewayJson.Text(value.DynamicSecretName);
-        HasHeaderName = value.HeaderName.Present;
-        HeaderName = GatewayJson.Text(value.HeaderName);
-        HasHeaderPrefix = value.HeaderPrefix.Present;
-        HeaderPrefix = GatewayJson.Text(value.HeaderPrefix);
-        HasHeaderPurpose = value.HeaderPurpose.Present;
-        HeaderPurpose = GatewayJson.Text(value.HeaderPurpose);
-        HasPlaceholderKey = value.PlaceholderKey.Present;
-        PlaceholderKey = GatewayJson.Text(value.PlaceholderKey);
-        HasSecretKey = value.SecretKey.Present;
-        SecretKey = GatewayJson.Text(value.SecretKey);
-        HasSubstitutionSurfaces = value.SubstitutionSurfaces.Present;
-        if (HasSubstitutionSurfaces && !value.SubstitutionSurfaces.IsNull)
-            SubstitutionSurfaces = Array.AsReadOnly(value.SubstitutionSurfaces.Required);
-        HasPlaceholderValue = value.PlaceholderValue.Present;
-        if (HasPlaceholderValue && !value.PlaceholderValue.IsNull) PlaceholderValue = value.PlaceholderValue.Required;
+        CallerCanLease = access ? value.CallerCanLease.Field() : default;
+        DynamicSecretField = value.DynamicSecretField.Field(nullable: true);
+        DynamicSecretName = value.DynamicSecretName.Field(nullable: true);
+        HeaderName = value.HeaderName.Field(nullable: true);
+        HeaderPrefix = value.HeaderPrefix.Field(nullable: true);
+        HeaderPurpose = value.HeaderPurpose.Field(nullable: true);
+        PlaceholderKey = value.PlaceholderKey.Field(nullable: true);
+        SecretKey = value.SecretKey.Field(nullable: true);
+        SubstitutionSurfaces = MembershipWireRow.Collection(value.SubstitutionSurfaces, nullable: true);
+        PlaceholderValue = value.PlaceholderValue.Field(nullable: true);
     }
     /// <summary>Gets the returned credential configuration UUID.</summary>
     [JsonIgnore] public string Id { get; }
@@ -223,48 +198,31 @@ public sealed class ProxiedServiceCredentialSummary : IDisposable
     [JsonIgnore] public string ServiceId { get; }
     /// <summary>Gets the open native placement-role string without constraining it to input enums.</summary>
     [JsonIgnore] public string Role { get; }
-    /// <summary>Gets whether a read response included the provider lease affordance.</summary>
-    [JsonIgnore] public bool HasCallerCanLease { get; }
-    /// <summary>Gets the provider-authored lease flag, or null when absent; not independently verified capability.</summary>
-    [JsonIgnore] public bool? CallerCanLease { get; }
-    /// <summary>Gets whether the dynamic-secret field selector was returned, including null.</summary>
-    [JsonIgnore] public bool HasDynamicSecretField { get; }
-    /// <summary>Gets the dynamic-secret field selector; use its Has flag to distinguish omission.</summary>
-    [JsonIgnore] public string? DynamicSecretField { get; }
-    /// <summary>Gets whether a dynamic-secret name was returned, including null.</summary>
-    [JsonIgnore] public bool HasDynamicSecretName { get; }
-    /// <summary>Gets the dynamic-secret name; use its Has flag to distinguish omission.</summary>
-    [JsonIgnore] public string? DynamicSecretName { get; }
-    /// <summary>Gets whether a header name was returned, including null.</summary>
-    [JsonIgnore] public bool HasHeaderName { get; }
-    /// <summary>Gets the header name; use its Has flag to distinguish omission.</summary>
-    [JsonIgnore] public string? HeaderName { get; }
-    /// <summary>Gets whether a header prefix was returned, including null.</summary>
-    [JsonIgnore] public bool HasHeaderPrefix { get; }
+    /// <summary>Gets the provider-authored lease affordance when returned, not independently verified capability.</summary>
+    [JsonIgnore] public ProjectField<bool> CallerCanLease { get; }
+    /// <summary>Gets the dynamic-secret field selector, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> DynamicSecretField { get; }
+    /// <summary>Gets the dynamic-secret name, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> DynamicSecretName { get; }
+    /// <summary>Gets the header name, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> HeaderName { get; }
     /// <summary>Gets the header prefix; empty remains distinct from null.</summary>
-    [JsonIgnore] public string? HeaderPrefix { get; }
-    /// <summary>Gets whether header purpose was returned, including null.</summary>
-    [JsonIgnore] public bool HasHeaderPurpose { get; }
-    /// <summary>Gets open native header-purpose text; use its Has flag to distinguish omission.</summary>
-    [JsonIgnore] public string? HeaderPurpose { get; }
-    /// <summary>Gets whether a placeholder key was returned, including null.</summary>
-    [JsonIgnore] public bool HasPlaceholderKey { get; }
-    /// <summary>Gets the placeholder key; use its Has flag to distinguish omission.</summary>
-    [JsonIgnore] public string? PlaceholderKey { get; }
-    /// <summary>Gets whether placeholder material was returned, including explicit null.</summary>
-    [JsonIgnore] public bool HasPlaceholderValue { get; }
-    /// <summary>Gets owned placeholder material, or null when absent or null; dispose this summary after use.</summary>
-    [JsonIgnore] public SecretMaterial? PlaceholderValue { get; }
-    /// <summary>Gets whether a secret key selector was returned, including null.</summary>
-    [JsonIgnore] public bool HasSecretKey { get; }
+    [JsonIgnore] public ProjectField<string> HeaderPrefix { get; }
+    /// <summary>Gets open native header-purpose text, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> HeaderPurpose { get; }
+    /// <summary>Gets the placeholder key, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> PlaceholderKey { get; }
+    /// <summary>Gets the placeholder field. Read <c>Value</c> only when <c>IsPresent</c> is true and <c>IsNull</c> is false. Dispose this summary to clear the owned material.</summary>
+    [JsonIgnore] public ProjectField<SecretMaterial> PlaceholderValue { get; }
     /// <summary>Gets the secret key selector, not a secret value.</summary>
-    [JsonIgnore] public string? SecretKey { get; }
-    /// <summary>Gets whether substitution surfaces were returned, including null.</summary>
-    [JsonIgnore] public bool HasSubstitutionSurfaces { get; }
+    [JsonIgnore] public ProjectField<string> SecretKey { get; }
     /// <summary>Gets open native surface strings; null differs from an explicit empty collection.</summary>
-    [JsonIgnore] public IReadOnlyList<string>? SubstitutionSurfaces { get; }
+    [JsonIgnore] public ProjectField<IReadOnlyList<string>> SubstitutionSurfaces { get; }
     /// <summary>Disposes owned placeholder material without changing proxy configuration.</summary>
-    public void Dispose() => PlaceholderValue?.Dispose();
+    public void Dispose()
+    {
+        if (PlaceholderValue.IsPresent && !PlaceholderValue.IsNull) PlaceholderValue.Value.Dispose();
+    }
     /// <summary>Returns a marker without placeholder material or credential selectors.</summary>
     public override string ToString() => "[ProxiedServiceCredentialSummary]";
 }
@@ -282,14 +240,14 @@ public sealed class ProxiedServiceSummary : IDisposable
         HostPattern = value.HostPattern.Required;
         CreatedAt = GatewayJson.Timestamp(value.CreatedAt)!;
         UpdatedAt = GatewayJson.Timestamp(value.UpdatedAt)!;
-        HasIsEnabled = value.IsEnabled.Present;
-        if (HasIsEnabled) IsEnabled = value.IsEnabled.Required;
-        HasLastUsedAt = value.LastUsedAt.Present;
-        LastUsedAt = GatewayJson.Timestamp(value.LastUsedAt, false, true);
+        IsEnabled = value.IsEnabled.Field();
+        _ = GatewayJson.Timestamp(value.LastUsedAt, false, true);
+        LastUsedAt = value.LastUsedAt.Field(nullable: true);
         if (access) CanProxy = value.CanProxy.Required;
-        HasCredentials = credentials;
-        Credentials = credentials ? Array.AsReadOnly(value.Credentials.Required.Select(credential =>
-            new ProxiedServiceCredentialSummary(credential, Id, access)).ToArray()) : Array.Empty<ProxiedServiceCredentialSummary>();
+        if (credentials)
+            Credentials = ProjectField<IReadOnlyList<ProxiedServiceCredentialSummary>>.Present(
+                Array.AsReadOnly(value.Credentials.Required.Select(credential =>
+                    new ProxiedServiceCredentialSummary(credential, Id, access)).ToArray()));
     }
     /// <summary>Gets the returned service UUID.</summary>
     [JsonIgnore] public string Id { get; }
@@ -303,22 +261,20 @@ public sealed class ProxiedServiceSummary : IDisposable
     [JsonIgnore] public string CreatedAt { get; }
     /// <summary>Gets the returned update timestamp.</summary>
     [JsonIgnore] public string UpdatedAt { get; }
-    /// <summary>Gets whether the enabled flag was returned.</summary>
-    [JsonIgnore] public bool HasIsEnabled { get; }
-    /// <summary>Gets the returned enabled switch, or null when omitted.</summary>
-    [JsonIgnore] public bool? IsEnabled { get; }
-    /// <summary>Gets whether last-use time was returned, including explicit null.</summary>
-    [JsonIgnore] public bool HasLastUsedAt { get; }
-    /// <summary>Gets the reported last-use timestamp; use HasLastUsedAt to distinguish absence.</summary>
-    [JsonIgnore] public string? LastUsedAt { get; }
+    /// <summary>Gets the enabled switch. When <c>IsPresent</c> is false, the response omitted the switch; it did not report that the service is disabled.</summary>
+    [JsonIgnore] public ProjectField<bool> IsEnabled { get; }
+    /// <summary>Gets the reported last-use timestamp, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> LastUsedAt { get; }
     /// <summary>Gets the provider-authored proxy affordance for read results; mutation results leave it null.</summary>
     [JsonIgnore] public bool? CanProxy { get; }
-    /// <summary>Gets whether this projection includes credential rows; deletion results do not.</summary>
-    [JsonIgnore] public bool HasCredentials { get; }
-    /// <summary>Gets owned credential summaries; empty does not imply omission when HasCredentials is true.</summary>
-    [JsonIgnore] public IReadOnlyList<ProxiedServiceCredentialSummary> Credentials { get; }
+    /// <summary>Gets owned credential summaries; a present empty list differs from omission.</summary>
+    [JsonIgnore] public ProjectField<IReadOnlyList<ProxiedServiceCredentialSummary>> Credentials { get; }
     /// <summary>Disposes all owned credential placeholder material without remote cleanup.</summary>
-    public void Dispose() { foreach (var credential in Credentials) credential.Dispose(); }
+    public void Dispose()
+    {
+        if (Credentials.IsPresent)
+            foreach (var credential in Credentials.Value) credential.Dispose();
+    }
     /// <summary>Returns a marker without proxy configuration or credentials.</summary>
     public override string ToString() => "[ProxiedServiceSummary]";
 }

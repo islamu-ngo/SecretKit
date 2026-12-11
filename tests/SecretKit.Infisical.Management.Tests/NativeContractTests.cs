@@ -22,19 +22,19 @@ public sealed class NativeContractTests
     private const string OtherIdentityId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
     [Test]
-    [Arguments(0, 1, 0, 1, SecretStatus.Unknown, false)]
-    [Arguments(2, 2, 2, 1, SecretStatus.Unknown, false)]
-    [Arguments(2, 2, 3, 2, SecretStatus.Unknown, false)]
-    [Arguments(0, 2, 3, 1, SecretStatus.Unknown, false)]
-    [Arguments(0, 2, 1, 0, SecretStatus.Unknown, false)]
-    [Arguments(0, 2, 0, 0, SecretStatus.Success, true)]
-    [Arguments(2, 2, 1, 0, SecretStatus.Success, true)]
-    [Arguments(2, 2, 2, 0, SecretStatus.Success, true)]
-    [Arguments(2, 2, 3, 1, SecretStatus.Success, true)]
-    [Arguments(2, 2, 5, 2, SecretStatus.Success, false)]
-    [Arguments(1000000, 1, 1000000, 1, SecretStatus.Unknown, false)]
+    [Arguments(0, 1, 0, 1, SecretErrorCategory.Unknown, false)]
+    [Arguments(2, 2, 2, 1, SecretErrorCategory.Unknown, false)]
+    [Arguments(2, 2, 3, 2, SecretErrorCategory.Unknown, false)]
+    [Arguments(0, 2, 3, 1, SecretErrorCategory.Unknown, false)]
+    [Arguments(0, 2, 1, 0, SecretErrorCategory.Unknown, false)]
+    [Arguments(0, 2, 0, 0, null, true)]
+    [Arguments(2, 2, 1, 0, null, true)]
+    [Arguments(2, 2, 2, 0, null, true)]
+    [Arguments(2, 2, 3, 1, null, true)]
+    [Arguments(2, 2, 5, 2, null, false)]
+    [Arguments(1000000, 1, 1000000, 1, SecretErrorCategory.Unknown, false)]
     public async Task CountedProjectPageRejectsContradictionsWithinOneResponse(
-        int offset, int limit, int total, int returned, SecretStatus expected, bool complete)
+        int offset, int limit, int total, int returned, SecretErrorCategory? expected, bool complete)
     {
         using var request = ScopedAccessOperations.ListGroupProjects(OrgId, GroupId,
             GroupProjectSelection.Assigned, offset: offset, limit: limit);
@@ -53,8 +53,8 @@ public sealed class NativeContractTests
         var result = await Execute(request, body,
             ScopedAccessOperations.GroupProjectListTarget(OrgId, GroupId,
                 GroupProjectSelection.Assigned, offset: offset, limit: limit));
-        await Assert.That(result.Status).IsEqualTo(expected);
-        if (expected == SecretStatus.Success)
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
+        if (expected is null)
         {
             await Assert.That(result.Value.IsComplete).IsEqualTo(complete);
             await Assert.That(result.Value.NextOffset).IsEqualTo(complete ? (int?)null : offset + returned);
@@ -70,18 +70,18 @@ public sealed class NativeContractTests
         var result = await Execute(request,
             $$$$"""{"identities":[{"id":"{{{{MembershipId}}}}","role":"no-access","orgId":"{{{{OrgId}}}}","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","identityId":"{{{{IdentityId}}}}","identity":{"id":"{{{{IdentityId}}}}","name":"service","authMethods":[]}}],"totalCount":"""
             + total + "}");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items.Single().Id).IsEqualTo(IdentityId);
         await Assert.That(result.Value.IsComplete).IsEqualTo(complete);
         await Assert.That(result.Value.NextOffset).IsNull();
     }
 
     [Test]
-    [Arguments("outer-org", SecretStatus.Invalid)]
-    [Arguments("identity", SecretStatus.Invalid)]
-    [Arguments("nested-org", SecretStatus.Invalid)]
-    [Arguments("total", SecretStatus.Unknown)]
-    public async Task OrganizationIdentityListRejectsOnlyTheDefectiveCorrespondence(string defect, SecretStatus expected)
+    [Arguments("outer-org", SecretErrorCategory.Invalid)]
+    [Arguments("identity", SecretErrorCategory.Invalid)]
+    [Arguments("nested-org", SecretErrorCategory.Invalid)]
+    [Arguments("total", SecretErrorCategory.Unknown)]
+    public async Task OrganizationIdentityListRejectsOnlyTheDefectiveCorrespondence(string defect, SecretErrorCategory? expected)
     {
         string response = JsonSerializer.Serialize(new
         {
@@ -107,7 +107,7 @@ public sealed class NativeContractTests
             totalCount = defect == "total" ? 0 : 1
         });
         using var request = IdentityOperations.ListOrganizationIdentities(OrgId);
-        await Assert.That((await Execute(request, response)).Status).IsEqualTo(expected);
+        await Assert.That((await Execute(request, response)).Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -116,17 +116,17 @@ public sealed class NativeContractTests
         using var request = MembershipOperations.UpdateProjectGroupRoles(OrgId, "project", GroupId,
             MembershipId, [new MembershipRole("member")]);
         var result = await Execute(request, $$$$"""{"roles":[{"id":"{{{{AssignmentId}}}}","role":"member","projectMembershipId":"{{{{MembershipId}}}}","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z"}]}""");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(JsonSerializer.Serialize(result.Value.Items.Single())).IsEqualTo("""{"IsTemporary":null}""");
     }
 
     [Test]
-    [Arguments("missing", SecretStatus.Success)]
-    [Arguments("null", SecretStatus.Success)]
-    [Arguments("matching", SecretStatus.Success)]
-    [Arguments("foreign", SecretStatus.Invalid)]
-    [Arguments("malformed", SecretStatus.Unknown)]
-    public async Task ShareScopeValidatesPresentEchoWithoutRequiringUnpublishedScope(string echo, SecretStatus expected)
+    [Arguments("missing", null)]
+    [Arguments("null", null)]
+    [Arguments("matching", null)]
+    [Arguments("foreign", SecretErrorCategory.Invalid)]
+    [Arguments("malformed", SecretErrorCategory.Unknown)]
+    public async Task ShareScopeValidatesPresentEchoWithoutRequiringUnpublishedScope(string echo, SecretErrorCategory? expected)
     {
         string scope = echo switch
         {
@@ -138,7 +138,7 @@ public sealed class NativeContractTests
         };
         using var request = SharingOperations.GetShare(OrgId, "share");
         var result = await Execute(request, """{"id":"share","expiresAt":"2026-10-10T00:00:00Z","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","isPasswordProtected":false,"isAuthorizedUser":true """ + scope + "}");
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -151,7 +151,7 @@ public sealed class NativeContractTests
             """{"projects":[{"id":"project","name":"private-canary","slug":"project","type":"secret-manager","joinedGroupAt":null}],"totalCount":2}""",
             ScopedAccessOperations.GroupProjectListTarget(OrgId, GroupId, GroupProjectSelection.Assigned,
                 limit: 1, search: "private canary", order: ManagementListOrder.Descending));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsFalse();
         await Assert.That(result.Value.NextOffset).IsEqualTo(1);
         await Assert.That(result.Value.Items[0].Id).IsEqualTo("project");
@@ -173,7 +173,7 @@ public sealed class NativeContractTests
         var grant = authority.IssueGrant(request.OperationId,
             new(OrgId, resourceId: GroupId, secondaryId: "assignedProjects"));
         var result = await client.ExecuteAsync(request, authority, grant);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
     }
 
@@ -183,7 +183,7 @@ public sealed class NativeContractTests
         using var request = ScopedAccessOperations.ListGroupMembers(OrgId, GroupId, search: "a+b",
             order: ManagementListOrder.Descending, members: GroupMemberFilter.MachineIdentities);
         var result = await Execute(request, """{"members":[],"totalCount":0}""");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsTrue();
     }
 
@@ -193,7 +193,7 @@ public sealed class NativeContractTests
         using var request = ScopedAccessOperations.ListGroupMembers(OrgId, GroupId, 0, 2);
         var result = await Execute(request,
             $$$$"""{"members":[{"id":"membership-a","joinedGroupAt":null,"type":"user","user":{"id":"{{{{UserId}}}}","username":"private-canary","email":null}},{"id":"membership-b","joinedGroupAt":null,"type":"machineIdentity","machineIdentity":{"id":"{{{{OtherIdentityId}}}}","name":"private-service-canary"}}],"totalCount":3}""");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsFalse();
         await Assert.That(result.Value.NextOffset).IsEqualTo(2);
         await Assert.That(result.Value.Items[0].Kind).IsEqualTo(GroupMemberKind.User);
@@ -210,7 +210,7 @@ public sealed class NativeContractTests
             MembershipId, [new MembershipRole("member")]);
         var result = await Execute(request,
             $$$$"""{"roles":[{"id":"{{{{AssignmentId}}}}","role":"member","projectMembershipId":"{{{{MembershipId}}}}","isTemporary":false}]}""");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items[0].MembershipId).IsEqualTo(MembershipId);
         await Assert.That(JsonSerializer.Serialize(result.Value.Items[0])).IsEqualTo("""{"IsTemporary":false}""");
     }
@@ -222,7 +222,7 @@ public sealed class NativeContractTests
             MembershipId, [new MembershipRole("member")]);
         var result = await Execute(request,
             $$$$"""{"roles":[{"id":"{{{{AssignmentId}}}}","role":"member","projectMembershipId":"{{{{ForeignId}}}}","isTemporary":false}]}""");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -236,7 +236,7 @@ public sealed class NativeContractTests
             MembershipId, [new MembershipRole("member")]);
         var grant = authority.IssueGrant(request.OperationId, new(OrgId, "project", GroupId, ForeignId));
         var result = await client.ExecuteAsync(request, authority, grant, client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
     }
 
@@ -250,9 +250,9 @@ public sealed class NativeContractTests
     }
 
     [Test]
-    [Arguments("project", SecretStatus.Success)]
-    [Arguments("foreign", SecretStatus.Invalid)]
-    public async Task EnvironmentValidatesBothResponseScopeLocations(string returnedProject, SecretStatus expected)
+    [Arguments("project", null)]
+    [Arguments("foreign", SecretErrorCategory.Invalid)]
+    public async Task EnvironmentValidatesBothResponseScopeLocations(string returnedProject, SecretErrorCategory? expected)
     {
         using var request = ProjectOperations.CreateEnvironment(OrgId, "project", "Production", "prod");
         string response = JsonSerializer.Serialize(new
@@ -270,7 +270,7 @@ public sealed class NativeContractTests
             }
         });
         var result = await Execute(request, response);
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -284,7 +284,7 @@ public sealed class NativeContractTests
         var grant = authority.IssueGrant(hard.OperationId, new(OrgId, "project", "environment", "soft-delete"));
         var receipt = client.CreateReceipt(hard);
         var result = await client.ExecuteAsync(hard, authority, grant, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
     }
 
@@ -293,7 +293,7 @@ public sealed class NativeContractTests
     {
         using var request = IdentityOperations.GetProjectIdentity(OrgId, "project", IdentityId);
         var result = await Execute(request, $$$$"""{"identity":{"id":"{{{{IdentityId}}}}","name":"service","orgId":"{{{{OrgId}}}}","projectId":null}}""");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -301,7 +301,7 @@ public sealed class NativeContractTests
     {
         using var request = IdentityOperations.GetOrganizationIdentity(OrgId, IdentityId);
         var result = await Execute(request, $$$$"""{"identity":{"identityId":"{{{{IdentityId}}}}","orgId":"{{{{OrgId}}}}","identity":{"id":"{{{{IdentityId}}}}","name":"service","orgId":"{{{{ForeignId}}}}"}}}""");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -311,12 +311,12 @@ public sealed class NativeContractTests
         var good = await Execute(request, $$$$"""{"role":{"id":"{{{{RoleId}}}}","name":"Role","slug":"role-slug","projectId":"project","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","permissions":[{"action":"read","conditions":{"opaque":"not exported"}}]}}""");
         var malformed = await Execute(request, $$$$"""{"role":{"id":"{{{{RoleId}}}}","name":"Role","slug":"role-slug","projectId":"project","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","permissions":[{"opaque":"not exported"}]}}""");
         var bad = await Execute(request, $$$$"""{"role":{"id":"{{{{RoleId}}}}","name":"Role","slug":"role-slug","projectId":"other"}}""");
-        await Assert.That(good.Status).IsEqualTo(SecretStatus.Success);
-        await Assert.That(good.Value.IncludesPermissions).IsTrue();
-        await Assert.That(good.Value.Permissions![0].IncludesConditionValues).IsTrue();
-        await Assert.That(malformed.Status).IsEqualTo(SecretStatus.Unknown);
-        await Assert.That(bad.Status).IsEqualTo(SecretStatus.Invalid);
-        await Assert.That(JsonSerializer.Serialize(good.Value)).IsEqualTo("""{"IncludesPermissions":true}""");
+        await Assert.That(good.IsSuccess).IsTrue();
+        await Assert.That(good.Value.Permissions is not null).IsTrue();
+        await Assert.That(good.Value.Permissions![0].Conditions.IsPresent && !good.Value.Permissions![0].Conditions.IsNull).IsTrue();
+        await Assert.That(malformed.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
+        await Assert.That(bad.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
+        await Assert.That(JsonSerializer.Serialize(good.Value)).IsEqualTo("""{}""");
     }
 
     [Test]
@@ -336,7 +336,7 @@ public sealed class NativeContractTests
         }
         finally { Array.Clear(bytes); }
         var result = await Execute(request, $$$$"""{"identityMembership":{"id":"{{{{MembershipId}}}}","identityId":"{{{{ForeignId}}}}","projectId":"project"}}""");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -345,10 +345,10 @@ public sealed class NativeContractTests
         using var request = IdentityPrivilegeOperations.DeleteProjectPrivilege(OrgId, "project", IdentityId, PrivilegeId);
         var good = await Execute(request, $$$$"""{"privilege":{"id":"{{{{PrivilegeId}}}}","slug":"limited","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","permissions":[]}}""");
         var bad = await Execute(request, $$$$"""{"privilege":{"id":"{{{{ForeignId}}}}","slug":"limited"}}""");
-        await Assert.That(good.Status).IsEqualTo(SecretStatus.Success);
-        await Assert.That(good.Value.IncludesPermissions).IsTrue();
+        await Assert.That(good.IsSuccess).IsTrue();
+        await Assert.That(good.Value.Permissions is not null).IsTrue();
         await Assert.That(good.Value.Permissions!.Count).IsEqualTo(0);
-        await Assert.That(bad.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(bad.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(request.Target.ResourceId).IsEqualTo(IdentityId);
         await Assert.That(request.Target.SecondaryId).IsEqualTo(PrivilegeId);
     }
@@ -409,7 +409,7 @@ public sealed class NativeContractTests
         SecretOutcome<GroupMetadata> result = await operation;
         await Assert.That(firstLine).IsEqualTo($"GET /api/v1/groups/{GroupId} HTTP/1.1");
         await Assert.That(headers.Any(line => line.StartsWith("Authorization: Bearer ", StringComparison.OrdinalIgnoreCase))).IsTrue();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     private static async Task<SecretOutcome<T>> Execute<T>(ManagementRequest<T> request, string response,

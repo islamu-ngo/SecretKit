@@ -91,7 +91,7 @@ public sealed class GroupSelectorVariantTests
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
         var target = approved ?? new ManagementTarget("org", resourceId: route < 2 ? "group" : null);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Sent).IsFalse();
     }
@@ -179,7 +179,7 @@ public sealed class GroupSelectorVariantTests
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.Sent).IsTrue();
     }
 

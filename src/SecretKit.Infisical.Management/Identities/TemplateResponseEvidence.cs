@@ -3,8 +3,10 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Management;
+using SecretKit.Infisical.Management.Internal.Transport;
+using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Wire;
+namespace SecretKit.Infisical.Management.Internal.Identities;
 
 internal enum TemplateResponseKind { Single, List, Search, Usage, Unlink }
 
@@ -164,12 +166,12 @@ internal sealed class TemplateResponseEvidence
         else _usage.Add(new(id, name, auth));
     }
 
-    private static ManagementContractException Unknown() => new(SecretStatus.Unknown);
+    private static ManagementContractException Unknown() => new(SecretErrorCode.Unknown);
     private static void Compare(string? actual, string? expected)
     {
         if (expected is null) return;
         if (actual is null) throw Unknown();
-        if (actual != expected) throw new ManagementContractException(SecretStatus.Invalid);
+        if (actual != expected) throw new ManagementContractException(SecretErrorCode.Invalid);
     }
 
     private IdentityTemplateSummary[] Summaries(string org, string? id, string? name, string? method)
@@ -208,7 +210,7 @@ internal sealed class TemplateResponseEvidence
         if (!_array || _overflow || _badUsage) throw Unknown();
         if (selected is not null && (_usage.Any(row => !selected.Contains(row.IdentityId, StringComparer.Ordinal)) ||
             _usage.Select(row => row.IdentityId).Distinct(StringComparer.Ordinal).Count() != _usage.Count))
-            throw new ManagementContractException(SecretStatus.Invalid);
+            throw new ManagementContractException(SecretErrorCode.Invalid);
         if (!_strict) throw Unknown();
         return new(_usage, true);
     }

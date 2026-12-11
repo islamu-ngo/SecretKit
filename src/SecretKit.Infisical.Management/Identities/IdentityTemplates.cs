@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -84,7 +86,7 @@ public sealed class IdentityTemplateSummary
             AuthMethod = IdentityTemplateAuthMethod.Oidc;
             Configuration = new(oidc.TemplateFields);
         }
-        else throw new ManagementContractException(SecretStatus.Unknown);
+        else throw new ManagementContractException(SecretErrorCode.Unknown);
     }
 
     /// <summary>Gets the returned template identifier.</summary>
@@ -116,7 +118,7 @@ public sealed class IdentityTemplateUsage
         IdentityName = CloudAuthJson.Text(name);
         AuthId = auth is null ? null : CloudAuthJson.Text(auth);
         if (string.IsNullOrWhiteSpace(identity) || auth is not null && string.IsNullOrWhiteSpace(auth))
-            throw new ManagementContractException(SecretStatus.Unknown);
+            throw new ManagementContractException(SecretErrorCode.Unknown);
     }
 
     /// <summary>Gets the returned associated identity identifier.</summary>
@@ -134,7 +136,7 @@ public sealed class IdentityTemplateDeletion
 {
     internal IdentityTemplateDeletion(string message)
     {
-        if (message.Length > 16384) throw new ManagementContractException(SecretStatus.Unknown);
+        if (message.Length > 16384) throw new ManagementContractException(SecretErrorCode.Unknown);
         Message = message;
     }
     /// <summary>Gets the native deletion acknowledgement message; it carries no scope attestation.</summary>
@@ -155,9 +157,8 @@ public static partial class IdentityTemplateOperations
     {
         string method = NativeMethod(authMethod);
         return ManagementRequest<ManagementPage<IdentityTemplateSummary>>.Create<ListIdentityAuthTemplatesEvidence>(
-            "infisical.get.v1.identity.templates", _ => ManagementWire.ListIdentityAuthTemplates(method),
-            HttpMethod.Get, "/api/v1/identity-templates?authMethod=" + method, new(organizationId, secondaryId: method), null,
-            (wire, _) => wire.Body.List(organizationId, method), mutation: false);
+            ManagementDescriptors.IdentityTemplateOperations.ListIdentityTemplates, _ => ManagementWire.ListIdentityAuthTemplates(method), "/api/v1/identity-templates?authMethod=" + method, new(organizationId, secondaryId: method), null,
+            (wire, _) => wire.Body.List(organizationId, method));
     }
 
     /// <summary>Builds count-validated template search with exact optional search and paging intent.</summary>
@@ -166,11 +167,10 @@ public static partial class IdentityTemplateOperations
     {
         string query = TemplateSearchQuery(search, offset, limit);
         return ManagementRequest<ManagementPage<IdentityTemplateSummary>>.Create<SearchIdentityAuthTemplatesEvidence>(
-            "infisical.get.v1.identity.templates.search", _ => ManagementWire.SearchIdentityAuthTemplates(
+            ManagementDescriptors.IdentityTemplateOperations.SearchIdentityTemplates, _ => ManagementWire.SearchIdentityAuthTemplates(
                 offset: offset.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                limit: limit.ToString(System.Globalization.CultureInfo.InvariantCulture), search: search),
-            HttpMethod.Get, "/api/v1/identity-templates/search?" + query, InventorySelectorWire.Intent(organizationId, null, query),
-            null, (wire, _) => wire.Body.Search(organizationId, offset, limit), mutation: false);
+                limit: limit.ToString(System.Globalization.CultureInfo.InvariantCulture), search: search), "/api/v1/identity-templates/search?" + query, InventorySelectorWire.Intent(organizationId, null, query),
+            null, (wire, _) => wire.Body.Search(organizationId, offset, limit));
     }
 
     /// <summary>Independently approved whole template search, including paging.</summary>
@@ -192,40 +192,38 @@ public static partial class IdentityTemplateOperations
     /// <summary>Builds an exact template lookup under the selected organization.</summary>
     public static ManagementRequest<IdentityTemplateSummary> GetIdentityTemplate(string organizationId, string templateId) =>
         ManagementRequest<IdentityTemplateSummary>.Create<GetIdentityAuthTemplateEvidence>(
-            "infisical.get.v1.identity.templates.by.templateId", _ => ManagementWire.GetIdentityAuthTemplate(templateId),
-            HttpMethod.Get, TemplatePath(templateId), new(organizationId, resourceId: templateId), null,
-            (wire, _) => wire.Body.Single(organizationId, templateId), mutation: false);
+            ManagementDescriptors.IdentityTemplateOperations.GetIdentityTemplate, _ => ManagementWire.GetIdentityAuthTemplate(templateId), TemplatePath(templateId), new(organizationId, resourceId: templateId), null,
+            (wire, _) => wire.Body.Single(organizationId, templateId));
 
     /// <summary>Builds OIDC template creation using complete typed fields.</summary>
     public static ManagementRequest<IdentityTemplateSummary> CreateIdentityTemplate(string organizationId,
         string name, IdentityTemplateOidcFields fields)
-        => Create(organizationId, name, fields);
+        => Create(ManagementDescriptors.IdentityTemplateOperations.CreateIdentityTemplate, organizationId, name, fields);
 
     /// <summary>Builds a name-only template update; null name emits no name field.</summary>
     public static ManagementRequest<IdentityTemplateSummary> UpdateIdentityTemplate(string organizationId,
         string templateId, string? name = null)
-        => Update(organizationId, templateId, name, null);
+        => Update(ManagementDescriptors.IdentityTemplateOperations.UpdateIdentityTemplate, organizationId, templateId, name, null);
 
     /// <summary>Builds template deletion; retain the caller receipt across cancellation or unknown outcomes.</summary>
     public static ManagementRequest<IdentityTemplateDeletion> DeleteIdentityTemplate(string organizationId, string templateId) =>
         ManagementRequest<IdentityTemplateDeletion>.Create<DeleteIdentityAuthTemplateResult>(
-            "infisical.delete.v1.identity.templates.by.templateId",
-            _ => ManagementWire.DeleteIdentityAuthTemplate(templateId),
-            HttpMethod.Delete, TemplatePath(templateId),
+            ManagementDescriptors.IdentityTemplateOperations.DeleteIdentityTemplate,
+            _ => ManagementWire.DeleteIdentityAuthTemplate(templateId), TemplatePath(templateId),
             new(organizationId, resourceId: templateId), null, static (wire, _) => new(wire.Message));
 
     /// <summary>Builds template association inventory; usage does not attest delivery or effective permissions.</summary>
     public static ManagementRequest<ManagementPage<IdentityTemplateUsage>> GetIdentityTemplateUsage(
         string organizationId, string templateId) =>
         ManagementRequest<ManagementPage<IdentityTemplateUsage>>.Create<GetIdentityAuthTemplateUsageEvidence>(
-            "infisical.get.v1.identity.templates.by.templateId.usage", _ => ManagementWire.GetIdentityAuthTemplateUsage(templateId),
-            HttpMethod.Get, TemplatePath(templateId) + "/usage", new(organizationId, resourceId: templateId), null,
-            static (wire, _) => wire.Body.Usage(), mutation: false);
+            ManagementDescriptors.IdentityTemplateOperations.GetIdentityTemplateUsage, _ => ManagementWire.GetIdentityAuthTemplateUsage(templateId), TemplatePath(templateId) + "/usage", new(organizationId, resourceId: templateId), null,
+            static (wire, _) => wire.Body.Usage());
 
     /// <summary>Unlinks exactly one caller-selected identity with a full change-intent grant and single-use receipt.</summary>
     public static ManagementRequest<ManagementPage<IdentityTemplateUsage>> DeleteIdentityTemplateUsage(
         string organizationId, string templateId, string identityId)
-        => DeleteIdentityTemplateUsages(organizationId, templateId, [identityId]);
+        => DeleteUsages(ManagementDescriptors.IdentityTemplateOperations.DeleteIdentityTemplateUsage,
+            organizationId, templateId, [identityId]);
 
     private static string TemplatePath(string templateId) => "/api/v1/identity-templates/" + ManagementJson.Escape(templateId);
 

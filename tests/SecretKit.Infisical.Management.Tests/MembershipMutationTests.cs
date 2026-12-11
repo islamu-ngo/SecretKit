@@ -38,7 +38,7 @@ public sealed class MembershipMutationTests
         var authority = Authority(client, route);
         var receipt = request.CreateReceipt(client);
         var result = await request.ExecuteAsync(client, authority, authority.IssueGrant(Operation(route), Target(route)), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(wire.Observed).IsTrue();
         await Assert.That(request.SerializedTarget).IsEqualTo("{}");
@@ -68,7 +68,7 @@ public sealed class MembershipMutationTests
             await Assert.That(page.Items[0].ToString().Contains(Member, StringComparison.Ordinal)).IsFalse();
         }
         await Assert.That((await request.ExecuteAsync(client, authority,
-            authority.IssueGrant(Operation(route), Target(route)), receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+            authority.IssueGrant(Operation(route), Target(route)), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -84,7 +84,7 @@ public sealed class MembershipMutationTests
         var authority = Authority(client, "invite");
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(Operation("invite"),
             MembershipMutationOperations.InvitationTarget(Org, Project, principals)), client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         using var body = JsonDocument.Parse(wire.Body!);
         await Assert.That(body.RootElement.TryGetProperty("roleSlugs", out _)).IsFalse();
         await Assert.That(body.RootElement.GetProperty(email ? "emails" : "usernames").GetArrayLength()).IsEqualTo(1);
@@ -131,26 +131,26 @@ public sealed class MembershipMutationTests
         var receipt = request.CreateReceipt(client);
         var result = await request.ExecuteAsync(client, authority, defect == "missing" ? null :
             issuer.IssueGrant(defect == "operation" ? "other" : Operation(route), target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Observed).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
 
     [Test]
-    [Arguments("invite", "projectId", "other", SecretStatus.Invalid)]
-    [Arguments("project-delete", "projectId", "other", SecretStatus.Invalid)]
-    [Arguments("invite", "orgId", "90000000-0000-4000-8000-000000000009", SecretStatus.Invalid)]
-    [Arguments("project-delete", "userId", null, SecretStatus.Unknown)]
-    [Arguments("invite", "createdAt", null, SecretStatus.Unknown)]
-    [Arguments("invite", "updatedAt", null, SecretStatus.Unknown)]
-    [Arguments("org-delete", "orgId", "90000000-0000-4000-8000-000000000009", SecretStatus.Invalid)]
-    [Arguments("org-delete", "id", "90000000-0000-4000-8000-000000000009", SecretStatus.Invalid)]
-    [Arguments("org-delete", "role", null, SecretStatus.Unknown)]
-    [Arguments("org-delete", "orgId", null, SecretStatus.Unknown)]
-    [Arguments("org-delete", "createdAt", null, SecretStatus.Unknown)]
+    [Arguments("invite", "projectId", "other", SecretErrorCategory.Invalid)]
+    [Arguments("project-delete", "projectId", "other", SecretErrorCategory.Invalid)]
+    [Arguments("invite", "orgId", "90000000-0000-4000-8000-000000000009", SecretErrorCategory.Invalid)]
+    [Arguments("project-delete", "userId", null, SecretErrorCategory.Unknown)]
+    [Arguments("invite", "createdAt", null, SecretErrorCategory.Unknown)]
+    [Arguments("invite", "updatedAt", null, SecretErrorCategory.Unknown)]
+    [Arguments("org-delete", "orgId", "90000000-0000-4000-8000-000000000009", SecretErrorCategory.Invalid)]
+    [Arguments("org-delete", "id", "90000000-0000-4000-8000-000000000009", SecretErrorCategory.Invalid)]
+    [Arguments("org-delete", "role", null, SecretErrorCategory.Unknown)]
+    [Arguments("org-delete", "orgId", null, SecretErrorCategory.Unknown)]
+    [Arguments("org-delete", "createdAt", null, SecretErrorCategory.Unknown)]
     public async Task NativeRequiredFieldsAndReturnedCoordinatesFailClosed(string route, string field,
-        string? value, SecretStatus expected)
+        string? value, SecretErrorCategory? expected)
     {
         var row = Row(route);
         if (value is null) row.Remove(field);
@@ -162,26 +162,26 @@ public sealed class MembershipMutationTests
         var authority = Authority(client, route);
         var receipt = request.CreateReceipt(client);
         var result = await request.ExecuteAsync(client, authority, authority.IssueGrant(Operation(route), Target(route)), receipt);
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
     [Test]
-    [Arguments("invite", 0, SecretStatus.Success)]
-    [Arguments("project-delete", 0, SecretStatus.Success)]
-    [Arguments("org-delete", 0, SecretStatus.Success)]
-    [Arguments("invite", 1001, SecretStatus.Unknown)]
-    [Arguments("project-delete", 1001, SecretStatus.Unknown)]
-    [Arguments("org-delete", 1001, SecretStatus.Unknown)]
-    [Arguments("invite", 2, SecretStatus.Invalid)]
-    [Arguments("project-delete", 2, SecretStatus.Invalid)]
-    [Arguments("org-delete", 2, SecretStatus.Invalid)]
-    public async Task ReturnedBatchesNeverInventPerInputCompletionOrTruncate(string route, int count, SecretStatus expected)
+    [Arguments("invite", 0, null)]
+    [Arguments("project-delete", 0, null)]
+    [Arguments("org-delete", 0, null)]
+    [Arguments("invite", 1001, SecretErrorCategory.Unknown)]
+    [Arguments("project-delete", 1001, SecretErrorCategory.Unknown)]
+    [Arguments("org-delete", 1001, SecretErrorCategory.Unknown)]
+    [Arguments("invite", 2, SecretErrorCategory.Invalid)]
+    [Arguments("project-delete", 2, SecretErrorCategory.Invalid)]
+    [Arguments("org-delete", 2, SecretErrorCategory.Invalid)]
+    public async Task ReturnedBatchesNeverInventPerInputCompletionOrTruncate(string route, int count, SecretErrorCategory? expected)
     {
         using var request = Request(route);
         var wire = new Wire(route, JsonSerializer.Serialize(new { memberships = Enumerable.Repeat(Row(route), count) }));
         var result = await Execute(request, route, wire);
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -234,9 +234,9 @@ public sealed class MembershipMutationTests
         await Assert.That(wire.Members.Contains(Username)).IsEqualTo(route == "invite");
         wire.ReturnResponse.TrySetResult();
         var result = await operation;
-        await Assert.That(result.Status).IsEqualTo(drop ? SecretStatus.Unknown : SecretStatus.Success);
+        await Assert.That(result.Error?.Category).IsEqualTo(drop ? SecretErrorCategory.Unknown : null);
         await Assert.That(receipt.Evidence).IsEqualTo(drop ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied);
-        await Assert.That((await request.ExecuteAsync(client, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await request.ExecuteAsync(client, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Members.Contains(Username)).IsEqualTo(route == "invite");
         await Assert.That(wire.Revision).IsEqualTo(1);
     }
@@ -279,15 +279,15 @@ public sealed class MembershipMutationTests
         var authority = Authority(client, route);
         var receipt = request.CreateReceipt(client);
         var grant = authority.IssueGrant(Operation(route), Target(route));
-        await Assert.That((await other.ExecuteAsync(client, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await other.ExecuteAsync(client, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         var foreignAuthority = Authority(foreign, route);
         await Assert.That((await request.ExecuteAsync(foreign, foreignAuthority,
-            foreignAuthority.IssueGrant(Operation(route), Target(route)), receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+            foreignAuthority.IssueGrant(Operation(route), Target(route)), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         var pending = request.ExecuteAsync(client, authority, grant, receipt);
         await wire.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await Assert.That((await request.ExecuteAsync(client, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await request.ExecuteAsync(client, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         wire.Release.TrySetResult();
-        await Assert.That((await pending).Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That((await pending).IsSuccess).IsTrue();
         await Assert.That(wire.Revision).IsEqualTo(1);
     }
 
@@ -329,7 +329,7 @@ public sealed class MembershipMutationTests
             {
                 var outcome = await client.ExecuteAsync(request, authority, grant, receipt, cancellation);
                 return outcome.IsSuccess ? SecretOutcome<object>.Success(outcome.Value) :
-                    SecretOutcome<object>.Failure(outcome.Status, outcome.RetryAfter);
+                    outcome.ConvertFailure<object>();
             });
 
     private sealed class Mutation(IDisposable request, string serializedTarget, string serializedRequest,

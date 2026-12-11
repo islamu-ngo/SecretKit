@@ -2,9 +2,11 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Management;
+namespace SecretKit.Infisical.Management.Internal.Projects;
 
 internal static class ProjectTemplateWire
 {
@@ -45,11 +47,11 @@ internal static class ProjectTemplateWire
         else Array(writer, field, values.Values, write);
     }
     internal static string Returned(string value, int maximum = 16384, bool nonempty = false) =>
-        value is not null && value.Length <= maximum && (!nonempty || value.Length != 0) ? value : throw new ManagementContractException(SecretStatus.Unknown);
+        value is not null && value.Length <= maximum && (!nonempty || value.Length != 0) ? value : throw new ManagementContractException(SecretErrorCode.Unknown);
 
     internal static IReadOnlyList<T> Rows<TWire, T>(TWire[] values, Func<TWire, T> project) where TWire : class =>
         System.Array.AsReadOnly(System.Array.ConvertAll(values, value =>
-            value is null ? throw new ManagementContractException(SecretStatus.Unknown) : project(value)));
+            value is null ? throw new ManagementContractException(SecretErrorCode.Unknown) : project(value)));
 
     internal static ManagementTarget Intent(string organizationId, string resourceId, Action<Utf8JsonWriter> write) =>
         new(organizationId, resourceId: resourceId,

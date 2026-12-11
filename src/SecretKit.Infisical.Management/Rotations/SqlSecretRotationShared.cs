@@ -3,126 +3,11 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Management;
-
-/// <summary>A supplied nullable SQL rotation description; no wrapper means omission.</summary>
-public sealed class SqlRotationNullableText
-{
-    /// <summary>Captures a bounded description; a null value explicitly sends JSON null rather than omitting the wrapper.</summary>
-    public SqlRotationNullableText(string? value)
-    {
-        if (value?.Length > 16384) throw new ArgumentException("Invalid SQL rotation text budget.");
-        Value = value;
-    }
-    /// <summary>Gets the explicit description value, including null.</summary>
-    [JsonIgnore] public string? Value { get; }
-    /// <summary>Returns a marker without description text.</summary>
-    public override string ToString() => "[SqlRotationNullableText]";
-}
-
-/// <summary>Published numeric password requirements across SQL rotation dialects; fractional numbers are preserved.</summary>
-/// <remarks>Unknown response fields in the requirements or required counts fail closed as Unknown.</remarks>
-public sealed class SqlRotationPasswordRequirements
-{
-    /// <summary>Captures native numeric password requirements without rounding fractional values.</summary>
-    public SqlRotationPasswordRequirements(double length, double digits, double lowercase,
-        double symbols, double uppercase, string? allowedSymbols = null)
-    {
-        SqlSecretRotationShared.Validate(length, digits, lowercase, symbols, uppercase, allowedSymbols);
-        Length = length;
-        Digits = digits;
-        Lowercase = lowercase;
-        Symbols = symbols;
-        Uppercase = uppercase;
-        AllowedSymbols = allowedSymbols;
-    }
-    internal SqlRotationPasswordRequirements(SqlRotationWire value)
-    {
-        (Length, Digits, Lowercase, Symbols, Uppercase, AllowedSymbols) = SqlSecretRotationShared.Read(value);
-    }
-    /// <summary>Gets the native requested password length.</summary>
-    [JsonIgnore] public double Length { get; }
-    /// <summary>Gets the required digit count.</summary>
-    [JsonIgnore] public double Digits { get; }
-    /// <summary>Gets the required lowercase-character count.</summary>
-    [JsonIgnore] public double Lowercase { get; }
-    /// <summary>Gets the required symbol count.</summary>
-    [JsonIgnore] public double Symbols { get; }
-    /// <summary>Gets the required uppercase-character count.</summary>
-    [JsonIgnore] public double Uppercase { get; }
-    /// <summary>Gets allowed symbol text, or null when omitted.</summary>
-    [JsonIgnore] public string? AllowedSymbols { get; }
-    internal void Write(Utf8JsonWriter writer) =>
-        SqlSecretRotationShared.Write(writer, Length, Digits, Lowercase, Symbols, Uppercase, AllowedSymbols);
-    /// <summary>Returns a marker without password-generation settings.</summary>
-    public override string ToString() => "[SqlRotationPasswordRequirements]";
-}
-
-/// <summary>Native UTC rotation time fields shared across SQL rotation dialects; numeric values are preserved.</summary>
-public sealed class SqlRotationTime
-{
-    /// <summary>Captures hours from 0 through 23 and minutes from 0 through 59.</summary>
-    public SqlRotationTime(double hours, double minutes)
-    {
-        SqlSecretRotationShared.InputNumber(hours, 0, 23);
-        SqlSecretRotationShared.InputNumber(minutes, 0, 59);
-        Hours = hours;
-        Minutes = minutes;
-    }
-    internal SqlRotationTime(SqlRotationWire value, bool strictFields = false)
-    {
-        if (strictFields) value.RequireClosed();
-        Hours = SqlSecretRotationShared.Number(value.Hours, 0, 23);
-        Minutes = SqlSecretRotationShared.Number(value.Minutes, 0, 59);
-    }
-    /// <summary>Gets the native UTC hour value.</summary>
-    [JsonIgnore] public double Hours { get; }
-    /// <summary>Gets the native UTC minute value.</summary>
-    [JsonIgnore] public double Minutes { get; }
-    internal void Write(Utf8JsonWriter writer)
-    {
-        writer.WriteStartObject("rotateAtUtc");
-        writer.WriteNumber("hours", Hours);
-        writer.WriteNumber("minutes", Minutes);
-        writer.WriteEndObject();
-    }
-    /// <summary>Returns a marker without schedule details.</summary>
-    public override string ToString() => "[SqlRotationTime]";
-}
-
-/// <summary>Destination secret key mapping shared across SQL rotation dialects, not generated credentials.</summary>
-public sealed class SqlRotationSecretsMapping
-{
-    /// <summary>Captures destination secret key names, not username or password values.</summary>
-    public SqlRotationSecretsMapping(string username, string password)
-    {
-        ManagementJson.Text(username, 16384);
-        ManagementJson.Text(password, 16384);
-        Username = username;
-        Password = password;
-    }
-    internal SqlRotationSecretsMapping(SqlRotationWire value, bool nonempty = true, bool strictFields = false)
-    {
-        if (strictFields) value.RequireClosed();
-        Username = nonempty ? SqlSecretRotationShared.Nonempty(value.Username) : value.Username.Required;
-        Password = nonempty ? SqlSecretRotationShared.Nonempty(value.Password) : value.Password.Required;
-    }
-    /// <summary>Gets the destination key name for generated usernames.</summary>
-    [JsonIgnore] public string Username { get; }
-    /// <summary>Gets the destination key name for generated passwords.</summary>
-    [JsonIgnore] public string Password { get; }
-    internal void Write(Utf8JsonWriter writer)
-    {
-        writer.WriteStartObject("secretsMapping");
-        writer.WriteString("username", Username);
-        writer.WriteString("password", Password);
-        writer.WriteEndObject();
-    }
-    /// <summary>Returns a marker without secret key mappings.</summary>
-    public override string ToString() => "[SqlRotationSecretsMapping]";
-}
+namespace SecretKit.Infisical.Management.Internal.Rotations;
 
 internal static partial class SqlSecretRotationShared
 {
@@ -160,7 +45,7 @@ internal static partial class SqlSecretRotationShared
         double uppercase = Number(required.Uppercase, 0);
         string? allowedSymbols = value.AllowedSymbols.Present ? value.AllowedSymbols.Required : null;
         if (allowedSymbols is not null && !ValidSymbols(allowedSymbols))
-            throw new ManagementContractException(SecretStatus.Unknown);
+            throw new ManagementContractException(SecretErrorCode.Unknown);
         return (length, digits, lowercase, symbols, uppercase, allowedSymbols);
     }
 
@@ -190,26 +75,26 @@ internal static partial class SqlSecretRotationShared
     internal static string Uuid(MembershipField<string> field)
     {
         string text = field.Required;
-        return Guid.TryParseExact(text, "D", out _) ? text : throw new ManagementContractException(SecretStatus.Unknown);
+        return Guid.TryParseExact(text, "D", out _) ? text : throw new ManagementContractException(SecretErrorCode.Unknown);
     }
 
     internal static double Number(MembershipField<double> field,
         double minimum = -double.MaxValue, double maximum = double.MaxValue)
     {
         double result = field.Required;
-        return InRange(result, minimum, maximum) ? result : throw new ManagementContractException(SecretStatus.Unknown);
+        return InRange(result, minimum, maximum) ? result : throw new ManagementContractException(SecretErrorCode.Unknown);
     }
 
     private static bool ValidSymbols(string value) => value.Length <= 16384 && SymbolRegex().IsMatch(value);
 
     internal static string Nonempty(MembershipField<string> field) => field.Required is { Length: > 0 } text
-        ? text : throw new ManagementContractException(SecretStatus.Unknown);
+        ? text : throw new ManagementContractException(SecretErrorCode.Unknown);
 
     internal static string? Timestamp(MembershipField<string> field, bool required)
     {
         string? text = required ? field.Required : MembershipWireRow.Optional(field);
         if (text is not null && !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
-            throw new ManagementContractException(SecretStatus.Unknown);
+            throw new ManagementContractException(SecretErrorCode.Unknown);
         return text;
     }
 }

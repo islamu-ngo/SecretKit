@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -32,7 +33,7 @@ public sealed class PermissionContractVariantTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, RoleChangeOperations.ProjectCreationTarget(Org, Project, Change(shape))),
             client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var permission = wire.Body!["permissions"]![0]!.AsObject();
         await Assert.That(permission.ContainsKey("conditions")).IsEqualTo(shape != 0);
         if (shape == 1) await Assert.That(permission["conditions"]!.AsObject().Count).IsEqualTo(0);
@@ -68,7 +69,7 @@ public sealed class PermissionContractVariantTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, RoleChangeOperations.ProjectCreationTarget(Org, Project, Change(granted))), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Body).IsNull();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -115,7 +116,7 @@ public sealed class PermissionContractVariantTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, RoleChangeOperations.OrganizationCreationTarget(Org, Change())),
             client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var permission = wire.Body!["permissions"]![0]!.AsObject();
         await Assert.That(permission.ContainsKey("conditions")).IsEqualTo(shape != 0);
         await Assert.That(permission["inverted"]!.GetValue<bool>()).IsFalse();
@@ -136,8 +137,8 @@ public sealed class PermissionContractVariantTests
         await Assert.That(summary.Action.Values.Count).IsEqualTo(scalar ? 1 : subjectScalar ? 2 : 0);
         if (summary.Subject is not null) await Assert.That(summary.Subject.IsScalar).IsEqualTo(subjectScalar);
         else await Assert.That(summary.Inverted).IsNull();
-        await Assert.That(summary.IncludesConditionValues).IsEqualTo(json.Contains("conditions", StringComparison.Ordinal));
-        await Assert.That(summary.HasConditions).IsEqualTo(json.Contains("conditions", StringComparison.Ordinal));
+        await Assert.That(summary.Conditions.IsPresent && !summary.Conditions.IsNull).IsEqualTo(json.Contains("conditions", StringComparison.Ordinal));
+        await Assert.That(summary.Conditions.IsPresent).IsEqualTo(json.Contains("conditions", StringComparison.Ordinal));
         foreach (object value in new object[] { summary, summary.Action, summary.Subject ?? summary.Action })
         {
             await Assert.That(JsonSerializer.Serialize(value).Contains("private", StringComparison.Ordinal)).IsFalse();
@@ -168,7 +169,7 @@ public sealed class PermissionContractVariantTests
         using var document = JsonDocument.Parse(json);
         var exception = await Assert.That(() => new RolePermissionSummary(document.RootElement))
             .Throws<ManagementContractException>();
-        await Assert.That(exception!.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(exception!.Error.Code).IsEqualTo(SecretErrorCode.Unknown);
     }
 
     [Test]
@@ -201,7 +202,7 @@ public sealed class PermissionContractVariantTests
         await Assert.That((await Read()).Permissions!.Count).IsEqualTo(0);
         role["permissions"] = null;
         var error = await Assert.That(async () => await Read()).Throws<ManagementContractException>();
-        await Assert.That(error!.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(error!.Error.Code).IsEqualTo(SecretErrorCode.Unknown);
     }
 
     [Test]
@@ -221,7 +222,7 @@ public sealed class PermissionContractVariantTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, RoleChangeOperations.ProjectCreationTarget(Org, Project, change)),
             client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.Body!["permissions"]![0]!["conditions"]!["environment"]!["$in"]![0]!.GetValue<string>())
             .IsEqualTo("original-private");
         request.Dispose();

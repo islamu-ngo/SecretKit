@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -48,7 +49,7 @@ public sealed class MembershipGroupDetails
         Name = value.Name.Field();
         Slug = value.Slug.Field();
         if (!Name.IsPresent || !Slug.IsPresent)
-            throw new ManagementContractException(SecretStatus.Unknown);
+            throw new ManagementContractException(SecretErrorCode.Unknown);
         OrganizationId = value.OrgId.Field();
     }
     /// <summary>Gets the nested group identifier.</summary>
@@ -97,7 +98,7 @@ public sealed class MembershipIdentityMetadata
         else
             ActiveLockoutAuthMethods = MembershipWireRow.Collection(value.ActiveLockoutAuthMethods);
         if (!AuthMethods.IsPresent || !details && !ActiveLockoutAuthMethods.IsPresent)
-            throw new ManagementContractException(Core.SecretStatus.Unknown);
+            throw new ManagementContractException(Core.SecretErrorCode.Unknown);
     }
     /// <summary>Gets the returned identity organization coordinate.</summary>
     [JsonIgnore] public string OrganizationId { get; }

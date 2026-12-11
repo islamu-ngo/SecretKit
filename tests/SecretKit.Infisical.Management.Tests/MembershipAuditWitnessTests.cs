@@ -31,7 +31,7 @@ public sealed class MembershipAuditWitnessTests
     [Arguments("identity-update")]
     public async Task EndpointSchemaValidBaselineSucceeds(string route)
     {
-        await VerifyResponse(route, Fixture(route).ToJsonString(), SecretStatus.Success);
+        await VerifyResponse(route, Fixture(route).ToJsonString(), null);
     }
 
     // Each argument changes exactly one required field. Fact IDs map to the frozen registry.
@@ -246,7 +246,7 @@ public sealed class MembershipAuditWitnessTests
         JsonNode body = Fixture(route);
         if (field == "$") body = JsonValue.Create(123)!;
         else ChangeField(body, field, variant == "missing", JsonValue.Create(123));
-        await VerifyResponse(route, body.ToJsonString(), SecretStatus.Unknown);
+        await VerifyResponse(route, body.ToJsonString(), SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -279,7 +279,7 @@ public sealed class MembershipAuditWitnessTests
         await Assert.That(factId.StartsWith("field-", StringComparison.Ordinal)).IsTrue();
         JsonNode body = Fixture(route);
         ChangeField(body, field, false, JsonValue.Create(Foreign));
-        await VerifyResponse(route, body.ToJsonString(), SecretStatus.Invalid);
+        await VerifyResponse(route, body.ToJsonString(), SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -293,7 +293,7 @@ public sealed class MembershipAuditWitnessTests
         {
             using var request = MembershipOperations.ListOrganizationGroups(Foreign);
             await Execute(request, MembershipOperations.OrganizationGroupListTarget(Org),
-                Fixture(route).ToJsonString(), SecretStatus.Denied);
+                Fixture(route).ToJsonString(), SecretErrorCategory.Denied);
             return;
         }
         using var detail = route switch
@@ -304,7 +304,7 @@ public sealed class MembershipAuditWitnessTests
         };
         var approved = route == "org-get" ? new ManagementTarget(Org, resourceId: Group)
             : MembershipOperations.RoleChangeTarget(Org, null, Group, new MembershipRole[] { new("viewer") });
-        await Execute(detail, approved, Fixture(route).ToJsonString(), SecretStatus.Denied);
+        await Execute(detail, approved, Fixture(route).ToJsonString(), SecretErrorCategory.Denied);
     }
 
     // I03: same coordinates, one body choice at a time, both approval directions.
@@ -357,7 +357,7 @@ public sealed class MembershipAuditWitnessTests
                 ["updatedAt"] = Time
             }
         }.ToJsonString();
-        await Execute(request, approved, body, choice == "same" ? SecretStatus.Success : SecretStatus.Denied);
+        await Execute(request, approved, body, choice == "same" ? null : SecretErrorCategory.Denied);
     }
 
     // I06: offset and limit independently for project identities; offset and direction for org groups.
@@ -370,7 +370,7 @@ public sealed class MembershipAuditWitnessTests
     [Arguments("org-groups", "orderDirection")]
     public async Task InventorySelectorRequiresIndependentApproval(string route, string field)
     {
-        SecretStatus expected = field == "same" ? SecretStatus.Success : SecretStatus.Denied;
+        SecretErrorCategory? expected = field == "same" ? null : SecretErrorCategory.Denied;
         if (route == "project-identities")
         {
             using var request = IdentityOperations.ListProjectIdentities(Org, Project, 0, 2, "selected");
@@ -442,7 +442,7 @@ public sealed class MembershipAuditWitnessTests
         else parent[leaf] = replacement;
     }
 
-    private static async Task VerifyResponse(string route, string body, SecretStatus expected)
+    private static async Task VerifyResponse(string route, string body, SecretErrorCategory? expected)
     {
         if (route == "org-list")
         {
@@ -482,7 +482,7 @@ public sealed class MembershipAuditWitnessTests
     }
 
     private static async Task Execute<T>(ManagementRequest<T> request, ManagementTarget approved,
-        string body, SecretStatus expected) where T : notnull
+        string body, SecretErrorCategory? expected) where T : notnull
     {
         var tokens = new Tokens();
         var wire = new Wire(body);
@@ -491,12 +491,12 @@ public sealed class MembershipAuditWitnessTests
         var authority = new ManagementAuthority(client.Authority, tokens, Org, approved.ProjectId);
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
-        await Assert.That(result.Status).IsEqualTo(expected);
-        await Assert.That(tokens.Acquired).IsEqualTo(expected != SecretStatus.Denied);
-        await Assert.That(wire.Sent).IsEqualTo(expected != SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
+        await Assert.That(tokens.Acquired).IsEqualTo(expected != SecretErrorCategory.Denied);
+        await Assert.That(wire.Sent).IsEqualTo(expected != SecretErrorCategory.Denied);
         if (receipt is not null)
-            await Assert.That(receipt.Evidence).IsEqualTo(expected == SecretStatus.Denied ? DispatchEvidence.NotDispatched
-                : expected == SecretStatus.Success ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
+            await Assert.That(receipt.Evidence).IsEqualTo(expected == SecretErrorCategory.Denied ? DispatchEvidence.NotDispatched
+                : expected is null ? DispatchEvidence.Applied : DispatchEvidence.PossiblyDispatched);
     }
 
     private sealed class Tokens : IInfisicalTokenSource

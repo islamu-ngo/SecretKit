@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -33,12 +34,12 @@ public sealed class AuditSettings
     internal AuditSettings(GetOrganizationAuditLogSettingsResultAuditLogSettings value)
     {
         if (value.EventClasses.Length > 4 || value.EventClasses.Any(item => item is null))
-            throw new ManagementContractException(SecretStatus.Unknown);
+            throw new ManagementContractException(SecretErrorCode.Unknown);
         AuditClassSetting[] items = value.EventClasses.Select(item => new AuditClassSetting(
             GovernanceOperations.ParseClass(item.EventClass), item.IsEnabled)).ToArray();
         if (items.Select(item => item.EventClass).Distinct().Count() != items.Length)
         {
-            throw new ManagementContractException(SecretStatus.Unknown);
+            throw new ManagementContractException(SecretErrorCode.Unknown);
         }
         Classes = Array.AsReadOnly(items);
         UsesNewPrivilegeSystem = value.ShouldUseNewPrivilegeSystem;

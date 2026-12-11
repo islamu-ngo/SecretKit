@@ -1,8 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Infisical.Management;
+using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Wire;
+namespace SecretKit.Infisical.Management.Internal.Transport;
 
 // Registered only for private wire metadata. Public ManagementNumber JSON
 // remains redacted; its existing checked accessors retain exact-token semantics.

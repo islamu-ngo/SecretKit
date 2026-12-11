@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management.Tests;
@@ -154,7 +155,7 @@ public sealed class AuthenticationProjectionTests
                     authority.IssueGrant(request.OperationId, new("org", resourceId: IdentityId)));
                 bool rejected = node is "null" or "\"1\"" or "false" or "[]" or "{}" ||
                     !signed && node is not null && node.StartsWith('-') && node != "-0";
-                await Assert.That(result.Status).IsEqualTo(rejected ? SecretStatus.Unknown : SecretStatus.Success);
+                await Assert.That(result.Error?.Category).IsEqualTo(rejected ? SecretErrorCategory.Unknown : null);
                 if (rejected) continue;
                 using (result.Value as IDisposable)
                 {
@@ -297,10 +298,10 @@ public sealed class AuthenticationProjectionTests
     }
 
     [Test]
-    [Arguments("typed-tail", SecretStatus.Unknown)]
-    [Arguments("foreign-tail", SecretStatus.Invalid)]
-    [Arguments("excluded-flag", SecretStatus.Unknown)]
-    public async Task RejectedTlsEvidenceRetainsEncryptedJsonInDisposalScope(string defect, SecretStatus expected)
+    [Arguments("typed-tail", SecretErrorCode.Unknown)]
+    [Arguments("foreign-tail", SecretErrorCode.Invalid)]
+    [Arguments("excluded-flag", SecretErrorCode.Unknown)]
+    public async Task RejectedTlsEvidenceRetainsEncryptedJsonInDisposalScope(string defect, SecretErrorCode expected)
     {
         string tail = defect switch
         {
@@ -317,7 +318,7 @@ public sealed class AuthenticationProjectionTests
             using var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) };
             var evidence = await WireMaterialScope.ReadAsync(response, 65536, context.GetTlsCertAuthEvidence, CancellationToken.None);
             var error = await Assert.That(() => evidence!.Require(IdentityId)).Throws<ManagementContractException>();
-            await Assert.That(error!.Status).IsEqualTo(expected);
+            await Assert.That(error!.Error.Code).IsEqualTo(expected);
             await Assert.That(capture.Material).IsNotNull();
         }
         await Assert.That(() => capture.Material!.Reveal()).Throws<ObjectDisposedException>();
@@ -349,7 +350,7 @@ public sealed class AuthenticationProjectionTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new("org", resourceId: IdentityId)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(result.ToString()!.Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -377,7 +378,7 @@ public sealed class AuthenticationProjectionTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), "org");
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new("org", resourceId: IdentityId)));
-        await Assert.That(result.Status).IsEqualTo(defect == "identity" ? SecretStatus.Invalid : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(defect == "identity" ? SecretErrorCategory.Invalid : SecretErrorCategory.Unknown);
         await Assert.That(JsonSerializer.Serialize(result).Contains("canary", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -468,7 +469,7 @@ public sealed class AuthenticationProjectionTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new("org", resourceId: IdentityId)),
             request.IsMutation ? client.CreateReceipt(request) : null);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         return result.Value;
     }
 

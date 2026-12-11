@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management;
 
@@ -40,17 +41,4 @@ public sealed class MembershipRoleSelection
 
     /// <summary>Returns a marker without role assignments.</summary>
     public override string ToString() => "[MembershipRoleSelection]";
-}
-
-internal static class MembershipRoleWire
-{
-    internal static ManagementTarget Intent(string organizationId, string? projectId, string resourceId,
-        Action<Utf8JsonWriter> write, string? expectedMembershipId = null) =>
-        new(organizationId, projectId, resourceId, ManagementJson.IntentFingerprint(writer =>
-        {
-            writer.WriteStartArray();
-            writer.WriteStringValue(expectedMembershipId);
-            write(writer);
-            writer.WriteEndArray();
-        }, "role"));
 }

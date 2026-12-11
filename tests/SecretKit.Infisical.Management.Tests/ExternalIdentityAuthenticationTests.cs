@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -56,8 +57,8 @@ public sealed class ExternalIdentityAuthenticationTests
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             Approved(strategy, method)), receipt);
-        if (result.Status == SecretStatus.Success && result.Value is IDisposable disposable) disposable.Dispose();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        if (result.IsSuccess && result.Value is IDisposable disposable) disposable.Dispose();
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.Observed).IsTrue();
         await Assert.That(wire.Method).IsEqualTo(method is "clear-lockouts" or "refresh-bundle" ? "POST" : method);
         await Assert.That(wire.Path).IsEqualTo($"/api/v1/auth/{strategy}-auth/identities/{IdentityId}" +
@@ -85,7 +86,7 @@ public sealed class ExternalIdentityAuthenticationTests
                 malformedAuthority.IssueGrant(request.OperationId, Approved(strategy, method)),
                 malformedReceipt);
             (malformed.IsSuccess ? malformed.Value as IDisposable : null)?.Dispose();
-            await Assert.That(malformed.Status).IsEqualTo(SecretStatus.Unknown);
+            await Assert.That(malformed.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             if (malformedReceipt is not null)
                 await Assert.That(malformedReceipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         }
@@ -102,7 +103,7 @@ public sealed class ExternalIdentityAuthenticationTests
                 var uuidResult = await uuidClient.ExecuteAsync(request, uuidAuthority,
                     uuidAuthority.IssueGrant(request.OperationId, Approved(strategy, method)), uuidReceipt);
                 (uuidResult.IsSuccess ? uuidResult.Value as IDisposable : null)?.Dispose();
-                await Assert.That(uuidResult.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(uuidResult.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 if (uuidReceipt is not null)
                     await Assert.That(uuidReceipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
             }
@@ -152,7 +153,7 @@ public sealed class ExternalIdentityAuthenticationTests
                 var result = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, Approved("spiffe", method)), receipt);
                 if (result.IsSuccess) result.Value.Dispose();
-                await Assert.That(result.Status).IsEqualTo(extra ? SecretStatus.Unknown : SecretStatus.Success);
+                await Assert.That(result.Error?.Category).IsEqualTo(extra ? SecretErrorCategory.Unknown : null);
                 if (receipt is not null)
                     await Assert.That(receipt.Evidence).IsEqualTo(extra ? DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied);
             }
@@ -181,7 +182,7 @@ public sealed class ExternalIdentityAuthenticationTests
                 var result = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, Approved(strategy, method)), receipt);
                 (result.IsSuccess ? result.Value as IDisposable : null)?.Dispose();
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
                 await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
             }
         }
@@ -492,7 +493,7 @@ public sealed class ExternalIdentityAuthenticationTests
             new("approved"), true);
         var receipt = client.CreateReceipt(request);
         var outcome = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Observed).IsFalse();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -534,7 +535,7 @@ public sealed class ExternalIdentityAuthenticationTests
     {
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
     }
 

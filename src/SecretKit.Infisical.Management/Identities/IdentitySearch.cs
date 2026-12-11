@@ -2,6 +2,9 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -163,49 +166,35 @@ public sealed class IdentitySearchRole
         Id = IdentityMetadataWire.Checked(row.Id);
         Role = IdentityMetadataWire.Checked(row.Role);
         IsTemporary = row.IsTemporary;
-        CustomRoleIdField = CloudAuthJson.NullableText(row.CustomRoleId);
-        CustomRoleNameField = CloudAuthJson.NullableText(row.CustomRoleName);
-        CustomRoleSlugField = CloudAuthJson.NullableText(row.CustomRoleSlug);
-        ModeField = CloudAuthJson.NullableText(row.TemporaryMode);
-        RangeField = CloudAuthJson.NullableText(row.TemporaryRange);
-        StartsAtField = CloudAuthJson.NullableText(row.TemporaryAccessStartTime);
-        EndsAtField = CloudAuthJson.NullableText(row.TemporaryAccessEndTime);
+        CustomRoleId = CloudAuthJson.NullableText(row.CustomRoleId);
+        CustomRoleName = CloudAuthJson.NullableText(row.CustomRoleName);
+        CustomRoleSlug = CloudAuthJson.NullableText(row.CustomRoleSlug);
+        Mode = CloudAuthJson.NullableText(row.TemporaryMode);
+        Range = CloudAuthJson.NullableText(row.TemporaryRange);
+        StartsAt = CloudAuthJson.NullableText(row.TemporaryAccessStartTime);
+        EndsAt = CloudAuthJson.NullableText(row.TemporaryAccessEndTime);
         CustomRoleDescription = IdentityMetadataWire.TextField(row.CustomRoleDescription);
     }
     /// <summary>Gets the returned assignment identifier.</summary>
     [JsonIgnore] public string Id { get; }
     /// <summary>Gets the returned role label.</summary>
     [JsonIgnore] public string Role { get; }
-    /// <summary>Gets custom-role identifier, or null when absent or explicitly null.</summary>
-    [JsonIgnore] public string? CustomRoleId => CustomRoleIdField.IsPresent && !CustomRoleIdField.IsNull ? CustomRoleIdField.Value : null;
-    /// <summary>Gets custom-role name, or null when absent or explicitly null.</summary>
-    [JsonIgnore] public string? CustomRoleName => CustomRoleNameField.IsPresent && !CustomRoleNameField.IsNull ? CustomRoleNameField.Value : null;
-    /// <summary>Gets custom-role slug, or null when absent or explicitly null.</summary>
-    [JsonIgnore] public string? CustomRoleSlug => CustomRoleSlugField.IsPresent && !CustomRoleSlugField.IsNull ? CustomRoleSlugField.Value : null;
     /// <summary>Gets the reported temporary flag, or null when omitted.</summary>
     [JsonIgnore] public bool? IsTemporary { get; }
-    /// <summary>Gets the reported validity mode, or null when not supplied.</summary>
-    [JsonIgnore] public string? Mode => ModeField.IsPresent && !ModeField.IsNull ? ModeField.Value : null;
-    /// <summary>Gets the native duration expression, or null when not supplied.</summary>
-    [JsonIgnore] public string? Range => RangeField.IsPresent && !RangeField.IsNull ? RangeField.Value : null;
-    /// <summary>Gets the reported access start time, or null when not supplied.</summary>
-    [JsonIgnore] public string? StartsAt => StartsAtField.IsPresent && !StartsAtField.IsNull ? StartsAtField.Value : null;
-    /// <summary>Gets the reported access end time, or null when not supplied.</summary>
-    [JsonIgnore] public string? EndsAt => EndsAtField.IsPresent && !EndsAtField.IsNull ? EndsAtField.Value : null;
     /// <summary>Gets custom-role identifier presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> CustomRoleIdField { get; }
+    [JsonIgnore] public ProjectField<string> CustomRoleId { get; }
     /// <summary>Gets custom-role name presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> CustomRoleNameField { get; }
+    [JsonIgnore] public ProjectField<string> CustomRoleName { get; }
     /// <summary>Gets custom-role slug presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> CustomRoleSlugField { get; }
+    [JsonIgnore] public ProjectField<string> CustomRoleSlug { get; }
     /// <summary>Gets validity-mode presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> ModeField { get; }
+    [JsonIgnore] public ProjectField<string> Mode { get; }
     /// <summary>Gets duration presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> RangeField { get; }
+    [JsonIgnore] public ProjectField<string> Range { get; }
     /// <summary>Gets access-start presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> StartsAtField { get; }
+    [JsonIgnore] public ProjectField<string> StartsAt { get; }
     /// <summary>Gets access-end presence, retaining explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> EndsAtField { get; }
+    [JsonIgnore] public ProjectField<string> EndsAt { get; }
     /// <summary>Gets description presence, preserving omission and explicit null.</summary>
     [JsonIgnore] public IdentityField<string> CustomRoleDescription { get; }
     /// <summary>Returns a marker without role metadata.</summary>
@@ -221,7 +210,7 @@ public sealed class IdentitySearchSummary
         {
             "organization" => IdentitySearchScope.Organization,
             "project" => IdentitySearchScope.Projects,
-            _ => throw new ManagementContractException(SecretStatus.Unknown)
+            _ => throw new ManagementContractException(SecretErrorCode.Unknown)
         };
         ProjectId = row.ProjectId.HasValue ? IdentityMetadataWire.Checked(row.ProjectId.Value) : null;
         Project = row.Project.HasValue ? IdentityField<IdentitySearchProject>.Present(new(row.Project.Value)) :
@@ -271,7 +260,7 @@ public sealed class IdentitySearchCounts
         static int Count(WireOptional<ManagementNumber> number) =>
             number.HasValue && int.TryParse(number.Value.Export(), NumberStyles.AllowLeadingSign,
                 CultureInfo.InvariantCulture, out int value) && value >= 0
-                ? value : throw new ManagementContractException(SecretStatus.Unknown);
+                ? value : throw new ManagementContractException(SecretErrorCode.Unknown);
     }
     /// <summary>Gets organization count, or null when organization scope was not selected.</summary>
     [JsonIgnore] public int? Organization { get; }
@@ -292,11 +281,9 @@ public static class IdentitySearchOperations
     {
         Action<Utf8JsonWriter> write = SearchBody(scope, filter, offset, limit, order, direction);
         return ManagementRequest<ManagementPage<IdentitySearchSummary>>.Create<SearchMachineIdentitiesV2Evidence>(
-            "infisical.post.v2.identities.search", body => ManagementWire.SearchMachineIdentitiesV2(body!),
-            HttpMethod.Post, "/api/v2/identities/search", MembershipRoleWire.Intent(organizationId, null, Selection(scope), write), write,
+            ManagementDescriptors.IdentitySearchOperations.SearchIdentities, body => ManagementWire.SearchMachineIdentitiesV2(body!), "/api/v2/identities/search", MembershipRoleWire.Intent(organizationId, null, Selection(scope), write), write,
             (wire, _) => wire.Body.Page(new(organizationId, Mode: IdentityRowMode.Search, Scope: scope),
-                static row => new IdentitySearchSummary(row), offset, limit),
-            mutation: false, reader: new SearchMachineIdentitiesV2Evidence.Reader(offset, limit));
+                static row => new IdentitySearchSummary(row), offset, limit), reader: new SearchMachineIdentitiesV2Evidence.Reader(offset, limit));
     }
 
     /// <summary>Independently selected full search body, including filter shape, paging and order.</summary>
@@ -335,11 +322,10 @@ public static class IdentitySearchOperations
         string selection = Selection(scope);
         Action<Utf8JsonWriter> write = writer => WriteSearch(writer, scope, filter, true);
         return ManagementRequest<IdentitySearchCounts>.Create<CountMachineIdentitiesV2Result>(
-            "infisical.post.v2.identities.search.count",
-            body => ManagementWire.CountMachineIdentitiesV2(body!),
-            HttpMethod.Post, "/api/v2/identities/search/count",
+            ManagementDescriptors.IdentitySearchOperations.CountIdentities,
+            body => ManagementWire.CountMachineIdentitiesV2(body!), "/api/v2/identities/search/count",
             MembershipRoleWire.Intent(organizationId, null, selection, write), write,
-            (wire, _) => new(wire.Counts, scope), mutation: false);
+            (wire, _) => new(wire.Counts, scope));
     }
 
     /// <summary>Independently approved complete count body; filter omission is distinct from an empty object.</summary>

@@ -62,7 +62,7 @@ public sealed class IdentitySelectionIntentTests
             operation == "project-update" ? "project" : null);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Method).IsNull();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -107,7 +107,7 @@ public sealed class IdentitySelectionIntentTests
             using var request = IdentitySearchOperations.CountIdentities(Org, IdentitySearchScope.Organization, filter);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
                 IdentitySearchOperations.IdentityCountTarget(Org, IdentitySearchScope.Organization)));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         else
         {
@@ -117,7 +117,7 @@ public sealed class IdentitySelectionIntentTests
                 direction: change == 9 ? ManagementListOrder.Descending : ManagementListOrder.Ascending);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
                 IdentitySearchOperations.IdentitySearchTarget(Org, IdentitySearchScope.Organization)));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Method).IsNull();
@@ -153,14 +153,14 @@ public sealed class IdentitySelectionIntentTests
             using var request = IdentitySearchOperations.CountIdentities(Org, IdentitySearchScope.Organization, changed);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
                 IdentitySearchOperations.IdentityCountTarget(Org, IdentitySearchScope.Organization, approved)));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         else
         {
             using var request = IdentitySearchOperations.SearchIdentities(Org, IdentitySearchScope.Organization, changed);
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
                 IdentitySearchOperations.IdentitySearchTarget(Org, IdentitySearchScope.Organization, approved)));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Path).IsNull();
@@ -205,7 +205,7 @@ public sealed class IdentitySelectionIntentTests
             operation == "project-update" ? "project" : null);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Method).IsNull();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -228,7 +228,7 @@ public sealed class IdentitySelectionIntentTests
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             IdentityTemplateOperations.IdentityTemplateSearchTarget(Org, "private-name")));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Path).IsNull();
     }
@@ -249,7 +249,7 @@ public sealed class IdentitySelectionIntentTests
         using var request = IdentityTemplateOperations.SearchIdentityTemplates(Org, filtered ? "private?name" : null, 1, 2);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             IdentityTemplateOperations.IdentityTemplateSearchTarget(Org, filtered ? "private?name" : null, 1, 2)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsFalse();
         await Assert.That(result.Value.NextOffset).IsEqualTo(2);
         request.Dispose();
@@ -288,7 +288,7 @@ public sealed class IdentitySelectionIntentTests
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, new(Org, project,
                     operation == "create" ? "private-name" : Identity)), receipt);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         }
         else if (operation == "template-search")
@@ -296,7 +296,7 @@ public sealed class IdentitySelectionIntentTests
             using var request = IdentityTemplateOperations.SearchIdentityTemplates(Org, "private-name", 1, 2);
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, new(Org, secondaryId: "private-name")));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         else if (operation == "search")
         {
@@ -304,7 +304,7 @@ public sealed class IdentitySelectionIntentTests
                 new(new(name: new(equal: "private-name"))));
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, new(Org, secondaryId: "organization")));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         else
         {
@@ -312,7 +312,7 @@ public sealed class IdentitySelectionIntentTests
                 new(new(name: new(equal: "private-name"))));
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, new(Org, secondaryId: "organization")));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Method).IsNull();
@@ -339,7 +339,7 @@ public sealed class IdentitySelectionIntentTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
                 IdentitySearchOperations.IdentitySearchTarget(Org, IdentitySearchScope.Projects)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(wire.Path).IsEqualTo("/api/v2/identities/search");
     }
 
@@ -367,7 +367,7 @@ public sealed class IdentitySelectionIntentTests
         using var request = IdentitySearchOperations.SearchIdentities(Org, IdentitySearchScope.Projects);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             IdentitySearchOperations.IdentitySearchTarget(Org, IdentitySearchScope.Projects)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(wire.ResponseDisposed).IsTrue();
         await Assert.That(() => tokens.Material!.Reveal()).Throws<ObjectDisposedException>();
         IdentitySearchSummary value = result.Value.Items.Single();
@@ -399,12 +399,12 @@ public sealed class IdentitySelectionIntentTests
     }
 
     [Test]
-    [Arguments("project-id", SecretStatus.Invalid)]
-    [Arguments("project-name", SecretStatus.Unknown)]
-    [Arguments("project-slug", SecretStatus.Unknown)]
-    [Arguments("project-type", SecretStatus.Unknown)]
-    [Arguments("login-date", SecretStatus.Unknown)]
-    public async Task KnownSearchCoordinatesRequiredChildrenAndDatesFailClosed(string defect, SecretStatus expected)
+    [Arguments("project-id", SecretErrorCategory.Invalid)]
+    [Arguments("project-name", SecretErrorCategory.Unknown)]
+    [Arguments("project-slug", SecretErrorCategory.Unknown)]
+    [Arguments("project-type", SecretErrorCategory.Unknown)]
+    [Arguments("login-date", SecretErrorCategory.Unknown)]
+    public async Task KnownSearchCoordinatesRequiredChildrenAndDatesFailClosed(string defect, SecretErrorCategory? expected)
     {
         JsonObject row = SearchRow();
         if (defect == "project-id") row["project"]!["id"] = "90000000-0000-4000-8000-000000000009";
@@ -417,7 +417,7 @@ public sealed class IdentitySelectionIntentTests
         using var request = IdentitySearchOperations.SearchIdentities(Org, IdentitySearchScope.Projects);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             IdentitySearchOperations.IdentitySearchTarget(Org, IdentitySearchScope.Projects)));
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -486,8 +486,8 @@ public sealed class IdentitySelectionIntentTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, project ? "project" : null);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved), receipt);
-        await Assert.That(result.Status).IsEqualTo(defect == "positive" ? SecretStatus.Success :
-            defect is "name" or "metadata" ? SecretStatus.Unknown : SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(defect == "positive" ? null :
+            defect is "name" or "metadata" ? SecretErrorCategory.Unknown : SecretErrorCategory.Invalid);
         string path = project ? "/api/v1/projects/project/identities" : "/api/v1/identities";
         bool create = operation is "create" or "project-create";
         bool delete = operation.EndsWith("delete", StringComparison.Ordinal);
@@ -534,8 +534,8 @@ public sealed class IdentitySelectionIntentTests
         using var request = IdentityOperations.GetSelectedIdentityOrganization(Org);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant("infisical.get.v1.identities.details", new(Org)));
-        await Assert.That(result.Status).IsEqualTo(defect == "positive" ? SecretStatus.Success :
-            defect == "foreign" ? SecretStatus.Invalid : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(defect == "positive" ? null :
+            defect == "foreign" ? SecretErrorCategory.Invalid : SecretErrorCategory.Unknown);
         await Assert.That(wire.Path).IsEqualTo("/api/v1/identities/details");
         await Assert.That(wire.Method).IsEqualTo("GET");
         await Assert.That(wire.Body).IsNull();
@@ -566,7 +566,7 @@ public sealed class IdentitySelectionIntentTests
         using var request = IdentityTemplateOperations.GetIdentityTemplateUsage(Org, Template);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant("infisical.get.v1.identity.templates.by.templateId.usage", new(Org, resourceId: Template)));
-        await Assert.That(result.Status).IsEqualTo(defect == "positive" ? SecretStatus.Success : SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(defect == "positive" ? null : SecretErrorCategory.Unknown);
         await Assert.That(wire.Method).IsEqualTo("GET");
         await Assert.That(wire.Path).IsEqualTo("/api/v1/identity-templates/" + Template + "/usage");
         await Assert.That(wire.Body).IsNull();
@@ -597,7 +597,7 @@ public sealed class IdentitySelectionIntentTests
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, approved),
             client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         using var body = JsonDocument.Parse(wire.Body!);
         await Assert.That(body.RootElement.GetProperty("metadata")[0].GetProperty("key").GetString()).IsEqualTo("private-key");
         await Assert.That(body.RootElement.GetProperty("metadata")[0].GetProperty("value").GetString()).IsEqualTo("private-value");

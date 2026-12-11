@@ -104,8 +104,8 @@ public sealed class IdentityMetadataVariantTests
                 if (list) response["totalCount"] = 1;
                 return response.ToJsonString();
             }
-            await Assert.That((await Execute(request, Response(fixture.DeepClone().AsObject()), target)).Status)
-                .IsEqualTo(SecretStatus.Success);
+            await Assert.That((await Execute(request, Response(fixture.DeepClone().AsObject()), target)).IsSuccess)
+                .IsTrue();
             foreach (string field in fields)
             {
                 foreach (string shape in new[] { "absent", "null", "wrong-kind" })
@@ -115,8 +115,8 @@ public sealed class IdentityMetadataVariantTests
                     var owner = path.Length == 1 ? invalid : invalid[path[0]]!.AsObject();
                     if (shape == "absent") owner.Remove(path[^1]);
                     else owner[path[^1]] = shape == "null" ? null : JsonValue.Create(false);
-                    await Assert.That((await Execute(request, Response(invalid), target)).Status)
-                        .IsEqualTo(SecretStatus.Unknown);
+                    await Assert.That((await Execute(request, Response(invalid), target)).Error?.Category)
+                        .IsEqualTo(SecretErrorCategory.Unknown);
                 }
             }
         }
@@ -148,7 +148,7 @@ public sealed class IdentityMetadataVariantTests
             operation == "create" ? ["createdAt", "updatedAt", "authMethods", "metadata"] :
             ["createdAt", "updatedAt", "metadata"];
         await Assert.That((await Execute(request, new JsonObject { ["identity"] = row.DeepClone() }.ToJsonString(),
-            target)).Status).IsEqualTo(SecretStatus.Success);
+            target)).IsSuccess).IsTrue();
         foreach (string field in fields)
         {
             foreach (string shape in new[] { "absent", "null", "wrong-kind" })
@@ -158,7 +158,7 @@ public sealed class IdentityMetadataVariantTests
                 else invalid[field] = shape == "null" ? null : JsonValue.Create(false);
                 var result = await Execute(request,
                     new JsonObject { ["identity"] = invalid }.ToJsonString(), target);
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+                await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
             }
         }
         if (!project && operation != "create")
@@ -168,8 +168,8 @@ public sealed class IdentityMetadataVariantTests
                 var extra = row.DeepClone().AsObject();
                 extra[field] = new JsonArray();
                 await Assert.That((await Execute(request,
-                    new JsonObject { ["identity"] = extra }.ToJsonString(), target)).Status)
-                    .IsEqualTo(SecretStatus.Unknown);
+                    new JsonObject { ["identity"] = extra }.ToJsonString(), target)).Error?.Category)
+                    .IsEqualTo(SecretErrorCategory.Unknown);
             }
         }
     }
@@ -186,7 +186,7 @@ public sealed class IdentityMetadataVariantTests
         var result = await Execute(request,
             $$$$$"""{"identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","projectId":"project",""" + field + "}}",
             new(Org, "project", Identity));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -200,7 +200,7 @@ public sealed class IdentityMetadataVariantTests
         var result = await Execute(request,
             $$$$$"""{"identity":{"id":"{{{{{Membership}}}}}","orgId":"{{{{{Org}}}}}","identityId":"{{{{{Identity}}}}}","role":"member","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","authMethods":[],"activeLockoutAuthMethods":[]},""" + field + "}}",
             new(Org, resourceId: Identity));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -214,11 +214,11 @@ public sealed class IdentityMetadataVariantTests
         var result = await Execute(request,
             $$$$$"""{"identity":{"id":"{{{{{Identity}}}}}","name":"returned-canary","orgId":"{{{{{Org}}}}}","projectId":"project","authMethods":["token-auth",""],"activeLockoutAuthMethods":[],"hasDeleteProtection":false,"createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","metadata":[{"id":"","key":"","value":"metadata-canary"}]}}""",
             ProjectTarget(operation));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         IdentitySummary identity = result.Value;
         await Assert.That(identity.Name).IsEqualTo("returned-canary");
-        await Assert.That(identity.OrganizationIdField.Value).IsEqualTo(Org);
-        await Assert.That(identity.ProjectId).IsEqualTo("project");
+        await Assert.That(identity.OrganizationId.Value).IsEqualTo(Org);
+        await Assert.That(identity.ProjectId.Value).IsEqualTo("project");
         await Assert.That(identity.AuthMethods.Value[0]).IsEqualTo("token-auth");
         await Assert.That(identity.AuthMethods.Value[1]).IsEqualTo("");
         await Assert.That(identity.ActiveLockoutAuthMethods.Value.Count).IsEqualTo(0);
@@ -253,7 +253,7 @@ public sealed class IdentityMetadataVariantTests
         var result = await Execute(request,
             $$$$$"""{"identity":{"id":"{{{{{Identity}}}}}","name":"returned-canary","orgId":"{{{{{Org}}}}}","projectId":null,"createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","authMethod":null""" + collections + "}}",
             OrganizationTarget(operation));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.AuthMethod.IsPresent).IsTrue();
         await Assert.That(result.Value.AuthMethod.IsNull).IsTrue();
         await Assert.That(result.Value.HasDeleteProtection.IsPresent).IsFalse();
@@ -285,7 +285,7 @@ public sealed class IdentityMetadataVariantTests
         var result = await Execute(request,
             $$$$$"""{"identity":{"id":"{{{{{OtherMembership}}}}}","orgId":"{{{{{Org}}}}}","identityId":"{{{{{Identity}}}}}","role":"member","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","metadata":[{"id":"entry","key":"key","value":"metadata-canary"}],"customRole":{"id":"{{{{{CustomRoleId}}}}}","name":"","slug":"custom-canary","description":null,"permissions":{"unestablished":["never-export"]}},"identity":{"id":"{{{{{Identity}}}}}","name":"service-canary","orgId":"{{{{{Org}}}}}","authMethods":[],"activeLockoutAuthMethods":["token-auth"]}"""
             + login + "}}", new(Org, resourceId: Identity));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         IdentityMembershipMetadata membership = result.Value.Membership.Value;
         await Assert.That(membership.Id).IsEqualTo(OtherMembership);
         await Assert.That(membership.IdentityId).IsEqualTo(Identity);
@@ -307,15 +307,15 @@ public sealed class IdentityMetadataVariantTests
         await Assert.That(role.Name).IsEqualTo("");
         await Assert.That(role.Slug).IsEqualTo("custom-canary");
         await Assert.That(role.Description.IsNull).IsTrue();
-        await Assert.That(role.HasPermissions).IsTrue();
-        await Assert.That(role.PermissionsIsNull).IsFalse();
+        await Assert.That(role.PermissionsPresence is not PermissionMetadataPresence.Absent).IsTrue();
+        await Assert.That(role.PermissionsPresence is not PermissionMetadataPresence.Null).IsTrue();
         await Assert.That(result.Value.Metadata.Value.Single().Value).IsEqualTo("metadata-canary");
         await Assert.That(result.Value.ActiveLockoutAuthMethods.Value.Single()).IsEqualTo("token-auth");
         await Assert.That(result.Value.CreatedAt.IsPresent).IsFalse();
         await Protected(result.Value);
         await Assert.That(JsonSerializer.Serialize(membership)).IsEqualTo("{}");
         await Assert.That(JsonSerializer.Serialize(role))
-            .IsEqualTo("""{"HasPermissions":true,"PermissionsIsNull":false}""");
+            .IsEqualTo("""{"PermissionsPresence":2}""");
     }
 
     [Test]
@@ -327,10 +327,10 @@ public sealed class IdentityMetadataVariantTests
         var result = await Execute(request,
             $$$$$"""{"identities":[{"id":"{{{{{Membership}}}}}","identityId":"{{{{{Identity}}}}}","orgId":"{{{{{Org}}}}}","role":"","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","identity":{"id":"{{{{{Identity}}}}}","name":"service","authMethods":[],"hasDeleteProtection":false}}],"totalCount":"""
             + total + "}", new(Org));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         IdentitySummary identity = result.Value.Items.Single();
         await Assert.That(identity.Membership.Value.Id).IsEqualTo(Membership);
-        await Assert.That(identity.OrganizationIdField.IsPresent).IsFalse();
+        await Assert.That(identity.OrganizationId.IsPresent).IsFalse();
         await Assert.That(identity.Membership.Value.Role.Value).IsEqualTo("");
         await Assert.That(identity.AuthMethods.Value.Count).IsEqualTo(0);
         await Assert.That(identity.ActiveLockoutAuthMethods.IsPresent).IsFalse();
@@ -363,7 +363,7 @@ public sealed class IdentityMetadataVariantTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, ProjectTarget("create")), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -374,7 +374,7 @@ public sealed class IdentityMetadataVariantTests
         var result = await Execute(request,
             $$$$$"""{"identities":[{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","projectId":"project","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z"}],"totalCount":2}""",
             IdentityOperations.ProjectIdentityListTarget(Org, "project", limit: 1));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         IdentitySummary identity = result.Value.Items.Single();
         await Assert.That(identity.AuthMethods.IsPresent).IsFalse();
         await Assert.That(identity.ActiveLockoutAuthMethods.IsPresent).IsFalse();
@@ -402,35 +402,35 @@ public sealed class IdentityMetadataVariantTests
             $$$$$"""{"identityMemberships":[{"id":"{{{{{Membership}}}}}","identityId":"{{{{{Identity}}}}}","orgId":"{{{{{Org}}}}}","role":"member","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","authMethods":["token-auth"]}"""
             + extra + "}],\"totalCount\":1}",
             OrganizationIdentityMembershipOperations.OrganizationIdentityMembershipListTarget(Org));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var membership = result.Value.Items.Single();
         await Assert.That(membership.Identity.AuthMethods.Value.Single()).IsEqualTo("token-auth");
-        await Assert.That(membership.RoleIdField.IsPresent).IsEqualTo(variant != "absent");
-        await Assert.That(membership.LastLoginAuthMethodField.IsNull).IsEqualTo(variant == "null");
-        await Assert.That(membership.LastLoginTimeField.IsPresent).IsEqualTo(variant != "absent");
+        await Assert.That(membership.RoleId.IsPresent).IsEqualTo(variant != "absent");
+        await Assert.That(membership.LastLoginAuthMethod.IsNull).IsEqualTo(variant == "null");
+        await Assert.That(membership.LastLoginTime.IsPresent).IsEqualTo(variant != "absent");
         await Assert.That(membership.CustomRole.IsPresent).IsEqualTo(variant != "absent");
         if (variant == "null")
         {
             await Assert.That(membership.CustomRole.Value.Description.IsNull).IsTrue();
-            await Assert.That(membership.CustomRole.Value.PermissionsIsNull).IsTrue();
+            await Assert.That(membership.CustomRole.Value.PermissionsPresence is PermissionMetadataPresence.Null).IsTrue();
         }
         if (variant == "empty")
         {
-            await Assert.That(membership.RoleIdField.Value).IsEqualTo(OptionalRoleId);
-            await Assert.That(membership.LastLoginAuthMethodField.Value).IsEqualTo("");
-            await Assert.That(membership.LastLoginTimeField.Value).IsEqualTo(Time);
+            await Assert.That(membership.RoleId.Value).IsEqualTo(OptionalRoleId);
+            await Assert.That(membership.LastLoginAuthMethod.Value).IsEqualTo("");
+            await Assert.That(membership.LastLoginTime.Value).IsEqualTo(Time);
             await Assert.That(membership.CustomRole.Value.Description.Value).IsEqualTo("");
-            await Assert.That(membership.CustomRole.Value.HasPermissions).IsFalse();
+            await Assert.That(membership.CustomRole.Value.PermissionsPresence is PermissionMetadataPresence.Absent).IsTrue();
         }
         await Assert.That(JsonSerializer.Serialize(membership)).IsEqualTo("{}");
     }
 
     [Test]
-    [Arguments("outer", SecretStatus.Invalid)]
-    [Arguments("nested", SecretStatus.Invalid)]
-    [Arguments("identity", SecretStatus.Invalid)]
-    [Arguments("metadata", SecretStatus.Unknown)]
-    public async Task OrganizationCorrespondenceAndNonemptyMetadataFailClosed(string defect, SecretStatus expected)
+    [Arguments("outer", SecretErrorCategory.Invalid)]
+    [Arguments("nested", SecretErrorCategory.Invalid)]
+    [Arguments("identity", SecretErrorCategory.Invalid)]
+    [Arguments("metadata", SecretErrorCategory.Unknown)]
+    public async Task OrganizationCorrespondenceAndNonemptyMetadataFailClosed(string defect, SecretErrorCategory? expected)
     {
         using var request = IdentityOperations.GetOrganizationIdentity(Org, Identity);
         string response = JsonSerializer.Serialize(new
@@ -454,7 +454,7 @@ public sealed class IdentityMetadataVariantTests
                 metadata = new[] { new { id = "entry", key = "key", value = defect == "metadata" ? "" : "value" } }
             }
         });
-        await Assert.That((await Execute(request, response, new(Org, resourceId: Identity))).Status).IsEqualTo(expected);
+        await Assert.That((await Execute(request, response, new(Org, resourceId: Identity))).Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -466,12 +466,12 @@ public sealed class IdentityMetadataVariantTests
         var result = await Execute(request,
             $$$$$"""{"identityMembership":{"id":"{{{{{Membership}}}}}","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","roles":[],"identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","projectId":null,"authMethods":["token-auth"],"metadata":[{"id":"entry","key":"key","value":"""
             + (empty ? "\"\"" : "\"metadata-canary\"") + "}]}}}", new(Org, "project", Identity));
-        await Assert.That(result.Status).IsEqualTo(empty ? SecretStatus.Unknown : SecretStatus.Success);
+        await Assert.That(result.Error?.Category).IsEqualTo(empty ? SecretErrorCategory.Unknown : null);
         if (!empty)
         {
             await Assert.That(result.Value.Identity.AuthMethods.Value.Single()).IsEqualTo("token-auth");
             await Assert.That(result.Value.Identity.Metadata.Value.Single().Value).IsEqualTo("metadata-canary");
-            await Assert.That(result.Value.Identity.ProjectIdField.IsNull).IsTrue();
+            await Assert.That(result.Value.Identity.ProjectId.IsNull).IsTrue();
             await Assert.That(result.Value.Id).IsEqualTo(Membership);
             await Assert.That(result.Value.Roles.Count).IsEqualTo(0);
             await Assert.That(result.Value.CreatedAt).IsEqualTo(Time);
@@ -493,7 +493,7 @@ public sealed class IdentityMetadataVariantTests
         var result = await Execute(request,
             $$$$$"""{"identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","projectId":"project",""" + field + "}}",
             new(Org, "project", Identity));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -515,8 +515,8 @@ public sealed class IdentityMetadataVariantTests
                 updatedAt = Time
             }
         });
-        await Assert.That((await Execute(request, response, new(Org, "project", Identity))).Status)
-            .IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await Execute(request, response, new(Org, "project", Identity))).Error?.Category)
+            .IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -535,7 +535,7 @@ public sealed class IdentityMetadataVariantTests
                 authority.IssueGrant(request.OperationId, new(Org, "project", Identity)));
             await Assert.That(wire.Content!.Disposed).IsTrue();
         }
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.AuthMethods.Value.Single()).IsEqualTo("token-auth");
         await Assert.That(result.Value.Metadata.Value.Single().Value).IsEqualTo("metadata-canary");
         var metadata = (IList<IdentityMetadataEntry>)result.Value.Metadata.Value;
@@ -560,11 +560,11 @@ public sealed class IdentityMetadataVariantTests
             $$$$$"""{"identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z" """
             + collections + method + "}}",
             OrganizationTarget(operation));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.AuthMethod.IsPresent).IsEqualTo(present);
         await Assert.That(result.Value.AuthMethod.IsNull).IsFalse();
         if (present) await Assert.That(result.Value.AuthMethod.Value).IsEqualTo("token-auth");
-        await Assert.That(result.Value.ProjectIdField.IsPresent).IsFalse();
+        await Assert.That(result.Value.ProjectId.IsPresent).IsFalse();
     }
 
     [Test]
@@ -576,7 +576,7 @@ public sealed class IdentityMetadataVariantTests
         var result = await Execute(request,
             $$$$$"""{"identity":{"id":"{{{{{Membership}}}}}","orgId":"{{{{{Org}}}}}","identityId":"{{{{{Identity}}}}}","role":"member","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z","identity":{"id":"{{{{{Identity}}}}}","name":"service","orgId":"{{{{{Org}}}}}","authMethods":[],"activeLockoutAuthMethods":[]}"""
             + (present ? ",\"metadata\":[]" : "") + "}}", new(Org, resourceId: Identity));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Metadata.IsPresent).IsEqualTo(present);
         if (present) await Assert.That(result.Value.Metadata.Value.Count).IsEqualTo(0);
         await Assert.That(result.Value.Membership.Value.CustomRole.IsPresent).IsFalse();

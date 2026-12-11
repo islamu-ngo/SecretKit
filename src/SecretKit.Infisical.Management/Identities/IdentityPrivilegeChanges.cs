@@ -1,5 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -224,13 +227,13 @@ public static class IdentityPrivilegeChangeOperations
     /// <summary>Builds a v1 update request for the selected slug and exact change body.</summary>
     public static ManagementRequest<IdentityPrivilegeSummary> UpdateLegacyPrivilege(
         LegacyPrivilegeSelection selection, string privilegeSlug, LegacyPrivilegeChange change) =>
-        Legacy<UpdateIdentityProjectAdditionalPrivilegeV1Evidence>(selection, change, privilegeSlug, null,
+        Legacy<UpdateIdentityProjectAdditionalPrivilegeV1Evidence>(ManagementDescriptors.IdentityPrivilegeChangeOperations.UpdateLegacyPrivilege, selection, change, privilegeSlug, null,
             static body => ManagementWire.UpdateIdentityProjectAdditionalPrivilegeV1(body!));
 
     /// <summary>Builds permanent v1 creation; temporal change fields cannot override the selected lifetime.</summary>
     public static ManagementRequest<IdentityPrivilegeSummary> CreatePermanentLegacyPrivilege(
         LegacyPrivilegeSelection selection, LegacyPrivilegeChange change) =>
-        Legacy<CreateIdentityProjectPermanentPrivilegeV1Evidence>(selection, change, null, PrivilegeLifetime.Permanent(),
+        Legacy<CreateIdentityProjectPermanentPrivilegeV1Evidence>(ManagementDescriptors.IdentityPrivilegeChangeOperations.CreatePermanentLegacyPrivilege, selection, change, null, PrivilegeLifetime.Permanent(),
             static body => ManagementWire.CreateIdentityProjectPermanentPrivilegeV1(body!));
 
     /// <summary>Builds temporary v1 creation with an explicitly temporary lifetime.</summary>
@@ -239,13 +242,13 @@ public static class IdentityPrivilegeChangeOperations
     {
         ArgumentNullException.ThrowIfNull(lifetime);
         if (!lifetime.IsTemporary) throw new ArgumentException("Temporary creation requires temporary validity.");
-        return Legacy<CreateIdentityProjectTemporaryPrivilegeV1Evidence>(selection, change, null, lifetime,
+        return Legacy<CreateIdentityProjectTemporaryPrivilegeV1Evidence>(ManagementDescriptors.IdentityPrivilegeChangeOperations.CreateTemporaryLegacyPrivilege, selection, change, null, lifetime,
             static body => ManagementWire.CreateIdentityProjectTemporaryPrivilegeV1(body!));
     }
 
     /// <summary>Builds v2 privilege creation with exact copied permissions and lifetime.</summary>
     public static ManagementRequest<IdentityPrivilegeSummary> CreateProjectPrivilege(
-        LegacyPrivilegeSelection selection, ProjectPrivilegeChange change) => Project<CreateIdentityProjectAdditionalPrivilegeEvidence>(selection, change, null,
+        LegacyPrivilegeSelection selection, ProjectPrivilegeChange change) => Project<CreateIdentityProjectAdditionalPrivilegeEvidence>(ManagementDescriptors.IdentityPrivilegeChangeOperations.CreateProjectPrivilege, selection, change, null,
             static body => ManagementWire.CreateIdentityProjectAdditionalPrivilege(body!));
 
     /// <summary>Builds v2 privilege update; the replacement slug must be explicit in the change.</summary>
@@ -255,7 +258,7 @@ public static class IdentityPrivilegeChangeOperations
         ManagementJson.Text(privilegeId);
         ArgumentNullException.ThrowIfNull(change);
         if (change.Slug is null) throw new ArgumentException("Update requires a privilege slug.");
-        return Project<UpdateIdentityProjectAdditionalPrivilegeEvidence>(selection, change, privilegeId,
+        return Project<UpdateIdentityProjectAdditionalPrivilegeEvidence>(ManagementDescriptors.IdentityPrivilegeChangeOperations.UpdateProjectPrivilege, selection, change, privilegeId,
             body => ManagementWire.UpdateIdentityProjectAdditionalPrivilege(privilegeId, body!));
     }
 
@@ -264,13 +267,12 @@ public static class IdentityPrivilegeChangeOperations
         LegacyPrivilegeSelection selection, string privilegeSlug)
     {
         ArgumentNullException.ThrowIfNull(selection);
-        return ManagementRequest<IdentityPrivilegeSummary>.Create<GetIdentityProjectAdditionalPrivilegeBySlugEvidence>("infisical.get.v2.identity.project.additional.privilege.slug.by.privilegeSlug",
+        return ManagementRequest<IdentityPrivilegeSummary>.Create<GetIdentityProjectAdditionalPrivilegeBySlugEvidence>(ManagementDescriptors.IdentityPrivilegeChangeOperations.GetProjectPrivilegeBySlug,
             _ => ManagementWire.GetIdentityProjectAdditionalPrivilegeBySlug(privilegeSlug, selection.IdentityId, selection.ProjectSlug),
-            HttpMethod.Get,
             "/api/v2/identity-project-additional-privilege/slug/" + ManagementJson.Escape(privilegeSlug) +
             "?identityId=" + ManagementJson.Escape(selection.IdentityId) +
             "&projectSlug=" + ManagementJson.Escape(selection.ProjectSlug),
-            selection.GrantTarget(privilegeSlug), null, (wire, _) => wire.Body.Single(slug: privilegeSlug, precheck: true), false);
+            selection.GrantTarget(privilegeSlug), null, (wire, _) => wire.Body.Single(slug: privilegeSlug, precheck: true));
     }
 
     /// <summary>Construct only from independent host selection and approved changes, not a request's Target.</summary>
@@ -295,27 +297,22 @@ public static class IdentityPrivilegeChangeOperations
         return Intent(selection, privilegeId, writer => WriteProject(writer, selection, change, privilegeId is null));
     }
 
-    private static ManagementRequest<IdentityPrivilegeSummary> Legacy<TWire>(LegacyPrivilegeSelection selection,
+    private static ManagementRequest<IdentityPrivilegeSummary> Legacy<TWire>(ManagementDescriptor<IdentityPrivilegeSummary, TWire> descriptor, LegacyPrivilegeSelection selection,
         LegacyPrivilegeChange change, string? slug, PrivilegeLifetime? lifetime,
         Func<HttpContent?, HttpRequestMessage> build) where TWire : class, IPrivilegeWireResponse
     {
         ManagementTarget target = LegacyChangeTarget(selection, change, slug, lifetime);
-        string operation = slug is not null ? "infisical.patch.v1.additional.privilege.identity" :
-            lifetime!.IsTemporary ? "infisical.post.v1.additional.privilege.identity.temporary" :
-            "infisical.post.v1.additional.privilege.identity.permanent";
         string path = "/api/v1/additional-privilege/identity" +
             (slug is not null ? "" : lifetime!.IsTemporary ? "/temporary" : "/permanent");
-        return ManagementRequest<IdentityPrivilegeSummary>.Create<TWire>(operation, build, slug is not null ? HttpMethod.Patch : HttpMethod.Post, path, target,
+        return ManagementRequest<IdentityPrivilegeSummary>.Create<TWire>(descriptor, build, path, target,
             writer => WriteLegacy(writer, selection, change, slug, lifetime),
             (wire, _) => wire.Body.Single(selection.MembershipId, change.Slug ?? slug, precheck: true));
     }
 
-    private static ManagementRequest<IdentityPrivilegeSummary> Project<TWire>(LegacyPrivilegeSelection selection,
+    private static ManagementRequest<IdentityPrivilegeSummary> Project<TWire>(ManagementDescriptor<IdentityPrivilegeSummary, TWire> descriptor, LegacyPrivilegeSelection selection,
         ProjectPrivilegeChange change, string? id,
         Func<HttpContent?, HttpRequestMessage> build) where TWire : class, IPrivilegeWireResponse =>
-        ManagementRequest<IdentityPrivilegeSummary>.Create<TWire>(id is null ? "infisical.post.v2.identity.project.additional.privilege" :
-                "infisical.patch.v2.identity.project.additional.privilege.by.id",
-            build, id is null ? HttpMethod.Post : HttpMethod.Patch,
+        ManagementRequest<IdentityPrivilegeSummary>.Create<TWire>(descriptor, build,
             "/api/v2/identity-project-additional-privilege" + (id is null ? "" : "/" + ManagementJson.Escape(id)),
             ProjectChangeTarget(selection, change, id), writer => WriteProject(writer, selection, change, id is null),
             (wire, _) => wire.Body.Single(slug: change.Slug, id: id, precheck: true));

@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Identities;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -154,16 +156,16 @@ public static class ProjectConnectionOperations
     /// <summary>Builds bounded unpaged authorization inventory with returned project correspondence checks.</summary>
     public static ManagementRequest<ManagementPage<ProjectConnectionAuthorization>> ListAuthorizations(
         string organizationId, string projectId) =>
-        ManagementRequest<ManagementPage<ProjectConnectionAuthorization>>.Create<ListProjectIntegrationAuthorizationsEvidence>("infisical.get.v1.projects.by.projectId.authorizations",
-            _ => ManagementWire.ListProjectIntegrationAuthorizations(projectId), HttpMethod.Get,
+        ManagementRequest<ManagementPage<ProjectConnectionAuthorization>>.Create<ListProjectIntegrationAuthorizationsEvidence>(ManagementDescriptors.ProjectConnectionOperations.ListAuthorizations,
+            _ => ManagementWire.ListProjectIntegrationAuthorizations(projectId),
             ProjectOperations.ProjectPath(projectId) + "/authorizations", new(organizationId, projectId), null,
-            (wire, _) => wire.Rows.Page(new(Project: projectId), static row => new ProjectConnectionAuthorization(row)), mutation: false);
+            (wire, _) => wire.Rows.Page(new(Project: projectId), static row => new ProjectConnectionAuthorization(row)));
 
     /// <summary>Builds bounded unpaged integration metadata inventory; returned rows do not attest scope or delivery.</summary>
     public static ManagementRequest<ManagementPage<ProjectConnectionIntegration>> ListIntegrations(
         string organizationId, string projectId) =>
-        ManagementRequest<ManagementPage<ProjectConnectionIntegration>>.Create<ListProjectIntegrationsEvidence>("infisical.get.v1.projects.by.projectId.integrations",
-            _ => ManagementWire.ListProjectIntegrations(projectId), HttpMethod.Get,
+        ManagementRequest<ManagementPage<ProjectConnectionIntegration>>.Create<ListProjectIntegrationsEvidence>(ManagementDescriptors.ProjectConnectionOperations.ListIntegrations,
+            _ => ManagementWire.ListProjectIntegrations(projectId),
             ProjectOperations.ProjectPath(projectId) + "/integrations", new(organizationId, projectId), null,
-            (wire, _) => wire.Rows.Page(default, static row => new ProjectConnectionIntegration(row)), mutation: false);
+            (wire, _) => wire.Rows.Page(default, static row => new ProjectConnectionIntegration(row)));
 }

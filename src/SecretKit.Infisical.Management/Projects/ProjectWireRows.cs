@@ -2,8 +2,11 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Management;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Transport;
+using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Wire;
+namespace SecretKit.Infisical.Management.Internal.Projects;
 
 internal enum ProjectRowKind { Project, Environment, Tag, Role, Authorization, Integration, Template }
 internal readonly record struct ProjectSelection(string? Organization = null, string? Type = null, string? Id = null,
@@ -139,7 +142,7 @@ internal sealed class ProjectWireRows<T> where T : class
     private TResult[] Project<TResult>(ProjectSelection selection, Func<T, TResult> map)
     {
         if (_echoRequired) GroupText.Compare(_echo, selection.Project);
-        if (!_found) throw new ManagementContractException(SecretStatus.Unknown);
+        if (!_found) throw new ManagementContractException(SecretErrorCode.Unknown);
         var values = new TResult[_rows.Count];
         bool strict = _closed;
         for (int i = 0; i < values.Length; i++)
@@ -154,16 +157,16 @@ internal sealed class ProjectWireRows<T> where T : class
                 GroupText.Compare(row.Name, selection.Name);
                 if (row.TypePresent)
                 {
-                    if (row.Type is null) throw new ManagementContractException(SecretStatus.Unknown);
+                    if (row.Type is null) throw new ManagementContractException(SecretErrorCode.Unknown);
                     GroupText.Compare(row.Type, selection.Type);
                 }
             }
             GroupText.Compare(row.Slug, selection.Slug);
-            if (!row.Domain) throw new ManagementContractException(SecretStatus.Unknown);
+            if (!row.Domain) throw new ManagementContractException(SecretErrorCode.Unknown);
             if (row.Value is null) strict = false;
             else values[i] = map(row.Value);
         }
-        return strict ? values : throw new ManagementContractException(SecretStatus.Unknown);
+        return strict ? values : throw new ManagementContractException(SecretErrorCode.Unknown);
     }
 
     internal TResult Single<TResult>(ProjectSelection selection, Func<T, TResult> map) => Project(selection, map).Single();

@@ -20,7 +20,7 @@ public sealed class OrganizationBulkMetadataTests
         var row = Row();
         row[field] = true;
         var result = await Delete(row);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -41,7 +41,7 @@ public sealed class OrganizationBulkMetadataTests
         }
         var result = await Delete(row);
         favorites[0] = "changed";
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         var value = result.Value.Items[0];
         await Assert.That(value.LastInvitedAt.IsPresent).IsEqualTo(shape != "missing");
         await Assert.That(value.LastLoginTime.IsPresent).IsEqualTo(shape != "missing");
@@ -69,7 +69,7 @@ public sealed class OrganizationBulkMetadataTests
     {
         var row = Row();
         row[field] = "not-a-date";
-        await Assert.That((await Delete(row)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await Delete(row)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -77,7 +77,7 @@ public sealed class OrganizationBulkMetadataTests
     {
         var row = Row();
         row["metadata"] = null;
-        await Assert.That((await Delete(row)).Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That((await Delete(row)).Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     private static Dictionary<string, object?> Row() => new()

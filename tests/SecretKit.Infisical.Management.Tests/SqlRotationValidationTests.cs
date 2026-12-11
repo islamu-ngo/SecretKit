@@ -25,7 +25,7 @@ public sealed class SqlRotationValidationTests
     {
         JsonObject requirements = JsonNode.Parse(Requirements)!.AsObject();
         (nested ? requirements["required"]!.AsObject() : requirements)["unexpected"] = true;
-        await Execute(provider, requirements.ToJsonString(), SecretStatus.Unknown);
+        await Execute(provider, requirements.ToJsonString(), SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -33,14 +33,14 @@ public sealed class SqlRotationValidationTests
     [Arguments("mysql")]
     [Arguments("mssql")]
     public async Task FractionalRequirementsRemainExact(string provider) =>
-        await Execute(provider, Requirements, SecretStatus.Success, (20.5, 0.5));
+        await Execute(provider, Requirements, null, (20.5, 0.5));
 
     [Test]
     [Arguments("postgres")]
     [Arguments("mysql")]
     [Arguments("mssql")]
     public async Task OmittedRequirementsRemainAbsent(string provider) =>
-        await Execute(provider, null, SecretStatus.Success, (null, null));
+        await Execute(provider, null, null, (null, null));
 
     [Test]
     [Arguments("null")]
@@ -62,7 +62,7 @@ public sealed class SqlRotationValidationTests
     public async Task MalformedRequirementsNeverProduceSuccessfulMaterial(string requirements)
     {
         foreach (string provider in new[] { "postgres", "mysql", "mssql" })
-            await Execute(provider, requirements, SecretStatus.Unknown);
+            await Execute(provider, requirements, SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -102,7 +102,7 @@ public sealed class SqlRotationValidationTests
             .ToArray();
         await Assert.That(unestablishedFlags).IsEmpty();
 
-        Type sharedType = assembly.GetType("SecretKit.Infisical.Management.SqlSecretRotationShared")!;
+        Type sharedType = assembly.GetType("SecretKit.Infisical.Management.Internal.Rotations.SqlSecretRotationShared")!;
         await Assert.That(sharedType).IsNotNull();
         MethodInfo[] generatedRegexMethods = sharedType.GetMethods(BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly)
             .Where(method => method.GetCustomAttribute<System.Text.RegularExpressions.GeneratedRegexAttribute>() is not null)
@@ -111,10 +111,10 @@ public sealed class SqlRotationValidationTests
     }
 
     [Test]
-    [Arguments("outer", SecretStatus.Unknown)]
-    [Arguments("connection", SecretStatus.Invalid)]
-    [Arguments("statement", SecretStatus.Invalid)]
-    public async Task ForeignProjectWinsOnlyAfterRotationRowClosure(string fault, SecretStatus expected)
+    [Arguments("outer", SecretErrorCategory.Unknown)]
+    [Arguments("connection", SecretErrorCategory.Invalid)]
+    [Arguments("statement", SecretErrorCategory.Invalid)]
+    public async Task ForeignProjectWinsOnlyAfterRotationRowClosure(string fault, SecretErrorCategory? expected)
     {
         var root = JsonNode.Parse(Response("postgres", Requirements))!.AsObject();
         var row = root["secretRotation"]!.AsObject();
@@ -125,7 +125,7 @@ public sealed class SqlRotationValidationTests
         await Execute("postgres", null, expected, response: root.ToJsonString());
     }
 
-    private static async Task Execute(string provider, string? requirements, SecretStatus expected,
+    private static async Task Execute(string provider, string? requirements, SecretErrorCategory? expected,
         (double? Length, double? Digits)? numbers = null, string? response = null)
     {
         using var wire = new Wire(provider, response ?? Response(provider, requirements));
@@ -168,7 +168,7 @@ public sealed class SqlRotationValidationTests
                     authority.IssueGrant(request.OperationId, independent));
                 try
                 {
-                    await Assert.That(outcome.Status).IsEqualTo(expected);
+                    await Assert.That(outcome.Error?.Category).IsEqualTo(expected);
                     if (numbers is { } values)
                     {
                         await Assert.That(select(outcome.Value)).IsEqualTo(values);

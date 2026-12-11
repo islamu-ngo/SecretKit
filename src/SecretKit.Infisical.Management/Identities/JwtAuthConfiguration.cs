@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -94,7 +96,7 @@ public sealed class JwtAuthConfiguration : WorkloadAuthConfiguration
     {
         JwksCaCert = CloudAuthJson.Text(value.JwksCaCert);
         if (value.PublicKeys.Length > 100 || value.PublicKeys.Any(key => key is null || key.Length > 16384))
-            throw new ManagementContractException(SecretStatus.Unknown);
+            throw new ManagementContractException(SecretErrorCode.Unknown);
         PublicKeys = Array.AsReadOnly(value.PublicKeys);
     }
     /// <summary>Gets the native returned verification discriminator.</summary>

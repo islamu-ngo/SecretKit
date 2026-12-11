@@ -54,7 +54,7 @@ public sealed class GovernanceGrantTests
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
                 (result.IsSuccess ? result.Value as IDisposable : null)?.Dispose();
-                await Assert.That(result.Status).IsEqualTo(changed ? SecretStatus.Denied : SecretStatus.Success);
+                await Assert.That(result.Error?.Category).IsEqualTo(changed ? SecretErrorCategory.Denied : null);
                 if (receipt is not null)
                     await Assert.That(receipt.Evidence).IsEqualTo(changed ? DispatchEvidence.NotDispatched : DispatchEvidence.Applied);
             }
@@ -97,7 +97,7 @@ public sealed class GovernanceGrantTests
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
                 (result.IsSuccess ? result.Value as IDisposable : null)?.Dispose();
-                await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+                await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
                 if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
             }
         }

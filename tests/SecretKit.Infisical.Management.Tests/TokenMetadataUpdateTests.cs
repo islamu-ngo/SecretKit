@@ -25,7 +25,7 @@ public sealed class TokenMetadataUpdateTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(
             "infisical.patch.v1.auth.token.auth.tokens.by.tokenId", approved), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(wire.Path).IsEqualTo("/api/v1/auth/token-auth/tokens/" + Token);
         using var json = JsonDocument.Parse(wire.Body!);
@@ -35,7 +35,7 @@ public sealed class TokenMetadataUpdateTests
         await Assert.That(result.Value.Id).IsEqualTo(Token);
         await Assert.That(JsonSerializer.Serialize(result.Value).Contains("private", StringComparison.Ordinal)).IsFalse();
         await Assert.That((await client.ExecuteAsync(request, authority,
-            authority.IssueGrant(request.OperationId, approved), receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+            authority.IssueGrant(request.OperationId, approved), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Dispatched).IsEqualTo(1);
     }
 
@@ -57,7 +57,7 @@ public sealed class TokenMetadataUpdateTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
             IdentityAuthenticationOperations.TokenRenameTarget("org", Token, selected)), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Dispatched).IsEqualTo(0);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);

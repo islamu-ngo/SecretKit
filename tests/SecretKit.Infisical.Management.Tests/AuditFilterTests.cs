@@ -21,7 +21,7 @@ public sealed class AuditFilterTests
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new("org")));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Sent).IsFalse();
     }
@@ -49,7 +49,7 @@ public sealed class AuditFilterTests
         using var request = GovernanceOperations.ReadAudit("org", From, Until, selectors: selectors);
         var target = GovernanceOperations.AuditReadTarget("org", From, Until, selectors: selectors);
         var (status, query, _) = await Execute(request, target);
-        await Assert.That(status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(status).IsNull();
         foreach ((string key, string value) in new[]
         {
             ("actor", "private+actor & name"), ("actorType", "identity"), ("environment", ""),
@@ -102,7 +102,7 @@ public sealed class AuditFilterTests
         using var request = GovernanceOperations.ReadAudit("org", From,
             changed == "window" ? Until.AddDays(1) : Until, selectors: incoming);
         var result = await Execute(request, GovernanceOperations.AuditReadTarget("org", From, Until, selectors: approved));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(result.Acquired).IsFalse();
     }
 
@@ -120,7 +120,7 @@ public sealed class AuditFilterTests
         await Assert.That(() => AuditEventFilter.Type(new string('x', 17468))).Throws<ArgumentException>();
     }
 
-    private static async Task<(SecretStatus Status, string? Query, bool Acquired)> Execute(
+    private static async Task<(SecretErrorCategory? Category, string? Query, bool Acquired)> Execute(
         ManagementRequest<ManagementPage<AuditRow>> request, ManagementTarget target)
     {
         var tokens = new Tokens();
@@ -129,7 +129,7 @@ public sealed class AuditFilterTests
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, "org");
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
-        return (result.Status, wire.Query, tokens.Acquired);
+        return (result.Error?.Category, wire.Query, tokens.Acquired);
     }
 
     private sealed class Tokens : IInfisicalTokenSource

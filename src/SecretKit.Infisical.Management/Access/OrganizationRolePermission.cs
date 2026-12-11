@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Management.Internal.Access;
 
 namespace SecretKit.Infisical.Management;
 

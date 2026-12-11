@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -42,8 +43,6 @@ public sealed class IdentityPrivilegeSummary
     [JsonIgnore] public string CreatedAt { get; }
     /// <summary>Gets the returned privilege update timestamp.</summary>
     [JsonIgnore] public string UpdatedAt { get; }
-    /// <summary>Gets whether permission metadata is included; does not attest effective access.</summary>
-    public bool IncludesPermissions => Permissions is not null;
     /// <summary>Returns a marker without privilege coordinates or permission values.</summary>
     public override string ToString() => "[IdentityPrivilegeSummary]";
 }
@@ -54,29 +53,26 @@ public static class IdentityPrivilegeOperations
     /// <summary>Builds a project privilege inventory request whose summaries omit permissions.</summary>
     public static ManagementRequest<ManagementPage<IdentityPrivilegeSummary>> ListProjectPrivileges(
         string organizationId, string projectId, string identityId) =>
-        ManagementRequest<ManagementPage<IdentityPrivilegeSummary>>.Create<ListIdentityProjectAdditionalPrivilegesEvidence>("infisical.get.v2.identity.project.additional.privilege",
+        ManagementRequest<ManagementPage<IdentityPrivilegeSummary>>.Create<ListIdentityProjectAdditionalPrivilegesEvidence>(ManagementDescriptors.IdentityPrivilegeOperations.ListProjectPrivileges,
             _ => ManagementWire.ListIdentityProjectAdditionalPrivileges(projectId: projectId, identityId: identityId),
-            HttpMethod.Get,
             "/api/v2/identity-project-additional-privilege?projectId=" + ManagementJson.Escape(projectId) +
             "&identityId=" + ManagementJson.Escape(identityId), new(organizationId, projectId, identityId), null,
-            static (wire, _) => wire.Body.Page(), false);
+            static (wire, _) => wire.Body.Page());
 
     /// <summary>Builds an exact privilege lookup with returned permission metadata.</summary>
     public static ManagementRequest<IdentityPrivilegeSummary> GetProjectPrivilege(
         string organizationId, string projectId, string identityId, string privilegeId) =>
-        ManagementRequest<IdentityPrivilegeSummary>.Create<GetIdentityProjectAdditionalPrivilegeEvidence>("infisical.get.v2.identity.project.additional.privilege.by.id",
+        ManagementRequest<IdentityPrivilegeSummary>.Create<GetIdentityProjectAdditionalPrivilegeEvidence>(ManagementDescriptors.IdentityPrivilegeOperations.GetProjectPrivilege,
             _ => ManagementWire.GetIdentityProjectAdditionalPrivilege(privilegeId),
-            HttpMethod.Get,
             "/api/v2/identity-project-additional-privilege/" + ManagementJson.Escape(privilegeId),
             new(organizationId, projectId, identityId, privilegeId), null,
-            (wire, _) => wire.Body.Single(id: privilegeId), false);
+            (wire, _) => wire.Body.Single(id: privilegeId));
 
     /// <summary>Builds an exact privilege deletion request; retain a mutation receipt during execution.</summary>
     public static ManagementRequest<IdentityPrivilegeSummary> DeleteProjectPrivilege(
         string organizationId, string projectId, string identityId, string privilegeId) =>
-        ManagementRequest<IdentityPrivilegeSummary>.Create<DeleteIdentityProjectAdditionalPrivilegeEvidence>("infisical.delete.v2.identity.project.additional.privilege.by.id",
+        ManagementRequest<IdentityPrivilegeSummary>.Create<DeleteIdentityProjectAdditionalPrivilegeEvidence>(ManagementDescriptors.IdentityPrivilegeOperations.DeleteProjectPrivilege,
             _ => ManagementWire.DeleteIdentityProjectAdditionalPrivilege(privilegeId),
-            HttpMethod.Delete,
             "/api/v2/identity-project-additional-privilege/" + ManagementJson.Escape(privilegeId),
             new(organizationId, projectId, identityId, privilegeId), null,
             (wire, _) => wire.Body.Single(id: privilegeId));

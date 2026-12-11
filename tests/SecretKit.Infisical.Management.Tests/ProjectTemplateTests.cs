@@ -23,7 +23,7 @@ public sealed class ProjectTemplateTests
         using var request = ProjectTemplateOperations.ListProjectTemplates(Org);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Org)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items.Count).IsEqualTo(0);
         await Assert.That(result.Value.IsComplete).IsTrue();
         await Assert.That(handler.ObservedPath).IsEqualTo("/api/v1/project-templates");
@@ -38,21 +38,21 @@ public sealed class ProjectTemplateTests
             .Replace("2026-01-02T00:00:00Z", updated, StringComparison.Ordinal);
         using var request = ProjectTemplateOperations.GetProjectTemplate(Org, TemplateId);
         var result = await Read(request, "{\"projectTemplate\":" + row + "}");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.CreatedAt).IsEqualTo(created);
         await Assert.That(result.Value.UpdatedAt).IsEqualTo(updated);
         await Assert.That(result.Value.Type).IsNull();
     }
 
     [Test]
-    [Arguments(false, SecretStatus.Invalid)]
-    [Arguments(true, SecretStatus.Unknown)]
-    public async Task EarlierForeignTemplateWinsOnlyOnACompleteDocument(bool invalidTail, SecretStatus expected)
+    [Arguments(false, SecretErrorCategory.Invalid)]
+    [Arguments(true, SecretErrorCategory.Unknown)]
+    public async Task EarlierForeignTemplateWinsOnlyOnACompleteDocument(bool invalidTail, SecretErrorCategory? expected)
     {
         var foreign = Template(OtherOrg).Replace("\"roles\":[]", "\"roles\":false", StringComparison.Ordinal);
         using var request = ProjectTemplateOperations.ListProjectTemplates(Org, ProjectTemplateType.SecretManager);
         var result = await Read(request, "{\"projectTemplates\":[" + foreign + "]}" + (invalidTail ? "!" : ""));
-        await Assert.That(result.Status).IsEqualTo(expected);
+        await Assert.That(result.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -71,7 +71,7 @@ public sealed class ProjectTemplateTests
         // This expected target comes from host-owned approved inputs, not the incoming request.
         var result = await client.ExecuteAsync(incoming, authority,
             authority.IssueGrant(incoming.OperationId, approved), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(handler.ObservedMethod is null).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -101,7 +101,7 @@ public sealed class ProjectTemplateTests
             using var request = ProjectTemplateOperations.ListProjectTemplates(Org, ProjectTemplateType.SecretManager);
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(operation, new(Org, secondaryId: "secret-manager")));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.IsComplete).IsTrue();
             await Assert.That(result.Value.Items.Count).IsEqualTo(1);
             summary = result.Value.Items[0];
@@ -112,7 +112,7 @@ public sealed class ProjectTemplateTests
             var grant = authority.IssueGrant(operation, HostTarget(method));
             var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
             var result = await client.ExecuteAsync(request, authority, grant, receipt);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             summary = result.Value;
             if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         }
@@ -154,7 +154,7 @@ public sealed class ProjectTemplateTests
         var authority = new ManagementAuthority(client.Authority, new Tokens(), Org);
         var result = await client.ExecuteAsync(list, authority,
             authority.IssueGrant(list.OperationId, new(Org, secondaryId: native)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items.Count).IsEqualTo(0);
         using var create = ProjectTemplateOperations.CreateProjectTemplate(Org, "private-template", type);
         byte[] bytes = create.CopyBody()!;
@@ -189,7 +189,7 @@ public sealed class ProjectTemplateTests
             new(mismatch == "organization" ? OtherOrg : Org,
                 resourceId: mismatch == "template" ? "20000000-0000-0000-0000-000000000002" : TemplateId));
         var result = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(handler.ObservedMethod is null).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
@@ -209,14 +209,14 @@ public sealed class ProjectTemplateTests
             using var request = ProjectTemplateOperations.CreateProjectTemplate(Org, "private-template");
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId,
                 new(Org, resourceId: "private-template", secondaryId: "kms")), client.CreateReceipt(request));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         else
         {
             using var request = ProjectTemplateOperations.ListProjectTemplates(Org, ProjectTemplateType.SecretManager);
             var result = await client.ExecuteAsync(request, authority,
                 authority.IssueGrant(request.OperationId, new(Org, secondaryId: "kms")));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         }
         await Assert.That(tokens.Acquired).IsFalse();
     }
@@ -237,16 +237,16 @@ public sealed class ProjectTemplateTests
         var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, HostTarget(method)), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         if (receipt is not null)
             await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
     [Test]
-    [Arguments("id", "20000000-0000-0000-0000-000000000002", SecretStatus.Invalid)]
-    [Arguments("orgId", null, SecretStatus.Unknown)]
-    [Arguments("createdAt", null, SecretStatus.Unknown)]
-    public async Task IndividualResponseCoordinatesAndRequiredMetadataFailClosed(string field, string? value, SecretStatus status)
+    [Arguments("id", "20000000-0000-0000-0000-000000000002", SecretErrorCategory.Invalid)]
+    [Arguments("orgId", null, SecretErrorCategory.Unknown)]
+    [Arguments("createdAt", null, SecretErrorCategory.Unknown)]
+    public async Task IndividualResponseCoordinatesAndRequiredMetadataFailClosed(string field, string? value, SecretErrorCategory? status)
     {
         using JsonDocument fixture = JsonDocument.Parse(Template());
         var fields = fixture.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone());
@@ -254,7 +254,7 @@ public sealed class ProjectTemplateTests
         else fields[field] = value;
         using var request = ProjectTemplateOperations.GetProjectTemplate(Org, TemplateId);
         var result = await Read(request, """{"projectTemplate":""" + JsonSerializer.Serialize(fields) + "}");
-        await Assert.That(result.Status).IsEqualTo(status);
+        await Assert.That(result.Error?.Category).IsEqualTo(status);
     }
 
     [Test]
@@ -264,7 +264,7 @@ public sealed class ProjectTemplateTests
         foreach (string item in new[] { Template(org: OtherOrg), Template(type: "kms") })
         {
             var result = await Read(request, """{"projectTemplates":[""" + item + "]}");
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         }
     }
 
@@ -303,7 +303,7 @@ public sealed class ProjectTemplateTests
                 var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
                 var result = await client.ExecuteAsync(request, authority,
                     authority.IssueGrant(request.OperationId, target), receipt);
-                await Assert.That(result.Status).IsEqualTo(shape == "null" ? SecretStatus.Unknown : SecretStatus.Success);
+                await Assert.That(result.Error?.Category).IsEqualTo(shape == "null" ? SecretErrorCategory.Unknown : null);
                 if (receipt is not null) await Assert.That(receipt.Evidence).IsEqualTo(shape == "null" ?
                     DispatchEvidence.PossiblyDispatched : DispatchEvidence.Applied);
             }
@@ -315,7 +315,7 @@ public sealed class ProjectTemplateTests
     {
         using var request = ProjectTemplateOperations.ListProjectTemplates(Org, ProjectTemplateType.SecretManager);
         var result = await Read(request, """{"projectTemplates":[""" + Template(type: null) + "]}");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.Items[0].Type is null).IsTrue();
     }
 
@@ -332,14 +332,14 @@ public sealed class ProjectTemplateTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
                 ProjectTemplateOperations.ProjectTemplateUpdateTarget(Org, TemplateId, description: "")), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         using JsonDocument body = JsonDocument.Parse(handler.Body!);
         await Assert.That(body.RootElement.GetProperty("description").GetString()).IsEqualTo("");
         await Assert.That(body.RootElement.EnumerateObject().Count()).IsEqualTo(1);
         var replay = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId,
                 ProjectTemplateOperations.ProjectTemplateUpdateTarget(Org, TemplateId, description: "")), receipt);
-        await Assert.That(replay.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(replay.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]

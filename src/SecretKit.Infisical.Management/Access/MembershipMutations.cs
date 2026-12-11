@@ -4,6 +4,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -40,7 +42,7 @@ public sealed class ProjectMembershipMutationSummary
     {
         MembershipWireRow.Equal(value.ProjectId, projectId);
         string? org = MembershipWireRow.Optional(value.OrgId);
-        if (org is not null && org != organizationId) throw new ManagementContractException(SecretStatus.Invalid);
+        if (org is not null && org != organizationId) throw new ManagementContractException(SecretErrorCode.Invalid);
         Id = value.Id.Required;
         UserId = value.UserId.Required;
         ProjectId = projectId;
@@ -71,8 +73,8 @@ public static class MembershipMutationOperations
     {
         ArgumentNullException.ThrowIfNull(principals);
         string[]? roles = Roles(roleSlugs);
-        return ManagementRequest<ManagementPage<ProjectMembershipMutationSummary>>.Create<InviteProjectMembersEvidence>("infisical.post.v1.projects.by.projectId.memberships",
-            body => ManagementWire.InviteProjectMembers(projectId, body!), HttpMethod.Post,
+        return ManagementRequest<ManagementPage<ProjectMembershipMutationSummary>>.Create<InviteProjectMembersEvidence>(ManagementDescriptors.MembershipMutationOperations.InviteProjectMembers,
+            body => ManagementWire.InviteProjectMembers(projectId, body!),
             ProjectOperations.ProjectPath(projectId) + "/memberships",
             ProjectTarget(organizationId, projectId, principals, roles),
             writer => WritePrincipals(writer, principals, roles),
@@ -84,8 +86,8 @@ public static class MembershipMutationOperations
         string organizationId, string projectId, MembershipPrincipals principals)
     {
         ArgumentNullException.ThrowIfNull(principals);
-        return ManagementRequest<ManagementPage<ProjectMembershipMutationSummary>>.Create<RemoveProjectMembersEvidence>("infisical.delete.v1.projects.by.projectId.memberships",
-            body => ManagementWire.RemoveProjectMembers(projectId, body!), HttpMethod.Delete,
+        return ManagementRequest<ManagementPage<ProjectMembershipMutationSummary>>.Create<RemoveProjectMembersEvidence>(ManagementDescriptors.MembershipMutationOperations.RemoveProjectMembers,
+            body => ManagementWire.RemoveProjectMembers(projectId, body!),
             ProjectOperations.ProjectPath(projectId) + "/memberships",
             ProjectTarget(organizationId, projectId, principals, null),
             writer => WritePrincipals(writer, principals, null),
@@ -97,8 +99,8 @@ public static class MembershipMutationOperations
         string organizationId, IReadOnlyList<string> membershipIds)
     {
         string[] ids = Ids(membershipIds);
-        return ManagementRequest<ManagementPage<OrganizationMembershipSummary>>.Create<BulkDeleteOrgMembershipsEvidence>("infisical.delete.v2.organizations.by.organizationId.memberships",
-            body => ManagementWire.BulkDeleteOrgMemberships(organizationId, body!), HttpMethod.Delete,
+        return ManagementRequest<ManagementPage<OrganizationMembershipSummary>>.Create<BulkDeleteOrgMembershipsEvidence>(ManagementDescriptors.MembershipMutationOperations.DeleteOrganizationMemberships,
+            body => ManagementWire.BulkDeleteOrgMemberships(organizationId, body!),
             "/api/v2/organizations/" + ManagementJson.Escape(organizationId) + "/memberships",
             OrganizationTarget(organizationId, ids), writer =>
             {
@@ -197,7 +199,7 @@ public static class MembershipMutationOperations
         return root.Page(value =>
         {
             var row = new ProjectMembershipMutationSummary(value, organizationId, projectId);
-            if (!seen.Add(row.Id)) throw new ManagementContractException(SecretStatus.Invalid);
+            if (!seen.Add(row.Id)) throw new ManagementContractException(SecretErrorCode.Invalid);
             return row;
         });
     }
@@ -208,7 +210,7 @@ public static class MembershipMutationOperations
         return response.Page(value =>
         {
             string id = value.Id.Required;
-            if (!ids.Contains(id, StringComparer.Ordinal) || !seen.Add(id)) throw new ManagementContractException(SecretStatus.Invalid);
+            if (!ids.Contains(id, StringComparer.Ordinal) || !seen.Add(id)) throw new ManagementContractException(SecretErrorCode.Invalid);
             return new OrganizationMembershipSummary(value, org, id);
         });
     }

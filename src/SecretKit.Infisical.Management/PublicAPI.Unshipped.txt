@@ -1,4 +1,10 @@
 #nullable enable
+SecretKit.Infisical.Management.IdentityCustomRoleMetadata.PermissionsPresence.get -> SecretKit.Infisical.Management.PermissionMetadataPresence
+SecretKit.Infisical.Management.PermissionMetadataPresence
+SecretKit.Infisical.Management.PermissionMetadataPresence.Absent = 0 -> SecretKit.Infisical.Management.PermissionMetadataPresence
+SecretKit.Infisical.Management.PermissionMetadataPresence.Null = 1 -> SecretKit.Infisical.Management.PermissionMetadataPresence
+SecretKit.Infisical.Management.PermissionMetadataPresence.Present = 2 -> SecretKit.Infisical.Management.PermissionMetadataPresence
+SecretKit.Infisical.Management.ProjectRoleMetadata.PermissionsPresence.get -> SecretKit.Infisical.Management.PermissionMetadataPresence
 override SecretKit.Infisical.Management.AccessCandidate.ToString() -> string!
 override SecretKit.Infisical.Management.AliCloudAuthConfigurationInput.ToString() -> string!
 override SecretKit.Infisical.Management.AuditClassSetting.ToString() -> string!
@@ -304,20 +310,14 @@ SecretKit.Infisical.Management.GatewaySummary
 SecretKit.Infisical.Management.GatewaySummary.Authentication.get -> SecretKit.Infisical.Management.GatewayAuthenticationSummary!
 SecretKit.Infisical.Management.GatewaySummary.CanRevoke.get -> bool
 SecretKit.Infisical.Management.GatewaySummary.CreatedAt.get -> string!
-SecretKit.Infisical.Management.GatewaySummary.DirectAddress.get -> string?
-SecretKit.Infisical.Management.GatewaySummary.DirectHeartbeat.get -> string?
-SecretKit.Infisical.Management.GatewaySummary.HasDirectAddress.get -> bool
-SecretKit.Infisical.Management.GatewaySummary.HasDirectHeartbeat.get -> bool
-SecretKit.Infisical.Management.GatewaySummary.HasHeartbeat.get -> bool
-SecretKit.Infisical.Management.GatewaySummary.HasHeartbeatTTL.get -> bool
-SecretKit.Infisical.Management.GatewaySummary.HasIdentityId.get -> bool
-SecretKit.Infisical.Management.GatewaySummary.HasRelayId.get -> bool
-SecretKit.Infisical.Management.GatewaySummary.Heartbeat.get -> string?
-SecretKit.Infisical.Management.GatewaySummary.HeartbeatTTL.get -> double?
+SecretKit.Infisical.Management.GatewaySummary.DirectAddress.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.GatewaySummary.DirectHeartbeat.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.GatewaySummary.Heartbeat.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.GatewaySummary.HeartbeatTTL.get -> SecretKit.Infisical.Management.ProjectField<double>
 SecretKit.Infisical.Management.GatewaySummary.Id.get -> string!
-SecretKit.Infisical.Management.GatewaySummary.IdentityId.get -> string?
+SecretKit.Infisical.Management.GatewaySummary.IdentityId.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.GatewaySummary.Name.get -> string!
-SecretKit.Infisical.Management.GatewaySummary.RelayId.get -> string?
+SecretKit.Infisical.Management.GatewaySummary.RelayId.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.GatewaySummary.UpdatedAt.get -> string!
 SecretKit.Infisical.Management.GatewayTokenReviewMode
 SecretKit.Infisical.Management.GatewayTokenReviewMode.Api = 0 -> SecretKit.Infisical.Management.GatewayTokenReviewMode
@@ -423,10 +423,8 @@ SecretKit.Infisical.Management.IdentityAuthenticationConfiguration.UpdatedAt.get
 SecretKit.Infisical.Management.IdentityAuthenticationOperations
 SecretKit.Infisical.Management.IdentityCustomRoleMetadata
 SecretKit.Infisical.Management.IdentityCustomRoleMetadata.Description.get -> SecretKit.Infisical.Management.IdentityField<string!>
-SecretKit.Infisical.Management.IdentityCustomRoleMetadata.HasPermissions.get -> bool
 SecretKit.Infisical.Management.IdentityCustomRoleMetadata.Id.get -> string!
 SecretKit.Infisical.Management.IdentityCustomRoleMetadata.Name.get -> string!
-SecretKit.Infisical.Management.IdentityCustomRoleMetadata.PermissionsIsNull.get -> bool
 SecretKit.Infisical.Management.IdentityCustomRoleMetadata.Slug.get -> string!
 SecretKit.Infisical.Management.IdentityField<T>
 SecretKit.Infisical.Management.IdentityField<T>.IdentityField() -> void
@@ -458,7 +456,6 @@ SecretKit.Infisical.Management.IdentityPrivilegeSummary
 SecretKit.Infisical.Management.IdentityPrivilegeSummary.CreatedAt.get -> string!
 SecretKit.Infisical.Management.IdentityPrivilegeSummary.EndsAt.get -> string?
 SecretKit.Infisical.Management.IdentityPrivilegeSummary.Id.get -> string!
-SecretKit.Infisical.Management.IdentityPrivilegeSummary.IncludesPermissions.get -> bool
 SecretKit.Infisical.Management.IdentityPrivilegeSummary.IsTemporary.get -> bool?
 SecretKit.Infisical.Management.IdentityPrivilegeSummary.Mode.get -> string?
 SecretKit.Infisical.Management.IdentityPrivilegeSummary.Permissions.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.RolePermissionSummary!>?
@@ -489,23 +486,16 @@ SecretKit.Infisical.Management.IdentitySearchProject.Slug.get -> string!
 SecretKit.Infisical.Management.IdentitySearchProject.Type.get -> string!
 SecretKit.Infisical.Management.IdentitySearchRole
 SecretKit.Infisical.Management.IdentitySearchRole.CustomRoleDescription.get -> SecretKit.Infisical.Management.IdentityField<string!>
-SecretKit.Infisical.Management.IdentitySearchRole.CustomRoleId.get -> string?
-SecretKit.Infisical.Management.IdentitySearchRole.CustomRoleIdField.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.IdentitySearchRole.CustomRoleName.get -> string?
-SecretKit.Infisical.Management.IdentitySearchRole.CustomRoleNameField.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.IdentitySearchRole.CustomRoleSlug.get -> string?
-SecretKit.Infisical.Management.IdentitySearchRole.CustomRoleSlugField.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.IdentitySearchRole.EndsAt.get -> string?
-SecretKit.Infisical.Management.IdentitySearchRole.EndsAtField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.IdentitySearchRole.CustomRoleId.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.IdentitySearchRole.CustomRoleName.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.IdentitySearchRole.CustomRoleSlug.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.IdentitySearchRole.EndsAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.IdentitySearchRole.Id.get -> string!
 SecretKit.Infisical.Management.IdentitySearchRole.IsTemporary.get -> bool?
-SecretKit.Infisical.Management.IdentitySearchRole.Mode.get -> string?
-SecretKit.Infisical.Management.IdentitySearchRole.ModeField.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.IdentitySearchRole.Range.get -> string?
-SecretKit.Infisical.Management.IdentitySearchRole.RangeField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.IdentitySearchRole.Mode.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.IdentitySearchRole.Range.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.IdentitySearchRole.Role.get -> string!
-SecretKit.Infisical.Management.IdentitySearchRole.StartsAt.get -> string?
-SecretKit.Infisical.Management.IdentitySearchRole.StartsAtField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.IdentitySearchRole.StartsAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.IdentitySearchScope
 SecretKit.Infisical.Management.IdentitySearchScope.Organization = 1 -> SecretKit.Infisical.Management.IdentitySearchScope
 SecretKit.Infisical.Management.IdentitySearchScope.Projects = 2 -> SecretKit.Infisical.Management.IdentitySearchScope
@@ -536,9 +526,8 @@ SecretKit.Infisical.Management.IdentitySummary.Id.get -> string!
 SecretKit.Infisical.Management.IdentitySummary.Membership.get -> SecretKit.Infisical.Management.IdentityField<SecretKit.Infisical.Management.IdentityMembershipMetadata!>
 SecretKit.Infisical.Management.IdentitySummary.Metadata.get -> SecretKit.Infisical.Management.IdentityField<System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.IdentityMetadataEntry!>!>
 SecretKit.Infisical.Management.IdentitySummary.Name.get -> string!
-SecretKit.Infisical.Management.IdentitySummary.OrganizationIdField.get -> SecretKit.Infisical.Management.IdentityField<string!>
-SecretKit.Infisical.Management.IdentitySummary.ProjectId.get -> string?
-SecretKit.Infisical.Management.IdentitySummary.ProjectIdField.get -> SecretKit.Infisical.Management.IdentityField<string!>
+SecretKit.Infisical.Management.IdentitySummary.OrganizationId.get -> SecretKit.Infisical.Management.IdentityField<string!>
+SecretKit.Infisical.Management.IdentitySummary.ProjectId.get -> SecretKit.Infisical.Management.IdentityField<string!>
 SecretKit.Infisical.Management.IdentitySummary.UpdatedAt.get -> SecretKit.Infisical.Management.IdentityField<string!>
 SecretKit.Infisical.Management.IdentityTemplateAuthMethod
 SecretKit.Infisical.Management.IdentityTemplateAuthMethod.Kubernetes = 1 -> SecretKit.Infisical.Management.IdentityTemplateAuthMethod
@@ -550,12 +539,9 @@ SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.BindDn.get -
 SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.BoundAudiences.get -> string?
 SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.BoundIssuer.get -> string?
 SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.CaCertificate.get -> string?
-SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.GatewayId.get -> string?
-SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.GatewayPoolId.get -> string?
-SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.HasGatewayId.get -> bool
-SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.HasGatewayPoolId.get -> bool
-SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.HasKubernetesHost.get -> bool
-SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.KubernetesHost.get -> string?
+SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.GatewayId.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.GatewayPoolId.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.KubernetesHost.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.LdapCaCertificate.get -> string?
 SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.OidcDiscoveryUrl.get -> string?
 SecretKit.Infisical.Management.IdentityTemplateConfigurationSummary.SearchBase.get -> string?
@@ -787,20 +773,15 @@ SecretKit.Infisical.Management.MembershipRole.Role.get -> string!
 SecretKit.Infisical.Management.MembershipRole.StartsAt.get -> System.DateTimeOffset?
 SecretKit.Infisical.Management.MembershipRoleMetadata
 SecretKit.Infisical.Management.MembershipRoleMetadata.CreatedAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.MembershipRoleMetadata.CustomRoleId.get -> string?
-SecretKit.Infisical.Management.MembershipRoleMetadata.CustomRoleIdField.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.MembershipRoleMetadata.EndsAt.get -> string?
-SecretKit.Infisical.Management.MembershipRoleMetadata.EndsAtField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.MembershipRoleMetadata.CustomRoleId.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.MembershipRoleMetadata.EndsAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.MembershipRoleMetadata.Id.get -> string!
 SecretKit.Infisical.Management.MembershipRoleMetadata.IsTemporary.get -> bool?
 SecretKit.Infisical.Management.MembershipRoleMetadata.MembershipId.get -> string!
-SecretKit.Infisical.Management.MembershipRoleMetadata.Mode.get -> string?
-SecretKit.Infisical.Management.MembershipRoleMetadata.ModeField.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.MembershipRoleMetadata.Range.get -> string?
-SecretKit.Infisical.Management.MembershipRoleMetadata.RangeField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.MembershipRoleMetadata.Mode.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.MembershipRoleMetadata.Range.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.MembershipRoleMetadata.Role.get -> string!
-SecretKit.Infisical.Management.MembershipRoleMetadata.StartsAt.get -> string?
-SecretKit.Infisical.Management.MembershipRoleMetadata.StartsAtField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.MembershipRoleMetadata.StartsAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.MembershipRoleMetadata.UpdatedAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.MembershipRoleSelection
 SecretKit.Infisical.Management.MembershipRoleSelection.MembershipRoleSelection(string? role = null, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.MembershipRole!>? roles = null) -> void
@@ -808,7 +789,6 @@ SecretKit.Infisical.Management.MembershipSummary
 SecretKit.Infisical.Management.MembershipSummary.CreatedAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.MembershipSummary.Group.get -> SecretKit.Infisical.Management.MembershipGroupDetails?
 SecretKit.Infisical.Management.MembershipSummary.Id.get -> string!
-SecretKit.Infisical.Management.MembershipSummary.IncludesRoles.get -> bool
 SecretKit.Infisical.Management.MembershipSummary.PrincipalId.get -> string!
 SecretKit.Infisical.Management.MembershipSummary.Roles.get -> SecretKit.Infisical.Management.ProjectField<System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.ProjectMembershipRole!>!>
 SecretKit.Infisical.Management.MembershipSummary.UpdatedAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
@@ -856,13 +836,10 @@ SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.CustomRole.
 SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.Id.get -> string!
 SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.Identity.get -> SecretKit.Infisical.Management.IdentitySummary!
 SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.IdentityId.get -> string!
-SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.LastLoginAuthMethod.get -> string?
-SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.LastLoginAuthMethodField.get -> SecretKit.Infisical.Management.IdentityField<string!>
-SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.LastLoginTime.get -> string?
-SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.LastLoginTimeField.get -> SecretKit.Infisical.Management.IdentityField<string!>
+SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.LastLoginAuthMethod.get -> SecretKit.Infisical.Management.IdentityField<string!>
+SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.LastLoginTime.get -> SecretKit.Infisical.Management.IdentityField<string!>
 SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.Role.get -> string!
-SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.RoleId.get -> string?
-SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.RoleIdField.get -> SecretKit.Infisical.Management.IdentityField<string!>
+SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.RoleId.get -> SecretKit.Infisical.Management.IdentityField<string!>
 SecretKit.Infisical.Management.OrganizationIdentityMembershipSummary.UpdatedAt.get -> string!
 SecretKit.Infisical.Management.OrganizationIdentityOrder
 SecretKit.Infisical.Management.OrganizationIdentityOrder.Name = 0 -> SecretKit.Infisical.Management.OrganizationIdentityOrder
@@ -1048,16 +1025,14 @@ SecretKit.Infisical.Management.ProjectDeletedByType.Identity = 1 -> SecretKit.In
 SecretKit.Infisical.Management.ProjectDeletedByType.User = 0 -> SecretKit.Infisical.Management.ProjectDeletedByType
 SecretKit.Infisical.Management.ProjectEnvironment
 SecretKit.Infisical.Management.ProjectEnvironment.CreatedAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.ProjectEnvironment.DeleteAfter.get -> string?
-SecretKit.Infisical.Management.ProjectEnvironment.DeleteAfterField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectEnvironment.DeleteAfter.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectEnvironment.DeletedByIdentityId.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectEnvironment.DeletedByUserId.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectEnvironment.Id.get -> string!
 SecretKit.Infisical.Management.ProjectEnvironment.Name.get -> string!
 SecretKit.Infisical.Management.ProjectEnvironment.Position.get -> double
 SecretKit.Infisical.Management.ProjectEnvironment.Slug.get -> string!
-SecretKit.Infisical.Management.ProjectEnvironment.SoftDeletedAt.get -> string?
-SecretKit.Infisical.Management.ProjectEnvironment.SoftDeletedAtField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectEnvironment.SoftDeletedAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectEnvironment.UpdatedAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectEnvironmentReference
 SecretKit.Infisical.Management.ProjectEnvironmentReference.Id.get -> string!
@@ -1086,27 +1061,18 @@ SecretKit.Infisical.Management.ProjectMembershipMutationSummary.UpdatedAt.get ->
 SecretKit.Infisical.Management.ProjectMembershipMutationSummary.UserId.get -> string!
 SecretKit.Infisical.Management.ProjectMembershipOperations
 SecretKit.Infisical.Management.ProjectMembershipRole
-SecretKit.Infisical.Management.ProjectMembershipRole.CreatedAt.get -> string?
-SecretKit.Infisical.Management.ProjectMembershipRole.CreatedAtField.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.ProjectMembershipRole.CustomRoleId.get -> string?
-SecretKit.Infisical.Management.ProjectMembershipRole.CustomRoleIdField.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.ProjectMembershipRole.CustomRoleName.get -> string?
-SecretKit.Infisical.Management.ProjectMembershipRole.CustomRoleNameField.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.ProjectMembershipRole.CustomRoleSlug.get -> string?
-SecretKit.Infisical.Management.ProjectMembershipRole.CustomRoleSlugField.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.ProjectMembershipRole.EndsAt.get -> string?
-SecretKit.Infisical.Management.ProjectMembershipRole.EndsAtField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectMembershipRole.CreatedAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectMembershipRole.CustomRoleId.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectMembershipRole.CustomRoleName.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectMembershipRole.CustomRoleSlug.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectMembershipRole.EndsAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectMembershipRole.Id.get -> string!
 SecretKit.Infisical.Management.ProjectMembershipRole.IsTemporary.get -> bool?
-SecretKit.Infisical.Management.ProjectMembershipRole.Mode.get -> string?
-SecretKit.Infisical.Management.ProjectMembershipRole.ModeField.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.ProjectMembershipRole.Range.get -> string?
-SecretKit.Infisical.Management.ProjectMembershipRole.RangeField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectMembershipRole.Mode.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectMembershipRole.Range.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectMembershipRole.Role.get -> string!
-SecretKit.Infisical.Management.ProjectMembershipRole.StartsAt.get -> string?
-SecretKit.Infisical.Management.ProjectMembershipRole.StartsAtField.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.ProjectMembershipRole.UpdatedAt.get -> string?
-SecretKit.Infisical.Management.ProjectMembershipRole.UpdatedAtField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectMembershipRole.StartsAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectMembershipRole.UpdatedAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectMembershipSummary
 SecretKit.Infisical.Management.ProjectMembershipSummary.CreatedAt.get -> string?
 SecretKit.Infisical.Management.ProjectMembershipSummary.Id.get -> string!
@@ -1226,10 +1192,8 @@ SecretKit.Infisical.Management.ProjectRoleChange.ProjectRoleChange(string? name 
 SecretKit.Infisical.Management.ProjectRoleMetadata
 SecretKit.Infisical.Management.ProjectRoleMetadata.CreatedAt.get -> string!
 SecretKit.Infisical.Management.ProjectRoleMetadata.Description.get -> SecretKit.Infisical.Management.ProjectField<string!>
-SecretKit.Infisical.Management.ProjectRoleMetadata.HasPermissions.get -> bool
 SecretKit.Infisical.Management.ProjectRoleMetadata.Id.get -> string!
 SecretKit.Infisical.Management.ProjectRoleMetadata.Name.get -> string!
-SecretKit.Infisical.Management.ProjectRoleMetadata.PermissionsIsNull.get -> bool
 SecretKit.Infisical.Management.ProjectRoleMetadata.Slug.get -> string!
 SecretKit.Infisical.Management.ProjectRoleMetadata.UpdatedAt.get -> string!
 SecretKit.Infisical.Management.ProjectRoleMetadata.Version.get -> SecretKit.Infisical.Management.ProjectField<double>
@@ -1298,8 +1262,7 @@ SecretKit.Infisical.Management.ProjectSummary.AutoCapitalization.get -> SecretKi
 SecretKit.Infisical.Management.ProjectSummary.CreatedAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectSummary.DefaultProduct.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectSummary.DeletedEnvironments.get -> SecretKit.Infisical.Management.ProjectField<System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.DeletedProjectEnvironment!>!>
-SecretKit.Infisical.Management.ProjectSummary.Description.get -> string?
-SecretKit.Infisical.Management.ProjectSummary.DescriptionField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectSummary.Description.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectSummary.EnforceEncryptedSecretManagerSecretMetadata.get -> SecretKit.Infisical.Management.ProjectField<bool>
 SecretKit.Infisical.Management.ProjectSummary.Environments.get -> SecretKit.Infisical.Management.ProjectField<System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.ProjectEnvironmentReference!>!>
 SecretKit.Infisical.Management.ProjectSummary.HasDeleteProtection.get -> SecretKit.Infisical.Management.ProjectField<bool>
@@ -1321,8 +1284,7 @@ SecretKit.Infisical.Management.ProjectSummary.UpdatedAt.get -> SecretKit.Infisic
 SecretKit.Infisical.Management.ProjectSummary.UpgradeStatus.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectSummary.Version.get -> SecretKit.Infisical.Management.ProjectField<double>
 SecretKit.Infisical.Management.ProjectTag
-SecretKit.Infisical.Management.ProjectTag.Color.get -> string?
-SecretKit.Infisical.Management.ProjectTag.ColorField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProjectTag.Color.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectTag.CreatedAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectTag.CreatedBy.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProjectTag.CreatedByActorType.get -> SecretKit.Infisical.Management.ProjectField<string!>
@@ -1364,8 +1326,6 @@ SecretKit.Infisical.Management.ProjectTemplatePermissionSelection.Values.get -> 
 SecretKit.Infisical.Management.ProjectTemplatePermissionSummary
 SecretKit.Infisical.Management.ProjectTemplatePermissionSummary.Action.get -> SecretKit.Infisical.Management.ProjectTemplatePermissionSelection!
 SecretKit.Infisical.Management.ProjectTemplatePermissionSummary.Conditions.get -> SecretKit.Infisical.Management.ProjectField<SecretKit.Infisical.Management.PermissionConditionSnapshot!>
-SecretKit.Infisical.Management.ProjectTemplatePermissionSummary.HasConditions.get -> bool
-SecretKit.Infisical.Management.ProjectTemplatePermissionSummary.IncludesConditionValues.get -> bool
 SecretKit.Infisical.Management.ProjectTemplatePermissionSummary.Inverted.get -> bool?
 SecretKit.Infisical.Management.ProjectTemplatePermissionSummary.Subject.get -> SecretKit.Infisical.Management.ProjectTemplatePermissionSelection?
 SecretKit.Infisical.Management.ProjectTemplateRole
@@ -1423,30 +1383,20 @@ SecretKit.Infisical.Management.ProxiedServiceCredentialRole
 SecretKit.Infisical.Management.ProxiedServiceCredentialRole.CredentialSubstitution = 1 -> SecretKit.Infisical.Management.ProxiedServiceCredentialRole
 SecretKit.Infisical.Management.ProxiedServiceCredentialRole.HeaderRewrite = 0 -> SecretKit.Infisical.Management.ProxiedServiceCredentialRole
 SecretKit.Infisical.Management.ProxiedServiceCredentialSummary
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.CallerCanLease.get -> bool?
+SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.CallerCanLease.get -> SecretKit.Infisical.Management.ProjectField<bool>
 SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.Dispose() -> void
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.DynamicSecretField.get -> string?
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.DynamicSecretName.get -> string?
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HasCallerCanLease.get -> bool
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HasDynamicSecretField.get -> bool
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HasDynamicSecretName.get -> bool
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HasHeaderName.get -> bool
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HasHeaderPrefix.get -> bool
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HasHeaderPurpose.get -> bool
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HasPlaceholderKey.get -> bool
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HasPlaceholderValue.get -> bool
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HasSecretKey.get -> bool
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HasSubstitutionSurfaces.get -> bool
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HeaderName.get -> string?
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HeaderPrefix.get -> string?
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HeaderPurpose.get -> string?
+SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.DynamicSecretField.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.DynamicSecretName.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HeaderName.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HeaderPrefix.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.HeaderPurpose.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.Id.get -> string!
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.PlaceholderKey.get -> string?
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.PlaceholderValue.get -> SecretKit.Core.SecretMaterial?
+SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.PlaceholderKey.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.PlaceholderValue.get -> SecretKit.Infisical.Management.ProjectField<SecretKit.Core.SecretMaterial!>
 SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.Role.get -> string!
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.SecretKey.get -> string?
+SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.SecretKey.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.ServiceId.get -> string!
-SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.SubstitutionSurfaces.get -> System.Collections.Generic.IReadOnlyList<string!>?
+SecretKit.Infisical.Management.ProxiedServiceCredentialSummary.SubstitutionSurfaces.get -> SecretKit.Infisical.Management.ProjectField<System.Collections.Generic.IReadOnlyList<string!>!>
 SecretKit.Infisical.Management.ProxiedServiceHeaderPurpose
 SecretKit.Infisical.Management.ProxiedServiceHeaderPurpose.Password = 1 -> SecretKit.Infisical.Management.ProxiedServiceHeaderPurpose
 SecretKit.Infisical.Management.ProxiedServiceHeaderPurpose.Username = 0 -> SecretKit.Infisical.Management.ProxiedServiceHeaderPurpose
@@ -1462,16 +1412,13 @@ SecretKit.Infisical.Management.ProxiedServiceSubstitutionSurface.Query = 2 -> Se
 SecretKit.Infisical.Management.ProxiedServiceSummary
 SecretKit.Infisical.Management.ProxiedServiceSummary.CanProxy.get -> bool?
 SecretKit.Infisical.Management.ProxiedServiceSummary.CreatedAt.get -> string!
-SecretKit.Infisical.Management.ProxiedServiceSummary.Credentials.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.ProxiedServiceCredentialSummary!>!
+SecretKit.Infisical.Management.ProxiedServiceSummary.Credentials.get -> SecretKit.Infisical.Management.ProjectField<System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.ProxiedServiceCredentialSummary!>!>
 SecretKit.Infisical.Management.ProxiedServiceSummary.Dispose() -> void
 SecretKit.Infisical.Management.ProxiedServiceSummary.FolderId.get -> string!
-SecretKit.Infisical.Management.ProxiedServiceSummary.HasCredentials.get -> bool
-SecretKit.Infisical.Management.ProxiedServiceSummary.HasIsEnabled.get -> bool
-SecretKit.Infisical.Management.ProxiedServiceSummary.HasLastUsedAt.get -> bool
 SecretKit.Infisical.Management.ProxiedServiceSummary.HostPattern.get -> string!
 SecretKit.Infisical.Management.ProxiedServiceSummary.Id.get -> string!
-SecretKit.Infisical.Management.ProxiedServiceSummary.IsEnabled.get -> bool?
-SecretKit.Infisical.Management.ProxiedServiceSummary.LastUsedAt.get -> string?
+SecretKit.Infisical.Management.ProxiedServiceSummary.IsEnabled.get -> SecretKit.Infisical.Management.ProjectField<bool>
+SecretKit.Infisical.Management.ProxiedServiceSummary.LastUsedAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.ProxiedServiceSummary.Name.get -> string!
 SecretKit.Infisical.Management.ProxiedServiceSummary.UpdatedAt.get -> string!
 SecretKit.Infisical.Management.ProxiedServiceUpdate
@@ -1513,8 +1460,6 @@ SecretKit.Infisical.Management.RolePermissionSelection.Values.get -> System.Coll
 SecretKit.Infisical.Management.RolePermissionSummary
 SecretKit.Infisical.Management.RolePermissionSummary.Action.get -> SecretKit.Infisical.Management.RolePermissionSelection!
 SecretKit.Infisical.Management.RolePermissionSummary.Conditions.get -> SecretKit.Infisical.Management.ProjectField<SecretKit.Infisical.Management.PermissionConditionSnapshot!>
-SecretKit.Infisical.Management.RolePermissionSummary.HasConditions.get -> bool
-SecretKit.Infisical.Management.RolePermissionSummary.IncludesConditionValues.get -> bool
 SecretKit.Infisical.Management.RolePermissionSummary.Inverted.get -> bool?
 SecretKit.Infisical.Management.RolePermissionSummary.Subject.get -> SecretKit.Infisical.Management.RolePermissionSelection?
 SecretKit.Infisical.Management.RoleSecretTags
@@ -1524,7 +1469,6 @@ SecretKit.Infisical.Management.RoleSummary
 SecretKit.Infisical.Management.RoleSummary.CreatedAt.get -> string!
 SecretKit.Infisical.Management.RoleSummary.Description.get -> string?
 SecretKit.Infisical.Management.RoleSummary.Id.get -> string!
-SecretKit.Infisical.Management.RoleSummary.IncludesPermissions.get -> bool
 SecretKit.Infisical.Management.RoleSummary.Name.get -> string!
 SecretKit.Infisical.Management.RoleSummary.Permissions.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.RolePermissionSummary!>?
 SecretKit.Infisical.Management.RoleSummary.Slug.get -> string!
@@ -1652,25 +1596,21 @@ SecretKit.Infisical.Management.SqlSecretRotationSummary.ActiveIndex.get -> doubl
 SecretKit.Infisical.Management.SqlSecretRotationSummary.ConnectionId.get -> string!
 SecretKit.Infisical.Management.SqlSecretRotationSummary.ConnectionName.get -> string!
 SecretKit.Infisical.Management.SqlSecretRotationSummary.CreatedAt.get -> string!
-SecretKit.Infisical.Management.SqlSecretRotationSummary.Description.get -> string?
+SecretKit.Infisical.Management.SqlSecretRotationSummary.Description.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.SqlSecretRotationSummary.Dispose() -> void
 SecretKit.Infisical.Management.SqlSecretRotationSummary.Environment.get -> string!
 SecretKit.Infisical.Management.SqlSecretRotationSummary.EnvironmentId.get -> string!
 SecretKit.Infisical.Management.SqlSecretRotationSummary.EnvironmentName.get -> string!
 SecretKit.Infisical.Management.SqlSecretRotationSummary.FolderId.get -> string!
-SecretKit.Infisical.Management.SqlSecretRotationSummary.HasDescription.get -> bool
-SecretKit.Infisical.Management.SqlSecretRotationSummary.HasLastRotationJobId.get -> bool
-SecretKit.Infisical.Management.SqlSecretRotationSummary.HasLastRotationMessage.get -> bool
-SecretKit.Infisical.Management.SqlSecretRotationSummary.HasNextRotationAt.get -> bool
 SecretKit.Infisical.Management.SqlSecretRotationSummary.Id.get -> string!
 SecretKit.Infisical.Management.SqlSecretRotationSummary.IsAutoRotationEnabled.get -> bool?
 SecretKit.Infisical.Management.SqlSecretRotationSummary.IsLastRotationManual.get -> bool?
 SecretKit.Infisical.Management.SqlSecretRotationSummary.LastRotatedAt.get -> string!
 SecretKit.Infisical.Management.SqlSecretRotationSummary.LastRotationAttemptedAt.get -> string!
-SecretKit.Infisical.Management.SqlSecretRotationSummary.LastRotationJobId.get -> string?
-SecretKit.Infisical.Management.SqlSecretRotationSummary.LastRotationMessage.get -> string?
+SecretKit.Infisical.Management.SqlSecretRotationSummary.LastRotationJobId.get -> SecretKit.Infisical.Management.ProjectField<string!>
+SecretKit.Infisical.Management.SqlSecretRotationSummary.LastRotationMessage.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.SqlSecretRotationSummary.Name.get -> string!
-SecretKit.Infisical.Management.SqlSecretRotationSummary.NextRotationAt.get -> string?
+SecretKit.Infisical.Management.SqlSecretRotationSummary.NextRotationAt.get -> SecretKit.Infisical.Management.ProjectField<string!>
 SecretKit.Infisical.Management.SqlSecretRotationSummary.Parameters.get -> SecretKit.Infisical.Management.SqlRotationParameters!
 SecretKit.Infisical.Management.SqlSecretRotationSummary.ProjectId.get -> string!
 SecretKit.Infisical.Management.SqlSecretRotationSummary.RotateAtUtc.get -> SecretKit.Infisical.Management.SqlRotationTime!

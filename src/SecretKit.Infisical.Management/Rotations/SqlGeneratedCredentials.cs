@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Rotations;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -37,11 +39,11 @@ public sealed class SqlGeneratedCredentials : IDisposable
             foreach (var item in values)
             {
                 item.RequireClosed();
-                if (parsed.Count == 2) throw new ManagementContractException(SecretStatus.Unknown);
+                if (parsed.Count == 2) throw new ManagementContractException(SecretErrorCode.Unknown);
                 // Empty values are established here, independently of creation parameters.
                 parsed.Add(new(item.CredentialUsername.Required, item.CredentialPassword.Required));
             }
-            if (parsed.Count == 0) throw new ManagementContractException(SecretStatus.Unknown);
+            if (parsed.Count == 0) throw new ManagementContractException(SecretErrorCode.Unknown);
             Items = Array.AsReadOnly(parsed.ToArray());
         }
         catch { foreach (var item in parsed) item.Dispose(); throw; }

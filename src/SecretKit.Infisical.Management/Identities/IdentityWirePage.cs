@@ -3,8 +3,10 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Management;
+using SecretKit.Infisical.Management.Internal.Transport;
+using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Wire;
+namespace SecretKit.Infisical.Management.Internal.Identities;
 
 [JsonConverter(typeof(IdentityPermissionPresence.Reader))]
 internal readonly struct IdentityPermissionPresence
@@ -35,7 +37,7 @@ internal sealed class IdentityWirePage<T> where T : class
     private readonly List<(T? Value, IdentityCoordinates Coordinates, bool DomainValid)> _rows = [];
     private bool _closed = true, _found;
     private int? _count;
-    private static ManagementContractException Unknown() => new(SecretStatus.Unknown);
+    private static ManagementContractException Unknown() => new(SecretErrorCode.Unknown);
 
     internal static IdentityWirePage<T> Read(ref Utf8JsonReader reader, JsonSerializerOptions options, string envelope,
         bool page, JsonElement domain, int offset = 0, int? limit = null)

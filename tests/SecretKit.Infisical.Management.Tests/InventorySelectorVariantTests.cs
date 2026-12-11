@@ -44,7 +44,7 @@ public sealed class InventorySelectorVariantTests
         var result = await Execute(request, target,
             $$$$"""{"identities":[{"id":"{{{{IdentityId}}}}","name":"private-name","orgId":"{{{{OrgId}}}}","projectId":"project","createdAt":"2026-10-10T00:00:00Z","updatedAt":"2026-10-10T00:00:00Z"}],"totalCount":2}""",
             "/api/v1/projects/project/identities", query);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.NextOffset).IsEqualTo(1);
         await Assert.That(result.Value.IsComplete).IsFalse();
         await Assert.That(result.Value.Items[0].Id).IsEqualTo(IdentityId);
@@ -66,10 +66,10 @@ public sealed class InventorySelectorVariantTests
             "&orderDirection=" + (order == ManagementListOrder.Ascending ? "asc" : "desc") + "&search=private%2Bgroup";
         var result = await Execute(request, target, GroupResponse(),
             "/api/v1/organizations/memberships/groups", query);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.NextOffset).IsEqualTo(1);
         await Assert.That(result.Value.Items[0].PrincipalId).IsEqualTo(GroupId);
-        await Assert.That(JsonSerializer.Serialize(result.Value.Items[0])).IsEqualTo("""{"IncludesRoles":true}""");
+        await Assert.That(JsonSerializer.Serialize(result.Value.Items[0])).IsEqualTo("""{}""");
     }
 
     [Test]
@@ -103,7 +103,7 @@ public sealed class InventorySelectorVariantTests
             (variant == "multiple" ? "&roles=admin%2Bcustom" : "");
         var result = await Execute(request, target, GroupResponse(),
             "/api/v1/organizations/memberships/groups", query);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         if (roles is not null)
         {
             await Assert.That(JsonSerializer.Serialize(roles)).IsEqualTo("{}");
@@ -163,7 +163,7 @@ public sealed class InventorySelectorVariantTests
         });
         var result = await Execute(request, IdentityOperations.ProjectIdentityListTarget(OrgId, "project"), body,
             "/api/v1/projects/project/identities", "?offset=0&limit=100");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
@@ -172,7 +172,7 @@ public sealed class InventorySelectorVariantTests
         using var request = MembershipOperations.ListOrganizationGroups(OrgId, limit: 1);
         var result = await Execute(request, MembershipOperations.OrganizationGroupListTarget(OrgId, limit: 1),
             GroupResponse(ForeignId), "/api/v1/organizations/memberships/groups", "?offset=0&limit=1");
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(request.Target.OrganizationId).IsEqualTo(OrgId);
         await Assert.That(result.Value.Items.Single().PrincipalId).IsEqualTo(GroupId);
         await Assert.That(result.Value.Items.Single().Group!.OrganizationId.Value).IsEqualTo(ForeignId);
@@ -210,7 +210,7 @@ public sealed class InventorySelectorVariantTests
         var client = new ManagementClient(transport);
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId, target.ProjectId);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Sent).IsFalse();
     }
@@ -253,7 +253,7 @@ public sealed class InventorySelectorVariantTests
         var authority = new ManagementAuthority(client.Authority, tokens, OrgId, project ? "project" : null);
         var outcome = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(OrgId, project ? "project" : null)));
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Sent).IsFalse();
     }

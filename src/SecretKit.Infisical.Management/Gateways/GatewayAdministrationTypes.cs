@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Gateways;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -202,7 +204,7 @@ public sealed class GatewayAuthenticationSummary
             "kubernetes" => GatewayAuthenticationMethod.Kubernetes,
             "token" => GatewayAuthenticationMethod.Token,
             "identity" => GatewayAuthenticationMethod.Identity,
-            _ => throw new ManagementContractException(SecretStatus.Unknown)
+            _ => throw new ManagementContractException(SecretErrorCode.Unknown)
         };
         GatewayResponseFields config = value.Config.Required;
         if (Method is GatewayAuthenticationMethod.Aws or GatewayAuthenticationMethod.Gcp or GatewayAuthenticationMethod.Kubernetes)
@@ -303,18 +305,16 @@ public sealed class GatewaySummary
         UpdatedAt = GatewayJson.Timestamp(value.UpdatedAt)!;
         CanRevoke = value.CanRevoke.Required;
         Authentication = new(value.AuthMethod.Required);
-        HasDirectAddress = value.DirectAddress.Present;
-        DirectAddress = GatewayJson.Text(value.DirectAddress);
-        HasDirectHeartbeat = value.DirectHeartbeat.Present;
-        DirectHeartbeat = GatewayJson.Timestamp(value.DirectHeartbeat, false, true);
-        HasHeartbeat = value.Heartbeat.Present;
-        Heartbeat = GatewayJson.Timestamp(value.Heartbeat, false, true);
-        HasHeartbeatTTL = value.HeartbeatTTL.Present;
-        if (HasHeartbeatTTL && !value.HeartbeatTTL.IsNull) HeartbeatTTL = value.HeartbeatTTL.Required;
-        HasIdentityId = value.IdentityId.Present;
-        IdentityId = GatewayJson.OptionalUuid(value.IdentityId);
-        HasRelayId = value.RelayId.Present;
-        RelayId = GatewayJson.OptionalUuid(value.RelayId);
+        DirectAddress = value.DirectAddress.Field(nullable: true);
+        _ = GatewayJson.Timestamp(value.DirectHeartbeat, false, true);
+        DirectHeartbeat = value.DirectHeartbeat.Field(nullable: true);
+        _ = GatewayJson.Timestamp(value.Heartbeat, false, true);
+        Heartbeat = value.Heartbeat.Field(nullable: true);
+        HeartbeatTTL = value.HeartbeatTTL.Field(nullable: true);
+        _ = GatewayJson.OptionalUuid(value.IdentityId);
+        IdentityId = value.IdentityId.Field(nullable: true);
+        _ = GatewayJson.OptionalUuid(value.RelayId);
+        RelayId = value.RelayId.Field(nullable: true);
     }
     /// <summary>Gets the returned gateway UUID matched to selection when requested.</summary>
     [JsonIgnore] public string Id { get; }
@@ -328,30 +328,18 @@ public sealed class GatewaySummary
     [JsonIgnore] public bool CanRevoke { get; }
     /// <summary>Gets the typed returned authentication configuration.</summary>
     [JsonIgnore] public GatewayAuthenticationSummary Authentication { get; }
-    /// <summary>Gets whether a direct-address field was returned, including explicit null.</summary>
-    [JsonIgnore] public bool HasDirectAddress { get; }
-    /// <summary>Gets direct-address text; use HasDirectAddress to distinguish omission.</summary>
-    [JsonIgnore] public string? DirectAddress { get; }
-    /// <summary>Gets whether direct-heartbeat time was returned, including explicit null.</summary>
-    [JsonIgnore] public bool HasDirectHeartbeat { get; }
+    /// <summary>Gets direct-address text, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> DirectAddress { get; }
     /// <summary>Gets direct-heartbeat time; it does not establish current reachability.</summary>
-    [JsonIgnore] public string? DirectHeartbeat { get; }
-    /// <summary>Gets whether heartbeat time was returned, including explicit null.</summary>
-    [JsonIgnore] public bool HasHeartbeat { get; }
-    /// <summary>Gets reported heartbeat time; use HasHeartbeat to distinguish omission.</summary>
-    [JsonIgnore] public string? Heartbeat { get; }
-    /// <summary>Gets whether heartbeat TTL was returned, including explicit null.</summary>
-    [JsonIgnore] public bool HasHeartbeatTTL { get; }
+    [JsonIgnore] public ProjectField<string> DirectHeartbeat { get; }
+    /// <summary>Gets reported heartbeat time, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> Heartbeat { get; }
     /// <summary>Gets native heartbeat TTL without deriving a local liveness guarantee.</summary>
-    [JsonIgnore] public double? HeartbeatTTL { get; }
-    /// <summary>Gets whether an identity coordinate was returned, including explicit null.</summary>
-    [JsonIgnore] public bool HasIdentityId { get; }
-    /// <summary>Gets returned identity UUID; use HasIdentityId to distinguish omission.</summary>
-    [JsonIgnore] public string? IdentityId { get; }
-    /// <summary>Gets whether a relay coordinate was returned, including explicit null.</summary>
-    [JsonIgnore] public bool HasRelayId { get; }
-    /// <summary>Gets returned relay UUID; use HasRelayId to distinguish omission.</summary>
-    [JsonIgnore] public string? RelayId { get; }
+    [JsonIgnore] public ProjectField<double> HeartbeatTTL { get; }
+    /// <summary>Gets returned identity UUID, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> IdentityId { get; }
+    /// <summary>Gets returned relay UUID, preserving omission and explicit null.</summary>
+    [JsonIgnore] public ProjectField<string> RelayId { get; }
     /// <summary>Returns a marker without heartbeat or address details.</summary>
     public override string ToString() => "[GatewaySummary]";
 }

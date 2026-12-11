@@ -1,8 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Management;
+namespace SecretKit.Infisical.Management.Internal.Access;
 
 internal static class RoleLookupPermissions
 {

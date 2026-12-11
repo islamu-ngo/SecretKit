@@ -1,3 +1,4 @@
+using SecretKit.Infisical.Management.Internal.Rotations;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -11,16 +12,16 @@ public static class MySqlSecretRotationOperations
 
     /// <summary>Builds a disposable native rotation inventory request for one project; successful lists own their items.</summary>
     public static ManagementRequest<SqlSecretRotationList> List(string organizationId, string projectId) =>
-        Family.List<ListMySQLCredentialsRotationsEvidence>(ManagementWire.ListMySQLCredentialsRotations, organizationId, projectId);
+        Family.List<ListMySQLCredentialsRotationsEvidence>(ManagementDescriptors.MySqlSecretRotationOperations.List, ManagementWire.ListMySQLCredentialsRotations, organizationId, projectId);
 
     /// <summary>Builds exact rotation inspection using the profile-specific address; successful results require disposal.</summary>
     public static ManagementRequest<SqlSecretRotationSummary> Get(string organizationId, InfisicalRotationAddress address) =>
-        Family.Get<GetMySQLCredentialsRotationEvidence>(ManagementWire.GetMySQLCredentialsRotation, organizationId, address);
+        Family.Get<GetMySQLCredentialsRotationEvidence>(ManagementDescriptors.MySqlSecretRotationOperations.Get, ManagementWire.GetMySQLCredentialsRotation, organizationId, address);
 
     /// <summary>Builds rotation lookup by name with exact project, environment and path correspondence.</summary>
     public static ManagementRequest<SqlSecretRotationSummary> GetByName(string organizationId, string projectId,
         string environment, string secretPath, string rotationName) =>
-        Family.GetByName<GetMySQLCredentialsRotationByNameEvidence>(ManagementWire.GetMySQLCredentialsRotationByName, organizationId, projectId, environment, secretPath, rotationName);
+        Family.GetByName<GetMySQLCredentialsRotationByNameEvidence>(ManagementDescriptors.MySqlSecretRotationOperations.GetByName, ManagementWire.GetMySQLCredentialsRotationByName, organizationId, projectId, environment, secretPath, rotationName);
 
     /// <summary>Builds independent approval intent for the selected native name and coordinates.</summary>
     public static ManagementTarget NameTarget(string organizationId, string projectId, string environment,
@@ -29,7 +30,7 @@ public static class MySqlSecretRotationOperations
 
     /// <summary>Builds rotation configuration creation; does not create a database connection or execute SQL locally.</summary>
     public static ManagementRequest<SqlSecretRotationSummary> Create(string organizationId, SqlSecretRotationCreation creation) =>
-        Family.Create<CreateMySQLCredentialsRotationEvidence>(ManagementWire.CreateMySQLCredentialsRotation, organizationId, creation);
+        Family.Create<CreateMySQLCredentialsRotationEvidence>(ManagementDescriptors.MySqlSecretRotationOperations.Create, ManagementWire.CreateMySQLCredentialsRotation, organizationId, creation);
 
     /// <summary>Builds independent host approval for the complete serialized creation body.</summary>
     public static ManagementTarget CreationTarget(string organizationId, SqlSecretRotationCreation creation) =>
@@ -38,7 +39,7 @@ public static class MySqlSecretRotationOperations
     /// <summary>Builds rotation configuration update; null fields remain omitted and empty patches remain explicit.</summary>
     public static ManagementRequest<SqlSecretRotationSummary> Update(string organizationId, InfisicalRotationAddress address,
         SqlSecretRotationUpdate update) =>
-        Family.Update<UpdateMySQLCredentialsRotationEvidence>(ManagementWire.UpdateMySQLCredentialsRotation, organizationId, address, update);
+        Family.Update<UpdateMySQLCredentialsRotationEvidence>(ManagementDescriptors.MySqlSecretRotationOperations.Update, ManagementWire.UpdateMySQLCredentialsRotation, organizationId, address, update);
 
     /// <summary>Builds independent approval for the exact existing address and complete update body.</summary>
     public static ManagementTarget UpdateTarget(string organizationId, InfisicalRotationAddress address,
@@ -48,7 +49,7 @@ public static class MySqlSecretRotationOperations
     /// <summary>Configuration deletion flags retain omission/true/false. Revocation effects require native verification.</summary>
     public static ManagementRequest<SqlSecretRotationSummary> Delete(string organizationId, InfisicalRotationAddress address,
         bool? deleteSecrets = null, bool? revokeGeneratedCredentials = null) =>
-        Family.Delete<DeleteMySQLCredentialsRotationEvidence>(ManagementWire.DeleteMySQLCredentialsRotation, organizationId, address, deleteSecrets, revokeGeneratedCredentials);
+        Family.Delete<DeleteMySQLCredentialsRotationEvidence>(ManagementDescriptors.MySqlSecretRotationOperations.Delete, ManagementWire.DeleteMySQLCredentialsRotation, organizationId, address, deleteSecrets, revokeGeneratedCredentials);
 
     /// <summary>Builds independent deletion intent preserving omission, true and false for both deletion flags.</summary>
     public static ManagementTarget DeletionTarget(string organizationId, InfisicalRotationAddress address,
@@ -58,17 +59,17 @@ public static class MySqlSecretRotationOperations
     /// <summary>Builds a receipt-bearing native credential-check request; a 204 acknowledgement does not prove convergence.</summary>
     public static ManagementRequest<SqlCredentialCheckAcknowledgement> CheckCredentials(string organizationId,
         InfisicalRotationAddress address) =>
-        Family.CheckCredentials(organizationId, address);
+        Family.CheckCredentials(ManagementDescriptors.MySqlSecretRotationOperations.CheckCredentials, ManagementWire.CheckMySQLCredentialsRotationCredentials, organizationId, address);
 
     /// <summary>Builds generated-credential retrieval; dispose the successful material-bearing result and protect explicit plaintext exports.</summary>
     public static ManagementRequest<SqlGeneratedCredentials> GetGeneratedCredentials(string organizationId,
         InfisicalRotationAddress address) =>
-        Family.GetGeneratedCredentials<GetMySQLCredentialsRotationGeneratedCredentialsEvidence>(ManagementWire.GetMySQLCredentialsRotationGeneratedCredentials, organizationId, address);
+        Family.GetGeneratedCredentials<GetMySQLCredentialsRotationGeneratedCredentialsEvidence>(ManagementDescriptors.MySqlSecretRotationOperations.GetGeneratedCredentials, ManagementWire.GetMySQLCredentialsRotationGeneratedCredentials, organizationId, address);
 
     /// <summary>Builds a rotation move to exact selected destination coordinates.</summary>
     public static ManagementRequest<SqlSecretRotationSummary> Move(string organizationId, InfisicalRotationAddress address,
         SqlSecretRotationMove move) =>
-        Family.Move<MoveMySQLCredentialsRotationEvidence>(ManagementWire.MoveMySQLCredentialsRotation, organizationId, address, move);
+        Family.Move<MoveMySQLCredentialsRotationEvidence>(ManagementDescriptors.MySqlSecretRotationOperations.Move, ManagementWire.MoveMySQLCredentialsRotation, organizationId, address, move);
 
     /// <summary>Builds independent approval intent binding both source address and complete destination body.</summary>
     public static ManagementTarget MoveTarget(string organizationId, InfisicalRotationAddress address,
@@ -81,9 +82,9 @@ public static class MySqlSecretRotationOperations
 
     /// <summary>Explicitly MySQL-only projection of the mixed shared catalog.</summary>
     public static ManagementRequest<SqlSecretRotationList> ListMySqlSubset(string organizationId, string projectId) =>
-        Family.ListSubset(organizationId, projectId);
+        Family.ListSubset(ManagementDescriptors.MySqlSecretRotationOperations.ListMySqlSubset, organizationId, projectId);
 
     /// <summary>Builds a profile-only options projection from the mixed catalog; successful results own protected statement templates.</summary>
     public static ManagementRequest<SqlSecretRotationOptions> MySqlOptionsSubset(string organizationId) =>
-        Family.OptionsSubset(organizationId);
+        Family.OptionsSubset(ManagementDescriptors.MySqlSecretRotationOperations.MySqlOptionsSubset, organizationId);
 }

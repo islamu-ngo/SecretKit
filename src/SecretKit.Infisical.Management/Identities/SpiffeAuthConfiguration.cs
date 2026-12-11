@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -162,7 +164,7 @@ public sealed class SpiffeTrustBundleConfiguration : IDisposable
                 cached.IsNull ? ProjectField<DateTimeOffset>.Null() : default;
             CaCert = ExternalAuthJson.BoundedMaterial(remote.CaCert);
         }
-        else throw new ManagementContractException(SecretStatus.Unknown);
+        else throw new ManagementContractException(SecretErrorCode.Unknown);
     }
     /// <summary>Gets the native static or HTTPS-web-bundle profile.</summary>
     [JsonIgnore] public string Profile { get; }

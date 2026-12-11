@@ -21,7 +21,7 @@ public sealed class OrganizationIdentityMembershipTests
             OrganizationIdentityMembershipOperations.OrganizationIdentityMembershipListTarget(Org, limit: 1,
                 orderBy: OrganizationIdentityOrder.Role, order: ManagementListOrder.Descending, search: "private+service"),
             "?offset=0&limit=1&orderBy=role&orderDirection=desc&search=private%2Bservice");
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(outcome.IsSuccess).IsTrue();
         await Assert.That(outcome.Value.IsComplete).IsFalse();
         await Assert.That(outcome.Value.NextOffset).IsEqualTo(1);
         await Assert.That(outcome.Value.Items[0].IdentityId).IsEqualTo(Identity);
@@ -39,22 +39,22 @@ public sealed class OrganizationIdentityMembershipTests
         using var request = OrganizationIdentityMembershipOperations.ListOrganizationIdentityMemberships(Org, limit: 1);
         var outcome = await Execute(request, Response(defect),
             OrganizationIdentityMembershipOperations.OrganizationIdentityMembershipListTarget(Org, limit: 1));
-        await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
     }
 
     [Test]
-    [Arguments(null, SecretStatus.Unknown)]
-    [Arguments("outer-org", SecretStatus.Invalid)]
-    [Arguments("nested-org", SecretStatus.Invalid)]
-    [Arguments("identity", SecretStatus.Invalid)]
-    public async Task RowCorrespondencePrecedesInvalidPageCount(string? defect, SecretStatus expected)
+    [Arguments(null, SecretErrorCategory.Unknown)]
+    [Arguments("outer-org", SecretErrorCategory.Invalid)]
+    [Arguments("nested-org", SecretErrorCategory.Invalid)]
+    [Arguments("identity", SecretErrorCategory.Invalid)]
+    public async Task RowCorrespondencePrecedesInvalidPageCount(string? defect, SecretErrorCategory? expected)
     {
         var response = System.Text.Json.Nodes.JsonNode.Parse(Response(defect))!.AsObject();
         response["totalCount"] = 0;
         using var request = OrganizationIdentityMembershipOperations.ListOrganizationIdentityMemberships(Org, limit: 1);
         var outcome = await Execute(request, response.ToJsonString(),
             OrganizationIdentityMembershipOperations.OrganizationIdentityMembershipListTarget(Org, limit: 1));
-        await Assert.That(outcome.Status).IsEqualTo(expected);
+        await Assert.That(outcome.Error?.Category).IsEqualTo(expected);
     }
 
     [Test]
@@ -70,7 +70,7 @@ public sealed class OrganizationIdentityMembershipTests
         var result = await Execute(request, Response(), target,
             "?offset=1&limit=1&orderBy=name&orderDirection=asc" +
             (search is null ? "" : "&search=" + Uri.EscapeDataString(search)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(result.Value.IsComplete).IsTrue();
         await Assert.That(result.Value.NextOffset).IsNull();
         await Assert.That(JsonSerializer.Serialize(target)).IsEqualTo("{}");
@@ -86,7 +86,7 @@ public sealed class OrganizationIdentityMembershipTests
         var authority = new ManagementAuthority(client.Authority, tokens, Org);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Org)));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
     }
 
@@ -101,7 +101,7 @@ public sealed class OrganizationIdentityMembershipTests
         var other = new ManagementAuthority(client.Authority, tokens, "other");
         var result = await client.ExecuteAsync(request, authority,
             other.IssueGrant(request.OperationId, new("other")));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
     }
 

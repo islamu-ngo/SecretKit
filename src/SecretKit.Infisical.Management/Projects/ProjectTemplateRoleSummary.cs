@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Projects;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -13,7 +15,7 @@ public sealed class ProjectTemplatePermissionSelection
     {
         IsScalar = scalar is not null;
         Values = scalar is not null ? Array.AsReadOnly(new[] { ProjectTemplateWire.Returned(scalar, nonempty: true) }) :
-            ProjectTemplateWire.Rows(array ?? throw new ManagementContractException(SecretStatus.Unknown), static v => ProjectTemplateWire.Returned(v));
+            ProjectTemplateWire.Rows(array ?? throw new ManagementContractException(SecretErrorCode.Unknown), static v => ProjectTemplateWire.Returned(v));
     }
     /// <summary>Gets whether the response used a scalar string rather than an array.</summary>
     public bool IsScalar { get; }
@@ -42,10 +44,6 @@ public sealed class ProjectTemplatePermissionSummary
     [JsonIgnore] public bool? Inverted { get; }
     /// <summary>Gets protected returned conditions, preserving omission, explicit null and every JSON value kind.</summary>
     [JsonIgnore] public ProjectField<PermissionConditionSnapshot> Conditions { get; }
-    /// <summary>Gets whether a conditions node exists without interpreting its unconstrained shape.</summary>
-    public bool HasConditions => Conditions.IsPresent;
-    /// <summary>Gets whether a non-null condition snapshot is available, not whether permissions are effective.</summary>
-    public bool IncludesConditionValues => Conditions.IsPresent && !Conditions.IsNull;
     /// <summary>Returns a marker without permission metadata.</summary>
     public override string ToString() => "[ProjectTemplatePermissionSummary]";
 }

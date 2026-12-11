@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -13,42 +15,28 @@ public sealed class ProjectMembershipRole
         if (membershipId is not null) MembershipWireRow.Equal(value.ProjectMembershipId, membershipId);
         Id = value.Id.Required;
         Role = value.Role.Required;
-        CustomRoleId = MembershipWireRow.Optional(value.CustomRoleId);
-        if (membershipId is null)
-        {
-            CustomRoleName = MembershipWireRow.Optional(value.CustomRoleName);
-            CustomRoleSlug = MembershipWireRow.Optional(value.CustomRoleSlug);
-        }
         IsTemporary = value.IsTemporary.Present
             ? value.IsTemporary.Required : membershipId is null
-                ? throw new ManagementContractException(SecretStatus.Unknown) : null;
-        Mode = MembershipWireRow.Optional(value.TemporaryMode);
-        Range = MembershipWireRow.Optional(value.TemporaryRange);
-        StartsAt = MembershipWireRow.Optional(value.TemporaryAccessStartTime);
-        EndsAt = MembershipWireRow.Optional(value.TemporaryAccessEndTime);
-        CustomRoleIdField = value.CustomRoleId.Field(nullable: true);
-        ModeField = value.TemporaryMode.Field(nullable: true);
-        RangeField = value.TemporaryRange.Field(nullable: true);
-        StartsAtField = value.TemporaryAccessStartTime.Field(nullable: true);
-        EndsAtField = value.TemporaryAccessEndTime.Field(nullable: true);
+                ? throw new ManagementContractException(SecretErrorCode.Unknown) : null;
+        CustomRoleId = value.CustomRoleId.Field(nullable: true);
+        Mode = value.TemporaryMode.Field(nullable: true);
+        Range = value.TemporaryRange.Field(nullable: true);
+        StartsAt = value.TemporaryAccessStartTime.Field(nullable: true);
+        EndsAt = value.TemporaryAccessEndTime.Field(nullable: true);
         if (membershipId is null)
         {
-            CustomRoleNameField = value.CustomRoleName.Field(nullable: true);
-            CustomRoleSlugField = value.CustomRoleSlug.Field(nullable: true);
+            CustomRoleName = value.CustomRoleName.Field(nullable: true);
+            CustomRoleSlug = value.CustomRoleSlug.Field(nullable: true);
         }
         if (groupMetadata)
         {
-            CreatedAtField = value.CreatedAt.Field();
-            UpdatedAtField = value.UpdatedAt.Field();
-            CreatedAt = CreatedAtField.IsPresent ? CreatedAtField.Value : null;
-            UpdatedAt = UpdatedAtField.IsPresent ? UpdatedAtField.Value : null;
+            CreatedAt = value.CreatedAt.Field();
+            UpdatedAt = value.UpdatedAt.Field();
         }
         if (membershipId is not null)
         {
-            CreatedAt = value.CreatedAt.Required;
-            UpdatedAt = value.UpdatedAt.Required;
-            CreatedAtField = value.CreatedAt.Field();
-            UpdatedAtField = value.UpdatedAt.Field();
+            CreatedAt = ProjectField<string>.Present(value.CreatedAt.Required);
+            UpdatedAt = ProjectField<string>.Present(value.UpdatedAt.Required);
         }
     }
 
@@ -56,44 +44,26 @@ public sealed class ProjectMembershipRole
     [JsonIgnore] public string Id { get; }
     /// <summary>Gets the returned role label, not effective permissions.</summary>
     [JsonIgnore] public string Role { get; }
-    /// <summary>Gets custom-role identifier, or null when absent or explicitly null.</summary>
-    [JsonIgnore] public string? CustomRoleId { get; }
-    /// <summary>Gets custom-role name when projected, or null otherwise.</summary>
-    [JsonIgnore] public string? CustomRoleName { get; }
-    /// <summary>Gets custom-role slug when projected, or null otherwise.</summary>
-    [JsonIgnore] public string? CustomRoleSlug { get; }
     /// <summary>Gets the returned temporary flag, or null when its endpoint permits omission.</summary>
     [JsonIgnore] public bool? IsTemporary { get; }
-    /// <summary>Gets native validity mode, or null when absent or explicitly null.</summary>
-    [JsonIgnore] public string? Mode { get; }
-    /// <summary>Gets native duration expression, or null when absent or explicitly null.</summary>
-    [JsonIgnore] public string? Range { get; }
-    /// <summary>Gets access start timestamp, or null when absent or explicitly null.</summary>
-    [JsonIgnore] public string? StartsAt { get; }
-    /// <summary>Gets access end timestamp, or null when absent or explicitly null.</summary>
-    [JsonIgnore] public string? EndsAt { get; }
-    /// <summary>Gets creation timestamp when projected, or null otherwise.</summary>
-    [JsonIgnore] public string? CreatedAt { get; }
-    /// <summary>Gets update timestamp when projected, or null otherwise.</summary>
-    [JsonIgnore] public string? UpdatedAt { get; }
     /// <summary>Gets custom-role identifier presence, preserving explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> CustomRoleIdField { get; }
+    [JsonIgnore] public ProjectField<string> CustomRoleId { get; }
     /// <summary>Gets custom-role name presence; some response projections leave it absent.</summary>
-    [JsonIgnore] public ProjectField<string> CustomRoleNameField { get; }
+    [JsonIgnore] public ProjectField<string> CustomRoleName { get; }
     /// <summary>Gets custom-role slug presence; some response projections leave it absent.</summary>
-    [JsonIgnore] public ProjectField<string> CustomRoleSlugField { get; }
+    [JsonIgnore] public ProjectField<string> CustomRoleSlug { get; }
     /// <summary>Gets validity-mode presence, preserving explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> ModeField { get; }
+    [JsonIgnore] public ProjectField<string> Mode { get; }
     /// <summary>Gets duration presence, preserving explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> RangeField { get; }
+    [JsonIgnore] public ProjectField<string> Range { get; }
     /// <summary>Gets access-start presence, preserving explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> StartsAtField { get; }
+    [JsonIgnore] public ProjectField<string> StartsAt { get; }
     /// <summary>Gets access-end presence, preserving explicit null.</summary>
-    [JsonIgnore] public ProjectField<string> EndsAtField { get; }
+    [JsonIgnore] public ProjectField<string> EndsAt { get; }
     /// <summary>Gets creation-time presence without inventing missing timestamps.</summary>
-    [JsonIgnore] public ProjectField<string> CreatedAtField { get; }
+    [JsonIgnore] public ProjectField<string> CreatedAt { get; }
     /// <summary>Gets update-time presence without inventing missing timestamps.</summary>
-    [JsonIgnore] public ProjectField<string> UpdatedAtField { get; }
+    [JsonIgnore] public ProjectField<string> UpdatedAt { get; }
     /// <summary>Returns a marker without assignment metadata.</summary>
     public override string ToString() => "[ProjectMembershipRole]";
 }
@@ -141,7 +111,7 @@ public sealed class ProjectIdentityMembershipSummary
         IdentityId = identityId is null ? value.IdentityId.Required : identity.Id.Required;
         if (identityId is not null) MembershipWireRow.Equal(identity.Id, identityId);
         string? owner = MembershipWireRow.Optional(identity.ProjectId);
-        if (owner is not null && owner != projectId) throw new ManagementContractException(SecretStatus.Invalid);
+        if (owner is not null && owner != projectId) throw new ManagementContractException(SecretErrorCode.Invalid);
         Identity = new IdentitySummary(identity, organizationId, owner, IdentityId);
         IdentityMetadata = new(identity, details: identityId is not null);
         if (identityId is not null)
@@ -180,30 +150,29 @@ public static class ProjectMembershipOperations
     /// <summary>Unpaginated native inventory, bounded to 1000 memberships without truncation.</summary>
     public static ManagementRequest<ManagementPage<ProjectMembershipSummary>> ListProjectMemberships(
         string organizationId, string projectId) =>
-        ManagementRequest<ManagementPage<ProjectMembershipSummary>>.Create<ListProjectMembershipsEvidence>("infisical.get.v1.projects.by.projectId.memberships",
-            _ => ManagementWire.ListProjectMemberships(projectId), HttpMethod.Get,
+        ManagementRequest<ManagementPage<ProjectMembershipSummary>>.Create<ListProjectMembershipsEvidence>(ManagementDescriptors.ProjectMembershipOperations.ListProjectMemberships,
+            _ => ManagementWire.ListProjectMemberships(projectId),
             Path(projectId), new(organizationId, projectId), null,
             (wire, scope) => wire.Body.Page(value =>
             {
                 _ = value.CreatedAt.Required;
                 return new ProjectMembershipSummary(value, projectId);
-            }), mutation: false);
+            }));
 
     /// <summary>Builds explicit nonempty user-role replacement bound to the exact membership identifier.</summary>
     public static ManagementRequest<ManagementPage<ProjectMembershipRole>> UpdateProjectMembershipRoles(
         string organizationId, string projectId, string membershipId, IReadOnlyList<MembershipRole> roles)
     {
         MembershipRole[] copy = MembershipRole.Copy(roles);
-        return ManagementRequest<ManagementPage<ProjectMembershipRole>>.Create<UpdateProjectMembershipEvidence>("infisical.patch.v1.projects.by.projectId.memberships.by.membershipId",
-            body => ManagementWire.UpdateProjectMembership(projectId, membershipId, body!), HttpMethod.Patch,
+        return ManagementRequest<ManagementPage<ProjectMembershipRole>>.Create<UpdateProjectMembershipEvidence>(ManagementDescriptors.ProjectMembershipOperations.UpdateProjectMembershipRoles,
+            body => ManagementWire.UpdateProjectMembership(projectId, membershipId, body!),
             Path(projectId) + "/" + ManagementJson.Escape(membershipId),
             MembershipOperations.RoleChangeTarget(organizationId, projectId, membershipId, copy), writer =>
             {
                 writer.WriteStartObject();
                 MembershipRole.Write(writer, copy);
                 writer.WriteEndObject();
-            }, (wire, _) => wire.Body.Page(value => new ProjectMembershipRole(value, membershipId)),
-            reader: new UpdateProjectMembershipEvidence.Reader(0, 100));
+            }, (wire, _) => wire.Body.Page(value => new ProjectMembershipRole(value, membershipId)), reader: new UpdateProjectMembershipEvidence.Reader(0, 100));
     }
 
     /// <summary>Native POST inspection: no mutation receipt or provisioning effect.</summary>
@@ -211,24 +180,24 @@ public static class ProjectMembershipOperations
         string organizationId, string projectId, string username)
     {
         ManagementJson.Text(username);
-        return ManagementRequest<ProjectMembershipSummary>.Create<GetProjectMembershipByUsernameEvidence>("infisical.post.v1.projects.by.projectId.memberships.details",
-            body => ManagementWire.GetProjectMembershipByUsername(projectId, body!), HttpMethod.Post,
+        return ManagementRequest<ProjectMembershipSummary>.Create<GetProjectMembershipByUsernameEvidence>(ManagementDescriptors.ProjectMembershipOperations.InspectProjectMembershipByUsername,
+            body => ManagementWire.GetProjectMembershipByUsername(projectId, body!),
             Path(projectId) + "/details", new(organizationId, projectId, username), writer =>
             {
                 writer.WriteStartObject();
                 writer.WriteString("username", username);
                 writer.WriteEndObject();
-            }, (wire, _) => wire.Body.Single(value => new ProjectMembershipSummary(value, projectId, username)), mutation: false);
+            }, (wire, _) => wire.Body.Single(value => new ProjectMembershipSummary(value, projectId, username)));
     }
 
     /// <summary>No total count is returned. A full page conservatively requires another explicit read.</summary>
     public static ManagementRequest<ManagementPage<AccessCandidate>> ListAvailableProjectIdentities(
         string organizationId, string projectId, int offset = 0, int limit = 20, string? identityName = null) =>
-        ManagementRequest<ManagementPage<AccessCandidate>>.Create<ListAvailableProjectIdentitiesEvidence>("infisical.get.v1.projects.by.projectId.memberships.available.identities",
-            _ => ManagementWire.ListAvailableProjectIdentities(projectId, offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit.ToString(System.Globalization.CultureInfo.InvariantCulture), identityName), HttpMethod.Get,
+        ManagementRequest<ManagementPage<AccessCandidate>>.Create<ListAvailableProjectIdentitiesEvidence>(ManagementDescriptors.ProjectMembershipOperations.ListAvailableProjectIdentities,
+            _ => ManagementWire.ListAvailableProjectIdentities(projectId, offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit.ToString(System.Globalization.CultureInfo.InvariantCulture), identityName),
             Path(projectId) + "/available-identities?" + Query(offset, limit, identityName),
             AvailableProjectIdentityListTarget(organizationId, projectId, offset, limit, identityName), null,
-            (wire, _) => wire.Body.Page(value => new AccessCandidate(value.Id.Required, value.Name.Required), offset, limit), mutation: false, reader: new ListAvailableProjectIdentitiesEvidence.Reader(offset, limit));
+            (wire, _) => wire.Body.Page(value => new AccessCandidate(value.Id.Required, value.Name.Required), offset, limit), reader: new ListAvailableProjectIdentitiesEvidence.Reader(offset, limit));
 
     /// <summary>Builds count-validated identity-membership inventory with exact paging and optional name/role filters.</summary>
     public static ManagementRequest<ManagementPage<ProjectIdentityMembershipSummary>> ListProjectIdentityMemberships(
@@ -237,11 +206,11 @@ public static class ProjectMembershipOperations
     {
         string query = Query(offset, limit, identityName);
         if (roles is not null) query += "&roles=" + InventorySelectorWire.Escape(roles);
-        return ManagementRequest<ManagementPage<ProjectIdentityMembershipSummary>>.Create<ListProjectIdentityMembershipsEvidence>("infisical.get.v1.projects.by.projectId.memberships.identities",
-            _ => ManagementWire.ListProjectIdentityMemberships(projectId, offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit.ToString(System.Globalization.CultureInfo.InvariantCulture), identityName, roles), HttpMethod.Get,
+        return ManagementRequest<ManagementPage<ProjectIdentityMembershipSummary>>.Create<ListProjectIdentityMembershipsEvidence>(ManagementDescriptors.ProjectMembershipOperations.ListProjectIdentityMemberships,
+            _ => ManagementWire.ListProjectIdentityMemberships(projectId, offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit.ToString(System.Globalization.CultureInfo.InvariantCulture), identityName, roles),
             Path(projectId) + "/identities?" + query,
             InventorySelectorWire.Intent(organizationId, projectId, query), null,
-            (wire, _) => wire.Body.Page(value => new ProjectIdentityMembershipSummary(value, organizationId, projectId), offset, limit), mutation: false, reader: new ListProjectIdentityMembershipsEvidence.Reader(offset, limit));
+            (wire, _) => wire.Body.Page(value => new ProjectIdentityMembershipSummary(value, organizationId, projectId), offset, limit), reader: new ListProjectIdentityMembershipsEvidence.Reader(offset, limit));
     }
 
     /// <summary>Builds independent inventory approval for exact paging and optional identity-name selection.</summary>
@@ -262,7 +231,7 @@ public static class ProjectMembershipOperations
 
     internal static IReadOnlyList<ProjectMembershipRole> ReadRoleArray(MembershipWireRow[] roles, bool groupMetadata = false)
     {
-        if (roles.Length > 100) throw new ManagementContractException(SecretStatus.Unknown);
+        if (roles.Length > 100) throw new ManagementContractException(SecretErrorCode.Unknown);
         return Array.AsReadOnly(Array.ConvertAll(roles, role => new ProjectMembershipRole(role, groupMetadata: groupMetadata)));
     }
 

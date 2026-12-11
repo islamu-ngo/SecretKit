@@ -2,17 +2,19 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Management;
+using SecretKit.Infisical.Management.Internal.Transport;
+using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Wire;
+namespace SecretKit.Infisical.Management.Internal.Access;
 
 // Endpoint-specific row classification is completed after the transport has settled the document.
 internal sealed class GroupWireRows<T> where T : class
 {
-    private sealed record Row(T? Value, string? Org, string? Id, string? Username, SecretStatus? Fault, bool DomainValid);
+    private sealed record Row(T? Value, string? Org, string? Id, string? Username, SecretErrorCode? Fault, bool DomainValid);
     private readonly List<Row> _rows = [];
     private bool _strict = true, _bounded = true;
     private int? _total;
-    private static ManagementContractException Unknown() => new(SecretStatus.Unknown);
+    private static ManagementContractException Unknown() => new(SecretErrorCode.Unknown);
 
     internal static GroupWireRows<T> Read(ref Utf8JsonReader reader, JsonSerializerOptions options, JsonElement domain,
         string? envelope, bool list, bool counted, bool mixed, int offset, int limit)
@@ -98,8 +100,8 @@ internal sealed class GroupWireRows<T> where T : class
             catch (JsonException) { }
         }
         bool valid = typed is not null || WireShape.Matches(reader, domain, options);
-        SecretStatus? fault = mixed && id is not null && joined && kind is not (null or "user" or "machineIdentity")
-            ? SecretStatus.Unsupported : null;
+        SecretErrorCode? fault = mixed && id is not null && joined && kind is not (null or "user" or "machineIdentity")
+            ? SecretErrorCode.Unsupported : null;
         _rows.Add(new(typed, org, id, username, fault, valid));
         reader.Skip();
     }
@@ -116,7 +118,7 @@ internal sealed class GroupWireRows<T> where T : class
     {
         if (wanted is null) return;
         if (actual is null) throw Unknown();
-        if (wanted != actual) throw new ManagementContractException(SecretStatus.Invalid);
+        if (wanted != actual) throw new ManagementContractException(SecretErrorCode.Invalid);
     }
 
     private TResult[] Project<TResult>(Func<T, TResult> map, string? org, string? id, string? username)

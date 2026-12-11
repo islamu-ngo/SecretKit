@@ -1,9 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
-namespace SecretKit.Infisical.Management;
+namespace SecretKit.Infisical.Management.Internal.Identities;
 
 internal static class ExternalAuthJson
 {
@@ -34,5 +35,5 @@ internal static class ExternalAuthJson
         if (policy.AccessTokenMaxTTL == 0) throw new ArgumentException("Attachment requires a positive maximum TTL.");
     }
     internal static SecretMaterial BoundedMaterial(SecretMaterial material) => material.Use(static text => text.Length) <= 16384
-        ? material : throw new ManagementContractException(SecretStatus.Unknown);
+        ? material : throw new ManagementContractException(SecretErrorCode.Unknown);
 }

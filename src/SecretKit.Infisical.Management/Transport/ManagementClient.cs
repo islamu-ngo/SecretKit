@@ -1,9 +1,12 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Internal;
+using SecretKit.Telemetry.Internal;
 
 namespace SecretKit.Infisical.Management;
 
@@ -86,7 +89,7 @@ public sealed class ManagementTransport : IDisposable
                 !Query(actual, actualRepeatedValues).OrderBy(pair => pair.Key, StringComparer.Ordinal)
                     .SequenceEqual(query.OrderBy(pair => pair.Key, StringComparer.Ordinal)) ||
                 repeatedValues.Any(pair => !pair.Value.SequenceEqual(actualRepeatedValues[pair.Key])))
-                throw new ManagementContractException(SecretStatus.Invalid);
+                throw new ManagementContractException(SecretErrorCode.Invalid);
             return message;
         }
         catch
@@ -109,7 +112,7 @@ public sealed class ManagementTransport : IDisposable
                 repeated.Add(value);
                 continue;
             }
-            if (!values.TryAdd(key, value)) throw new ManagementContractException(SecretStatus.Invalid);
+            if (!values.TryAdd(key, value)) throw new ManagementContractException(SecretErrorCode.Invalid);
         }
         return values;
     }
@@ -196,17 +199,17 @@ public sealed class ManagementClient
         cancellationToken.ThrowIfCancellationRequested();
         if (grant is null || !grant.Matches(Authority, authority, request.OperationId, request.Target))
         {
-            return SecretOutcome<T>.Failure(SecretStatus.Denied);
+            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Denied));
         }
         if (request.IsMutation && (receipt is null || !receipt.Matches(request, Authority) ||
             receipt.Evidence != DispatchEvidence.NotDispatched) || !request.IsMutation && receipt is not null)
         {
-            return SecretOutcome<T>.Failure(SecretStatus.Invalid);
+            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
 
         byte[]? body = request.CopyBody(_transport.RequestLimit);
         if (body is { Length: 0 })
-            return SecretOutcome<T>.Failure(SecretStatus.Invalid, reason: SecretFailureReason.RequestTooLarge);
+            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.RequestTooLarge));
         try
         {
             using var content = body is null ? null : new ByteArrayContent(body);
@@ -224,51 +227,26 @@ public sealed class ManagementClient
             cancellationToken.ThrowIfCancellationRequested();
             if (token.ExpiresAt is { } expiry && expiry <= _time.GetUtcNow())
             {
-                return SecretOutcome<T>.Failure(SecretStatus.Expired);
+                return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Expired));
             }
             if (BearerHeader.CreateHeader(token.Material) is not { } authorization)
             {
-                return SecretOutcome<T>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
             message.Headers.Authorization = authorization;
             cancellationToken.ThrowIfCancellationRequested();
             if (receipt is not null && !receipt.TryBeginDispatch())
             {
-                return SecretOutcome<T>.Failure(SecretStatus.Invalid);
+                return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid));
             }
-            using HttpResponseMessage response = await _transport.SendAsync(message, cancellationToken).ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.Accepted)
-            {
-                receipt?.Record(DispatchEvidence.Pending);
-                cancellationToken.ThrowIfCancellationRequested();
-                return SecretOutcome<T>.Failure(SecretStatus.Pending);
-            }
-            if ((int)response.StatusCode != request.SuccessStatus)
-            {
-                SecretStatus status = HttpStatusClassifier.Classify(response.StatusCode, HttpFailureProfile.InfisicalManagement);
-                if (status == SecretStatus.Conflict)
-                {
-                    receipt?.Record(DispatchEvidence.Conflict);
-                }
-                else if (status is SecretStatus.Invalid or SecretStatus.Denied or SecretStatus.Throttled ||
-                    response.StatusCode == HttpStatusCode.NotFound)
-                {
-                    receipt?.Record(DispatchEvidence.Rejected);
-                }
-                cancellationToken.ThrowIfCancellationRequested();
-                return await HttpFailureResponse.ReadAsync<T>(response, _transport.ResponseLimit, _time,
-                    status, InfisicalErrorResponse.Project<T>, cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
-            T result = await request.ReadAsync(response, _transport.ResponseLimit, cancellationToken).ConfigureAwait(false);
-            receipt?.Record(DispatchEvidence.Applied);
-            // If cancellation wins after a complete response, preserve its known receipt,
-            // but do not leak an owned material result that the caller cannot receive.
-            if (cancellationToken.IsCancellationRequested)
-            {
-                (result as IDisposable)?.Dispose();
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-            return SecretOutcome<T>.Success(result);
+            HttpResponseMessage response = await _transport.SendAsync(message, cancellationToken).ConfigureAwait(false);
+            return await ReadOwnedResponseAsync(request, response, receipt, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (FatalException.Find(error) is { } fatal && !ReferenceEquals(error, fatal))
+        {
+            // Unwrap before the cancellation and transport translations discard the cause.
+            ExceptionDispatchInfo.Throw(fatal);
+            throw;
         }
         catch (OperationCanceledException)
         {
@@ -277,13 +255,13 @@ public sealed class ManagementClient
         catch (ManagementContractException error)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return SecretOutcome<T>.Failure(error.Status);
+            return SecretOutcome<T>.Failure(error.Error);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
             InvalidOperationException or FormatException or ObjectDisposedException)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return SecretOutcome<T>.Failure(SecretStatus.Unknown);
+            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Unknown));
         }
         finally
         {
@@ -292,6 +270,76 @@ public sealed class ManagementClient
                 CryptographicOperations.ZeroMemory(body);
             }
         }
+    }
+
+    private async ValueTask<SecretOutcome<T>> ReadOwnedResponseAsync<T>(ManagementRequest<T> request,
+        HttpResponseMessage response, ManagementReceipt? receipt, CancellationToken cancellationToken) where T : notnull
+    {
+        SecretOutcome<T> outcome;
+        try
+        {
+            outcome = await ReadResponseAsync(request, response, receipt, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception primary)
+        {
+            Exception? cleanup = OperationBudget.DisposeOwned(response);
+            Exception? fatal = FatalException.Find(primary) ??
+                (cleanup is null ? null : FatalException.Find(cleanup));
+            if (fatal is not null) ExceptionDispatchInfo.Throw(fatal);
+            throw;
+        }
+
+        if (OperationBudget.DisposeOwned(response) is { } failure)
+        {
+            Exception? fatal = FatalException.Find(failure);
+            if (outcome.IsSuccess)
+            {
+                // Cleanup failed before publication. Release the result without losing known dispatch evidence.
+                Exception? abandoned = OperationBudget.DisposeOwned(outcome.Value as IDisposable);
+                ExceptionDispatchInfo.Throw(fatal ?? (abandoned is null ? null : FatalException.Find(abandoned)) ?? failure);
+            }
+            if (fatal is not null) ExceptionDispatchInfo.Throw(fatal);
+        }
+        return outcome;
+    }
+
+    private async ValueTask<SecretOutcome<T>> ReadResponseAsync<T>(ManagementRequest<T> request,
+        HttpResponseMessage response, ManagementReceipt? receipt, CancellationToken cancellationToken) where T : notnull
+    {
+        if (response.StatusCode == HttpStatusCode.Accepted)
+        {
+            receipt?.Record(DispatchEvidence.Pending);
+            cancellationToken.ThrowIfCancellationRequested();
+            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Pending));
+        }
+        if ((int)response.StatusCode != request.SuccessStatus)
+        {
+            SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalManagement);
+            if (code == SecretErrorCode.Conflict)
+            {
+                receipt?.Record(DispatchEvidence.Conflict);
+            }
+            else if (code is SecretErrorCode.Invalid or SecretErrorCode.Denied or SecretErrorCode.Throttled ||
+                response.StatusCode == HttpStatusCode.NotFound)
+            {
+                receipt?.Record(DispatchEvidence.Rejected);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return await HttpFailureResponse.ReadAsync<T>(response, _transport.ResponseLimit, _time,
+                code, InfisicalErrorResponse.Project, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        T result = await request.ReadAsync(response, _transport.ResponseLimit, cancellationToken).ConfigureAwait(false);
+        receipt?.Record(DispatchEvidence.Applied);
+        // If cancellation wins after a complete response, preserve its known receipt,
+        // but do not leak an owned material result that the caller cannot receive.
+        if (cancellationToken.IsCancellationRequested)
+        {
+            if (OperationBudget.DisposeOwned(result as IDisposable) is { } cleanup &&
+                FatalException.Find(cleanup) is { } fatal)
+                ExceptionDispatchInfo.Throw(fatal);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        return SecretOutcome<T>.Success(result);
     }
 
     /// <summary>Returns a redacted marker without credentials or administrative scope.</summary>

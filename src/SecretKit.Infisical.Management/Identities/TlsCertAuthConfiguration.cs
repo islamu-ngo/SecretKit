@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -105,7 +107,7 @@ public sealed class TlsCertAuthConfiguration : WorkloadAuthConfiguration, IDispo
         AllowedCommonNames = CloudAuthJson.NullableText(value.AllowedCommonNames);
         var names = value.AllowedSubjectAltNames;
         if (names is not null && (names.Length > 100 || names.Any(name => name is null || name.Length > 16384)))
-            throw new ManagementContractException(SecretStatus.Unknown);
+            throw new ManagementContractException(SecretErrorCode.Unknown);
         AllowedSubjectAltNames = names is null ? ProjectField<IReadOnlyList<string>>.Null() :
             ProjectField<IReadOnlyList<string>>.Present(Array.AsReadOnly(names));
         VerifyClientCertificateChain = value.VerifyClientCertificateChain.HasValue ? value.VerifyClientCertificateChain.Value : null;

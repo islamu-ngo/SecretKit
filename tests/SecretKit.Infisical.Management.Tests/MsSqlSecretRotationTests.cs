@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management.Tests;
 
@@ -122,7 +123,7 @@ public sealed class MsSqlSecretRotationTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, MsSqlSecretRotationOperations.SelectionTarget(Org, Address())), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
         await Assert.That(wire.Dispatched).IsTrue();
         await Assert.That(wire.ResponseBodyReads).IsEqualTo(0);
@@ -142,7 +143,7 @@ public sealed class MsSqlSecretRotationTests
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, new(Org, secondaryId: "mssql-credentials-subset")));
         (result.IsSuccess ? result.Value : null)?.Dispose();
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(wire.Dispatched).IsTrue();
     }
 
@@ -158,7 +159,7 @@ public sealed class MsSqlSecretRotationTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, MsSqlSecretRotationOperations.SelectionTarget(Org, Address())), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.Applied);
         await Assert.That(wire.ResponseBodyReads).IsEqualTo(0);
     }
@@ -175,7 +176,7 @@ public sealed class MsSqlSecretRotationTests
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(request.OperationId, MsSqlSecretRotationOperations.DeletionTarget(Org, Address())), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
     }
 
@@ -206,10 +207,10 @@ public sealed class MsSqlSecretRotationTests
             var target = new SecretReference(clientAuthority, Address());
             var receipt = new InfisicalRotationReceipt(target, InfisicalRotationAction.RotateSecrets);
             var outcome = await native.RotateSecretsAsync(target, receipt);
-            await Assert.That(outcome.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(outcome.IsSuccess).IsTrue();
             await Assert.That(receipt.Effect).IsEqualTo(InfisicalRotationEffect.AcceptedPending);
             await Assert.That(outcome.Value.NativeStatus).IsEqualTo("pending");
-            await Assert.That((await native.RotateSecretsAsync(target, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+            await Assert.That((await native.RotateSecretsAsync(target, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
             await Assert.That(wire.Commits).IsEqualTo(1);
             return;
         }
@@ -264,7 +265,7 @@ public sealed class MsSqlSecretRotationTests
             var authority = new ManagementAuthority(client.Authority, new Tokens(), Org, independent.ProjectId);
             var receipt = request.IsMutation ? client.CreateReceipt(request) : null;
             var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(operation, independent), receipt);
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             (result.Value as IDisposable)?.Dispose();
             await Assert.That(wire.Dispatched).IsTrue();
             if (receipt is not null)
@@ -274,7 +275,7 @@ public sealed class MsSqlSecretRotationTests
                 if (route == 4) await Assert.That(wire.Stored!.Count).IsEqualTo(0);
                 if (route == 7) await Assert.That(wire.Stored!["destinationEnvironment"]!.GetValue<string>()).IsEqualTo("next");
                 await Assert.That((await client.ExecuteAsync(request, authority,
-                    authority.IssueGrant(operation, independent), receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+                    authority.IssueGrant(operation, independent), receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
                 await Assert.That(wire.Commits).IsEqualTo(1);
             }
         }
@@ -434,14 +435,21 @@ public sealed class MsSqlSecretRotationTests
         await Assert.That(result.ActiveIndex).IsEqualTo(variant == 0 ? (double?)null : 1.5);
         await Assert.That(result.IsAutoRotationEnabled).IsEqualTo(variant == 0 ? (bool?)null : false);
         await Assert.That(result.IsLastRotationManual).IsEqualTo(variant == 0 ? (bool?)null : true);
-        await Assert.That(result.HasDescription).IsEqualTo(variant != 0);
-        await Assert.That(result.HasLastRotationJobId).IsEqualTo(variant != 0);
-        await Assert.That(result.HasLastRotationMessage).IsEqualTo(variant != 0);
-        await Assert.That(result.HasNextRotationAt).IsEqualTo(variant != 0);
-        await Assert.That(result.Description).IsEqualTo(variant == 2 ? "" : null);
-        await Assert.That(result.LastRotationJobId).IsEqualTo(variant == 2 ? "job-private" : null);
-        await Assert.That(result.LastRotationMessage).IsEqualTo(variant == 2 ? "message-private" : null);
-        await Assert.That(result.NextRotationAt).IsEqualTo(variant == 2 ? "2026-10-11T00:00:00Z" : null);
+        await Assert.That(result.Description.IsPresent).IsEqualTo(variant != 0);
+        await Assert.That(result.LastRotationJobId.IsPresent).IsEqualTo(variant != 0);
+        await Assert.That(result.LastRotationMessage.IsPresent).IsEqualTo(variant != 0);
+        await Assert.That(result.NextRotationAt.IsPresent).IsEqualTo(variant != 0);
+        await Assert.That(result.Description.IsNull).IsEqualTo(variant == 1);
+        await Assert.That(result.LastRotationJobId.IsNull).IsEqualTo(variant == 1);
+        await Assert.That(result.LastRotationMessage.IsNull).IsEqualTo(variant == 1);
+        await Assert.That(result.NextRotationAt.IsNull).IsEqualTo(variant == 1);
+        if (variant == 2)
+        {
+            await Assert.That(result.Description.Value).IsEqualTo("");
+            await Assert.That(result.LastRotationJobId.Value).IsEqualTo("job-private");
+            await Assert.That(result.LastRotationMessage.Value).IsEqualTo("message-private");
+            await Assert.That(result.NextRotationAt.Value).IsEqualTo("2026-10-11T00:00:00Z");
+        }
         await Assert.That(result.RotateAtUtc.Hours).IsEqualTo(1.5);
         await Assert.That(result.RotateAtUtc.Minutes).IsEqualTo(2.5);
         await Assert.That(result.RotationInterval).IsEqualTo(2.5);
@@ -610,7 +618,7 @@ public sealed class MsSqlSecretRotationTests
         var authority = new ManagementAuthority(client.Authority, tokens, independent.OrganizationId, independent.ProjectId);
         var result = await client.ExecuteAsync(request, authority,
             authority.IssueGrant(mismatch == "operation" ? "other-operation" : request.OperationId, independent), client.CreateReceipt(request));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Dispatched).IsFalse();
     }
@@ -657,11 +665,11 @@ public sealed class MsSqlSecretRotationTests
             MsSqlSecretRotationOperations.UpdateTarget(Org, Address(), new(name: "selected-private")));
         var receipt = client.CreateReceipt(request);
         var outcome = await client.ExecuteAsync(request, authority, grant, receipt);
-        await Assert.That(outcome.Status).IsEqualTo(scenario switch
-        { "loss" => SecretStatus.Unknown, "pending" => SecretStatus.Pending, _ => SecretStatus.Denied });
+        await Assert.That(outcome.Error?.Category).IsEqualTo(scenario switch
+        { "loss" => SecretErrorCategory.Unknown, "pending" => SecretErrorCategory.Pending, _ => SecretErrorCategory.Denied });
         await Assert.That(receipt.Evidence).IsEqualTo(scenario switch
         { "loss" => DispatchEvidence.PossiblyDispatched, "pending" => DispatchEvidence.Pending, _ => DispatchEvidence.Rejected });
-        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Commits).IsEqualTo(scenario == "denied" ? 0 : 1);
         if (scenario != "denied") await Assert.That(wire.Stored!["name"]!.GetValue<string>()).IsEqualTo("selected-private");
     }
@@ -685,7 +693,7 @@ public sealed class MsSqlSecretRotationTests
         cancellation.Cancel();
         await Assert.That(async () => await dispatch).Throws<OperationCanceledException>();
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.PossiblyDispatched);
-        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Status).IsEqualTo(SecretStatus.Invalid);
+        await Assert.That((await client.ExecuteAsync(request, authority, grant, receipt)).Error?.Category).IsEqualTo(SecretErrorCategory.Invalid);
         await Assert.That(wire.Commits).IsEqualTo(1);
     }
 
@@ -747,7 +755,7 @@ public sealed class MsSqlSecretRotationTests
         var authority = new ManagementAuthority(client.Authority, tokens, Org, Project);
         var receipt = client.CreateReceipt(request);
         var result = await client.ExecuteAsync(request, authority, authority.IssueGrant(request.OperationId, target), receipt);
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(result.Error?.Category).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(receipt.Evidence).IsEqualTo(DispatchEvidence.NotDispatched);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Dispatched).IsFalse();

@@ -1,6 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Identities;
+using SecretKit.Infisical.Management.Internal.Projects;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -69,7 +73,7 @@ public sealed class ProjectTemplateSummary
     /// <summary>Gets returned managed-identity definitions; null differs from an empty collection.</summary>
     [JsonIgnore] public IReadOnlyList<ProjectTemplateManagedIdentity>? ProjectManagedIdentities { get; }
     /// <summary>Gets whether any returned role includes protected condition values, not whether those permissions are effective.</summary>
-    public bool IncludesPermissionConditionValues => Roles.Any(role => role.Permissions.Any(permission => permission.IncludesConditionValues));
+    public bool IncludesPermissionConditionValues => Roles.Any(role => role.Permissions.Any(permission => permission.Conditions.IsPresent && !permission.Conditions.IsNull));
     /// <summary>Returns a marker without template settings or assignments.</summary>
     public override string ToString() => "[ProjectTemplateSummary]";
 }
@@ -86,19 +90,19 @@ public static class ProjectTemplateOperations
         string organizationId, ProjectTemplateType? type = null)
     {
         string? nativeType = type is { } selected ? NativeType(selected) : null;
-        return ManagementRequest<ManagementPage<ProjectTemplateSummary>>.Create<ListProjectTemplatesEvidence>("infisical.get.v1.project.templates",
-            _ => ManagementWire.ListProjectTemplates(nativeType), HttpMethod.Get,
+        return ManagementRequest<ManagementPage<ProjectTemplateSummary>>.Create<ListProjectTemplatesEvidence>(ManagementDescriptors.ProjectTemplateOperations.ListProjectTemplates,
+            _ => ManagementWire.ListProjectTemplates(nativeType),
             "/api/v1/project-templates" + (nativeType is null ? "" : "?type=" + nativeType),
             new(organizationId, secondaryId: nativeType), null,
-            (wire, _) => wire.Rows.Page(new(Organization: organizationId, Type: nativeType), static row => new ProjectTemplateSummary(row)), mutation: false);
+            (wire, _) => wire.Rows.Page(new(Organization: organizationId, Type: nativeType), static row => new ProjectTemplateSummary(row)));
     }
 
     /// <summary>Builds lookup of one exact template UUID under the selected organization.</summary>
     public static ManagementRequest<ProjectTemplateSummary> GetProjectTemplate(string organizationId, string templateId) =>
-        ManagementRequest<ProjectTemplateSummary>.Create<GetProjectTemplateByIdEvidence>("infisical.get.v1.project.templates.by.templateId",
-            _ => ManagementWire.GetProjectTemplateById(templateId), HttpMethod.Get, TemplatePath(templateId),
+        ManagementRequest<ProjectTemplateSummary>.Create<GetProjectTemplateByIdEvidence>(ManagementDescriptors.ProjectTemplateOperations.GetProjectTemplate,
+            _ => ManagementWire.GetProjectTemplateById(templateId), TemplatePath(templateId),
             new(organizationId, resourceId: templateId), null,
-            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Id: templateId), static row => new ProjectTemplateSummary(row)), mutation: false);
+            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Id: templateId), static row => new ProjectTemplateSummary(row)));
 
     /// <summary>Builds template creation; nullable principal-collection clearing is rejected on creation.</summary>
     public static ManagementRequest<ProjectTemplateSummary> CreateProjectTemplate(string organizationId,
@@ -109,8 +113,8 @@ public static class ProjectTemplateOperations
         Description(description);
         string nativeType = NativeType(type);
         configuration?.ValidateCreate();
-        return ManagementRequest<ProjectTemplateSummary>.Create<CreateProjectTemplateEvidence>("infisical.post.v1.project.templates",
-            static body => ManagementWire.CreateProjectTemplate(body!), HttpMethod.Post, "/api/v1/project-templates",
+        return ManagementRequest<ProjectTemplateSummary>.Create<CreateProjectTemplateEvidence>(ManagementDescriptors.ProjectTemplateOperations.CreateProjectTemplate,
+            static body => ManagementWire.CreateProjectTemplate(body!), "/api/v1/project-templates",
             ProjectTemplateCreateTarget(organizationId, name, type, description, configuration),
             writer => Write(writer, name, description, nativeType, configuration),
             (wire, _) => wire.Rows.Single(new(Organization: organizationId, Name: name, Type: nativeType), static row => new ProjectTemplateSummary(row)));
@@ -124,8 +128,8 @@ public static class ProjectTemplateOperations
         Description(description);
         if (name is null && description is null && configuration?.HasFields != true)
             throw new ArgumentException("A project template change is required.");
-        return ManagementRequest<ProjectTemplateSummary>.Create<UpdateProjectTemplateEvidence>("infisical.patch.v1.project.templates.by.templateId",
-            body => ManagementWire.UpdateProjectTemplate(templateId, body!), HttpMethod.Patch, TemplatePath(templateId),
+        return ManagementRequest<ProjectTemplateSummary>.Create<UpdateProjectTemplateEvidence>(ManagementDescriptors.ProjectTemplateOperations.UpdateProjectTemplate,
+            body => ManagementWire.UpdateProjectTemplate(templateId, body!), TemplatePath(templateId),
             ProjectTemplateUpdateTarget(organizationId, templateId, name, description, configuration),
             writer => Write(writer, name, description, null, configuration),
             (wire, _) => wire.Rows.Single(new(Organization: organizationId, Id: templateId, Name: name), static row => new ProjectTemplateSummary(row)));
@@ -133,8 +137,8 @@ public static class ProjectTemplateOperations
 
     /// <summary>Builds exact template deletion; does not delete projects created from the template.</summary>
     public static ManagementRequest<ProjectTemplateSummary> DeleteProjectTemplate(string organizationId, string templateId) =>
-        ManagementRequest<ProjectTemplateSummary>.Create<DeleteProjectTemplateEvidence>("infisical.delete.v1.project.templates.by.templateId",
-            _ => ManagementWire.DeleteProjectTemplate(templateId), HttpMethod.Delete, TemplatePath(templateId),
+        ManagementRequest<ProjectTemplateSummary>.Create<DeleteProjectTemplateEvidence>(ManagementDescriptors.ProjectTemplateOperations.DeleteProjectTemplate,
+            _ => ManagementWire.DeleteProjectTemplate(templateId), TemplatePath(templateId),
             new(organizationId, resourceId: templateId), null,
             (wire, _) => wire.Rows.Single(new(Organization: organizationId, Id: templateId), static row => new ProjectTemplateSummary(row)));
 

@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Management.Internal.Projects;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management;
 
@@ -18,10 +20,10 @@ public sealed class RolePermissionSelection
     private static string String(JsonElement value, bool allowEmpty = false)
     {
         if (value.ValueKind != JsonValueKind.String)
-            throw new ManagementContractException(SecretKit.Core.SecretStatus.Unknown);
+            throw new ManagementContractException(SecretKit.Core.SecretErrorCode.Unknown);
         string result = value.GetString()!;
         if (result.Length > 16384 || !allowEmpty && result.Length == 0)
-            throw new ManagementContractException(SecretKit.Core.SecretStatus.Unknown);
+            throw new ManagementContractException(SecretKit.Core.SecretErrorCode.Unknown);
         return result;
     }
 
@@ -63,7 +65,7 @@ public sealed class RolePermissionSummary
     internal RolePermissionSummary(JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("action", out var action))
-            throw new ManagementContractException(SecretKit.Core.SecretStatus.Unknown);
+            throw new ManagementContractException(SecretKit.Core.SecretErrorCode.Unknown);
         Action = new(action);
         if (value.TryGetProperty("subject", out var subject)) Subject = new(subject);
         if (value.TryGetProperty("inverted", out _)) Inverted = ManagementJson.Boolean(value, "inverted");
@@ -78,10 +80,6 @@ public sealed class RolePermissionSummary
     [JsonIgnore] public bool? Inverted { get; }
     /// <summary>Gets protected returned conditions, preserving omission, explicit null and every JSON value kind.</summary>
     [JsonIgnore] public ProjectField<PermissionConditionSnapshot> Conditions { get; }
-    /// <summary>Gets whether a conditions node was returned; no condition values are interpreted.</summary>
-    public bool HasConditions => Conditions.IsPresent;
-    /// <summary>Gets whether a non-null condition snapshot is available, not whether permissions are effective.</summary>
-    public bool IncludesConditionValues => Conditions.IsPresent && !Conditions.IsNull;
     /// <summary>Returns a marker without permission metadata.</summary>
     public override string ToString() => "[RolePermissionSummary]";
 }

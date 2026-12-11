@@ -26,7 +26,7 @@
       "secretkit.infisical": {
         "type": "Project",
         "dependencies": {
-          "SecretKit.Core": "[0.1.0-preview.1, )"
+          "SecretKit.Core": "[0.1.0-preview.2, )"
         }
       }
     }

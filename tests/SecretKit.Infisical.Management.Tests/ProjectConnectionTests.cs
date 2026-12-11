@@ -20,7 +20,7 @@ public sealed class ProjectConnectionTests
         var client = new ManagementClient(transport);
         var authority = Authority(client);
         var result = await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(request.IsMutation).IsFalse();
         await Assert.That(result.Value.IsComplete).IsTrue();
         await Assert.That(result.Value.NextOffset).IsNull();
@@ -47,7 +47,7 @@ public sealed class ProjectConnectionTests
         var client = new ManagementClient(transport);
         var authority = Authority(client);
         var result = await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId));
-        await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+        await Assert.That(result.IsSuccess).IsTrue();
         await Assert.That(request.IsMutation).IsFalse();
         await Assert.That(result.Value.IsComplete).IsTrue();
         var row = result.Value.Items.Single();
@@ -91,14 +91,14 @@ public sealed class ProjectConnectionTests
         {
             using var request = ProjectConnectionOperations.ListIntegrations("org", "project");
             var result = await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items.Count).IsEqualTo(0);
         }
         else
         {
             using var request = ProjectConnectionOperations.ListAuthorizations("org", "project");
             var result = await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items.Count).IsEqualTo(0);
         }
     }
@@ -108,11 +108,11 @@ public sealed class ProjectConnectionTests
     {
         var row = Row(true);
         row["secretPath"] = null;
-        await Assert.That(await Execute(true, Response(true, row))).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(await Execute(true, Response(true, row))).IsEqualTo(SecretErrorCategory.Unknown);
         row.Remove("secretPath");
-        await Assert.That(await Execute(true, Response(true, row))).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await Execute(true, Response(true, row))).IsNull();
         row["secretPath"] = "";
-        await Assert.That(await Execute(true, Response(true, row))).IsEqualTo(SecretStatus.Success);
+        await Assert.That(await Execute(true, Response(true, row))).IsNull();
     }
 
     [Test]
@@ -132,7 +132,7 @@ public sealed class ProjectConnectionTests
         {
             using var request = ProjectConnectionOperations.ListIntegrations("org", "project");
             var result = await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items[0].SecretPath).IsNull();
             await Assert.That(result.Value.Items[0].IsSynced).IsNull();
         }
@@ -140,25 +140,25 @@ public sealed class ProjectConnectionTests
         {
             using var request = ProjectConnectionOperations.ListAuthorizations("org", "project");
             var result = await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId));
-            await Assert.That(result.Status).IsEqualTo(SecretStatus.Success);
+            await Assert.That(result.IsSuccess).IsTrue();
             await Assert.That(result.Value.Items[0].AccountId).IsNull();
         }
     }
 
     [Test]
-    [Arguments(false, "projectId", SecretStatus.Invalid)]
-    [Arguments(true, "environment", SecretStatus.Invalid)]
-    [Arguments(false, "id", SecretStatus.Unknown)]
-    [Arguments(false, "integration", SecretStatus.Unknown)]
-    [Arguments(false, "createdAt", SecretStatus.Unknown)]
-    [Arguments(false, "updatedAt", SecretStatus.Unknown)]
-    [Arguments(true, "id", SecretStatus.Unknown)]
-    [Arguments(true, "isActive", SecretStatus.Unknown)]
-    [Arguments(true, "integrationAuthId", SecretStatus.Unknown)]
-    [Arguments(true, "envId", SecretStatus.Unknown)]
-    [Arguments(true, "isSynced", SecretStatus.Unknown)]
+    [Arguments(false, "projectId", SecretErrorCategory.Invalid)]
+    [Arguments(true, "environment", SecretErrorCategory.Invalid)]
+    [Arguments(false, "id", SecretErrorCategory.Unknown)]
+    [Arguments(false, "integration", SecretErrorCategory.Unknown)]
+    [Arguments(false, "createdAt", SecretErrorCategory.Unknown)]
+    [Arguments(false, "updatedAt", SecretErrorCategory.Unknown)]
+    [Arguments(true, "id", SecretErrorCategory.Unknown)]
+    [Arguments(true, "isActive", SecretErrorCategory.Unknown)]
+    [Arguments(true, "integrationAuthId", SecretErrorCategory.Unknown)]
+    [Arguments(true, "envId", SecretErrorCategory.Unknown)]
+    [Arguments(true, "isSynced", SecretErrorCategory.Unknown)]
     public async Task ReturnedScopeCoordinatesAndMalformedRequiredFieldsFailClosed(
-        bool integrations, string defect, SecretStatus expected)
+        bool integrations, string defect, SecretErrorCategory? expected)
     {
         var row = Row(integrations);
         if (defect == "projectId") row[defect] = "other-project";
@@ -175,9 +175,9 @@ public sealed class ProjectConnectionTests
     {
         var rows = Enumerable.Repeat(Row(integrations), 1001).ToArray();
         string response = JsonSerializer.Serialize(new Dictionary<string, object> { [Field(integrations)] = rows });
-        await Assert.That(await Execute(integrations, response)).IsEqualTo(SecretStatus.Unknown);
+        await Assert.That(await Execute(integrations, response)).IsEqualTo(SecretErrorCategory.Unknown);
         await Assert.That(await Execute(integrations, Response(integrations) + new string(' ', 2048), 1024))
-            .IsEqualTo(SecretStatus.Unknown);
+            .IsEqualTo(SecretErrorCategory.Unknown);
     }
 
     [Test]
@@ -201,18 +201,18 @@ public sealed class ProjectConnectionTests
         string operation = "infisical.get.v1.projects.by.projectId." + Field(integrations);
         var grant = issuer.IssueGrant(defect == "operation" ? "different-operation" : operation,
             new("org", defect == "project" ? "other" : "project"));
-        SecretStatus status;
+        SecretErrorCategory? status;
         if (integrations)
         {
             using var request = ProjectConnectionOperations.ListIntegrations("org", "project");
-            status = (await executing.ExecuteAsync(request, selected, grant)).Status;
+            status = (await executing.ExecuteAsync(request, selected, grant)).Error?.Category;
         }
         else
         {
             using var request = ProjectConnectionOperations.ListAuthorizations("org", "project");
-            status = (await executing.ExecuteAsync(request, selected, grant)).Status;
+            status = (await executing.ExecuteAsync(request, selected, grant)).Error?.Category;
         }
-        await Assert.That(status).IsEqualTo(SecretStatus.Denied);
+        await Assert.That(status).IsEqualTo(SecretErrorCategory.Denied);
         await Assert.That(tokens.Acquired).IsFalse();
         await Assert.That(wire.Entered.Task.IsCompleted).IsFalse();
     }
@@ -295,7 +295,7 @@ public sealed class ProjectConnectionTests
     private static string Response(bool integrations, Dictionary<string, object?>? row = null) =>
         JsonSerializer.Serialize(new Dictionary<string, object> { [Field(integrations)] = new[] { row ?? Row(integrations) } });
 
-    private static async Task<SecretStatus> Execute(bool integrations, string response, int budget = 1024 * 1024)
+    private static async Task<SecretErrorCategory?> Execute(bool integrations, string response, int budget = 1024 * 1024)
     {
         using var transport = Transport(new Wire(Field(integrations), response), budget);
         var client = new ManagementClient(transport);
@@ -303,10 +303,10 @@ public sealed class ProjectConnectionTests
         if (integrations)
         {
             using var request = ProjectConnectionOperations.ListIntegrations("org", "project");
-            return (await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId))).Status;
+            return (await client.ExecuteAsync(request, authority, Grant(authority, request.OperationId))).Error?.Category;
         }
         using var authorizations = ProjectConnectionOperations.ListAuthorizations("org", "project");
-        return (await client.ExecuteAsync(authorizations, authority, Grant(authority, authorizations.OperationId))).Status;
+        return (await client.ExecuteAsync(authorizations, authority, Grant(authority, authorizations.OperationId))).Error?.Category;
     }
 
     private static ManagementTransport Transport(HttpMessageHandler wire, int budget = 1024 * 1024) =>

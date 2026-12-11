@@ -2,7 +2,7 @@ using System.Diagnostics;
 using SecretKit.Internal;
 using SecretKit.Telemetry.Internal;
 
-namespace SecretKit.Infisical.Management;
+namespace SecretKit.Infisical.Management.Internal.Transport;
 
 internal static class ManagementDiagnostics
 {
@@ -15,8 +15,8 @@ internal static class ManagementDiagnostics
         if (interval is not { } measured) return;
         TagList tags = new()
         {
-            { "operation", operation }, { "outcome", completion.Status.ToString() },
-            { "reason", completion.Reason.ToString() }, { "dispatch", completion.Dispatch.ToString() },
+            { "operation", operation }, { "outcome", completion.OutcomeTag },
+            { "reason", completion.ReasonTag }, { "dispatch", completion.Dispatch.ToString() },
             { "termination", completion.Termination.ToString() }
         };
         Telemetry.Emit(tags, measured.StartUtc, measured.Duration, measured.Parent);

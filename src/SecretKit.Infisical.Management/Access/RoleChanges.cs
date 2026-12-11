@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Access;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management;
 
@@ -98,8 +100,8 @@ public static class RoleChangeOperations
     {
         ArgumentNullException.ThrowIfNull(change);
         if (!change.CanCreate) throw new ArgumentException("Creation requires name, slug and permissions.");
-        return ManagementRequest<RoleSummary>.Create<SecretKit.Infisical.Wire.CreateOrganizationRoleEvidence>("infisical.post.v1.organization.roles",
-            static body => SecretKit.Infisical.Wire.ManagementWire.CreateOrganizationRole(body!), HttpMethod.Post, "/api/v1/organization/roles",
+        return ManagementRequest<RoleSummary>.Create<SecretKit.Infisical.Wire.CreateOrganizationRoleEvidence>(ManagementDescriptors.RoleChangeOperations.CreateOrganizationRole,
+            static body => SecretKit.Infisical.Wire.ManagementWire.CreateOrganizationRole(body!), "/api/v1/organization/roles",
             OrganizationCreationTarget(organizationId, change), change.Write,
             (wire, _) => new(wire.Body, organizationId, slug: change.Slug, change: true));
     }
@@ -109,8 +111,8 @@ public static class RoleChangeOperations
         OrganizationRoleChange change)
     {
         ArgumentNullException.ThrowIfNull(change);
-        return ManagementRequest<RoleSummary>.Create<SecretKit.Infisical.Wire.UpdateOrganizationRoleEvidence>("infisical.patch.v1.organization.roles.by.roleId",
-            body => SecretKit.Infisical.Wire.ManagementWire.UpdateOrganizationRole(roleId, body!), HttpMethod.Patch,
+        return ManagementRequest<RoleSummary>.Create<SecretKit.Infisical.Wire.UpdateOrganizationRoleEvidence>(ManagementDescriptors.RoleChangeOperations.UpdateOrganizationRole,
+            body => SecretKit.Infisical.Wire.ManagementWire.UpdateOrganizationRole(roleId, body!),
             "/api/v1/organization/roles/" + ManagementJson.Escape(roleId),
             OrganizationUpdateTarget(organizationId, roleId, change), change.Write,
             (wire, _) => new(wire.Body, organizationId, roleId, change.Slug, change: true));
@@ -122,8 +124,8 @@ public static class RoleChangeOperations
     {
         ArgumentNullException.ThrowIfNull(change);
         if (!change.CanCreate) throw new ArgumentException("Creation requires name, slug and permissions.");
-        return ManagementRequest<RoleSummary>.Create<SecretKit.Infisical.Wire.CreateProjectRoleV1Evidence>("infisical.post.v1.projects.by.projectId.roles",
-            body => SecretKit.Infisical.Wire.ManagementWire.CreateProjectRoleV1(projectId, body!), HttpMethod.Post,
+        return ManagementRequest<RoleSummary>.Create<SecretKit.Infisical.Wire.CreateProjectRoleV1Evidence>(ManagementDescriptors.RoleChangeOperations.CreateProjectRole,
+            body => SecretKit.Infisical.Wire.ManagementWire.CreateProjectRoleV1(projectId, body!),
             ProjectOperations.ProjectPath(projectId) + "/roles",
             ProjectCreationTarget(organizationId, projectId, change), change.Write,
             (wire, _) => new(wire, organizationId, projectId, slug: change.Slug, change: true));
@@ -134,8 +136,8 @@ public static class RoleChangeOperations
         string roleId, ProjectRoleChange change)
     {
         ArgumentNullException.ThrowIfNull(change);
-        return ManagementRequest<RoleSummary>.Create<SecretKit.Infisical.Wire.UpdateProjectRoleV1Evidence>("infisical.patch.v1.projects.by.projectId.roles.by.roleId",
-            body => SecretKit.Infisical.Wire.ManagementWire.UpdateProjectRoleV1(projectId, roleId, body!), HttpMethod.Patch,
+        return ManagementRequest<RoleSummary>.Create<SecretKit.Infisical.Wire.UpdateProjectRoleV1Evidence>(ManagementDescriptors.RoleChangeOperations.UpdateProjectRole,
+            body => SecretKit.Infisical.Wire.ManagementWire.UpdateProjectRoleV1(projectId, roleId, body!),
             ProjectOperations.ProjectPath(projectId) + "/roles/" + ManagementJson.Escape(roleId),
             ProjectUpdateTarget(organizationId, projectId, roleId, change), change.Write,
             (wire, _) => new(wire.Body, organizationId, projectId, roleId, change.Slug, change: true));
