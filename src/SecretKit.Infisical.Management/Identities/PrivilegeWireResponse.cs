@@ -30,16 +30,18 @@ internal sealed partial class PrivilegeWireRow
         reader.Skip();
         return MembershipField<bool>.Invalid;
     }
-    internal IdentityPrivilegeSummary Project(string? membership, string? slug, string? id, bool precheck, bool permissions)
+    internal enum Projection { Metadata, Permissions, Change }
+
+    internal IdentityPrivilegeSummary Project(string? membership, string? slug, string? id, Projection projection)
     {
         if (membership is not null) MembershipWireRow.Equal(ProjectMembershipId, membership);
         if (slug is not null) MembershipWireRow.Equal(Slug, slug);
-        if (precheck)
+        if (projection == Projection.Change)
         {
             _ = CreatedAt.Required;
             _ = UpdatedAt.Required;
             if (!PermissionsArray) throw new ManagementContractException(SecretErrorCode.Unknown);
         }
-        return new(this, id, permissions);
+        return new(this, id, projection != Projection.Metadata);
     }
 }

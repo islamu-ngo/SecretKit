@@ -17,7 +17,7 @@ public sealed class SqlSecretRotationOption : IDisposable
         MembershipWireRow.Equal(value.Name, family.OptionName);
         SqlRotationWire template = value.Template.Required;
         template.RequireClosed();
-        SecretsMapping = new(template.SecretsMapping.Required, false, strictFields: true);
+        SecretsMapping = new(template.SecretsMapping.Required, allowEmptyTemplateKeys: true);
         CreateUserStatement = template.CreateUserStatement.Required;
         RotationStatement = template.RotationStatement.Required;
     }

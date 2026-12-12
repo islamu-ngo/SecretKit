@@ -41,7 +41,7 @@ public sealed class SqlGeneratedCredentials : IDisposable
                 item.RequireClosed();
                 if (parsed.Count == 2) throw new ManagementContractException(SecretErrorCode.Unknown);
                 // Empty values are established here, independently of creation parameters.
-                parsed.Add(new(item.CredentialUsername.Required, item.CredentialPassword.Required));
+                parsed.Add(new(username: item.CredentialUsername.Required, password: item.CredentialPassword.Required));
             }
             if (parsed.Count == 0) throw new ManagementContractException(SecretErrorCode.Unknown);
             Items = Array.AsReadOnly(parsed.ToArray());

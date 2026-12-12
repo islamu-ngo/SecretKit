@@ -88,5 +88,59 @@ internal static class ProjectWire
     }
     internal static ManagementTarget Intent(string organizationId, string? projectId, string? resourceId,
         Action<Utf8JsonWriter> write) =>
-        new(organizationId, projectId, resourceId, ManagementJson.IntentFingerprint(write, "project"));
+        new(organizationId, projectId, resourceId, secondaryId: ManagementJson.IntentFingerprint(write, "project"));
+
+    internal static ManagementTarget Approval<T>(ManagementRequest<T> request) where T : notnull
+    {
+        using (request) return request.Target;
+    }
+
+    internal static string InventoryPath(string? typeName, bool? includeRoles)
+    {
+        string path = "/api/v1/projects";
+        if (typeName is not null) path += "?type=" + typeName;
+        if (includeRoles is { } roles) path += (typeName is null ? "?" : "&") + "includeRoles=" + (roles ? "true" : "false");
+        return path;
+    }
+
+    internal static ManagementTarget InventoryTarget(string organizationId, ProjectType? type, bool? includeRoles) =>
+        Intent(organizationId, projectId: null, resourceId: null, writer =>
+        {
+            writer.WriteStartObject();
+            if (type is { } selected) writer.WriteString(propertyName: "type", value: TypeName(selected));
+            if (includeRoles is { } roles) writer.WriteBoolean("includeRoles", roles);
+            writer.WriteEndObject();
+        });
+
+    internal static string EnvironmentPath(string projectId, string id) => ProjectOperations.ProjectPath(projectId) + "/environments/" + ManagementJson.Escape(id);
+    internal static string TagPath(string projectId, string id) => ProjectOperations.ProjectPath(projectId) + "/tags/" + ManagementJson.Escape(id);
+
+    internal static void EnvironmentFields(string? name, string? slug)
+    {
+        if (name is not null) ManagementJson.Text(name, 255);
+        if (slug is not null) ManagementJson.Text(slug, 64);
+    }
+
+    internal static void WriteEnvironment(Utf8JsonWriter writer, string? name, string? slug, double? position)
+    {
+        writer.WriteStartObject();
+        if (name is not null) writer.WriteString(propertyName: "name", value: name);
+        if (slug is not null) writer.WriteString(propertyName: "slug", value: slug);
+        if (position is { } order) writer.WriteNumber("position", order);
+        writer.WriteEndObject();
+    }
+
+    internal static void WriteTag(Utf8JsonWriter writer, string slug, string color)
+    {
+        writer.WriteStartObject();
+        writer.WriteString(propertyName: "slug", value: slug);
+        writer.WriteString(propertyName: "color", value: color);
+        writer.WriteEndObject();
+    }
+
+    internal static void ValidateDescription(string? description)
+    {
+        if (description is not null && (description.Length > 1024 || !ManagementJson.IsValidText(description)))
+            throw new ArgumentException("Invalid project description.");
+    }
 }

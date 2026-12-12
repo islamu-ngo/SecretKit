@@ -56,11 +56,11 @@ public sealed class OidcAuthConfigurationInput
     }
     internal void Write(Utf8JsonWriter writer)
     {
-        WorkloadAuthJson.String(writer, "oidcDiscoveryUrl", OidcDiscoveryUrl);
-        WorkloadAuthJson.String(writer, "boundIssuer", BoundIssuer);
-        WorkloadAuthJson.String(writer, "boundAudiences", BoundAudiences);
-        WorkloadAuthJson.String(writer, "boundSubject", BoundSubject);
-        WorkloadAuthJson.String(writer, "caCert", CaCert);
+        WorkloadAuthJson.String(writer, field: "oidcDiscoveryUrl", value: OidcDiscoveryUrl);
+        WorkloadAuthJson.String(writer, field: "boundIssuer", value: BoundIssuer);
+        WorkloadAuthJson.String(writer, field: "boundAudiences", value: BoundAudiences);
+        WorkloadAuthJson.String(writer, field: "boundSubject", value: BoundSubject);
+        WorkloadAuthJson.String(writer, field: "caCert", value: CaCert);
         WorkloadAuthJson.Nullable(writer, "templateId", TemplateId);
         WorkloadAuthJson.Map(writer, "boundClaims", BoundClaims);
         WorkloadAuthJson.Map(writer, "claimMetadataMapping", ClaimMetadataMapping);

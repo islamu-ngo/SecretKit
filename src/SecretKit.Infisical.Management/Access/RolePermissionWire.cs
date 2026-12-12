@@ -1,15 +1,18 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management.Internal.Access;
+
+internal enum RoleActionShape { Array, Scalar }
 
 internal static class RolePermissionWire
 {
     internal static void Text(string value, int maximum, bool allowEmpty = false)
     {
         ArgumentNullException.ThrowIfNull(value);
-        if ((!allowEmpty && value.Length == 0) || value.Length > maximum || value.Any(char.IsControl))
+        if ((!allowEmpty && value.Length == 0) || value.Length > maximum || !ManagementJson.IsValidText(value))
             throw new ArgumentException("Invalid protected role input.");
     }
 
@@ -35,16 +38,18 @@ internal static class RolePermissionWire
         return result.ToString();
     }
 
-    internal static string[] Actions<T>(IReadOnlyList<T> actions, string allowed) where T : struct, Enum
+    internal static T[] Actions<T>(IReadOnlyList<T> actions, ReadOnlySpan<T> allowed) where T : struct, Enum
     {
         ArgumentNullException.ThrowIfNull(actions);
         T[] copy = actions.Take(101).ToArray();
         if (copy.Length is < 1 or > 100) throw new ArgumentException("Invalid role action budget.");
-        string[] result = copy.Select(Name).ToArray();
-        string[] permitted = allowed.Split(' ');
-        if (result.Any(action => !permitted.Contains(action, StringComparer.Ordinal)))
-            throw new ArgumentException("An action is outside its selected subject domain.");
-        return result;
+        foreach (T action in copy)
+        {
+            if (!Enum.IsDefined(action)) throw new ArgumentOutOfRangeException(nameof(actions));
+            if (!allowed.Contains(action, EqualityComparer<T>.Default))
+                throw new ArgumentException("An action is outside its selected subject domain.");
+        }
+        return copy;
     }
 
     internal static RoleCondition[]? Conditions(IReadOnlyList<RoleCondition>? values, RoleConditionField[] allowed,
@@ -58,13 +63,18 @@ internal static class RolePermissionWire
         foreach (RoleCondition value in copy)
         {
             if (!allowed.Contains(value.Field)) throw new ArgumentException("A condition is outside its selected subject domain.");
-            bool glob = value.Field is not (RoleConditionField.ConnectionId or RoleConditionField.EventType or
-                RoleConditionField.IdentityId or RoleConditionField.AssignableRole) &&
-                !(project == ProjectRoleSubject.SecretFolders && value.Field == RoleConditionField.Environment);
-            if (value.Clause.HasGlob && !glob || value.Clause.HasNotEqual && project == ProjectRoleSubject.PkiSubscribers)
-                throw new ArgumentException("A comparison is not supported for this subject field.");
+            CheckComparison(value, project);
         }
         return copy;
+    }
+
+    private static void CheckComparison(RoleCondition value, ProjectRoleSubject? project)
+    {
+        bool glob = value.Field is not (RoleConditionField.ConnectionId or RoleConditionField.EventType or
+            RoleConditionField.IdentityId or RoleConditionField.AssignableRole) &&
+            !(project == ProjectRoleSubject.SecretFolders && value.Field == RoleConditionField.Environment);
+        if (value.Clause.HasGlob && !glob || value.Clause.HasNotEqual && project == ProjectRoleSubject.PkiSubscribers)
+            throw new ArgumentException("A comparison is not supported for this subject field.");
     }
 
     internal static void Strings(Utf8JsonWriter writer, string field, IReadOnlyList<string> values)
@@ -74,13 +84,22 @@ internal static class RolePermissionWire
         writer.WriteEndArray();
     }
 
-    internal static void Write(Utf8JsonWriter writer, string subject, string[] actions, bool scalar,
+    internal static void WriteActions<T>(Utf8JsonWriter writer, string field, T[] actions) where T : struct, Enum
+    {
+        writer.WriteStartArray(field);
+        foreach (T action in actions) writer.WriteStringValue(Name(action));
+        writer.WriteEndArray();
+    }
+
+    internal static void Write<TSubject, TAction>(Utf8JsonWriter writer, TSubject subject, TAction[] actions, RoleActionShape shape,
         bool? inverted, RoleCondition[]? conditions, RoleSecretTags? tags, RoleMetadataMatch? metadata)
+        where TSubject : struct, Enum
+        where TAction : struct, Enum
     {
         writer.WriteStartObject();
-        writer.WriteString("subject", subject);
-        if (scalar) writer.WriteString("action", actions[0]);
-        else Strings(writer, "action", actions);
+        writer.WriteString(propertyName: "subject", value: Name(subject));
+        if (shape == RoleActionShape.Scalar) writer.WriteString(propertyName: "action", value: Name(actions[0]));
+        else WriteActions(writer, "action", actions);
         if (inverted is { } deny) writer.WriteBoolean("inverted", deny);
         if (conditions is not null || tags is not null || metadata is not null)
         {

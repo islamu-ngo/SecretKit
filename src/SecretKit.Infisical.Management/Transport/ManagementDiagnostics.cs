@@ -6,8 +6,8 @@ namespace SecretKit.Infisical.Management.Internal.Transport;
 
 internal static class ManagementDiagnostics
 {
-    private static readonly SecretKitTelemetry Telemetry = new("SecretKit.Infisical.Management",
-        "infisical.management.operation", "infisical.management.operations", "infisical.management.duration");
+    private static readonly SecretKitTelemetry Telemetry = new(sourceName: "SecretKit.Infisical.Management",
+        activityName: "infisical.management.operation", counterName: "infisical.management.operations", durationName: "infisical.management.duration");
 
     internal static void Emit(string operation, OperationCompletion completion,
         OperationDiagnosticInterval? interval)

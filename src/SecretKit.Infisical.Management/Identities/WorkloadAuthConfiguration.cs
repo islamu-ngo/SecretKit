@@ -26,7 +26,7 @@ public abstract class WorkloadAuthConfiguration
 
     private protected WorkloadAuthConfiguration(JsonElement value, string identityId)
     {
-        ManagementJson.RequireEqual(value, "identityId", identityId);
+        ManagementJson.RequireEqual(value, field: "identityId", expected: identityId);
         Id = ManagementJson.Required(value, "id");
         IdentityId = ManagementJson.Required(value, "identityId");
         AuthenticationJson.Uuid(Id);

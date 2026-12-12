@@ -21,7 +21,7 @@ public sealed class SqlSecretRotationCreation
         ManagementJson.Text(environment, 64);
         ManagementJson.Text(secretPath);
         SqlSecretRotationShared.InputUuid(connectionId);
-        SqlSecretRotationShared.InputNumber(rotationInterval, 1);
+        SqlSecretRotationShared.InputNumber(value: rotationInterval, minimum: 1);
         ArgumentNullException.ThrowIfNull(parameters);
         ArgumentNullException.ThrowIfNull(secretsMapping);
         if (description?.Value?.Length > 256) throw new ArgumentException("Invalid rotation description budget.");
@@ -62,16 +62,16 @@ public sealed class SqlSecretRotationCreation
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
-        writer.WriteString("name", Name);
-        writer.WriteString("projectId", ProjectId);
-        writer.WriteString("environment", Environment);
-        writer.WriteString("secretPath", SecretPath);
-        writer.WriteString("connectionId", ConnectionId);
+        writer.WriteString(propertyName: "name", value: Name);
+        writer.WriteString(propertyName: "projectId", value: ProjectId);
+        writer.WriteString(propertyName: "environment", value: Environment);
+        writer.WriteString(propertyName: "secretPath", value: SecretPath);
+        writer.WriteString(propertyName: "connectionId", value: ConnectionId);
         writer.WriteNumber("rotationInterval", RotationInterval);
         Parameters.Write(writer);
         SecretsMapping.Write(writer);
         RotateAtUtc?.Write(writer);
-        if (Description is not null) writer.WriteString("description", Description.Value);
+        if (Description is not null) writer.WriteString(propertyName: "description", Description.Value);
         if (IsAutoRotationEnabled is { } enabled) writer.WriteBoolean("isAutoRotationEnabled", enabled);
         writer.WriteEndObject();
     }
@@ -97,7 +97,7 @@ public sealed class SqlSecretRotationUpdate
     {
         if (name is not null) ManagementJson.Text(name, 64);
         if (description?.Value?.Length > 256) throw new ArgumentException("Invalid rotation description budget.");
-        if (rotationInterval is { } interval) SqlSecretRotationShared.InputNumber(interval, 1);
+        if (rotationInterval is { } interval) SqlSecretRotationShared.InputNumber(value: interval, minimum: 1);
         _name = name;
         _description = description;
         _enabled = isAutoRotationEnabled;
@@ -109,8 +109,8 @@ public sealed class SqlSecretRotationUpdate
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
-        if (_name is not null) writer.WriteString("name", _name);
-        if (_description is not null) writer.WriteString("description", _description.Value);
+        if (_name is not null) writer.WriteString(propertyName: "name", value: _name);
+        if (_description is not null) writer.WriteString(propertyName: "description", _description.Value);
         if (_enabled is { } enabled) writer.WriteBoolean("isAutoRotationEnabled", enabled);
         if (_interval is { } interval) writer.WriteNumber("rotationInterval", interval);
         _parameters?.Write(writer);
@@ -144,8 +144,8 @@ public sealed class SqlSecretRotationMove
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
-        writer.WriteString("destinationEnvironment", DestinationEnvironment);
-        writer.WriteString("destinationSecretPath", DestinationSecretPath);
+        writer.WriteString(propertyName: "destinationEnvironment", value: DestinationEnvironment);
+        writer.WriteString(propertyName: "destinationSecretPath", value: DestinationSecretPath);
         if (OverwriteDestination is { } overwrite) writer.WriteBoolean("overwriteDestination", overwrite);
         writer.WriteEndObject();
     }

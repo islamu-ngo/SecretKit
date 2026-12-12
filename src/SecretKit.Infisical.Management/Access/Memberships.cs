@@ -26,12 +26,12 @@ public sealed class OrganizationGroupRoleFilter
 
     internal bool IsArray { get; }
     /// <summary>Selects one scalar native role filter.</summary>
-    public static OrganizationGroupRoleFilter Scalar(string role) => new([role], false);
+    public static OrganizationGroupRoleFilter Scalar(string role) => new([role], array: false);
     /// <summary>Copies a native role array; empty remains an explicit array selection.</summary>
     public static OrganizationGroupRoleFilter Array(IReadOnlyList<string> roles)
     {
         ArgumentNullException.ThrowIfNull(roles);
-        return new(roles.Take(101).ToArray(), true);
+        return new(roles.Take(101).ToArray(), array: true);
     }
 
     internal string Query => string.Concat(_values.Select(value => "&roles=" + InventorySelectorWire.Escape(value)));
@@ -84,13 +84,13 @@ public sealed class MembershipRole
         foreach (MembershipRole role in roles)
         {
             writer.WriteStartObject();
-            writer.WriteString("role", role.Role);
+            writer.WriteString(propertyName: "role", value: role.Role);
             if (role.IsTemporary is { } temporary) writer.WriteBoolean("isTemporary", temporary);
             if (role.StartsAt is { } start)
             {
-                writer.WriteString("temporaryAccessStartTime", start.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
-                writer.WriteString("temporaryMode", "relative");
-                writer.WriteString("temporaryRange", role.RelativeDuration);
+                writer.WriteString(propertyName: "temporaryAccessStartTime", value: start.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
+                writer.WriteString(propertyName: "temporaryMode", value: "relative");
+                writer.WriteString(propertyName: "temporaryRange", value: role.RelativeDuration);
             }
             writer.WriteEndObject();
         }
@@ -101,11 +101,10 @@ public sealed class MembershipRole
 /// <summary>Membership identity projection. It does not report the effective role set.</summary>
 public sealed class MembershipSummary
 {
-    internal MembershipSummary(MembershipWireRow value, string principalField, string? principalId,
-        string? scopeField = null, string? scopeId = null, bool groupDetails = false)
+    internal MembershipSummary(MembershipWireRow value, MembershipField<string> principal, string? principalId,
+        MembershipField<string> scope, string? scopeId, bool groupDetails = false)
     {
-        if (scopeField is not null) MembershipWireRow.Equal(scopeField == "orgId" ? value.OrgId : value.ProjectId, scopeId!);
-        var principal = principalField == "groupId" ? value.GroupId : value.IdentityId;
+        if (scopeId is not null) MembershipWireRow.Equal(scope, scopeId);
         if (principalId is not null) MembershipWireRow.Equal(principal, principalId);
         Id = value.Id.Required;
         PrincipalId = principal.Required;
@@ -148,7 +147,7 @@ public static class MembershipOperations
         MembershipRole[] copy = MembershipRole.Copy(roles);
         return ManagementRequest<ManagementPage<MembershipRoleMetadata>>.Create<UpdateProjectGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.UpdateProjectGroupRoles,
             body => ManagementWire.UpdateProjectGroupMembership(projectId, groupId, body!),
-            ProjectGroupPath(projectId, groupId), RoleChangeTarget(organizationId, projectId, groupId,
+            ProjectGroupPath(project: projectId, group: groupId), RoleChangeTarget(organizationId, projectId, principalId: groupId,
                 copy, expectedMembershipId),
             writer => WriteRoles(writer, copy), (wire, _) => wire.Body.Page(value => new MembershipRoleMetadata(value, expectedMembershipId)));
     }
@@ -173,40 +172,40 @@ public static class MembershipOperations
         string identityId, IReadOnlyList<MembershipRole> roles) =>
         ChangeProjectIdentity(ManagementDescriptors.MembershipOperations.UpdateProjectIdentityRoles,
             body => ManagementWire.UpdateProjectIdentityMembership(projectId, identityId, body!),
-            organizationId, projectId, identityId, new MembershipRoleSelection(roles: roles), (wire, project) => wire.Body.Single(project));
+            org: organizationId, project: projectId, identity: identityId, new MembershipRoleSelection(roles: roles), (wire, project) => wire.Body.Single(project));
 
     /// <summary>Builds removal of one project identity membership; execution needs a fresh receipt.</summary>
     public static ManagementRequest<MembershipSummary> RemoveProjectIdentity(string organizationId, string projectId,
         string identityId) => ChangeProjectIdentity(ManagementDescriptors.MembershipOperations.RemoveProjectIdentity,
             _ => ManagementWire.DeleteProjectIdentityMembership(projectId, identityId),
-            organizationId, projectId, identityId, null, (wire, project) => wire.Body.Single(project));
+            org: organizationId, project: projectId, identity: identityId, null, (wire, project) => wire.Body.Single(project));
 
     private static ManagementRequest<MembershipSummary> AddIdentity(
         ManagementDescriptor<MembershipSummary, CreateProjectIdentityMembershipEvidence> descriptor,
         string organizationId, string projectId, string identityId, MembershipRoleSelection roles) =>
         ChangeProjectIdentity(descriptor, body => ManagementWire.CreateProjectIdentityMembership(projectId, identityId, body!),
-            organizationId, projectId, identityId, roles, (wire, project) => wire.Body.Single(project));
+            org: organizationId, project: projectId, identity: identityId, roles, (wire, project) => wire.Body.Single(project));
 
     /// <summary>Builds an exact identity-membership detail lookup without inferring lockout metadata.</summary>
     public static ManagementRequest<ProjectIdentityMembershipSummary> GetProjectIdentityMembership(string organizationId, string projectId, string identityId) =>
         ManagementRequest<ProjectIdentityMembershipSummary>.Create<GetProjectIdentityMembershipByIdEvidence>(ManagementDescriptors.MembershipOperations.GetProjectIdentityMembership,
             _ => ManagementWire.GetProjectIdentityMembershipById(projectId, identityId),
-            ProjectIdentityPath(projectId, identityId), new(organizationId, projectId, identityId), null,
+            ProjectIdentityPath(project: projectId, identity: identityId), new(organizationId, projectId, resourceId: identityId), null,
             (wire, _) => wire.Body.Single(value => new ProjectIdentityMembershipSummary(value, organizationId, projectId, identityId)));
 
     /// <summary>Builds removal of the selected project group membership.</summary>
     public static ManagementRequest<MembershipSummary> RemoveProjectGroup(string organizationId, string projectId, string groupId) =>
         ManagementRequest<MembershipSummary>.Create<RemoveProjectGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.RemoveProjectGroup,
             _ => ManagementWire.RemoveProjectGroupMembership(projectId, groupId),
-            ProjectGroupPath(projectId, groupId), new(organizationId, projectId, groupId), null,
-            (wire, _) => wire.Body.Single(value => new MembershipSummary(value, "groupId", groupId, "projectId", projectId)));
+            ProjectGroupPath(project: projectId, group: groupId), new(organizationId, projectId, resourceId: groupId), null,
+            (wire, _) => wire.Body.Single(value => new MembershipSummary(value, value.GroupId, groupId, value.ProjectId, projectId)));
 
     /// <summary>Builds a project group-membership detail lookup with group correspondence checks.</summary>
     public static ManagementRequest<MembershipSummary> GetProjectGroup(string organizationId, string projectId, string groupId) =>
         ManagementRequest<MembershipSummary>.Create<GetProjectGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.GetProjectGroup,
             _ => ManagementWire.GetProjectGroupMembership(projectId, groupId),
-            ProjectGroupPath(projectId, groupId), new(organizationId, projectId, groupId), null,
-            (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, organizationId, projectId, groupId)));
+            ProjectGroupPath(project: projectId, group: groupId), new(organizationId, projectId, resourceId: groupId), null,
+            (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, org: organizationId, project: projectId, groupId)));
 
     /// <summary>Builds project group membership creation; null roles omit the array.</summary>
     public static ManagementRequest<MembershipSummary> AddProjectGroup(string organizationId, string projectId,
@@ -225,12 +224,11 @@ public static class MembershipOperations
         string organizationId, string projectId, string groupId, MembershipRoleSelection roles)
     {
         ArgumentNullException.ThrowIfNull(roles);
-        roles.Validate(scalarAllowed: true, omissionAllowed: true, emptyAllowed: true);
         return ManagementRequest<MembershipSummary>.Create(descriptor,
             body => ManagementWire.CreateProjectGroupMembership(projectId, groupId, body!),
-            ProjectGroupPath(projectId, groupId), RoleSelectionTarget(organizationId, projectId, groupId, roles),
+            ProjectGroupPath(project: projectId, group: groupId), RoleSelectionTarget(organizationId, projectId, principalId: groupId, roles),
             roles.WriteObject,
-            (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, organizationId, projectId, groupId)));
+            (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, org: organizationId, project: projectId, groupId)));
     }
 
     /// <summary>Builds a bounded unpaged project-group inventory request.</summary>
@@ -238,29 +236,29 @@ public static class MembershipOperations
         ManagementRequest<ManagementPage<MembershipSummary>>.Create<ListProjectGroupMembershipsEvidence>(ManagementDescriptors.MembershipOperations.ListProjectGroups,
             _ => ManagementWire.ListProjectGroupMemberships(projectId),
             ProjectOperations.ProjectPath(projectId) + "/memberships/groups", new(organizationId, projectId), null,
-            (wire, _) => wire.Body.Page(value => ParseGroupMembership(value, organizationId, projectId, null)));
+            (wire, _) => wire.Body.Page(value => ParseGroupMembership(value, org: organizationId, project: projectId, null)));
 
     /// <summary>Builds removal of an organization group membership, not deletion of the group itself.</summary>
     public static ManagementRequest<MembershipSummary> RemoveOrganizationGroup(string organizationId, string groupId) =>
         ManagementRequest<MembershipSummary>.Create<DeleteOrganizationGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.RemoveOrganizationGroup,
             _ => ManagementWire.DeleteOrganizationGroupMembership(groupId),
             OrganizationGroupPath(groupId), new(organizationId, resourceId: groupId), null,
-            (wire, _) => wire.Body.Single(value => new MembershipSummary(value, "groupId", groupId, "orgId", organizationId)));
+            (wire, _) => wire.Body.Single(value => new MembershipSummary(value, value.GroupId, groupId, value.OrgId, organizationId)));
 
     /// <summary>Builds organization group-membership detail lookup; owner metadata may name a parent organization.</summary>
     public static ManagementRequest<MembershipSummary> GetOrganizationGroup(string organizationId, string groupId) =>
         ManagementRequest<MembershipSummary>.Create<GetOrganizationGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.GetOrganizationGroup,
             _ => ManagementWire.GetOrganizationGroupMembership(groupId),
             OrganizationGroupPath(groupId), new(organizationId, resourceId: groupId), null,
-            (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, organizationId, null, groupId)));
+            (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, org: organizationId, null, groupId)));
 
     /// <summary>Builds organization group membership creation with explicit nonempty role assignments.</summary>
     public static ManagementRequest<MembershipSummary> AddOrganizationGroup(string organizationId, string groupId,
-        IReadOnlyList<MembershipRole> roles) => ChangeOrganizationGroup(organizationId, groupId, roles, false);
+        IReadOnlyList<MembershipRole> roles) => ChangeOrganizationGroup(org: organizationId, group: groupId, roles, update: false);
 
     /// <summary>Builds organization group-role replacement with explicit nonempty assignments.</summary>
     public static ManagementRequest<MembershipSummary> UpdateOrganizationGroupRoles(string organizationId, string groupId,
-        IReadOnlyList<MembershipRole> roles) => ChangeOrganizationGroup(organizationId, groupId, roles, true);
+        IReadOnlyList<MembershipRole> roles) => ChangeOrganizationGroup(org: organizationId, group: groupId, roles, update: true);
 
     /// <summary>Builds count-validated organization group inventory; null sort or search selectors are omitted.</summary>
     public static ManagementRequest<ManagementPage<MembershipSummary>> ListOrganizationGroups(string organizationId,
@@ -285,10 +283,10 @@ public static class MembershipOperations
         return ManagementRequest<ManagementPage<MembershipSummary>>.Create<ListOrganizationGroupMembershipsEvidence>(ManagementDescriptors.MembershipOperations.ListOrganizationGroups,
             _ => ManagementWire.ListOrganizationGroupMemberships(offset: offset.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 limit: limit.ToString(System.Globalization.CultureInfo.InvariantCulture), orderBy: column,
-                orderDirection: direction, search: search, roles: roleValues),
+                orderDirection: direction, search, roles: roleValues),
             "/api/v1/organizations/memberships/groups?" + query,
             InventorySelectorWire.Intent(organizationId, null, query, roles?.IsArray), null,
-            (wire, _) => wire.Body.Page(value => ParseGroupMembership(value, organizationId, null, null), offset, limit), reader: new ListOrganizationGroupMembershipsEvidence.Reader(offset, limit));
+            (wire, _) => wire.Body.Page(value => ParseGroupMembership(value, org: organizationId, project: null, groupId: null), offset, limit), reader: new ListOrganizationGroupMembershipsEvidence.Reader(offset, limit));
     }
 
     /// <summary>Independently selected complete inventory intent; role scalar, array and omission differ.</summary>
@@ -296,7 +294,7 @@ public static class MembershipOperations
         int offset = 0, int limit = 100, OrganizationGroupOrder? orderBy = null,
         ManagementListOrder? order = null, string? search = null, OrganizationGroupRoleFilter? roles = null) =>
         InventorySelectorWire.Intent(organizationId, null,
-            OrganizationGroupQuery(offset, limit, orderBy, order, search, roles), roles?.IsArray);
+            query: OrganizationGroupQuery(offset, limit, orderBy, order, search, roles), roles?.IsArray);
 
     private static string OrganizationGroupQuery(int offset, int limit, OrganizationGroupOrder? orderBy,
         ManagementListOrder? order, string? search, OrganizationGroupRoleFilter? roles)
@@ -326,11 +324,11 @@ public static class MembershipOperations
         IReadOnlyList<MembershipRole> roles, bool update)
     {
         MembershipRole[] copy = MembershipRole.Copy(roles);
-        var target = RoleChangeTarget(org, null, group, copy);
+        var target = RoleChangeTarget(organizationId: org, null, principalId: group, copy);
         return update ? ManagementRequest<MembershipSummary>.Create<UpdateOrganizationGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.UpdateOrganizationGroupRoles, body => ManagementWire.UpdateOrganizationGroupMembership(group, body!), OrganizationGroupPath(group), target, writer => WriteRoles(writer, copy),
-            (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, org, null, group))) :
+            (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, org, null, groupId: group))) :
             ManagementRequest<MembershipSummary>.Create<CreateOrganizationGroupMembershipEvidence>(ManagementDescriptors.MembershipOperations.AddOrganizationGroup, body => ManagementWire.CreateOrganizationGroupMembership(group, body!), OrganizationGroupPath(group), target, writer => WriteRoles(writer, copy),
-                (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, org, null, group)));
+                (wire, _) => wire.Body.Single(value => ParseGroupMembership(value, org, null, groupId: group)));
     }
 
     private static ManagementRequest<MembershipSummary> ChangeProjectIdentity<TWire>(
@@ -339,11 +337,10 @@ public static class MembershipOperations
         Func<TWire, Func<MembershipWireRow, MembershipSummary>, MembershipSummary> read)
         where TWire : class, IWireResponse
     {
-        bool create = descriptor.Method == HttpMethod.Post;
-        roles?.Validate(scalarAllowed: create, omissionAllowed: create, emptyAllowed: create);
+        if (descriptor.Method != HttpMethod.Post) roles?.ValidateReplacement();
         string path = ProjectIdentityPath(project, identity);
-        ManagementTarget target = roles is null ? new(org, project, identity) : RoleSelectionTarget(org, project, identity, roles);
-        MembershipSummary Project(MembershipWireRow row) => new(row, "identityId", identity, "projectId", project);
+        ManagementTarget target = roles is null ? new(organizationId: org, projectId: project, resourceId: identity) : RoleSelectionTarget(organizationId: org, projectId: project, principalId: identity, roles);
+        MembershipSummary Project(MembershipWireRow row) => new(row, row.IdentityId, identity, row.ProjectId, project);
         Action<Utf8JsonWriter>? write = roles is null ? null : roles.WriteObject;
         return ManagementRequest<MembershipSummary>.Create(descriptor, build, path, target, write,
             (wire, _) => read(wire, Project));
@@ -361,7 +358,7 @@ public static class MembershipOperations
     {
         ArgumentNullException.ThrowIfNull(roles);
         if (expectedMembershipId is not null) ManagementJson.Text(expectedMembershipId);
-        return MembershipRoleWire.Intent(organizationId, projectId, principalId, roles.WriteObject, expectedMembershipId);
+        return MembershipRoleWire.Intent(organizationId, projectId, resourceId: principalId, roles.WriteObject, expectedMembershipId);
     }
 
     private static MembershipSummary ParseGroupMembership(MembershipWireRow value, string org, string? project, string? groupId)
@@ -372,7 +369,7 @@ public static class MembershipOperations
         if (project is not null && returnedOrg is not null && returnedOrg != org)
             throw new ManagementContractException(SecretErrorCode.Invalid);
         MembershipWireRow.Equal(group.Id, value.GroupId.Required);
-        return new(value, "groupId", groupId, project is null ? null : "projectId", project, groupDetails: true);
+        return new(value, value.GroupId, groupId, value.ProjectId, project, groupDetails: true);
     }
 
     private static void WriteRoles(Utf8JsonWriter writer, MembershipRole[] roles)

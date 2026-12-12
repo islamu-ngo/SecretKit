@@ -68,16 +68,16 @@ public sealed class SqlRotationTime
     /// <summary>Captures hours from 0 through 23 and minutes from 0 through 59.</summary>
     public SqlRotationTime(double hours, double minutes)
     {
-        SqlSecretRotationShared.InputNumber(hours, 0, 23);
-        SqlSecretRotationShared.InputNumber(minutes, 0, 59);
+        SqlSecretRotationShared.InputNumber(value: hours, minimum: 0, maximum: 23);
+        SqlSecretRotationShared.InputNumber(value: minutes, minimum: 0, maximum: 59);
         Hours = hours;
         Minutes = minutes;
     }
     internal SqlRotationTime(SqlRotationWire value, bool strictFields = false)
     {
         if (strictFields) value.RequireClosed();
-        Hours = SqlSecretRotationShared.Number(value.Hours, 0, 23);
-        Minutes = SqlSecretRotationShared.Number(value.Minutes, 0, 59);
+        Hours = SqlSecretRotationShared.Number(value.Hours, minimum: 0, maximum: 23);
+        Minutes = SqlSecretRotationShared.Number(value.Minutes, minimum: 0, maximum: 59);
     }
     /// <summary>Gets the native UTC hour value.</summary>
     [JsonIgnore] public double Hours { get; }
@@ -105,11 +105,11 @@ public sealed class SqlRotationSecretsMapping
         Username = username;
         Password = password;
     }
-    internal SqlRotationSecretsMapping(SqlRotationWire value, bool nonempty = true, bool strictFields = false)
+    internal SqlRotationSecretsMapping(SqlRotationWire value, bool allowEmptyTemplateKeys = false)
     {
-        if (strictFields) value.RequireClosed();
-        Username = nonempty ? SqlSecretRotationShared.Nonempty(value.Username) : value.Username.Required;
-        Password = nonempty ? SqlSecretRotationShared.Nonempty(value.Password) : value.Password.Required;
+        value.RequireClosed();
+        Username = allowEmptyTemplateKeys ? value.Username.Required : SqlSecretRotationShared.Nonempty(value.Username);
+        Password = allowEmptyTemplateKeys ? value.Password.Required : SqlSecretRotationShared.Nonempty(value.Password);
     }
     /// <summary>Gets the destination key name for generated usernames.</summary>
     [JsonIgnore] public string Username { get; }
@@ -118,8 +118,8 @@ public sealed class SqlRotationSecretsMapping
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject("secretsMapping");
-        writer.WriteString("username", Username);
-        writer.WriteString("password", Password);
+        writer.WriteString(propertyName: "username", value: Username);
+        writer.WriteString(propertyName: "password", value: Password);
         writer.WriteEndObject();
     }
     /// <summary>Returns a marker without secret key mappings.</summary>

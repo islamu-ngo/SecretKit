@@ -54,7 +54,7 @@ public sealed class ProjectTemplateRoleSummary
     internal ProjectTemplateRoleSummary(ListProjectTemplatesResultProjectTemplatesItemRolesItem row)
     {
         Name = ProjectTemplateWire.Returned(row.Name, nonempty: true);
-        Slug = ProjectTemplateWire.Returned(row.Slug, 64, true);
+        Slug = ProjectTemplateWire.Returned(row.Slug, 64, nonempty: true);
         Permissions = ProjectTemplateWire.Rows(row.Permissions, static v => new ProjectTemplatePermissionSummary(v));
     }
     /// <summary>Gets the returned role name.</summary>

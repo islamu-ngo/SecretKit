@@ -29,31 +29,12 @@ public sealed class ProxiedServiceCredentialInput : IDisposable
         SecretMaterial? placeholderValue = null, string? secretKey = null,
         IEnumerable<ProxiedServiceSubstitutionSurface>? substitutionSurfaces = null)
     {
-        string wireRole = role switch
-        {
-            ProxiedServiceCredentialRole.HeaderRewrite => "header-rewrite",
-            ProxiedServiceCredentialRole.CredentialSubstitution => "credential-substitution",
-            _ => throw new ArgumentException("Invalid proxied service credential role.")
-        };
+        string wireRole = RoleName(role);
         foreach (string? value in new[] { dynamicSecretField, dynamicSecretName, headerName, placeholderKey, secretKey })
-            GatewayJson.InputText(value, 255, 1);
+            GatewayJson.InputText(value, maximum: 255, minimum: 1);
         GatewayJson.InputText(headerPrefix, 255);
-        string? purpose = headerPurpose switch
-        {
-            null => null,
-            ProxiedServiceHeaderPurpose.Username => "username",
-            ProxiedServiceHeaderPurpose.Password => "password",
-            _ => throw new ArgumentException("Invalid proxied service header purpose.")
-        };
-        string[]? surfaces = substitutionSurfaces?.Take(1001).Select(value => value switch
-        {
-            ProxiedServiceSubstitutionSurface.Header => "header",
-            ProxiedServiceSubstitutionSurface.Path => "path",
-            ProxiedServiceSubstitutionSurface.Query => "query",
-            ProxiedServiceSubstitutionSurface.Body => "body",
-            _ => throw new ArgumentException("Invalid proxied service substitution surface.")
-        }).ToArray();
-        if (surfaces?.Length is 0 or > 1000) throw new ArgumentException("Invalid proxied service substitution count.");
+        string? purpose = PurposeName(headerPurpose);
+        string[]? surfaces = CopySurfaces(substitutionSurfaces);
         using SecretMaterial? ownedPlaceholder = placeholderValue?.Copy();
         ownedPlaceholder?.Use(static characters =>
         {
@@ -62,24 +43,57 @@ public sealed class ProxiedServiceCredentialInput : IDisposable
         _body = GatewayJson.Serialize(writer =>
         {
             writer.WriteStartObject();
-            writer.WriteString("role", wireRole);
-            if (dynamicSecretField is not null) writer.WriteString("dynamicSecretField", dynamicSecretField);
-            if (dynamicSecretName is not null) writer.WriteString("dynamicSecretName", dynamicSecretName);
-            if (headerName is not null) writer.WriteString("headerName", headerName);
-            if (headerPrefix is not null) writer.WriteString("headerPrefix", headerPrefix);
-            if (purpose is not null) writer.WriteString("headerPurpose", purpose);
-            if (placeholderKey is not null) writer.WriteString("placeholderKey", placeholderKey);
+            writer.WriteString(propertyName: "role", value: wireRole);
+            GatewayJson.WriteOptionalText(writer, property: "dynamicSecretField", text: dynamicSecretField);
+            GatewayJson.WriteOptionalText(writer, property: "dynamicSecretName", text: dynamicSecretName);
+            GatewayJson.WriteOptionalText(writer, property: "headerName", text: headerName);
+            GatewayJson.WriteOptionalText(writer, property: "headerPrefix", text: headerPrefix);
+            GatewayJson.WriteOptionalText(writer, property: "headerPurpose", text: purpose);
+            GatewayJson.WriteOptionalText(writer, property: "placeholderKey", text: placeholderKey);
             ownedPlaceholder?.Use(writer, static (characters, w) => w.WriteString("placeholderValue", characters));
-            if (secretKey is not null) writer.WriteString("secretKey", secretKey);
-            if (surfaces is not null)
-            {
-                writer.WriteStartArray("substitutionSurfaces");
-                foreach (string surface in surfaces) writer.WriteStringValue(surface);
-                writer.WriteEndArray();
-            }
+            GatewayJson.WriteOptionalText(writer, property: "secretKey", text: secretKey);
+            WriteSurfaces(writer, surfaces);
             writer.WriteEndObject();
         });
     }
+
+    private static string RoleName(ProxiedServiceCredentialRole role) => role switch
+    {
+        ProxiedServiceCredentialRole.HeaderRewrite => "header-rewrite",
+        ProxiedServiceCredentialRole.CredentialSubstitution => "credential-substitution",
+        _ => throw new ArgumentException("Invalid proxied service credential role.")
+    };
+
+    private static string? PurposeName(ProxiedServiceHeaderPurpose? purpose) => purpose switch
+    {
+        null => null,
+        ProxiedServiceHeaderPurpose.Username => "username",
+        ProxiedServiceHeaderPurpose.Password => "password",
+        _ => throw new ArgumentException("Invalid proxied service header purpose.")
+    };
+
+    private static string[]? CopySurfaces(IEnumerable<ProxiedServiceSubstitutionSurface>? selection)
+    {
+        string[]? surfaces = selection?.Take(1001).Select(value => value switch
+        {
+            ProxiedServiceSubstitutionSurface.Header => "header",
+            ProxiedServiceSubstitutionSurface.Path => "path",
+            ProxiedServiceSubstitutionSurface.Query => "query",
+            ProxiedServiceSubstitutionSurface.Body => "body",
+            _ => throw new ArgumentException("Invalid proxied service substitution surface.")
+        }).ToArray();
+        if (surfaces?.Length is 0 or > 1000) throw new ArgumentException("Invalid proxied service substitution count.");
+        return surfaces;
+    }
+
+    private static void WriteSurfaces(Utf8JsonWriter writer, string[]? surfaces)
+    {
+        if (surfaces is null) return;
+        writer.WriteStartArray("substitutionSurfaces");
+        foreach (string surface in surfaces) writer.WriteStringValue(surface);
+        writer.WriteEndArray();
+    }
+
     internal void Write(Utf8JsonWriter writer)
     {
         lock (_gate)
@@ -111,8 +125,8 @@ public sealed class ProxiedServiceCreation : IDisposable
         ManagementJson.Text(environment);
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(hostPattern);
-        GatewayJson.InputText(name, 64, 1);
-        GatewayJson.InputText(hostPattern, 255, 1);
+        GatewayJson.InputText(name, maximum: 64, minimum: 1);
+        GatewayJson.InputText(hostPattern, maximum: 255, minimum: 1);
         GatewayJson.InputText(secretPath, 16384);
         Name = name;
         ProjectId = projectId;
@@ -120,12 +134,12 @@ public sealed class ProxiedServiceCreation : IDisposable
         _body = GatewayJson.Serialize(writer =>
         {
             writer.WriteStartObject();
-            writer.WriteString("projectId", projectId);
-            writer.WriteString("environment", environment);
-            writer.WriteString("name", name);
-            writer.WriteString("hostPattern", hostPattern);
+            writer.WriteString(propertyName: "projectId", value: projectId);
+            writer.WriteString(propertyName: "environment", value: environment);
+            writer.WriteString(propertyName: "name", value: name);
+            writer.WriteString(propertyName: "hostPattern", value: hostPattern);
             ProxiedServiceInput.WriteCredentials(writer, copy);
-            if (secretPath is not null) writer.WriteString("secretPath", secretPath);
+            if (secretPath is not null) writer.WriteString(propertyName: "secretPath", value: secretPath);
             if (isEnabled is { } enabled) writer.WriteBoolean("isEnabled", enabled);
             writer.WriteEndObject();
         });
@@ -149,14 +163,14 @@ public sealed class ProxiedServiceUpdate : IDisposable
     public ProxiedServiceUpdate(string? name = null, string? hostPattern = null, bool? isEnabled = null,
         IEnumerable<ProxiedServiceCredentialInput>? credentials = null)
     {
-        GatewayJson.InputText(name, 64, 1);
-        GatewayJson.InputText(hostPattern, 255, 1);
+        GatewayJson.InputText(name, maximum: 64, minimum: 1);
+        GatewayJson.InputText(hostPattern, maximum: 255, minimum: 1);
         ProxiedServiceCredentialInput[]? copy = credentials is null ? null : ProxiedServiceInput.Copy(credentials);
         _body = GatewayJson.Serialize(writer =>
         {
             writer.WriteStartObject();
-            if (name is not null) writer.WriteString("name", name);
-            if (hostPattern is not null) writer.WriteString("hostPattern", hostPattern);
+            if (name is not null) writer.WriteString(propertyName: "name", value: name);
+            if (hostPattern is not null) writer.WriteString(propertyName: "hostPattern", value: hostPattern);
             if (isEnabled is { } enabled) writer.WriteBoolean("isEnabled", enabled);
             if (copy is not null) ProxiedServiceInput.WriteCredentials(writer, copy);
             writer.WriteEndObject();
@@ -230,7 +244,8 @@ public sealed class ProxiedServiceCredentialSummary : IDisposable
 /// <summary>Owned proxy metadata and credential projections; dispose to release every placeholder buffer.</summary>
 public sealed class ProxiedServiceSummary : IDisposable
 {
-    internal ProxiedServiceSummary(GatewayResponseFields value, bool credentials, bool access, string? id = null, string? name = null)
+    internal ProxiedServiceSummary(GatewayResponseFields value, ProxiedServiceProjection projection,
+        string? id = null, string? name = null)
     {
         if (id is not null) MembershipWireRow.Equal(value.Id, id);
         if (name is not null) MembershipWireRow.Equal(value.Name, name);
@@ -238,16 +253,21 @@ public sealed class ProxiedServiceSummary : IDisposable
         Name = value.Name.Required;
         FolderId = GatewayJson.Uuid(value.FolderId);
         HostPattern = value.HostPattern.Required;
-        CreatedAt = GatewayJson.Timestamp(value.CreatedAt)!;
-        UpdatedAt = GatewayJson.Timestamp(value.UpdatedAt)!;
+        CreatedAt = GatewayJson.Timestamp(value.CreatedAt);
+        UpdatedAt = GatewayJson.Timestamp(value.UpdatedAt);
         IsEnabled = value.IsEnabled.Field();
-        _ = GatewayJson.Timestamp(value.LastUsedAt, false, true);
-        LastUsedAt = value.LastUsedAt.Field(nullable: true);
-        if (access) CanProxy = value.CanProxy.Required;
-        if (credentials)
-            Credentials = ProjectField<IReadOnlyList<ProxiedServiceCredentialSummary>>.Present(
-                Array.AsReadOnly(value.Credentials.Required.Select(credential =>
-                    new ProxiedServiceCredentialSummary(credential, Id, access)).ToArray()));
+        LastUsedAt = GatewayJson.OptionalTimestamp(value.LastUsedAt);
+        if (projection == ProxiedServiceProjection.Deleted) return;
+        bool includeAccess = projection switch
+        {
+            ProxiedServiceProjection.Read => true,
+            ProxiedServiceProjection.CreatedOrUpdated => false,
+            _ => throw new ManagementContractException(SecretErrorCode.Unknown)
+        };
+        if (includeAccess) CanProxy = value.CanProxy.Required;
+        Credentials = ProjectField<IReadOnlyList<ProxiedServiceCredentialSummary>>.Present(
+            Array.AsReadOnly(value.Credentials.Required.Select(credential =>
+                new ProxiedServiceCredentialSummary(credential, Id, includeAccess)).ToArray()));
     }
     /// <summary>Gets the returned service UUID.</summary>
     [JsonIgnore] public string Id { get; }
@@ -285,7 +305,8 @@ public sealed class ProxiedServiceList : IDisposable
     internal ProxiedServiceList(GatewayResponseFields value)
     {
         ProjectSlug = value.ProjectSlug.Required;
-        Services = Array.AsReadOnly(value.Services.Required.Select(service => new ProxiedServiceSummary(service, true, true)).ToArray());
+        Services = Array.AsReadOnly(value.Services.Required.Select(service =>
+            new ProxiedServiceSummary(service, ProxiedServiceProjection.Read)).ToArray());
     }
     /// <summary>Gets the native returned project slug.</summary>
     [JsonIgnore] public string ProjectSlug { get; }

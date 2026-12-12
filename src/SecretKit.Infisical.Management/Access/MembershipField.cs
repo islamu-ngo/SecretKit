@@ -26,51 +26,69 @@ internal readonly struct MembershipField<T> where T : notnull
     private static ManagementContractException Unknown() => new(SecretErrorCode.Unknown);
 }
 
+internal enum RowCollection { Single, List, Counted }
+
 internal sealed class MembershipWireResponse
 {
     private readonly List<(MembershipWireRow Value, bool Admitted)> _rows = [];
     private bool _found, _valid = true;
     private int? _total;
     internal static MembershipWireResponse Read(ref Utf8JsonReader reader, JsonSerializerOptions options,
-        string envelope, JsonElement shape, bool list, bool counted, int offset, int limit)
+        string envelope, JsonElement shape, RowCollection collection, int offset, int limit)
     {
         var result = new MembershipWireResponse();
         if (reader.TokenType != JsonTokenType.StartObject) { reader.Skip(); return result; }
-        var scan = reader;
-        int rows = -1;
-        while (scan.Read() && scan.TokenType == JsonTokenType.PropertyName)
-        {
-            bool data = scan.ValueTextEquals(envelope);
-            bool total = counted && scan.ValueTextEquals("totalCount"u8);
-            scan.Read();
-            if (data && list && scan.TokenType == JsonTokenType.StartArray) rows = MembershipWireRow.Count(ref scan);
-            else
-            {
-                if (total && scan.TokenType == JsonTokenType.Number && scan.TryGetInt32(out int n)) result._total = n;
-                else if (!data) result._valid = false;
-                scan.Skip();
-            }
-        }
-        if (list && (rows < 0 || rows > 1000))
+        bool list = collection != RowCollection.Single;
+        int rows = result.Scan(reader, envelope, collection);
+        if (list && rows is < 0 or > 1000)
         {
             reader.Skip();
             return result;
         }
-        // Admission is known before row reading, but bounded failure evidence must
-        // retain the original row-before-count classification. It cannot admit a page.
+        // Preserve row-before-count error classification without allowing invalid pages.
         if (list)
-            result._valid &= rows <= limit && (!counted ||
-                result._total is >= 0 && rows == Math.Min(limit, Math.Max(0, result._total.Value - offset)));
+            result._valid &= rows <= limit && (collection != RowCollection.Counted ||
+                result._total is >= 0 && rows == Math.Min(val1: limit, val2: Math.Max(val1: 0, val2: result._total.Value - offset)));
+        result.ReadRows(ref reader, options, envelope, shape, list);
+        return result;
+    }
+
+    private int Scan(Utf8JsonReader scan, string envelope, RowCollection collection)
+    {
+        int rows = -1;
+        while (scan.Read() && scan.TokenType == JsonTokenType.PropertyName)
+        {
+            bool data = scan.ValueTextEquals(envelope);
+            bool total = collection == RowCollection.Counted && scan.ValueTextEquals("totalCount"u8);
+            scan.Read();
+            if (data && collection != RowCollection.Single && scan.TokenType == JsonTokenType.StartArray)
+                rows = MembershipWireRow.Count(ref scan);
+            else
+            {
+                if (!data) ReadTotal(ref scan, total);
+                scan.Skip();
+            }
+        }
+        return rows;
+    }
+
+    private void ReadTotal(ref Utf8JsonReader scan, bool total)
+    {
+        if (total && scan.TokenType == JsonTokenType.Number && scan.TryGetInt32(out int n)) _total = n;
+        else _valid = false;
+    }
+
+    private void ReadRows(ref Utf8JsonReader reader, JsonSerializerOptions options, string envelope, JsonElement shape, bool list)
+    {
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
             bool data = reader.ValueTextEquals(envelope);
             reader.Read();
             if (!data) { reader.Skip(); continue; }
-            result._found = true;
-            if (!list) result.Row(ref reader, shape, options);
-            else while (reader.Read() && reader.TokenType != JsonTokenType.EndArray) result.Row(ref reader, shape, options);
+            _found = true;
+            if (!list) Row(ref reader, shape, options);
+            else while (reader.Read() && reader.TokenType != JsonTokenType.EndArray) Row(ref reader, shape, options);
         }
-        return result;
     }
 
     private void Row(ref Utf8JsonReader reader, JsonElement shape, JsonSerializerOptions options)

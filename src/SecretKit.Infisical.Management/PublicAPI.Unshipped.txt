@@ -1,9 +1,42 @@
 #nullable enable
+override SecretKit.Infisical.Management.AuditActorType.Equals(object? obj) -> bool
+override SecretKit.Infisical.Management.AuditActorType.GetHashCode() -> int
+override SecretKit.Infisical.Management.AuditActorType.ToString() -> string!
+override SecretKit.Infisical.Management.AuditUserAgentType.Equals(object? obj) -> bool
+override SecretKit.Infisical.Management.AuditUserAgentType.GetHashCode() -> int
+override SecretKit.Infisical.Management.AuditUserAgentType.ToString() -> string!
+override SecretKit.Infisical.Management.ProjectCreation.ToString() -> string!
+override SecretKit.Infisical.Management.ProjectUpdate.ToString() -> string!
+SecretKit.Infisical.Management.AuditActorType
+SecretKit.Infisical.Management.AuditActorType.<Clone>$() -> SecretKit.Infisical.Management.AuditActorType!
+SecretKit.Infisical.Management.AuditActorType.AuditActorType(string! value) -> void
+SecretKit.Infisical.Management.AuditActorType.Equals(SecretKit.Infisical.Management.AuditActorType? other) -> bool
+SecretKit.Infisical.Management.AuditSelectors.ActorType.get -> SecretKit.Infisical.Management.AuditActorType?
+SecretKit.Infisical.Management.AuditSelectors.AuditSelectors(string? actor = null, SecretKit.Infisical.Management.AuditActorType? actorType = null, string? environment = null, SecretKit.Infisical.Management.AuditEventFilter? eventClass = null, string? eventMetadata = null, SecretKit.Infisical.Management.AuditEventFilter? eventType = null, string? secretKey = null, string? secretPath = null, SecretKit.Infisical.Management.AuditUserAgentType? userAgentType = null) -> void
+SecretKit.Infisical.Management.AuditSelectors.UserAgentType.get -> SecretKit.Infisical.Management.AuditUserAgentType?
+SecretKit.Infisical.Management.AuditUserAgentType
+SecretKit.Infisical.Management.AuditUserAgentType.<Clone>$() -> SecretKit.Infisical.Management.AuditUserAgentType!
+SecretKit.Infisical.Management.AuditUserAgentType.AuditUserAgentType(string! value) -> void
+SecretKit.Infisical.Management.AuditUserAgentType.Equals(SecretKit.Infisical.Management.AuditUserAgentType? other) -> bool
 SecretKit.Infisical.Management.IdentityCustomRoleMetadata.PermissionsPresence.get -> SecretKit.Infisical.Management.PermissionMetadataPresence
 SecretKit.Infisical.Management.PermissionMetadataPresence
 SecretKit.Infisical.Management.PermissionMetadataPresence.Absent = 0 -> SecretKit.Infisical.Management.PermissionMetadataPresence
 SecretKit.Infisical.Management.PermissionMetadataPresence.Null = 1 -> SecretKit.Infisical.Management.PermissionMetadataPresence
 SecretKit.Infisical.Management.PermissionMetadataPresence.Present = 2 -> SecretKit.Infisical.Management.PermissionMetadataPresence
+SecretKit.Infisical.Management.ProjectCreation
+SecretKit.Infisical.Management.ProjectCreation.CreateDefaultEnvironments.get -> bool
+SecretKit.Infisical.Management.ProjectCreation.CreateDefaultEnvironments.init -> void
+SecretKit.Infisical.Management.ProjectCreation.DeleteProtection.get -> bool
+SecretKit.Infisical.Management.ProjectCreation.DeleteProtection.init -> void
+SecretKit.Infisical.Management.ProjectCreation.Description.get -> string?
+SecretKit.Infisical.Management.ProjectCreation.Description.init -> void
+SecretKit.Infisical.Management.ProjectCreation.KmsKeyId.get -> string?
+SecretKit.Infisical.Management.ProjectCreation.KmsKeyId.init -> void
+SecretKit.Infisical.Management.ProjectCreation.Name.get -> string!
+SecretKit.Infisical.Management.ProjectCreation.ProjectCreation(string! name, string! slug) -> void
+SecretKit.Infisical.Management.ProjectCreation.Slug.get -> string!
+SecretKit.Infisical.Management.ProjectCreation.Template.get -> string?
+SecretKit.Infisical.Management.ProjectCreation.Template.init -> void
 SecretKit.Infisical.Management.ProjectRoleMetadata.PermissionsPresence.get -> SecretKit.Infisical.Management.PermissionMetadataPresence
 override SecretKit.Infisical.Management.AccessCandidate.ToString() -> string!
 override SecretKit.Infisical.Management.AliCloudAuthConfigurationInput.ToString() -> string!
@@ -213,15 +246,12 @@ SecretKit.Infisical.Management.AuditRow.Ordinal.get -> int
 SecretKit.Infisical.Management.AuditRow.Outcome.get -> SecretKit.Core.SecretOutcome<SecretKit.Infisical.Management.AuditEntry!>!
 SecretKit.Infisical.Management.AuditSelectors
 SecretKit.Infisical.Management.AuditSelectors.Actor.get -> string?
-SecretKit.Infisical.Management.AuditSelectors.ActorType.get -> string?
-SecretKit.Infisical.Management.AuditSelectors.AuditSelectors(string? actor = null, string? actorType = null, string? environment = null, SecretKit.Infisical.Management.AuditEventFilter? eventClass = null, string? eventMetadata = null, SecretKit.Infisical.Management.AuditEventFilter? eventType = null, string? secretKey = null, string? secretPath = null, string? userAgentType = null) -> void
 SecretKit.Infisical.Management.AuditSelectors.Environment.get -> string?
 SecretKit.Infisical.Management.AuditSelectors.EventClass.get -> SecretKit.Infisical.Management.AuditEventFilter?
 SecretKit.Infisical.Management.AuditSelectors.EventMetadata.get -> string?
 SecretKit.Infisical.Management.AuditSelectors.EventType.get -> SecretKit.Infisical.Management.AuditEventFilter?
 SecretKit.Infisical.Management.AuditSelectors.SecretKey.get -> string?
 SecretKit.Infisical.Management.AuditSelectors.SecretPath.get -> string?
-SecretKit.Infisical.Management.AuditSelectors.UserAgentType.get -> string?
 SecretKit.Infisical.Management.AuditSettings
 SecretKit.Infisical.Management.AuditSettings.Classes.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.AuditClassSetting!>!
 SecretKit.Infisical.Management.AuditSettings.UsesNewPrivilegeSystem.get -> bool
@@ -633,12 +663,15 @@ SecretKit.Infisical.Management.KubernetesAuthConfigurationInput.ClearTokenReview
 SecretKit.Infisical.Management.KubernetesAuthConfigurationInput.Dispose() -> void
 SecretKit.Infisical.Management.KubernetesAuthConfigurationInput.GatewayId.get -> SecretKit.Infisical.Management.WorkloadAuthNullableText?
 SecretKit.Infisical.Management.KubernetesAuthConfigurationInput.GatewayPoolId.get -> SecretKit.Infisical.Management.WorkloadAuthNullableText?
-SecretKit.Infisical.Management.KubernetesAuthConfigurationInput.KubernetesAuthConfigurationInput(string? allowedNames = null, string? allowedNamespaces = null, string? allowedAudience = null, string? caCert = null, SecretKit.Infisical.Management.WorkloadAuthNullableText? kubernetesHost = null, SecretKit.Infisical.Management.WorkloadAuthNullableText? gatewayId = null, SecretKit.Infisical.Management.WorkloadAuthNullableText? gatewayPoolId = null, SecretKit.Infisical.Management.WorkloadAuthNullableText? templateId = null, SecretKit.Core.SecretMaterial? tokenReviewerJwt = null, bool clearTokenReviewerJwt = false, SecretKit.Infisical.Management.KubernetesTokenReviewMode? tokenReviewMode = null, bool? verifyTlsCertificate = null, SecretKit.Infisical.Management.WorkloadAuthTokenPolicy? policy = null) -> void
+SecretKit.Infisical.Management.KubernetesAuthConfigurationInput.KubernetesAuthConfigurationInput(string? allowedNames = null, string? allowedNamespaces = null, string? allowedAudience = null, string? caCert = null, SecretKit.Infisical.Management.WorkloadAuthNullableText? kubernetesHost = null, SecretKit.Infisical.Management.WorkloadAuthNullableText? gatewayId = null, SecretKit.Infisical.Management.WorkloadAuthNullableText? gatewayPoolId = null, SecretKit.Infisical.Management.WorkloadAuthNullableText? templateId = null, SecretKit.Core.SecretMaterial? tokenReviewerJwt = null, bool clearTokenReviewerJwt = false, SecretKit.Infisical.Management.KubernetesTokenReviewMode? tokenReviewMode = null, SecretKit.Infisical.Management.KubernetesCertificateVerification? verifyTlsCertificate = null, SecretKit.Infisical.Management.WorkloadAuthTokenPolicy? policy = null) -> void
 SecretKit.Infisical.Management.KubernetesAuthConfigurationInput.KubernetesHost.get -> SecretKit.Infisical.Management.WorkloadAuthNullableText?
 SecretKit.Infisical.Management.KubernetesAuthConfigurationInput.Policy.get -> SecretKit.Infisical.Management.WorkloadAuthTokenPolicy!
 SecretKit.Infisical.Management.KubernetesAuthConfigurationInput.TemplateId.get -> SecretKit.Infisical.Management.WorkloadAuthNullableText?
 SecretKit.Infisical.Management.KubernetesAuthConfigurationInput.TokenReviewMode.get -> SecretKit.Infisical.Management.KubernetesTokenReviewMode?
-SecretKit.Infisical.Management.KubernetesAuthConfigurationInput.VerifyTlsCertificate.get -> bool?
+SecretKit.Infisical.Management.KubernetesAuthConfigurationInput.VerifyTlsCertificate.get -> SecretKit.Infisical.Management.KubernetesCertificateVerification?
+SecretKit.Infisical.Management.KubernetesCertificateVerification
+SecretKit.Infisical.Management.KubernetesCertificateVerification.Disabled = 1 -> SecretKit.Infisical.Management.KubernetesCertificateVerification
+SecretKit.Infisical.Management.KubernetesCertificateVerification.Required = 0 -> SecretKit.Infisical.Management.KubernetesCertificateVerification
 SecretKit.Infisical.Management.KubernetesTokenReviewMode
 SecretKit.Infisical.Management.KubernetesTokenReviewMode.Api = 0 -> SecretKit.Infisical.Management.KubernetesTokenReviewMode
 SecretKit.Infisical.Management.KubernetesTokenReviewMode.Gateway = 1 -> SecretKit.Infisical.Management.KubernetesTokenReviewMode
@@ -1370,6 +1403,30 @@ SecretKit.Infisical.Management.ProjectType.Kms = 2 -> SecretKit.Infisical.Manage
 SecretKit.Infisical.Management.ProjectType.Pam = 4 -> SecretKit.Infisical.Management.ProjectType
 SecretKit.Infisical.Management.ProjectType.SecretManager = 0 -> SecretKit.Infisical.Management.ProjectType
 SecretKit.Infisical.Management.ProjectType.SecretScanning = 3 -> SecretKit.Infisical.Management.ProjectType
+SecretKit.Infisical.Management.ProjectUpdate
+SecretKit.Infisical.Management.ProjectUpdate.AuditRetentionDays.get -> int?
+SecretKit.Infisical.Management.ProjectUpdate.AuditRetentionDays.init -> void
+SecretKit.Infisical.Management.ProjectUpdate.AutoCapitalization.get -> bool?
+SecretKit.Infisical.Management.ProjectUpdate.AutoCapitalization.init -> void
+SecretKit.Infisical.Management.ProjectUpdate.DeleteProtection.get -> bool?
+SecretKit.Infisical.Management.ProjectUpdate.DeleteProtection.init -> void
+SecretKit.Infisical.Management.ProjectUpdate.Description.get -> string?
+SecretKit.Infisical.Management.ProjectUpdate.Description.init -> void
+SecretKit.Infisical.Management.ProjectUpdate.EncryptedMetadata.get -> bool?
+SecretKit.Infisical.Management.ProjectUpdate.EncryptedMetadata.init -> void
+SecretKit.Infisical.Management.ProjectUpdate.Name.get -> string?
+SecretKit.Infisical.Management.ProjectUpdate.Name.init -> void
+SecretKit.Infisical.Management.ProjectUpdate.PointInTimeVersionLimit.get -> int?
+SecretKit.Infisical.Management.ProjectUpdate.PointInTimeVersionLimit.init -> void
+SecretKit.Infisical.Management.ProjectUpdate.ProjectUpdate() -> void
+SecretKit.Infisical.Management.ProjectUpdate.SecretDetectionIgnoreValues.get -> System.Collections.Generic.IReadOnlyList<string!>?
+SecretKit.Infisical.Management.ProjectUpdate.SecretDetectionIgnoreValues.init -> void
+SecretKit.Infisical.Management.ProjectUpdate.SecretSharing.get -> bool?
+SecretKit.Infisical.Management.ProjectUpdate.SecretSharing.init -> void
+SecretKit.Infisical.Management.ProjectUpdate.ShowLegacySnapshots.get -> bool?
+SecretKit.Infisical.Management.ProjectUpdate.ShowLegacySnapshots.init -> void
+SecretKit.Infisical.Management.ProjectUpdate.Slug.get -> string?
+SecretKit.Infisical.Management.ProjectUpdate.Slug.init -> void
 SecretKit.Infisical.Management.ProxiedServiceAdministrationOperations
 SecretKit.Infisical.Management.ProxiedServiceCreation
 SecretKit.Infisical.Management.ProxiedServiceCreation.Dispose() -> void
@@ -1534,6 +1591,12 @@ SecretKit.Infisical.Management.SqlGeneratedCredentials.ActiveIndex.get -> double
 SecretKit.Infisical.Management.SqlGeneratedCredentials.Dispose() -> void
 SecretKit.Infisical.Management.SqlGeneratedCredentials.Items.get -> System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.SqlGeneratedCredential!>!
 SecretKit.Infisical.Management.SqlGeneratedCredentials.RotationId.get -> string!
+SecretKit.Infisical.Management.SqlRotationDeletion
+SecretKit.Infisical.Management.SqlRotationDeletion.DeleteSecrets.get -> bool?
+SecretKit.Infisical.Management.SqlRotationDeletion.DeleteSecrets.init -> void
+SecretKit.Infisical.Management.SqlRotationDeletion.RevokeGeneratedCredentials.get -> bool?
+SecretKit.Infisical.Management.SqlRotationDeletion.RevokeGeneratedCredentials.init -> void
+SecretKit.Infisical.Management.SqlRotationDeletion.SqlRotationDeletion() -> void
 SecretKit.Infisical.Management.SqlRotationNullableText
 SecretKit.Infisical.Management.SqlRotationNullableText.SqlRotationNullableText(string? value) -> void
 SecretKit.Infisical.Management.SqlRotationNullableText.Value.get -> string?
@@ -1706,10 +1769,14 @@ SecretKit.Infisical.Management.WorkloadAuthTokenPolicy.AccessTokenTrustedIps.get
 SecretKit.Infisical.Management.WorkloadAuthTokenPolicy.AccessTokenTTL.get -> int?
 SecretKit.Infisical.Management.WorkloadAuthTokenPolicy.WorkloadAuthTokenPolicy(int? accessTokenTTL = null, int? accessTokenMaxTTL = null, long? accessTokenNumUsesLimit = null, System.Collections.Generic.IEnumerable<SecretKit.Infisical.Management.IdentityTrustedIp!>? accessTokenTrustedIps = null) -> void
 SecretKit.Infisical.Management.WorkloadIdentityAuthenticationOperations
+static SecretKit.Infisical.Management.AuditActorType.operator !=(SecretKit.Infisical.Management.AuditActorType? left, SecretKit.Infisical.Management.AuditActorType? right) -> bool
+static SecretKit.Infisical.Management.AuditActorType.operator ==(SecretKit.Infisical.Management.AuditActorType? left, SecretKit.Infisical.Management.AuditActorType? right) -> bool
 static SecretKit.Infisical.Management.AuditEventFilter.Class(string! value) -> SecretKit.Infisical.Management.AuditEventFilter!
 static SecretKit.Infisical.Management.AuditEventFilter.Classes(System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.AuditEventClass>! values) -> SecretKit.Infisical.Management.AuditEventFilter!
 static SecretKit.Infisical.Management.AuditEventFilter.Type(string! value) -> SecretKit.Infisical.Management.AuditEventFilter!
 static SecretKit.Infisical.Management.AuditEventFilter.Types(System.Collections.Generic.IReadOnlyList<string!>! values) -> SecretKit.Infisical.Management.AuditEventFilter!
+static SecretKit.Infisical.Management.AuditUserAgentType.operator !=(SecretKit.Infisical.Management.AuditUserAgentType? left, SecretKit.Infisical.Management.AuditUserAgentType? right) -> bool
+static SecretKit.Infisical.Management.AuditUserAgentType.operator ==(SecretKit.Infisical.Management.AuditUserAgentType? left, SecretKit.Infisical.Management.AuditUserAgentType? right) -> bool
 static SecretKit.Infisical.Management.CloudIdentityAuthenticationOperations.AliCloudAuthConfigurationTarget(string! organizationId, string! identityId, SecretKit.Infisical.Management.AliCloudAuthConfigurationInput! input, bool update = false) -> SecretKit.Infisical.Management.ManagementTarget!
 static SecretKit.Infisical.Management.CloudIdentityAuthenticationOperations.AttachAliCloudAuth(string! organizationId, string! identityId, SecretKit.Infisical.Management.AliCloudAuthConfigurationInput! input) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.AliCloudAuthConfiguration!>!
 static SecretKit.Infisical.Management.CloudIdentityAuthenticationOperations.AttachAwsAuth(string! organizationId, string! identityId, SecretKit.Infisical.Management.AwsAuthConfigurationInput! input) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.AwsAuthConfiguration!>!
@@ -1876,8 +1943,8 @@ static SecretKit.Infisical.Management.MembershipOperations.UpdateProjectIdentity
 static SecretKit.Infisical.Management.MsSqlSecretRotationOperations.CheckCredentials(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlCredentialCheckAcknowledgement!>!
 static SecretKit.Infisical.Management.MsSqlSecretRotationOperations.Create(string! organizationId, SecretKit.Infisical.Management.SqlSecretRotationCreation! creation) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
 static SecretKit.Infisical.Management.MsSqlSecretRotationOperations.CreationTarget(string! organizationId, SecretKit.Infisical.Management.SqlSecretRotationCreation! creation) -> SecretKit.Infisical.Management.ManagementTarget!
-static SecretKit.Infisical.Management.MsSqlSecretRotationOperations.Delete(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address, bool? deleteSecrets = null, bool? revokeGeneratedCredentials = null) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
-static SecretKit.Infisical.Management.MsSqlSecretRotationOperations.DeletionTarget(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address, bool? deleteSecrets = null, bool? revokeGeneratedCredentials = null) -> SecretKit.Infisical.Management.ManagementTarget!
+static SecretKit.Infisical.Management.MsSqlSecretRotationOperations.Delete(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address, SecretKit.Infisical.Management.SqlRotationDeletion deletion = default(SecretKit.Infisical.Management.SqlRotationDeletion)) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
+static SecretKit.Infisical.Management.MsSqlSecretRotationOperations.DeletionTarget(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address, SecretKit.Infisical.Management.SqlRotationDeletion deletion = default(SecretKit.Infisical.Management.SqlRotationDeletion)) -> SecretKit.Infisical.Management.ManagementTarget!
 static SecretKit.Infisical.Management.MsSqlSecretRotationOperations.Get(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
 static SecretKit.Infisical.Management.MsSqlSecretRotationOperations.GetByName(string! organizationId, string! projectId, string! environment, string! secretPath, string! rotationName) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
 static SecretKit.Infisical.Management.MsSqlSecretRotationOperations.GetGeneratedCredentials(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlGeneratedCredentials!>!
@@ -1893,8 +1960,8 @@ static SecretKit.Infisical.Management.MsSqlSecretRotationOperations.UpdateTarget
 static SecretKit.Infisical.Management.MySqlSecretRotationOperations.CheckCredentials(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlCredentialCheckAcknowledgement!>!
 static SecretKit.Infisical.Management.MySqlSecretRotationOperations.Create(string! organizationId, SecretKit.Infisical.Management.SqlSecretRotationCreation! creation) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
 static SecretKit.Infisical.Management.MySqlSecretRotationOperations.CreationTarget(string! organizationId, SecretKit.Infisical.Management.SqlSecretRotationCreation! creation) -> SecretKit.Infisical.Management.ManagementTarget!
-static SecretKit.Infisical.Management.MySqlSecretRotationOperations.Delete(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address, bool? deleteSecrets = null, bool? revokeGeneratedCredentials = null) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
-static SecretKit.Infisical.Management.MySqlSecretRotationOperations.DeletionTarget(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address, bool? deleteSecrets = null, bool? revokeGeneratedCredentials = null) -> SecretKit.Infisical.Management.ManagementTarget!
+static SecretKit.Infisical.Management.MySqlSecretRotationOperations.Delete(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address, SecretKit.Infisical.Management.SqlRotationDeletion deletion = default(SecretKit.Infisical.Management.SqlRotationDeletion)) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
+static SecretKit.Infisical.Management.MySqlSecretRotationOperations.DeletionTarget(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address, SecretKit.Infisical.Management.SqlRotationDeletion deletion = default(SecretKit.Infisical.Management.SqlRotationDeletion)) -> SecretKit.Infisical.Management.ManagementTarget!
 static SecretKit.Infisical.Management.MySqlSecretRotationOperations.Get(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
 static SecretKit.Infisical.Management.MySqlSecretRotationOperations.GetByName(string! organizationId, string! projectId, string! environment, string! secretPath, string! rotationName) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
 static SecretKit.Infisical.Management.MySqlSecretRotationOperations.GetGeneratedCredentials(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlGeneratedCredentials!>!
@@ -1919,8 +1986,8 @@ static SecretKit.Infisical.Management.OrganizationRolePermission.WithActions(Sec
 static SecretKit.Infisical.Management.PostgresSecretRotationOperations.CheckCredentials(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlCredentialCheckAcknowledgement!>!
 static SecretKit.Infisical.Management.PostgresSecretRotationOperations.Create(string! organizationId, SecretKit.Infisical.Management.SqlSecretRotationCreation! creation) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
 static SecretKit.Infisical.Management.PostgresSecretRotationOperations.CreationTarget(string! organizationId, SecretKit.Infisical.Management.SqlSecretRotationCreation! creation) -> SecretKit.Infisical.Management.ManagementTarget!
-static SecretKit.Infisical.Management.PostgresSecretRotationOperations.Delete(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address, bool? deleteSecrets = null, bool? revokeGeneratedCredentials = null) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
-static SecretKit.Infisical.Management.PostgresSecretRotationOperations.DeletionTarget(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address, bool? deleteSecrets = null, bool? revokeGeneratedCredentials = null) -> SecretKit.Infisical.Management.ManagementTarget!
+static SecretKit.Infisical.Management.PostgresSecretRotationOperations.Delete(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address, SecretKit.Infisical.Management.SqlRotationDeletion deletion = default(SecretKit.Infisical.Management.SqlRotationDeletion)) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
+static SecretKit.Infisical.Management.PostgresSecretRotationOperations.DeletionTarget(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address, SecretKit.Infisical.Management.SqlRotationDeletion deletion = default(SecretKit.Infisical.Management.SqlRotationDeletion)) -> SecretKit.Infisical.Management.ManagementTarget!
 static SecretKit.Infisical.Management.PostgresSecretRotationOperations.Get(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
 static SecretKit.Infisical.Management.PostgresSecretRotationOperations.GetByName(string! organizationId, string! projectId, string! environment, string! secretPath, string! rotationName) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlSecretRotationSummary!>!
 static SecretKit.Infisical.Management.PostgresSecretRotationOperations.GetGeneratedCredentials(string! organizationId, SecretKit.Infisical.InfisicalRotationAddress! address) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.SqlGeneratedCredentials!>!
@@ -1945,7 +2012,7 @@ static SecretKit.Infisical.Management.ProjectMembershipOperations.ListProjectMem
 static SecretKit.Infisical.Management.ProjectMembershipOperations.ProjectIdentityMembershipListTarget(string! organizationId, string! projectId, int offset = 0, int limit = 20, string? identityName = null, string? roles = null) -> SecretKit.Infisical.Management.ManagementTarget!
 static SecretKit.Infisical.Management.ProjectMembershipOperations.UpdateProjectMembershipRoles(string! organizationId, string! projectId, string! membershipId, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.MembershipRole!>! roles) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ManagementPage<SecretKit.Infisical.Management.ProjectMembershipRole!>!>!
 static SecretKit.Infisical.Management.ProjectOperations.CreateEnvironment(string! organizationId, string! projectId, string! name, string! slug, double? position = null) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ProjectEnvironment!>!
-static SecretKit.Infisical.Management.ProjectOperations.CreateProject(string! organizationId, string! name, string! slug, string? description = null, bool deleteProtection = false, bool createDefaultEnvironments = true, string? template = null, string? kmsKeyId = null) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ProjectSummary!>!
+static SecretKit.Infisical.Management.ProjectOperations.CreateProject(string! organizationId, SecretKit.Infisical.Management.ProjectCreation! creation) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ProjectSummary!>!
 static SecretKit.Infisical.Management.ProjectOperations.CreateTag(string! organizationId, string! projectId, string! slug, string! color) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ProjectTag!>!
 static SecretKit.Infisical.Management.ProjectOperations.DeleteEnvironment(string! organizationId, string! projectId, string! environmentId, bool permanently = false) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ProjectEnvironment!>!
 static SecretKit.Infisical.Management.ProjectOperations.DeleteProject(string! organizationId, string! projectId) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ProjectSummary!>!
@@ -1964,14 +2031,14 @@ static SecretKit.Infisical.Management.ProjectOperations.GetTagBySlug(string! org
 static SecretKit.Infisical.Management.ProjectOperations.ListProjectRoles(string! organizationId, string! projectId) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ManagementPage<SecretKit.Infisical.Management.RoleSummary!>!>!
 static SecretKit.Infisical.Management.ProjectOperations.ListProjects(string! organizationId, SecretKit.Infisical.Management.ProjectType? type = SecretKit.Infisical.Management.ProjectType.SecretManager, bool? includeRoles = false) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ManagementPage<SecretKit.Infisical.Management.ProjectSummary!>!>!
 static SecretKit.Infisical.Management.ProjectOperations.ListTags(string! organizationId, string! projectId) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ManagementPage<SecretKit.Infisical.Management.ProjectTag!>!>!
-static SecretKit.Infisical.Management.ProjectOperations.ProjectCreateTarget(string! organizationId, string! name, string! slug, string? description = null, bool deleteProtection = false, bool createDefaultEnvironments = true, string? template = null, string? kmsKeyId = null) -> SecretKit.Infisical.Management.ManagementTarget!
+static SecretKit.Infisical.Management.ProjectOperations.ProjectCreateTarget(string! organizationId, SecretKit.Infisical.Management.ProjectCreation! creation) -> SecretKit.Infisical.Management.ManagementTarget!
 static SecretKit.Infisical.Management.ProjectOperations.ProjectListTarget(string! organizationId, SecretKit.Infisical.Management.ProjectType? type = SecretKit.Infisical.Management.ProjectType.SecretManager, bool? includeRoles = false) -> SecretKit.Infisical.Management.ManagementTarget!
-static SecretKit.Infisical.Management.ProjectOperations.ProjectUpdateTarget(string! organizationId, string! projectId, string? name = null, string? slug = null, string? description = null, bool? deleteProtection = null, int? auditRetentionDays = null, bool? secretSharing = null, bool? autoCapitalization = null, bool? encryptedMetadata = null, int? pointInTimeVersionLimit = null, bool? showLegacySnapshots = null, System.Collections.Generic.IReadOnlyList<string!>? secretDetectionIgnoreValues = null) -> SecretKit.Infisical.Management.ManagementTarget!
+static SecretKit.Infisical.Management.ProjectOperations.ProjectUpdateTarget(string! organizationId, string! projectId, SecretKit.Infisical.Management.ProjectUpdate! update) -> SecretKit.Infisical.Management.ManagementTarget!
 static SecretKit.Infisical.Management.ProjectOperations.RestoreEnvironment(string! organizationId, string! projectId, string! environmentId) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ProjectEnvironment!>!
 static SecretKit.Infisical.Management.ProjectOperations.TagCreateTarget(string! organizationId, string! projectId, string! slug, string! color) -> SecretKit.Infisical.Management.ManagementTarget!
 static SecretKit.Infisical.Management.ProjectOperations.TagUpdateTarget(string! organizationId, string! projectId, string! tagId, string! slug, string! color) -> SecretKit.Infisical.Management.ManagementTarget!
 static SecretKit.Infisical.Management.ProjectOperations.UpdateEnvironment(string! organizationId, string! projectId, string! environmentId, string? name = null, string? slug = null, double? position = null) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ProjectEnvironment!>!
-static SecretKit.Infisical.Management.ProjectOperations.UpdateProject(string! organizationId, string! projectId, string? name = null, string? slug = null, string? description = null, bool? deleteProtection = null, int? auditRetentionDays = null, bool? secretSharing = null, bool? autoCapitalization = null, bool? encryptedMetadata = null, int? pointInTimeVersionLimit = null, bool? showLegacySnapshots = null, System.Collections.Generic.IReadOnlyList<string!>? secretDetectionIgnoreValues = null) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ProjectSummary!>!
+static SecretKit.Infisical.Management.ProjectOperations.UpdateProject(string! organizationId, string! projectId, SecretKit.Infisical.Management.ProjectUpdate! update) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ProjectSummary!>!
 static SecretKit.Infisical.Management.ProjectOperations.UpdateTag(string! organizationId, string! projectId, string! tagId, string! slug, string! color) -> SecretKit.Infisical.Management.ManagementRequest<SecretKit.Infisical.Management.ProjectTag!>!
 static SecretKit.Infisical.Management.ProjectRolePermission.WithActions(SecretKit.Infisical.Management.ProjectRoleSubject subject, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.ProjectRoleAction>! actions, bool? inverted = null, System.Collections.Generic.IReadOnlyList<SecretKit.Infisical.Management.RoleCondition!>? conditions = null, SecretKit.Infisical.Management.RoleSecretTags? secretTags = null, SecretKit.Infisical.Management.RoleMetadataMatch? metadata = null) -> SecretKit.Infisical.Management.ProjectRolePermission!
 static SecretKit.Infisical.Management.ProjectTemplateCollection<T>.FromValues(System.Collections.Generic.IReadOnlyList<T!>! values) -> SecretKit.Infisical.Management.ProjectTemplateCollection<T!>!

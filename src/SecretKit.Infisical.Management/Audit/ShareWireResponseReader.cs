@@ -6,6 +6,31 @@ using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management.Internal.Audit;
 
+// A list or create response carries provider-assigned IDs. Existing-share responses must
+// match the exact ID in the approved target before any material leaves the wire scope.
+internal sealed record ShareProjection
+{
+    private ShareProjection(ManagementTarget target, string? id, bool inspection)
+    {
+        OrganizationId = target.OrganizationId;
+        Id = id;
+        RequiresAccessEvidence = inspection;
+    }
+
+    internal static ShareProjection Organization(ManagementTarget target) => new(target, null, inspection: false);
+    internal static ShareProjection Inspection(ManagementTarget target) => new(target, RequireId(target), inspection: true);
+    internal static ShareProjection Exact(ManagementTarget target) => new(target, RequireId(target), inspection: false);
+
+    private static string RequireId(ManagementTarget target) =>
+        target.ResourceId ?? throw new ManagementContractException(SecretErrorCode.Invalid);
+
+    internal string OrganizationId { get; }
+    internal string? Id { get; }
+    internal bool RequiresAccessEvidence { get; }
+
+    public override string ToString() => "[ShareProjection]";
+}
+
 internal sealed class ShareWireResponse
 {
     private readonly List<ShareWireRow> _rows = [];
@@ -26,16 +51,28 @@ internal sealed class ShareWireResponse
             if (data && reader.TokenType == JsonTokenType.StartArray)
             {
                 found = true;
-                var scan = reader;
-                if (MembershipWireRow.Count(ref scan) > 1000) throw new JsonException();
-                while (reader.Read() && reader.TokenType != JsonTokenType.EndArray) result.Row(ref reader, shape, options, null);
+                result.ReadRows(ref reader, shape, options);
             }
-            else if (count && reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int total)) result._total = total;
+            else if (count) result.ReadTotal(ref reader);
             else { result._admitted = false; reader.Skip(); }
         }
         result._admitted &= found;
         return result;
     }
+
+    private void ReadRows(ref Utf8JsonReader reader, JsonElement shape, JsonSerializerOptions options)
+    {
+        var scan = reader;
+        if (MembershipWireRow.Count(ref scan) > 1000) throw new JsonException();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray) Row(ref reader, shape, options, null);
+    }
+
+    private void ReadTotal(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int total)) _total = total;
+        else { _admitted = false; reader.Skip(); }
+    }
+
     private void Row(ref Utf8JsonReader reader, JsonElement shape, JsonSerializerOptions options, string? material)
     {
         _admitted &= WireShape.Matches(reader, shape, options);
@@ -45,36 +82,37 @@ internal sealed class ShareWireResponse
     {
         if (!_admitted) throw new ManagementContractException(SecretErrorCode.Unknown);
     }
-    internal ManagementPage<SharedSecretMetadata> Page(string org, int offset, int limit)
+    internal ManagementPage<SharedSecretMetadata> Page(ManagementTarget target, ManagementPageWindow page)
     {
         // Project every bounded row before count/cardinality and final closure/format checks.
-        SharedSecretMetadata[] values = _rows.Select(row => new SharedSecretMetadata(row, org)).ToArray();
-        if (_total is not >= 0 || values.Length != Math.Min(limit, Math.Max(0, _total.Value - offset)))
+        var selection = ShareProjection.Organization(target);
+        SharedSecretMetadata[] values = _rows.Select(row => new SharedSecretMetadata(row, selection)).ToArray();
+        if (_total is not >= 0 || values.Length != Math.Min(val1: page.Limit, val2: Math.Max(val1: 0, val2: _total.Value - page.Offset)))
             throw new ManagementContractException(SecretErrorCode.Unknown);
         Admit();
-        int end = offset + values.Length;
+        int end = page.Offset + values.Length;
         return new(values, end >= _total, end >= _total ? null : end);
     }
-    internal SharedSecretMetadata Metadata(string org, string id, bool inspection = false)
+    internal SharedSecretMetadata Metadata(ShareProjection selection)
     {
-        var result = new SharedSecretMetadata(_rows[0], org, id, inspection);
+        var result = new SharedSecretMetadata(_rows[0], selection);
         Admit();
         return result;
     }
-    internal CreatedShare Created(string org, WireMaterialScope custody)
+    internal CreatedShare Created(ManagementTarget target, WireMaterialScope custody)
     {
         var row = _rows[0];
-        var metadata = new SharedSecretMetadata(row, org);
+        var metadata = new SharedSecretMetadata(row, ShareProjection.Organization(target));
         SecretMaterial link = row.SharedSecretLink.Required;
         Admit();
         var result = new CreatedShare(metadata, link);
         custody.Transfer(link);
         return result;
     }
-    internal SharedValue Accessed(string org, string id, WireMaterialScope custody)
+    internal SharedValue Accessed(ManagementTarget target, WireMaterialScope custody)
     {
         var row = _rows[0];
-        var metadata = new SharedSecretMetadata(row, org, id);
+        var metadata = new SharedSecretMetadata(row, ShareProjection.Exact(target));
         if (!row.SecretValue.Present || row.SecretValue.IsNull) throw new ManagementContractException(SecretErrorCode.Denied);
         SecretMaterial value = row.SecretValue.Required;
         Admit();

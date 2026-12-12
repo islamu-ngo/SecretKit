@@ -60,8 +60,8 @@ public sealed class ProjectTemplatePermission
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
-        writer.WriteString("subject", RolePermissionWire.Name(_subject));
-        if (_scalar) writer.WriteString("action", RolePermissionWire.Name(_actions[0]));
+        writer.WriteString(propertyName: "subject", value: RolePermissionWire.Name(_subject));
+        if (_scalar) writer.WriteString(propertyName: "action", value: RolePermissionWire.Name(_actions[0]));
         else ProjectTemplateWire.Array(writer, "action", _actions, (w, v) => w.WriteStringValue(RolePermissionWire.Name(v)));
         if (_inverted is { } inverted) writer.WriteBoolean("inverted", inverted);
         if (_conditions is not null || _tags is not null || _metadata is not null)
@@ -101,8 +101,8 @@ public sealed class ProjectTemplateRole
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
-        writer.WriteString("name", _name);
-        writer.WriteString("slug", _slug);
+        writer.WriteString(propertyName: "name", value: _name);
+        writer.WriteString(propertyName: "slug", value: _slug);
         writer.WriteStartArray("permissions");
         foreach (var permission in _permissions) permission.Write(writer);
         writer.WriteEndArray();

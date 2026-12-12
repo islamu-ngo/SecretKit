@@ -63,8 +63,8 @@ public sealed class IdentitySearchText
             return;
         }
         writer.WriteStartObject();
-        if (Equal is not null) writer.WriteString("$eq", Equal);
-        if (Contains is not null) writer.WriteString("$contains", Contains);
+        if (Equal is not null) writer.WriteString(propertyName: "$eq", value: Equal);
+        if (Contains is not null) writer.WriteString(propertyName: "$contains", value: Contains);
         if (AnyOf is not null)
         {
             writer.WriteStartArray("$in");
@@ -281,8 +281,8 @@ public static class IdentitySearchOperations
     {
         Action<Utf8JsonWriter> write = SearchBody(scope, filter, offset, limit, order, direction);
         return ManagementRequest<ManagementPage<IdentitySearchSummary>>.Create<SearchMachineIdentitiesV2Evidence>(
-            ManagementDescriptors.IdentitySearchOperations.SearchIdentities, body => ManagementWire.SearchMachineIdentitiesV2(body!), "/api/v2/identities/search", MembershipRoleWire.Intent(organizationId, null, Selection(scope), write), write,
-            (wire, _) => wire.Body.Page(new(organizationId, Mode: IdentityRowMode.Search, Scope: scope),
+            ManagementDescriptors.IdentitySearchOperations.SearchIdentities, body => ManagementWire.SearchMachineIdentitiesV2(body!), "/api/v2/identities/search", MembershipRoleWire.Intent(organizationId, null, resourceId: Selection(scope), write), write,
+            (wire, _) => wire.Body.Page(new() { Org = new(organizationId), Mode = IdentityRowMode.Search, Scope = scope },
                 static row => new IdentitySearchSummary(row), offset, limit), reader: new SearchMachineIdentitiesV2Evidence.Reader(offset, limit));
     }
 
@@ -290,7 +290,7 @@ public static class IdentitySearchOperations
     public static ManagementTarget IdentitySearchTarget(string organizationId, IdentitySearchScope scope,
         IdentitySearchFilter? filter = null, int offset = 0, int limit = 50,
         IdentitySearchOrder order = IdentitySearchOrder.Name, ManagementListOrder direction = ManagementListOrder.Ascending) =>
-        MembershipRoleWire.Intent(organizationId, null, Selection(scope),
+        MembershipRoleWire.Intent(organizationId, null, resourceId: Selection(scope),
             SearchBody(scope, filter, offset, limit, order, direction));
 
     private static Action<Utf8JsonWriter> SearchBody(IdentitySearchScope scope, IdentitySearchFilter? filter,
@@ -301,16 +301,16 @@ public static class IdentitySearchOperations
         if (!Enum.IsDefined(order) || !Enum.IsDefined(direction)) throw new ArgumentException("Invalid search order.");
         return writer =>
             {
-                WriteSearch(writer, scope, filter, false);
+                WriteSearch(writer, scope, filter, end: false);
                 writer.WriteNumber("offset", offset);
                 writer.WriteNumber("limit", limit);
-                writer.WriteString("orderBy", order switch
+                writer.WriteString(propertyName: "orderBy", value: order switch
                 {
                     IdentitySearchOrder.Role => "role",
                     IdentitySearchOrder.LastLogin => "lastLogin",
                     _ => "name"
                 });
-                writer.WriteString("orderDirection", direction == ManagementListOrder.Ascending ? "asc" : "desc");
+                writer.WriteString(propertyName: "orderDirection", value: direction == ManagementListOrder.Ascending ? "asc" : "desc");
                 writer.WriteEndObject();
             };
     }
@@ -320,19 +320,19 @@ public static class IdentitySearchOperations
         string organizationId, IdentitySearchScope scope, IdentitySearchFilter? filter = null)
     {
         string selection = Selection(scope);
-        Action<Utf8JsonWriter> write = writer => WriteSearch(writer, scope, filter, true);
+        Action<Utf8JsonWriter> write = writer => WriteSearch(writer, scope, filter, end: true);
         return ManagementRequest<IdentitySearchCounts>.Create<CountMachineIdentitiesV2Result>(
             ManagementDescriptors.IdentitySearchOperations.CountIdentities,
             body => ManagementWire.CountMachineIdentitiesV2(body!), "/api/v2/identities/search/count",
-            MembershipRoleWire.Intent(organizationId, null, selection, write), write,
+            MembershipRoleWire.Intent(organizationId, null, resourceId: selection, write), write,
             (wire, _) => new(wire.Counts, scope));
     }
 
     /// <summary>Independently approved complete count body; filter omission is distinct from an empty object.</summary>
     public static ManagementTarget IdentityCountTarget(string organizationId, IdentitySearchScope scope,
         IdentitySearchFilter? filter = null) =>
-        MembershipRoleWire.Intent(organizationId, null, Selection(scope),
-            writer => WriteSearch(writer, scope, filter, true));
+        MembershipRoleWire.Intent(organizationId, null, resourceId: Selection(scope),
+            writer => WriteSearch(writer, scope, filter, end: true));
 
     private static string Selection(IdentitySearchScope scope) => scope switch
     {

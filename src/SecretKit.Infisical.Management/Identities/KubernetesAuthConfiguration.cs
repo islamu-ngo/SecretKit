@@ -10,6 +10,15 @@ namespace SecretKit.Infisical.Management;
 /// <summary>Native Kubernetes token-review routing.</summary>
 public enum KubernetesTokenReviewMode { /** <summary>Reviews tokens through the Kubernetes API.</summary> */ Api, /** <summary>Reviews tokens through a selected gateway.</summary> */ Gateway }
 
+/// <summary>Provider-side verification of the Kubernetes API certificate. This does not change SDK transport trust.</summary>
+public enum KubernetesCertificateVerification
+{
+    /// <summary>Require the provider to verify the API certificate.</summary>
+    Required,
+    /// <summary>Explicitly disable provider-side verification.</summary>
+    Disabled
+}
+
 /// <summary>Host-selected reviewer or template configuration; owns a copy of reviewer material.</summary>
 public sealed class KubernetesAuthConfigurationInput : IDisposable
 {
@@ -22,7 +31,7 @@ public sealed class KubernetesAuthConfigurationInput : IDisposable
         WorkloadAuthNullableText? gatewayId = null, WorkloadAuthNullableText? gatewayPoolId = null,
         WorkloadAuthNullableText? templateId = null, SecretMaterial? tokenReviewerJwt = null,
         bool clearTokenReviewerJwt = false, KubernetesTokenReviewMode? tokenReviewMode = null,
-        bool? verifyTlsCertificate = null, WorkloadAuthTokenPolicy? policy = null)
+        KubernetesCertificateVerification? verifyTlsCertificate = null, WorkloadAuthTokenPolicy? policy = null)
     {
         WorkloadAuthJson.Text(allowedNames);
         WorkloadAuthJson.Text(allowedNamespaces);
@@ -33,7 +42,7 @@ public sealed class KubernetesAuthConfigurationInput : IDisposable
         WorkloadAuthJson.Uuid(gatewayId);
         WorkloadAuthJson.Uuid(gatewayPoolId);
         WorkloadAuthJson.Uuid(templateId);
-        if (tokenReviewMode is { } mode && !Enum.IsDefined(mode)) throw new ArgumentException("Invalid review mode.");
+        ValidateMode(tokenReviewMode, verifyTlsCertificate);
         if (clearTokenReviewerJwt && tokenReviewerJwt is not null) throw new ArgumentException("Conflicting reviewer inputs.");
         WorkloadAuthJson.Secret(tokenReviewerJwt);
         AllowedNames = allowedNames;
@@ -50,6 +59,13 @@ public sealed class KubernetesAuthConfigurationInput : IDisposable
         Policy = policy ?? new();
         _reviewer = tokenReviewerJwt?.Copy();
     }
+    private static void ValidateMode(KubernetesTokenReviewMode? tokenReviewMode, KubernetesCertificateVerification? verifyTlsCertificate)
+    {
+        if (tokenReviewMode is { } mode && !Enum.IsDefined(mode)) throw new ArgumentException("Invalid review mode.");
+        if (verifyTlsCertificate is { } verification && !Enum.IsDefined(verification))
+            throw new ArgumentOutOfRangeException(nameof(verifyTlsCertificate));
+    }
+
     /// <summary>Gets allowed service-account names, or null when omitted.</summary>
     [JsonIgnore] public string? AllowedNames { get; }
     /// <summary>Gets allowed namespaces, or null when omitted.</summary>
@@ -69,7 +85,7 @@ public sealed class KubernetesAuthConfigurationInput : IDisposable
     /// <summary>Gets review-mode selection, or null when omitted.</summary>
     [JsonIgnore] public KubernetesTokenReviewMode? TokenReviewMode { get; }
     /// <summary>Gets provider-side TLS-verification selection, or null when omitted; not the SDK transport policy.</summary>
-    [JsonIgnore] public bool? VerifyTlsCertificate { get; }
+    [JsonIgnore] public KubernetesCertificateVerification? VerifyTlsCertificate { get; }
     /// <summary>Gets whether update serialization explicitly clears the reviewer token.</summary>
     [JsonIgnore] public bool ClearTokenReviewerJwt { get; }
     /// <summary>Gets selected token-policy fields.</summary>
@@ -90,18 +106,18 @@ public sealed class KubernetesAuthConfigurationInput : IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            WorkloadAuthJson.String(writer, "allowedNames", AllowedNames);
-            WorkloadAuthJson.String(writer, "allowedNamespaces", AllowedNamespaces);
-            WorkloadAuthJson.String(writer, "allowedAudience", AllowedAudience);
-            WorkloadAuthJson.String(writer, "caCert", CaCert);
+            WorkloadAuthJson.String(writer, field: "allowedNames", value: AllowedNames);
+            WorkloadAuthJson.String(writer, field: "allowedNamespaces", value: AllowedNamespaces);
+            WorkloadAuthJson.String(writer, field: "allowedAudience", value: AllowedAudience);
+            WorkloadAuthJson.String(writer, field: "caCert", value: CaCert);
             WorkloadAuthJson.Nullable(writer, "kubernetesHost", KubernetesHost);
             WorkloadAuthJson.Nullable(writer, "gatewayId", GatewayId);
             WorkloadAuthJson.Nullable(writer, "gatewayPoolId", GatewayPoolId);
             WorkloadAuthJson.Nullable(writer, "templateId", TemplateId);
             WorkloadAuthJson.WriteSecret(writer, "tokenReviewerJwt", _reviewer);
             if (_reviewer is null && ClearTokenReviewerJwt) writer.WriteNull("tokenReviewerJwt");
-            if (TokenReviewMode is { } mode) writer.WriteString("tokenReviewMode", mode == KubernetesTokenReviewMode.Api ? "api" : "gateway");
-            if (VerifyTlsCertificate is { } verify) writer.WriteBoolean("verifyTlsCertificate", verify);
+            if (TokenReviewMode is { } mode) writer.WriteString(propertyName: "tokenReviewMode", value: mode == KubernetesTokenReviewMode.Api ? "api" : "gateway");
+            if (VerifyTlsCertificate is { } verify) writer.WriteBoolean("verifyTlsCertificate", verify == KubernetesCertificateVerification.Required);
             Policy.Write(writer);
         }
     }

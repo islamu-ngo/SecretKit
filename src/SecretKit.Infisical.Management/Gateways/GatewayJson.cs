@@ -7,12 +7,19 @@ using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management.Internal.Gateways;
 
+internal enum ProxiedServiceProjection { Read, CreatedOrUpdated, Deleted }
+
 internal static class GatewayJson
 {
     internal static byte[] Serialize(Action<Utf8JsonWriter> write) => ManagementJson.Serialize(write, "protected");
 
+    internal static void WriteOptionalText(Utf8JsonWriter writer, string property, string? text)
+    {
+        if (text is not null) writer.WriteString(propertyName: property, value: text);
+    }
+
     internal static ManagementTarget BodyTarget(string org, string? project, string resource, Action<Utf8JsonWriter> write) =>
-        new(org, project, resource, ManagementJson.IntentFingerprint(write, "protected"));
+        new(organizationId: org, projectId: project, resourceId: resource, secondaryId: ManagementJson.IntentFingerprint(write, "protected"));
 
     internal static void InputText(string? text, int maximum, int minimum = 0)
     {
@@ -22,34 +29,40 @@ internal static class GatewayJson
 
     internal static void UuidInput(string id)
     {
-        if (!Guid.TryParseExact(id, "D", out _)) throw new ArgumentException("Invalid protected resource ID.");
+        if (!WireUuidFormat.IsValid(id)) throw new ArgumentException("Invalid protected resource ID.");
     }
 
     internal static string Uuid(MembershipField<string> field)
     {
         string id = field.Required;
-        if (!Guid.TryParseExact(id, "D", out _)) throw new ManagementContractException(SecretErrorCode.Unknown);
+        if (!WireUuidFormat.IsValid(id)) throw new ManagementContractException(SecretErrorCode.Unknown);
         return id;
     }
 
-    internal static string? Text(MembershipField<string> field, bool required = false, bool nullable = true)
+    internal static string? RequiredNullableText(MembershipField<string> field)
     {
-        if (required && !field.Present || !nullable && field.IsNull) throw new ManagementContractException(SecretErrorCode.Unknown);
+        if (!field.Present) throw new ManagementContractException(SecretErrorCode.Unknown);
         return MembershipWireRow.Optional(field);
     }
 
-    internal static string? Timestamp(MembershipField<string> field, bool required = true, bool nullable = false)
+    internal static string Timestamp(MembershipField<string> field)
     {
-        string? text = Text(field, required, nullable);
-        if (text is not null && !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
+        string text = field.Required;
+        if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
             DateTimeStyles.RoundtripKind, out _)) throw new ManagementContractException(SecretErrorCode.Unknown);
         return text;
     }
 
+    internal static ProjectField<string> OptionalTimestamp(MembershipField<string> field)
+    {
+        if (field.Present && !field.IsNull) _ = Timestamp(field);
+        return field.Field(nullable: true);
+    }
+
     internal static string? OptionalUuid(MembershipField<string> field)
     {
-        string? id = Text(field);
-        if (id is not null && !Guid.TryParseExact(id, "D", out _)) throw new ManagementContractException(SecretErrorCode.Unknown);
+        string? id = MembershipWireRow.Optional(field);
+        if (id is not null && !WireUuidFormat.IsValid(id)) throw new ManagementContractException(SecretErrorCode.Unknown);
         return id;
     }
 }

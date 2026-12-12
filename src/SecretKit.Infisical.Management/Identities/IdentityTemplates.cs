@@ -23,7 +23,7 @@ public sealed class IdentityTemplateOidcFields : IdentityTemplateFields
 {
     /// <summary>Captures full OIDC creation fields; optional null fields are omitted rather than cleared.</summary>
     public IdentityTemplateOidcFields(string discoveryUrl, string boundIssuer,
-        string? boundAudiences = null, string? caCertificate = null) : base("oidc")
+        string? boundAudiences = null, string? caCertificate = null) : base(IdentityTemplateAuthMethod.Oidc)
     {
         ManagementJson.Text(discoveryUrl, 2048);
         ManagementJson.Text(boundIssuer, 2048);
@@ -47,10 +47,10 @@ public sealed class IdentityTemplateOidcFields : IdentityTemplateFields
     [JsonIgnore] public string? CaCertificate { get; }
     internal override void Write(Utf8JsonWriter writer)
     {
-        writer.WriteString("oidcDiscoveryUrl", DiscoveryUrl);
-        writer.WriteString("boundIssuer", BoundIssuer);
-        IdentityTemplateWire.String(writer, "boundAudiences", BoundAudiences);
-        IdentityTemplateWire.String(writer, "caCert", CaCertificate);
+        writer.WriteString(propertyName: "oidcDiscoveryUrl", value: DiscoveryUrl);
+        writer.WriteString(propertyName: "boundIssuer", value: BoundIssuer);
+        IdentityTemplateWire.String(writer, name: "boundAudiences", value: BoundAudiences);
+        IdentityTemplateWire.String(writer, name: "caCert", value: CaCertificate);
     }
     /// <summary>Returns a marker without OIDC configuration.</summary>
     public override string ToString() => "[IdentityTemplateOidcFields]";
@@ -155,10 +155,10 @@ public static partial class IdentityTemplateOperations
     public static ManagementRequest<ManagementPage<IdentityTemplateSummary>> ListIdentityTemplates(
         string organizationId, IdentityTemplateAuthMethod authMethod)
     {
-        string method = NativeMethod(authMethod);
+        string method = IdentityTemplateWire.NativeMethod(authMethod);
         return ManagementRequest<ManagementPage<IdentityTemplateSummary>>.Create<ListIdentityAuthTemplatesEvidence>(
             ManagementDescriptors.IdentityTemplateOperations.ListIdentityTemplates, _ => ManagementWire.ListIdentityAuthTemplates(method), "/api/v1/identity-templates?authMethod=" + method, new(organizationId, secondaryId: method), null,
-            (wire, _) => wire.Body.List(organizationId, method));
+            (wire, _) => wire.Body.List(org: organizationId, authMethod));
     }
 
     /// <summary>Builds count-validated template search with exact optional search and paging intent.</summary>
@@ -169,14 +169,14 @@ public static partial class IdentityTemplateOperations
         return ManagementRequest<ManagementPage<IdentityTemplateSummary>>.Create<SearchIdentityAuthTemplatesEvidence>(
             ManagementDescriptors.IdentityTemplateOperations.SearchIdentityTemplates, _ => ManagementWire.SearchIdentityAuthTemplates(
                 offset: offset.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                limit: limit.ToString(System.Globalization.CultureInfo.InvariantCulture), search: search), "/api/v1/identity-templates/search?" + query, InventorySelectorWire.Intent(organizationId, null, query),
+                limit: limit.ToString(System.Globalization.CultureInfo.InvariantCulture), search), "/api/v1/identity-templates/search?" + query, InventorySelectorWire.Intent(organizationId, null, query),
             null, (wire, _) => wire.Body.Search(organizationId, offset, limit));
     }
 
     /// <summary>Independently approved whole template search, including paging.</summary>
     public static ManagementTarget IdentityTemplateSearchTarget(string organizationId,
         string? search = null, int offset = 0, int limit = 5) =>
-        InventorySelectorWire.Intent(organizationId, null, TemplateSearchQuery(search, offset, limit));
+        InventorySelectorWire.Intent(organizationId, null, query: TemplateSearchQuery(search, offset, limit));
 
     private static string TemplateSearchQuery(string? search, int offset, int limit)
     {
@@ -193,7 +193,7 @@ public static partial class IdentityTemplateOperations
     public static ManagementRequest<IdentityTemplateSummary> GetIdentityTemplate(string organizationId, string templateId) =>
         ManagementRequest<IdentityTemplateSummary>.Create<GetIdentityAuthTemplateEvidence>(
             ManagementDescriptors.IdentityTemplateOperations.GetIdentityTemplate, _ => ManagementWire.GetIdentityAuthTemplate(templateId), TemplatePath(templateId), new(organizationId, resourceId: templateId), null,
-            (wire, _) => wire.Body.Single(organizationId, templateId));
+            (wire, _) => wire.Body.Single(org: organizationId, id: templateId));
 
     /// <summary>Builds OIDC template creation using complete typed fields.</summary>
     public static ManagementRequest<IdentityTemplateSummary> CreateIdentityTemplate(string organizationId,
@@ -226,12 +226,4 @@ public static partial class IdentityTemplateOperations
             organizationId, templateId, [identityId]);
 
     private static string TemplatePath(string templateId) => "/api/v1/identity-templates/" + ManagementJson.Escape(templateId);
-
-    private static string NativeMethod(IdentityTemplateAuthMethod method) => method switch
-    {
-        IdentityTemplateAuthMethod.Ldap => "ldap",
-        IdentityTemplateAuthMethod.Kubernetes => "kubernetes",
-        IdentityTemplateAuthMethod.Oidc => "oidc",
-        _ => throw new ArgumentOutOfRangeException(nameof(method))
-    };
 }

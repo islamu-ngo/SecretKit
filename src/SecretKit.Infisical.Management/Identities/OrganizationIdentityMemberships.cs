@@ -24,7 +24,7 @@ public sealed class OrganizationIdentityMembershipSummary
         LastLoginAuthMethod = value.LastLoginAuthMethod.IdentityField(nullable: true);
         LastLoginTime = value.LastLoginTime.IdentityField(nullable: true);
         CustomRole = value.CustomRole.Present ? IdentityField<IdentityCustomRoleMetadata>.Present(value.CustomRole.Required.CustomRoleMetadata()) : default;
-        Identity = new IdentitySummary(value.Identity.Required, organizationId, null, IdentityId, requireAuthMethods: true);
+        Identity = new IdentitySummary(value.Identity.Required, organizationId, null, id: IdentityId, requireAuthMethods: true);
     }
 
     /// <summary>Gets the returned organization membership identifier.</summary>
@@ -62,7 +62,7 @@ public static class OrganizationIdentityMembershipOperations
     {
         string query = OrganizationIdentityMembershipQuery(offset, limit, orderBy, order, search);
         return ManagementRequest<ManagementPage<OrganizationIdentityMembershipSummary>>.Create<ListOrgIdentityMembershipsEvidence>(ManagementDescriptors.OrganizationIdentityMembershipOperations.ListOrganizationIdentityMemberships,
-            _ => ManagementWire.ListOrgIdentityMemberships(organizationId, offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit.ToString(System.Globalization.CultureInfo.InvariantCulture), orderBy == OrganizationIdentityOrder.Name ? "name" : "role", order == ManagementListOrder.Ascending ? "asc" : "desc", search),
+            _ => ManagementWire.ListOrgIdentityMemberships(orgId: organizationId, offset: offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit: limit.ToString(System.Globalization.CultureInfo.InvariantCulture), orderBy: orderBy == OrganizationIdentityOrder.Name ? "name" : "role", orderDirection: order == ManagementListOrder.Ascending ? "asc" : "desc", search),
             "/api/v2/organizations/" + ManagementJson.Escape(organizationId) + "/identity-memberships?" + query,
             InventorySelectorWire.Intent(organizationId, null, query), null,
             (wire, _) => wire.Body.Page(value => new OrganizationIdentityMembershipSummary(value, organizationId), offset, limit), reader: new ListOrgIdentityMembershipsEvidence.Reader(offset, limit));
@@ -74,7 +74,7 @@ public static class OrganizationIdentityMembershipOperations
         OrganizationIdentityOrder orderBy = OrganizationIdentityOrder.Name,
         ManagementListOrder order = ManagementListOrder.Ascending, string? search = null) =>
         InventorySelectorWire.Intent(organizationId, null,
-            OrganizationIdentityMembershipQuery(offset, limit, orderBy, order, search));
+            query: OrganizationIdentityMembershipQuery(offset, limit, orderBy, order, search));
 
     private static string OrganizationIdentityMembershipQuery(int offset, int limit,
         OrganizationIdentityOrder orderBy, ManagementListOrder order, string? search)

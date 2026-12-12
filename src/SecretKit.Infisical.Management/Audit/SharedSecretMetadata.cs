@@ -1,8 +1,6 @@
-using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
-using SecretKit.Infisical.Management.Internal.Projects;
+using SecretKit.Infisical.Management.Internal.Audit;
 using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
@@ -11,41 +9,12 @@ namespace SecretKit.Infisical.Management;
 /// <summary>Sharing metadata projection. Recipient policy is not inferred from this result.</summary>
 public sealed class SharedSecretMetadata
 {
-    // Used only by the legacy post-projection cleanup witnesses pending transport retirement.
-    internal SharedSecretMetadata(JsonElement value, string organizationId, string? id = null, bool inspection = false)
-    {
-        string? returnedOrganization = ManagementJson.Optional(value, "orgId");
-        if (returnedOrganization is not null && returnedOrganization != organizationId)
-            throw new ManagementContractException(SecretErrorCode.Invalid);
-        if (id is not null) ManagementJson.RequireEqual(value, "id", id);
-        Id = ManagementJson.Required(value, "id");
-        Name = ManagementJson.Optional(value, "name");
-        ExpiresAt = ManagementJson.Required(value, "expiresAt");
-        AccessType = ManagementJson.Optional(value, "accessType");
-        OrganizationId = ProjectWire.StringField(value, "orgId", nullable: true);
-        AllowExternalEmails = ProjectWire.BooleanField(value, "allowExternalEmails", nullable: true);
-        CreatedAt = ProjectWire.StringField(value, "createdAt");
-        UpdatedAt = ProjectWire.StringField(value, "updatedAt");
-        if (!CreatedAt.IsPresent || !UpdatedAt.IsPresent)
-            throw new ManagementContractException(SecretErrorCode.Unknown);
-        ExpiresAfterViews = ProjectWire.NumberField(value, "expiresAfterViews", nullable: true);
-        IdentityId = ProjectWire.StringField(value, "identityId", nullable: true);
-        LastViewedAt = ProjectWire.StringField(value, "lastViewedAt", nullable: true);
-        Type = ProjectWire.StringField(value, "type");
-        UserId = ProjectWire.StringField(value, "userId", nullable: true);
-        IsAuthorizedUser = ProjectWire.BooleanField(value, "isAuthorizedUser");
-        IsPasswordProtected = ProjectWire.BooleanField(value, "isPasswordProtected");
-        if (inspection && (!IsAuthorizedUser.IsPresent || !IsPasswordProtected.IsPresent))
-            throw new ManagementContractException(SecretErrorCode.Unknown);
-        OrganizationName = ProjectWire.StringField(value, "orgName");
-    }
-
-    internal SharedSecretMetadata(ShareWireRow value, string organizationId, string? id = null, bool inspection = false)
+    internal SharedSecretMetadata(ShareWireRow value, ShareProjection selection)
     {
         string? returnedOrganization = MembershipWireRow.Optional(value.OrgId);
-        if (returnedOrganization is not null && returnedOrganization != organizationId)
+        if (returnedOrganization is not null && returnedOrganization != selection.OrganizationId)
             throw new ManagementContractException(SecretErrorCode.Invalid);
-        if (id is not null) MembershipWireRow.Equal(value.Id, id);
+        if (selection.Id is { } id) MembershipWireRow.Equal(value.Id, id);
         Id = value.Id.Required;
         Name = MembershipWireRow.Optional(value.Name);
         ExpiresAt = value.ExpiresAt.Required;
@@ -63,7 +32,7 @@ public sealed class SharedSecretMetadata
         UserId = value.UserId.Field(nullable: true);
         IsAuthorizedUser = value.IsAuthorizedUser.Field();
         IsPasswordProtected = value.IsPasswordProtected.Field();
-        if (inspection && (!IsAuthorizedUser.IsPresent || !IsPasswordProtected.IsPresent))
+        if (selection.RequiresAccessEvidence && (!IsAuthorizedUser.IsPresent || !IsPasswordProtected.IsPresent))
             throw new ManagementContractException(SecretErrorCode.Unknown);
         OrganizationName = value.OrgName.Field();
     }

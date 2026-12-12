@@ -19,16 +19,15 @@ public sealed class MembershipRoleSelection
         _roles = roles is null ? null : MembershipRole.Copy(roles, allowEmpty: true);
     }
 
-    internal void Validate(bool scalarAllowed, bool omissionAllowed, bool emptyAllowed)
+    internal void ValidateReplacement()
     {
-        if (!scalarAllowed && _role is not null || !omissionAllowed && _roles is null ||
-            !emptyAllowed && _roles is { Length: 0 })
+        if (_role is not null || _roles is not { Length: > 0 })
             throw new ArgumentException("The role selection is not admitted by this endpoint.");
     }
 
     internal void Write(Utf8JsonWriter writer)
     {
-        if (_role is not null) writer.WriteString("role", _role);
+        if (_role is not null) writer.WriteString(propertyName: "role", value: _role);
         if (_roles is not null) MembershipRole.Write(writer, _roles);
     }
 

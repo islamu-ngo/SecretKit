@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using SecretKit.Infisical.Management.Internal.Audit;
+using SecretKit.Infisical.Management.Internal.Transport;
 
 namespace SecretKit.Infisical.Management;
 
@@ -7,20 +8,21 @@ namespace SecretKit.Infisical.Management;
 public sealed class AuditEventFilter
 {
     private readonly string[] _values;
-    private AuditEventFilter(string parameter, string[] values, bool array)
+    internal enum Field { EventClass, EventType }
+    private AuditEventFilter(Field parameter, string[] values, bool array)
     {
         Parameter = parameter;
         _values = values;
         IsArray = array;
     }
-    internal string Parameter { get; }
+    internal Field Parameter { get; }
     internal bool IsArray { get; }
     /// <summary>Selects one bounded native event-class string without expanding it into an array.</summary>
     public static AuditEventFilter Class(string value) =>
-        new("eventClass", [Text(value, 51)], false);
+        new(Field.EventClass, [Text(value, 51)], array: false);
     /// <summary>Selects one bounded native event-type string without requiring catalog membership.</summary>
     public static AuditEventFilter Type(string value) =>
-        new("eventType", [Text(value, 17467)], false);
+        new(Field.EventType, [Text(value, 17467)], array: false);
     /// <summary>Copies up to four known event classes for repeated native query selectors.</summary>
     public static AuditEventFilter Classes(IReadOnlyList<AuditEventClass> values)
     {
@@ -34,7 +36,7 @@ public sealed class AuditEventFilter
             _ => throw new ArgumentOutOfRangeException(nameof(values))
         }).ToArray();
         if (copy.Length > 4) throw new ArgumentException("At most four event classes are supported.");
-        return new("eventClass", copy, true);
+        return new(Field.EventClass, copy, array: true);
     }
     /// <summary>Copies at most 691 catalog-recognized event types; unknown entries are rejected.</summary>
     public static AuditEventFilter Types(IReadOnlyList<string> values)
@@ -43,14 +45,23 @@ public sealed class AuditEventFilter
         string[] copy = values.Take(692).ToArray();
         if (copy.Length > 691 || copy.Any(value => value is null || !AuditEventTypeNames.Contains(value)))
             throw new ArgumentException("Invalid native event type selection.");
-        return new("eventType", copy, true);
+        return new(Field.EventType, copy, array: true);
     }
-    internal string Query() => string.Concat(_values.Select(value => "&" + Parameter + "=" + Uri.EscapeDataString(value)));
+    internal string Query()
+    {
+        string prefix = Parameter switch
+        {
+            Field.EventClass => "&eventClass=",
+            Field.EventType => "&eventType=",
+            _ => throw new InvalidOperationException()
+        };
+        return string.Concat(_values.Select(value => prefix + Uri.EscapeDataString(value)));
+    }
     internal string[] CopyValues() => _values.ToArray();
     internal static string Text(string value, int maximum = 1024)
     {
         ArgumentNullException.ThrowIfNull(value);
-        if (value.Length > maximum || value.Any(char.IsControl))
+        if (value.Length > maximum || !ManagementJson.IsValidText(value))
             throw new ArgumentException("Invalid protected audit filter.");
         return value;
     }
@@ -58,8 +69,8 @@ public sealed class AuditEventFilter
     public override string ToString() => "[AuditEventFilter]";
 }
 
-/// <summary>Protected fixed native audit fields, not arbitrary query parameters or permission evidence.</summary>
-public sealed class AuditSelectors
+/// <summary>One exact native actor category for an audit query.</summary>
+public sealed record AuditActorType
 {
     private static readonly HashSet<string> ActorTypes = new(StringComparer.Ordinal)
     {
@@ -67,35 +78,63 @@ public sealed class AuditSelectors
         "acmeProfile", "acmeAccount", "estAccount", "scepAccount", "unknownUser",
         "gateway", "relay", "kmipServer", "agentVaultProxy"
     };
+    /// <summary>Rejects missing or unrecognized actor categories.</summary>
+    public AuditActorType(string value) => Value = ActorTypes.Contains(value)
+        ? value : throw new ArgumentException("Invalid audit actor type.", nameof(value));
+
+    internal string Value { get; }
+    /// <summary>Returns a marker without disclosing the selection.</summary>
+    public override string ToString() => "[AuditActorType]";
+}
+
+/// <summary>One exact native user-agent category for an audit query.</summary>
+public sealed record AuditUserAgentType
+{
     private static readonly HashSet<string> AgentTypes = new(StringComparer.Ordinal)
     {
         "web", "cli", "k8-operator", "terraform", "other", "InfisicalPythonSDK", "InfisicalNodeSDK"
     };
+    /// <summary>Rejects missing or unrecognized user-agent categories.</summary>
+    public AuditUserAgentType(string value) => Value = AgentTypes.Contains(value)
+        ? value : throw new ArgumentException("Invalid audit user-agent type.", nameof(value));
+
+    internal string Value { get; }
+    /// <summary>Returns a marker without disclosing the selection.</summary>
+    public override string ToString() => "[AuditUserAgentType]";
+}
+
+/// <summary>Protected fixed native audit fields, not arbitrary query parameters or permission evidence.</summary>
+public sealed class AuditSelectors
+{
     /// <summary>Captures fixed audit filters; null omits a selector and empty strings remain explicit selections.</summary>
-    public AuditSelectors(string? actor = null, string? actorType = null, string? environment = null,
+    public AuditSelectors(string? actor = null, AuditActorType? actorType = null, string? environment = null,
         AuditEventFilter? eventClass = null, string? eventMetadata = null,
         AuditEventFilter? eventType = null, string? secretKey = null, string? secretPath = null,
-        string? userAgentType = null)
+        AuditUserAgentType? userAgentType = null)
     {
-        if (actorType is not null && !ActorTypes.Contains(actorType) ||
-            userAgentType is not null && !AgentTypes.Contains(userAgentType) ||
-            eventClass is not null && eventClass.Parameter != "eventClass" ||
-            eventType is not null && eventType.Parameter != "eventType")
+        if (eventClass is not null && eventClass.Parameter != AuditEventFilter.Field.EventClass ||
+            eventType is not null && eventType.Parameter != AuditEventFilter.Field.EventType)
             throw new ArgumentException("Invalid native audit discriminator.");
-        Actor = actor is null ? null : AuditEventFilter.Text(actor);
+        Actor = OptionalText(actor);
         ActorType = actorType;
-        Environment = environment is null ? null : AuditEventFilter.Text(environment);
+        Environment = OptionalText(environment);
         EventClass = eventClass;
-        EventMetadata = eventMetadata is null ? null : AuditEventFilter.Text(eventMetadata);
+        EventMetadata = OptionalText(eventMetadata);
         EventType = eventType;
-        SecretKey = secretKey is null ? null : AuditEventFilter.Text(secretKey);
-        SecretPath = secretPath is null ? null : AuditEventFilter.Text(secretPath);
+        SecretKey = OptionalText(secretKey);
+        SecretPath = OptionalText(secretPath);
         UserAgentType = userAgentType;
     }
+
+    private static string? OptionalText(string? value) => value is null ? null : AuditEventFilter.Text(value);
+
+    internal (string[]? Classes, string[]? Types) CopyFilters() =>
+        (EventClass?.CopyValues(), EventType?.CopyValues());
+
     /// <summary>Gets the selected actor coordinate, or null to omit actor filtering.</summary>
     [JsonIgnore] public string? Actor { get; }
     /// <summary>Gets the native actor discriminator, or null to omit it.</summary>
-    [JsonIgnore] public string? ActorType { get; }
+    [JsonIgnore] public AuditActorType? ActorType { get; }
     /// <summary>Gets the environment selector, or null to omit it.</summary>
     [JsonIgnore] public string? Environment { get; }
     /// <summary>Gets the scalar or repeated event-class selection, or null when omitted.</summary>
@@ -109,15 +148,17 @@ public sealed class AuditSelectors
     /// <summary>Gets the protected secret-path selector, or null when omitted.</summary>
     [JsonIgnore] public string? SecretPath { get; }
     /// <summary>Gets the native user-agent discriminator, or null to omit it.</summary>
-    [JsonIgnore] public string? UserAgentType { get; }
+    [JsonIgnore] public AuditUserAgentType? UserAgentType { get; }
+    internal string? ActorToken => ActorType?.Value;
+    internal string? UserAgentToken => UserAgentType?.Value;
     internal string Query()
     {
         string query = "";
         foreach ((string name, string? value) in new[]
         {
-            ("actor", Actor), ("actorType", ActorType), ("environment", Environment),
+            ("actor", Actor), ("actorType", ActorToken), ("environment", Environment),
             ("eventMetadata", EventMetadata), ("secretKey", SecretKey), ("secretPath", SecretPath),
-            ("userAgentType", UserAgentType)
+            ("userAgentType", UserAgentToken)
         })
             if (value is not null) query += "&" + name + "=" + Uri.EscapeDataString(value);
         return query + EventClass?.Query() + EventType?.Query();

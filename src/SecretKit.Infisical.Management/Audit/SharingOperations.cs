@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
+using SecretKit.Infisical.Management.Internal.Audit;
 using SecretKit.Infisical.Management.Internal.Projects;
 using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
@@ -19,12 +20,12 @@ public static class SharingOperations
         string organizationId, int offset = 0, int limit = 100)
     {
         if (offset > 100) throw new ArgumentException("The native sharing offset exceeds its published maximum.");
-        string query = ManagementJson.Paging(offset, limit);
+        var page = new ManagementPageWindow(offset, limit);
+        var target = ProjectWire.Intent(organizationId, projectId: null, resourceId: null, writer => writer.WriteStringValue(page.Query));
         return ManagementRequest<ManagementPage<SharedSecretMetadata>>.Create<ListSharedSecretsEvidence>(ManagementDescriptors.SharingOperations.ListShares,
-            _ => ManagementWire.ListSharedSecrets(offset.ToString(CultureInfo.InvariantCulture), limit.ToString(CultureInfo.InvariantCulture)),
-            "/api/v1/shared-secrets?" + query,
-            ProjectWire.Intent(organizationId, null, null, writer => writer.WriteStringValue(query)), null,
-            (wire, _) => wire.Body.Page(organizationId, offset, limit));
+            _ => ManagementWire.ListSharedSecrets(offset: page.OffsetText, limit: page.LimitText),
+            "/api/v1/shared-secrets?" + page.Query, target, null,
+            (wire, _) => wire.Body.Page(target, page));
     }
 
     /// <summary>Builds independent approval intent for the selected sharing inventory page.</summary>
@@ -35,18 +36,24 @@ public static class SharingOperations
     }
 
     /// <summary>Builds share metadata inspection without retrieving the shared value.</summary>
-    public static ManagementRequest<SharedSecretMetadata> GetShare(string organizationId, string shareId) =>
-        ManagementRequest<SharedSecretMetadata>.Create<GetSharedSecretByIdEvidence>(ManagementDescriptors.SharingOperations.GetShare,
+    public static ManagementRequest<SharedSecretMetadata> GetShare(string organizationId, string shareId)
+    {
+        string path = "/api/v1/shared-secrets/" + ManagementJson.Escape(shareId);
+        var target = new ManagementTarget(organizationId, resourceId: shareId);
+        return ManagementRequest<SharedSecretMetadata>.Create<GetSharedSecretByIdEvidence>(ManagementDescriptors.SharingOperations.GetShare,
             _ => ManagementWire.GetSharedSecretById(shareId),
-            "/api/v1/shared-secrets/" + ManagementJson.Escape(shareId), new(organizationId, resourceId: shareId),
-            null, (wire, _) => wire.Body.Metadata(organizationId, shareId, inspection: true));
+            path, target, null, (wire, _) => wire.Body.Metadata(ShareProjection.Inspection(target)));
+    }
 
     /// <summary>Builds deletion of the exact share; uncertain execution is retained in the caller receipt.</summary>
-    public static ManagementRequest<SharedSecretMetadata> DeleteShare(string organizationId, string shareId) =>
-        ManagementRequest<SharedSecretMetadata>.Create<DeleteSharedSecretEvidence>(ManagementDescriptors.SharingOperations.DeleteShare,
+    public static ManagementRequest<SharedSecretMetadata> DeleteShare(string organizationId, string shareId)
+    {
+        string path = "/api/v1/shared-secrets/" + ManagementJson.Escape(shareId);
+        var target = new ManagementTarget(organizationId, resourceId: shareId);
+        return ManagementRequest<SharedSecretMetadata>.Create<DeleteSharedSecretEvidence>(ManagementDescriptors.SharingOperations.DeleteShare,
             _ => ManagementWire.DeleteSharedSecret(shareId),
-            "/api/v1/shared-secrets/" + ManagementJson.Escape(shareId), new(organizationId, resourceId: shareId),
-            null, (wire, _) => wire.Body.Metadata(organizationId, shareId));
+            path, target, null, (wire, _) => wire.Body.Metadata(ShareProjection.Exact(target)));
+    }
 
     /// <summary>Builds sharing with a 5-to-43200-minute lifetime; copies material into the owned request body and leaves originals caller-owned.</summary>
     public static ManagementRequest<CreatedShare> CreateShare(string organizationId, string name,
@@ -56,33 +63,19 @@ public static class SharingOperations
     {
         ManagementJson.Text(name, 50);
         ArgumentNullException.ThrowIfNull(material);
-        if (!Enum.IsDefined(audience) || lifetimeMinutes is < 5 or > 43200 || maximumViews is < 1)
-        {
-            throw new ArgumentException("Invalid sharing bounds.");
-        }
-        string[]? emails = authorizedEmails?.Take(101).ToArray();
-        if (emails is not null && (emails.Length > 100 || emails.Any(email =>
-            email is null || email.Length > 1024 || !System.Net.Mail.MailAddress.TryCreate(email, out var address) ||
-            address.Address != email)))
-            throw new ArgumentException("Invalid sharing email selectors.");
+        ValidateBounds(audience, lifetimeMinutes, maximumViews);
+        string[]? emails = CopyEmails(authorizedEmails);
         using SecretMaterial ownedValue = material.Copy();
         using SecretMaterial? ownedProof = password?.Copy();
-        ownedValue.Use(static characters =>
-        {
-            if (characters.Length > 10000) throw new ArgumentException("Sharing material exceeds its input budget.");
-        });
-        ownedProof?.Use(static characters =>
-        {
-            if (characters.Length > 4096) throw new ArgumentException("Sharing material exceeds its input budget.");
-        });
+        ValidateMaterial(value: ownedValue, proof: ownedProof);
         void Write(Utf8JsonWriter writer)
         {
             writer.WriteStartObject();
-            writer.WriteString("name", name);
+            writer.WriteString(propertyName: "name", value: name);
             ownedValue.Use(writer, static (characters, w) => w.WriteString("secretValue", characters));
             ownedProof?.Use(writer, static (characters, w) => w.WriteString("password", characters));
-            writer.WriteString("expiresIn", lifetimeMinutes.ToString(CultureInfo.InvariantCulture) + "m");
-            writer.WriteString("accessType", audience == ShareAudience.Organization ? "organization" : "anyone");
+            writer.WriteString(propertyName: "expiresIn", value: lifetimeMinutes.ToString(CultureInfo.InvariantCulture) + "m");
+            writer.WriteString(propertyName: "accessType", value: audience == ShareAudience.Organization ? "organization" : "anyone");
             if (maximumViews is { } count) writer.WriteNumber("maxViews", count);
             if (allowExternalEmails is { } external) writer.WriteBoolean("allowExternalEmails", external);
             if (emails is not null)
@@ -93,10 +86,38 @@ public static class SharingOperations
             }
             writer.WriteEndObject();
         }
+        var target = ProjectWire.Intent(organizationId, null, resourceId: name, Write);
         return ManagementRequest<CreatedShare>.Create<CreateSharedSecretEvidence>(ManagementDescriptors.SharingOperations.CreateShare,
             static body => ManagementWire.CreateSharedSecret(body!), "/api/v1/shared-secrets",
-            ProjectWire.Intent(organizationId, null, name, Write), Write,
-            (wire, custody) => wire.Body.Created(organizationId, custody));
+            target, Write, (wire, custody) => wire.Body.Created(target, custody));
+    }
+
+    private static void ValidateBounds(ShareAudience audience, int lifetimeMinutes, int? maximumViews)
+    {
+        if (!Enum.IsDefined(audience) || lifetimeMinutes is < 5 or > 43200 || maximumViews is < 1)
+            throw new ArgumentException("Invalid sharing bounds.");
+    }
+
+    private static string[]? CopyEmails(IReadOnlyList<string>? authorizedEmails)
+    {
+        string[]? emails = authorizedEmails?.Take(101).ToArray();
+        if (emails is not null && (emails.Length > 100 || emails.Any(email =>
+            email is null || email.Length > 1024 || !System.Net.Mail.MailAddress.TryCreate(email, out var address) ||
+            address.Address != email)))
+            throw new ArgumentException("Invalid sharing email selectors.");
+        return emails;
+    }
+
+    private static void ValidateMaterial(SecretMaterial value, SecretMaterial? proof)
+    {
+        value.Use(static characters =>
+        {
+            if (characters.Length > 10000) throw new ArgumentException("Sharing material exceeds its input budget.");
+        });
+        proof?.Use(static characters =>
+        {
+            if (characters.Length > 4096) throw new ArgumentException("Sharing material exceeds its input budget.");
+        });
     }
 
     /// <summary>Independently select every sharing input for the host's exact grant.</summary>
@@ -125,11 +146,11 @@ public static class SharingOperations
             ownedProof?.Use(writer, static (characters, w) => w.WriteString("password", characters));
             writer.WriteEndObject();
         }
+        string path = "/api/v1/shared-secrets/" + ManagementJson.Escape(shareId) + "/access";
+        var target = ProjectWire.Intent(organizationId, null, resourceId: shareId, Write);
         return ManagementRequest<SharedValue>.Create<AccessSharedSecretEvidence>(ManagementDescriptors.SharingOperations.AccessShare,
             body => ManagementWire.AccessSharedSecret(shareId, body!),
-            "/api/v1/shared-secrets/" + ManagementJson.Escape(shareId) + "/access",
-            ProjectWire.Intent(organizationId, null, shareId, Write), Write,
-            (wire, custody) => wire.Body.Accessed(organizationId, shareId, custody));
+            path, target, Write, (wire, custody) => wire.Body.Accessed(target, custody));
     }
 
     /// <summary>Builds independent approval intent for exact share access and optional password; construction does not consume a view.</summary>

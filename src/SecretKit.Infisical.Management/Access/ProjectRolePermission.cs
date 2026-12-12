@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Infisical.Management.Internal.Access;
+using static SecretKit.Infisical.Management.ProjectRoleAction;
 
 namespace SecretKit.Infisical.Management;
 
@@ -76,9 +77,9 @@ public enum ProjectRoleAction
     Justification = "This native project role permission describes provider policy, not Code Access Security.")]
 public sealed class ProjectRolePermission
 {
-    private readonly string _subject;
-    private readonly string[] _actions;
-    private readonly bool _scalar;
+    private readonly ProjectRoleSubject _subject;
+    private readonly ProjectRoleAction[] _actions;
+    private readonly RoleActionShape _shape;
     private readonly bool? _inverted;
     private readonly RoleCondition[]? _conditions;
     private readonly RoleSecretTags? _tags;
@@ -88,7 +89,7 @@ public sealed class ProjectRolePermission
     public ProjectRolePermission(ProjectRoleSubject subject, ProjectRoleAction action,
         bool? inverted = null, IReadOnlyList<RoleCondition>? conditions = null, RoleSecretTags? secretTags = null,
         RoleMetadataMatch? metadata = null)
-        : this(subject, [action], inverted, conditions, secretTags, metadata) => _scalar = true;
+        : this(subject, [action], inverted, conditions, secretTags, metadata) => _shape = RoleActionShape.Scalar;
 
     /// <summary>Copies nonempty action selections and conditions; tags and metadata are admitted only for their native subjects.</summary>
     public static ProjectRolePermission WithActions(ProjectRoleSubject subject, IReadOnlyList<ProjectRoleAction> actions,
@@ -100,7 +101,7 @@ public sealed class ProjectRolePermission
         bool? inverted, IReadOnlyList<RoleCondition>? conditions, RoleSecretTags? secretTags,
         RoleMetadataMatch? metadata)
     {
-        _subject = RolePermissionWire.Name(subject);
+        _subject = subject;
         _actions = RolePermissionWire.Actions(actions, ProjectActions(subject));
         RoleConditionField[] fields = Fields(subject);
         if (inverted is not null && fields.Length == 0 && subject is not
@@ -137,57 +138,57 @@ public sealed class ProjectRolePermission
         _ => []
     };
 
-    private static string ProjectActions(ProjectRoleSubject subject) => subject switch
+    private static ProjectRoleAction[] ProjectActions(ProjectRoleSubject subject) => subject switch
     {
-        ProjectRoleSubject.Secrets => "read describeSecret readValue create edit delete",
-        ProjectRoleSubject.DynamicSecrets => "read-root-credential create-root-credential edit-root-credential delete-root-credential lease",
-        ProjectRoleSubject.Identity => "read create edit delete grant-privileges assign-role assign-additional-privileges assume-privileges revoke-auth edit-auth create-token get-token delete-token",
-        ProjectRoleSubject.PkiSubscribers or ProjectRoleSubject.CertificateTemplates => "read create edit delete issue-cert list-certs",
-        ProjectRoleSubject.SecretRotation => "read read-generated-credentials create edit delete rotate-secrets",
-        ProjectRoleSubject.SecretSyncs => "read create edit delete sync-secrets import-secrets remove-secrets",
-        ProjectRoleSubject.PkiSyncs => "read create edit delete sync-certificates import-certificates remove-certificates set-post-sync-command set-health-check-command set-target-host",
-        ProjectRoleSubject.SecretEventSubscriptions => "subscribe-to-creation-events subscribe-to-update-events subscribe-to-deletion-events subscribe-to-import-mutation-events",
-        ProjectRoleSubject.CertificateProfiles => "read create edit delete issue-cert reveal-acme-eab-secret rotate-acme-eab-secret manage-application-attachments",
-        ProjectRoleSubject.CertificateApplication => "read list create",
-        ProjectRoleSubject.CertificateAuthorities => "read create edit delete issue-ca-certificate sign-intermediate",
-        ProjectRoleSubject.Certificates => "read create edit delete read-private-key import",
-        ProjectRoleSubject.SecretRollback or ProjectRoleSubject.ApprovalRequests => "read create",
-        ProjectRoleSubject.Member => "read create edit delete grant-privileges assign-role assign-additional-privileges assume-privileges",
-        ProjectRoleSubject.Groups => "read create edit delete grant-privileges assign-role",
-        ProjectRoleSubject.AuditLogs => "read edit",
-        ProjectRoleSubject.Insights => "read generate-report delete-report",
-        ProjectRoleSubject.PkiDiscovery => "read create edit delete run-scan",
-        ProjectRoleSubject.PkiCertificateInstallations => "read edit delete",
-        ProjectRoleSubject.CodeSigners => "read create edit delete sign",
-        ProjectRoleSubject.Workspace => "edit delete",
-        ProjectRoleSubject.Kms => "edit",
-        ProjectRoleSubject.Cmek => "read create edit delete encrypt decrypt sign verify generate-mac verify-mac rotate export-private-key",
-        ProjectRoleSubject.Kmip => "create-clients update-clients delete-clients read-clients generate-client-certificates",
-        ProjectRoleSubject.Commits => "read perform-rollback",
-        ProjectRoleSubject.SecretScanningDataSources => "read-data-sources create-data-sources edit-data-sources delete-data-sources trigger-data-source-scans read-data-source-scans read-data-source-resources",
-        ProjectRoleSubject.SecretScanningFindings => "read-findings update-findings",
-        ProjectRoleSubject.SecretScanningConfigs => "read-configs update-configs",
-        ProjectRoleSubject.AppConnections => "read-app-connections create-app-connections edit-app-connections delete-app-connections connect-app-connections rotate-credentials",
-        ProjectRoleSubject.HsmConnectors => "read-hsm-connectors create-hsm-connectors edit-hsm-connectors delete-hsm-connectors test-hsm-connectors attach-hsm-connectors",
-        ProjectRoleSubject.HoneyTokens => "read read-credentials create edit reset revoke",
-        ProjectRoleSubject.ProxiedServices => "read create edit delete proxy report-usage",
-        ProjectRoleSubject.AgentVaultAccessBundles => "read create edit delete manage-members",
-        ProjectRoleSubject.AgentVaultSessions => "read create revoke",
-        ProjectRoleSubject.AgentVaultProxies => "read create edit delete issue-token revoke",
-        ProjectRoleSubject.ApprovalRequestGrants => "read revoke",
-        ProjectRoleSubject.SecretApprovalRequest => "read",
-        ProjectRoleSubject.ProjectFolderGrant => "read-grant create-grant revoke-grant",
+        ProjectRoleSubject.Secrets => [Read, DescribeSecret, ReadValue, Create, Edit, Delete],
+        ProjectRoleSubject.DynamicSecrets => [ReadRootCredential, CreateRootCredential, EditRootCredential, DeleteRootCredential, Lease],
+        ProjectRoleSubject.Identity => [Read, Create, Edit, Delete, GrantPrivileges, AssignRole, AssignAdditionalPrivileges, AssumePrivileges, RevokeAuth, EditAuth, CreateToken, GetToken, DeleteToken],
+        ProjectRoleSubject.PkiSubscribers or ProjectRoleSubject.CertificateTemplates => [Read, Create, Edit, Delete, IssueCert, ListCerts],
+        ProjectRoleSubject.SecretRotation => [Read, ReadGeneratedCredentials, Create, Edit, Delete, RotateSecrets],
+        ProjectRoleSubject.SecretSyncs => [Read, Create, Edit, Delete, SyncSecrets, ImportSecrets, RemoveSecrets],
+        ProjectRoleSubject.PkiSyncs => [Read, Create, Edit, Delete, SyncCertificates, ImportCertificates, RemoveCertificates, SetPostSyncCommand, SetHealthCheckCommand, SetTargetHost],
+        ProjectRoleSubject.SecretEventSubscriptions => [SubscribeToCreationEvents, SubscribeToUpdateEvents, SubscribeToDeletionEvents, SubscribeToImportMutationEvents],
+        ProjectRoleSubject.CertificateProfiles => [Read, Create, Edit, Delete, IssueCert, RevealAcmeEabSecret, RotateAcmeEabSecret, ManageApplicationAttachments],
+        ProjectRoleSubject.CertificateApplication => [Read, List, Create],
+        ProjectRoleSubject.CertificateAuthorities => [Read, Create, Edit, Delete, IssueCaCertificate, SignIntermediate],
+        ProjectRoleSubject.Certificates => [Read, Create, Edit, Delete, ReadPrivateKey, Import],
+        ProjectRoleSubject.SecretRollback or ProjectRoleSubject.ApprovalRequests => [Read, Create],
+        ProjectRoleSubject.Member => [Read, Create, Edit, Delete, GrantPrivileges, AssignRole, AssignAdditionalPrivileges, AssumePrivileges],
+        ProjectRoleSubject.Groups => [Read, Create, Edit, Delete, GrantPrivileges, AssignRole],
+        ProjectRoleSubject.AuditLogs => [Read, Edit],
+        ProjectRoleSubject.Insights => [Read, GenerateReport, DeleteReport],
+        ProjectRoleSubject.PkiDiscovery => [Read, Create, Edit, Delete, RunScan],
+        ProjectRoleSubject.PkiCertificateInstallations => [Read, Edit, Delete],
+        ProjectRoleSubject.CodeSigners => [Read, Create, Edit, Delete, Sign],
+        ProjectRoleSubject.Workspace => [Edit, Delete],
+        ProjectRoleSubject.Kms => [Edit],
+        ProjectRoleSubject.Cmek => [Read, Create, Edit, Delete, Encrypt, Decrypt, Sign, Verify, GenerateMac, VerifyMac, Rotate, ExportPrivateKey],
+        ProjectRoleSubject.Kmip => [CreateClients, UpdateClients, DeleteClients, ReadClients, GenerateClientCertificates],
+        ProjectRoleSubject.Commits => [Read, PerformRollback],
+        ProjectRoleSubject.SecretScanningDataSources => [ReadDataSources, CreateDataSources, EditDataSources, DeleteDataSources, TriggerDataSourceScans, ReadDataSourceScans, ReadDataSourceResources],
+        ProjectRoleSubject.SecretScanningFindings => [ReadFindings, UpdateFindings],
+        ProjectRoleSubject.SecretScanningConfigs => [ReadConfigs, UpdateConfigs],
+        ProjectRoleSubject.AppConnections => [ReadAppConnections, CreateAppConnections, EditAppConnections, DeleteAppConnections, ConnectAppConnections, RotateCredentials],
+        ProjectRoleSubject.HsmConnectors => [ReadHsmConnectors, CreateHsmConnectors, EditHsmConnectors, DeleteHsmConnectors, TestHsmConnectors, AttachHsmConnectors],
+        ProjectRoleSubject.HoneyTokens => [Read, ReadCredentials, Create, Edit, Reset, Revoke],
+        ProjectRoleSubject.ProxiedServices => [Read, Create, Edit, Delete, Proxy, ReportUsage],
+        ProjectRoleSubject.AgentVaultAccessBundles => [Read, Create, Edit, Delete, ManageMembers],
+        ProjectRoleSubject.AgentVaultSessions => [Read, Create, Revoke],
+        ProjectRoleSubject.AgentVaultProxies => [Read, Create, Edit, Delete, IssueToken, Revoke],
+        ProjectRoleSubject.ApprovalRequestGrants => [Read, Revoke],
+        ProjectRoleSubject.SecretApprovalRequest => [Read],
+        ProjectRoleSubject.ProjectFolderGrant => [ReadGrant, CreateGrant, RevokeGrant],
         ProjectRoleSubject.SecretFolders or ProjectRoleSubject.SecretImports or ProjectRoleSubject.CertificatePolicies or
         ProjectRoleSubject.SecretApproval or ProjectRoleSubject.Role or ProjectRoleSubject.Integrations or
         ProjectRoleSubject.Webhooks or ProjectRoleSubject.ServiceTokens or ProjectRoleSubject.Settings or
         ProjectRoleSubject.SecretValidationRules or ProjectRoleSubject.Environments or ProjectRoleSubject.Tags or
         ProjectRoleSubject.IpAllowlist or ProjectRoleSubject.PkiAlerts or ProjectRoleSubject.PkiCollections or
-        ProjectRoleSubject.CertificateInventoryViews => "read create edit delete",
+        ProjectRoleSubject.CertificateInventoryViews => [Read, Create, Edit, Delete],
         _ => throw new ArgumentOutOfRangeException(nameof(subject))
     };
 
     internal void Write(Utf8JsonWriter writer) =>
-        RolePermissionWire.Write(writer, _subject, _actions, _scalar, _inverted, _conditions, _tags, _metadata);
+        RolePermissionWire.Write(writer, _subject, _actions, _shape, _inverted, _conditions, _tags, _metadata);
     /// <summary>Returns a marker without project permission conditions.</summary>
     public override string ToString() => "[ProjectRolePermission]";
 }

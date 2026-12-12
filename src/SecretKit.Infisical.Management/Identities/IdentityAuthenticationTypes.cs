@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -13,17 +15,30 @@ namespace SecretKit.Infisical.Management;
 /// <summary>Native IP or CIDR input; never a free-form policy document.</summary>
 public sealed class IdentityTrustedIp
 {
-    /// <summary>Validates a literal IPv4/IPv6 address or CIDR prefix without resolving hostnames.</summary>
+    /// <summary>Validates dotted-decimal IPv4 or unscoped IPv6 with an optional decimal CIDR prefix.</summary>
     public IdentityTrustedIp(string ipAddress)
     {
         ManagementJson.Text(ipAddress, 128);
-        string[] parts = ipAddress.Split('/');
-        if (parts.Length is < 1 or > 2 || !IPAddress.TryParse(parts[0], out var address) ||
-            parts.Length == 2 && (!int.TryParse(parts[1], out int prefix) || prefix < 0 ||
-                prefix > (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 32 : 128)))
+        int slash = ipAddress.IndexOf('/');
+        ReadOnlySpan<char> literal = slash < 0 ? ipAddress : ipAddress.AsSpan(start: 0, length: slash);
+        if (!IPAddress.TryParse(literal, out var address) || !IsLiteral(literal, address) ||
+            slash >= 0 && (!int.TryParse(ipAddress.AsSpan(slash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out int prefix) ||
+                prefix > (address.AddressFamily == AddressFamily.InterNetwork ? 32 : 128)))
             throw new ArgumentException("Invalid trusted IP or CIDR.");
         IpAddress = ipAddress;
     }
+
+    private static bool IsLiteral(ReadOnlySpan<char> literal, IPAddress address)
+    {
+        // TryParse also accepts legacy IPv4 numbers, bracketed IPv6 and interface scopes.
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+            return literal.SequenceEqual(address.ToString());
+        if (literal.ContainsAny("[]%")) return false;
+        // Check an embedded IPv4 suffix independently so IPv6 case and compression remain unrestricted.
+        return !literal.Contains('.') ||
+            literal[(literal.LastIndexOf(':') + 1)..].SequenceEqual(address.MapToIPv4().ToString());
+    }
+
     /// <summary>Gets the protected native IP or CIDR input.</summary>
     [JsonIgnore] public string IpAddress { get; }
     /// <summary>Returns a marker without network selectors.</summary>
@@ -37,8 +52,8 @@ public sealed class TokenAuthConfigurationInput
     public TokenAuthConfigurationInput(int? accessTokenTTL = null, int? accessTokenMaxTTL = null,
         long? accessTokenNumUsesLimit = null, IEnumerable<IdentityTrustedIp>? accessTokenTrustedIps = null)
     {
-        AuthenticationJson.Number(accessTokenTTL, 0, 315360000);
-        AuthenticationJson.Number(accessTokenMaxTTL, 0, 315360000);
+        AuthenticationJson.Number(accessTokenTTL, minimum: 0, maximum: 315360000);
+        AuthenticationJson.Number(accessTokenMaxTTL, minimum: 0, maximum: 315360000);
         if (accessTokenNumUsesLimit < 0) throw new ArgumentException("Invalid use limit.");
         AccessTokenTTL = accessTokenTTL;
         AccessTokenMaxTTL = accessTokenMaxTTL;
@@ -76,10 +91,10 @@ public sealed class UniversalAuthConfigurationInput
         double? lockoutCounterResetSeconds = null)
     {
         Policy = new(accessTokenTTL, accessTokenMaxTTL, accessTokenNumUsesLimit, accessTokenTrustedIps);
-        AuthenticationJson.Number(accessTokenPeriod, 0, int.MaxValue);
-        AuthenticationJson.Number(lockoutThreshold, 1, 30);
-        AuthenticationJson.Number(lockoutDurationSeconds, 30, 86400);
-        AuthenticationJson.Number(lockoutCounterResetSeconds, 5, 3600);
+        AuthenticationJson.Number(accessTokenPeriod, minimum: 0, maximum: int.MaxValue);
+        AuthenticationJson.Number(lockoutThreshold, minimum: 1, maximum: 30);
+        AuthenticationJson.Number(lockoutDurationSeconds, minimum: 30, maximum: 86400);
+        AuthenticationJson.Number(lockoutCounterResetSeconds, minimum: 5, maximum: 3600);
         AccessTokenPeriod = accessTokenPeriod;
         ClientSecretTrustedIps = AuthenticationJson.CopyIps(clientSecretTrustedIps);
         LockoutEnabled = lockoutEnabled;
@@ -263,9 +278,7 @@ public sealed class TokenAuthToken
     {
         var scan = reader;
         reader.Skip();
-        if (scan.TokenType != JsonTokenType.StartObject || !scan.Read() ||
-            scan.TokenType != JsonTokenType.PropertyName || !scan.ValueTextEquals(envelope) ||
-            !scan.Read() || scan.TokenType != JsonTokenType.StartArray) return null;
+        if (!CloudAuthJson.OpenEnvelope(ref scan, envelope, JsonTokenType.StartArray)) return null;
         var rows = new List<RejectedRow>();
         var metadata = (JsonTypeInfo<CreateTokenAuthTokenResultTokenData>)options.GetTypeInfo(typeof(CreateTokenAuthTokenResultTokenData));
         while (scan.Read() && scan.TokenType != JsonTokenType.EndArray)
@@ -273,19 +286,21 @@ public sealed class TokenAuthToken
             if (rows.Count == 1000) return null;
             var candidate = scan;
             string? id = AuthenticationJson.RowCoordinate(ref scan, "identityId", members);
-            bool valid = false;
-            if (id is not null)
-            {
-                try
-                {
-                    var row = JsonSerializer.Deserialize(ref candidate, metadata);
-                    if (row is not null) { _ = new TokenAuthToken(row); valid = true; }
-                }
-                catch (Exception ex) when (ex is JsonException or ManagementContractException) { }
-            }
-            rows.Add(new(id, valid));
+            rows.Add(new(id, id is not null && AdmitsToken(candidate, metadata)));
         }
         return scan.Read() && scan.TokenType == JsonTokenType.EndObject ? rows.ToArray() : null;
+    }
+
+    private static bool AdmitsToken(Utf8JsonReader reader, JsonTypeInfo<CreateTokenAuthTokenResultTokenData> metadata)
+    {
+        try
+        {
+            var row = JsonSerializer.Deserialize(ref reader, metadata);
+            if (row is null) return false;
+            _ = new TokenAuthToken(row);
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or ManagementContractException) { return false; }
     }
 
     internal TokenAuthToken(CreateTokenAuthTokenResultTokenData value, string? identityId = null, string? tokenId = null)

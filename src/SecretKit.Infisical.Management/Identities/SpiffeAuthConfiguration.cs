@@ -18,7 +18,7 @@ public sealed class SpiffeTrustBundleInput : IDisposable
         long? refreshHintSeconds)
     {
         ExternalAuthJson.Secret(bundle, 1);
-        if (endpointUrl is not null) WorkloadAuthJson.Uri(endpointUrl);
+        if (endpointUrl is not null) ValidateEndpoint(endpointUrl);
         ExternalAuthJson.Secret(caCert);
         if (refreshHintSeconds < 0) throw new ArgumentException("Invalid bundle refresh hint.");
         EndpointUrl = endpointUrl;
@@ -31,15 +31,26 @@ public sealed class SpiffeTrustBundleInput : IDisposable
     public static SpiffeTrustBundleInput Static(SecretMaterial bundle)
     {
         ArgumentNullException.ThrowIfNull(bundle);
-        return new(bundle, null, null, null);
+        return new(bundle, endpointUrl: null, caCert: null, refreshHintSeconds: null);
     }
-    /// <summary>Selects a provider bundle endpoint and copies optional CA material; performs no bundle acquisition.</summary>
+    /// <summary>Selects an absolute HTTPS endpoint without user information or a fragment and copies optional CA material.</summary>
     public static SpiffeTrustBundleInput HttpsWebBundle(string endpointUrl, SecretMaterial? caCert = null,
         long? refreshHintSeconds = null)
     {
         ArgumentNullException.ThrowIfNull(endpointUrl);
         return new(null, endpointUrl, caCert, refreshHintSeconds);
     }
+
+    private static void ValidateEndpoint(string endpointUrl)
+    {
+        WorkloadAuthJson.Text(endpointUrl);
+        if (!Uri.TryCreate(endpointUrl, UriKind.Absolute, out var endpoint) ||
+            endpoint.Scheme != Uri.UriSchemeHttps || endpoint.Host.Length == 0 || !endpoint.IsWellFormedOriginalString() ||
+            endpoint.UserInfo.Length != 0 || endpointUrl.StartsWith("https://@", StringComparison.OrdinalIgnoreCase) ||
+            endpointUrl.Contains('#') || endpointUrl.Any(char.IsWhiteSpace))
+            throw new ArgumentException("Invalid SPIFFE HTTPS bundle endpoint.");
+    }
+
     /// <summary>Gets the selected distribution endpoint, or null for a static bundle.</summary>
     [JsonIgnore] public string? EndpointUrl { get; }
     /// <summary>Gets refresh hint seconds, or null when omitted; starts no SDK timer.</summary>
@@ -58,9 +69,9 @@ public sealed class SpiffeTrustBundleInput : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             writer.WriteStartObject("trustBundleDistribution");
-            writer.WriteString("profile", EndpointUrl is null ? "static" : "https_web_bundle");
+            writer.WriteString(propertyName: "profile", value: EndpointUrl is null ? "static" : "https_web_bundle");
             WorkloadAuthJson.WriteSecret(writer, "bundle", _bundle);
-            WorkloadAuthJson.String(writer, "endpointUrl", EndpointUrl);
+            WorkloadAuthJson.String(writer, field: "endpointUrl", value: EndpointUrl);
             WorkloadAuthJson.WriteSecret(writer, "caCert", _caCert);
             if (RefreshHintSeconds is { } hint) writer.WriteNumber("refreshHintSeconds", hint);
             writer.WriteEndObject();
@@ -123,9 +134,9 @@ public sealed class SpiffeAuthConfigurationInput : IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            WorkloadAuthJson.String(writer, "trustDomain", TrustDomain);
-            WorkloadAuthJson.String(writer, "allowedSpiffeIds", AllowedSpiffeIds);
-            WorkloadAuthJson.String(writer, "allowedAudiences", AllowedAudiences);
+            WorkloadAuthJson.String(writer, field: "trustDomain", value: TrustDomain);
+            WorkloadAuthJson.String(writer, field: "allowedSpiffeIds", value: AllowedSpiffeIds);
+            WorkloadAuthJson.String(writer, field: "allowedAudiences", value: AllowedAudiences);
             _distribution?.Write(writer);
             Policy.Write(writer);
         }

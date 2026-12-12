@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SecretKit.Infisical.Management.Internal.Access;
 using SecretKit.Infisical.Management.Internal.Gateways;
 using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
@@ -15,14 +16,14 @@ public static class ProxiedServiceAdministrationOperations
     public static ManagementRequest<ProxiedServiceList> List(string organizationId, string projectId,
         string environment, string? secretPath = null) =>
         ManagementRequest<ProxiedServiceList>.Create<ListProxiedServicesEvidence>(ManagementDescriptors.ProxiedServiceAdministrationOperations.List,
-            _ => ManagementWire.ListProxiedServices(projectId, environment, secretPath), Path + Query(projectId, environment, secretPath),
+            _ => ManagementWire.ListProxiedServices(projectId, environment, secretPath), Path + Query(project: projectId, environment, secretPath),
             ListTarget(organizationId, projectId, environment, secretPath), null, static (wire, custody) => Publish(new ProxiedServiceList(wire.Body), custody));
 
     /// <summary>Builds independent list approval intent; null path omits filtering and differs from empty path.</summary>
     public static ManagementTarget ListTarget(string organizationId, string projectId, string environment, string? secretPath = null)
     {
-        Query(projectId, environment, secretPath);
-        return GatewayJson.BodyTarget(organizationId, projectId, environment, writer => WriteSelection(writer, environment, secretPath));
+        Query(project: projectId, environment, secretPath);
+        return GatewayJson.BodyTarget(org: organizationId, project: projectId, resource: environment, writer => WriteSelection(writer, environment, secretPath));
     }
 
     /// <summary>Builds proxy configuration creation; does not start proxy traffic or acquire backend credentials.</summary>
@@ -31,22 +32,24 @@ public static class ProxiedServiceAdministrationOperations
         ArgumentNullException.ThrowIfNull(creation);
         return ManagementRequest<ProxiedServiceSummary>.Create<CreateProxiedServiceEvidence>(ManagementDescriptors.ProxiedServiceAdministrationOperations.Create,
             static body => ManagementWire.CreateProxiedService(body!), Path, CreationTarget(organizationId, creation),
-            creation.Write, (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required, true, false, name: creation.Name), custody));
+            creation.Write, (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required,
+                ProxiedServiceProjection.CreatedOrUpdated, name: creation.Name), custody));
     }
 
     /// <summary>Builds independent approval for the complete copied proxy creation body.</summary>
     public static ManagementTarget CreationTarget(string organizationId, ProxiedServiceCreation creation)
     {
         ArgumentNullException.ThrowIfNull(creation);
-        return GatewayJson.BodyTarget(organizationId, creation.ProjectId, creation.Name, creation.Write);
+        return GatewayJson.BodyTarget(org: organizationId, project: creation.ProjectId, resource: creation.Name, creation.Write);
     }
 
     /// <summary>Builds exact proxy configuration inspection; dispose returned placeholder material after use.</summary>
     public static ManagementRequest<ProxiedServiceSummary> Get(string organizationId, string projectId, string serviceId) =>
         ManagementRequest<ProxiedServiceSummary>.Create<GetProxiedServiceEvidence>(ManagementDescriptors.ProxiedServiceAdministrationOperations.Get,
             _ => ManagementWire.GetProxiedService(serviceId), ServicePath(serviceId),
-            new(organizationId, projectId, serviceId), null,
-            (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required, true, true, serviceId), custody));
+            new(organizationId, projectId: new ProjectId(projectId).Value, resourceId: serviceId), null,
+            (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required,
+                ProxiedServiceProjection.Read, serviceId), custody));
 
     /// <summary>Known PATCH inputs/results; nested replacement, merge, persistence and backend effects remain unverified.</summary>
     public static ManagementRequest<ProxiedServiceSummary> Update(string organizationId, string projectId,
@@ -56,7 +59,8 @@ public static class ProxiedServiceAdministrationOperations
         return ManagementRequest<ProxiedServiceSummary>.Create<UpdateProxiedServiceEvidence>(ManagementDescriptors.ProxiedServiceAdministrationOperations.Update,
             body => ManagementWire.UpdateProxiedService(serviceId, body!), ServicePath(serviceId),
             UpdateTarget(organizationId, projectId, serviceId, update), update.Write,
-            (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required, true, false, serviceId), custody));
+            (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required,
+                ProxiedServiceProjection.CreatedOrUpdated, serviceId), custody));
     }
 
     /// <summary>Builds independent approval for the selected service UUID and complete patch body.</summary>
@@ -64,31 +68,33 @@ public static class ProxiedServiceAdministrationOperations
     {
         ArgumentNullException.ThrowIfNull(update);
         GatewayJson.UuidInput(serviceId);
-        return GatewayJson.BodyTarget(organizationId, projectId, serviceId, update.Write);
+        return GatewayJson.BodyTarget(org: organizationId, project: new ProjectId(projectId).Value, resource: serviceId, update.Write);
     }
 
     /// <summary>Builds proxy configuration deletion; deletion metadata omits credentials and does not attest backend cleanup.</summary>
     public static ManagementRequest<ProxiedServiceSummary> Delete(string organizationId, string projectId, string serviceId) =>
         ManagementRequest<ProxiedServiceSummary>.Create<DeleteProxiedServiceEvidence>(ManagementDescriptors.ProxiedServiceAdministrationOperations.Delete,
             _ => ManagementWire.DeleteProxiedService(serviceId), ServicePath(serviceId),
-            new(organizationId, projectId, serviceId), null,
-            (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required, false, false, serviceId), custody));
+            new(organizationId, projectId: new ProjectId(projectId).Value, resourceId: serviceId), null,
+            (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required,
+                ProxiedServiceProjection.Deleted, serviceId), custody));
 
     /// <summary>Builds name-based proxy configuration lookup under exact native scope.</summary>
     public static ManagementRequest<ProxiedServiceSummary> GetByName(string organizationId, string projectId,
         string environment, string name, string? secretPath = null) =>
         ManagementRequest<ProxiedServiceSummary>.Create<GetProxiedServiceBySlugEvidence>(ManagementDescriptors.ProxiedServiceAdministrationOperations.GetByName,
             _ => ManagementWire.GetProxiedServiceBySlug(name, projectId, environment, secretPath),
-            Path + "/slug/" + Uri.EscapeDataString(Name(name)) + Query(projectId, environment, secretPath),
+            Path + "/slug/" + Uri.EscapeDataString(Name(name)) + Query(project: projectId, environment, secretPath),
             NameTarget(organizationId, projectId, environment, name, secretPath), null,
-            (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required, true, true, name: name), custody));
+            (wire, custody) => Publish(new ProxiedServiceSummary(wire.Body.Service.Required,
+                ProxiedServiceProjection.Read, name: name), custody));
 
     /// <summary>Builds independent name-lookup approval preserving optional path omission.</summary>
     public static ManagementTarget NameTarget(string organizationId, string projectId, string environment, string name, string? secretPath = null)
     {
         Name(name);
-        Query(projectId, environment, secretPath);
-        return GatewayJson.BodyTarget(organizationId, projectId, name, writer => WriteSelection(writer, environment, secretPath));
+        Query(project: projectId, environment, secretPath);
+        return GatewayJson.BodyTarget(org: organizationId, project: projectId, resource: name, writer => WriteSelection(writer, environment, secretPath));
     }
 
     // Every retained placeholder belongs to the completed response; the request scope
@@ -102,15 +108,15 @@ public static class ProxiedServiceAdministrationOperations
     private static void WriteSelection(Utf8JsonWriter writer, string environment, string? secretPath)
     {
         writer.WriteStartObject();
-        writer.WriteString("environment", environment);
-        if (secretPath is not null) writer.WriteString("secretPath", secretPath);
+        writer.WriteString(propertyName: "environment", value: environment);
+        if (secretPath is not null) writer.WriteString(propertyName: "secretPath", value: secretPath);
         writer.WriteEndObject();
     }
 
     private static string Name(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        GatewayJson.InputText(name, 64, 1);
+        GatewayJson.InputText(name, maximum: 64, minimum: 1);
         return name;
     }
 
@@ -124,7 +130,8 @@ public static class ProxiedServiceAdministrationOperations
     {
         ManagementJson.Text(project);
         ManagementJson.Text(environment);
-        GatewayJson.InputText(secretPath, 16384);
+        if (secretPath is not null && (secretPath.Length > 16384 || !ManagementJson.IsValidText(secretPath)))
+            throw new ArgumentException("Invalid protected proxy path.", nameof(secretPath));
         return "?projectId=" + Uri.EscapeDataString(project) + "&environment=" + Uri.EscapeDataString(environment) +
             (secretPath is null ? "" : "&secretPath=" + Uri.EscapeDataString(secretPath));
     }

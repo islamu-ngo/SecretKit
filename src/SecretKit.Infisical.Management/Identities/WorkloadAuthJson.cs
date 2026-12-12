@@ -35,7 +35,7 @@ internal static class WorkloadAuthJson
     }
     internal static void Uuid(WorkloadAuthNullableText? value)
     {
-        if (value?.Value is { } text && !Guid.TryParseExact(text, "D", out _))
+        if (value?.Value is { } text && !WireUuidFormat.IsValid(text))
             throw new ArgumentException("Invalid workload configuration UUID.");
     }
     internal static IReadOnlyList<string>? Strings(IEnumerable<string>? values, bool nonempty)
@@ -63,11 +63,11 @@ internal static class WorkloadAuthJson
     }
     internal static void String(Utf8JsonWriter writer, string field, string? value)
     {
-        if (value is not null) writer.WriteString(field, value);
+        if (value is not null) writer.WriteString(propertyName: field, value);
     }
     internal static void Nullable(Utf8JsonWriter writer, string field, WorkloadAuthNullableText? value)
     {
-        if (value is not null) writer.WriteString(field, value.Value);
+        if (value is not null) writer.WriteString(propertyName: field, value.Value);
     }
     internal static void Strings(Utf8JsonWriter writer, string field, IReadOnlyList<string>? values)
     {
@@ -80,7 +80,7 @@ internal static class WorkloadAuthJson
     {
         if (values is null) return;
         writer.WriteStartObject(field);
-        foreach (var pair in values) writer.WriteString(pair.Key, pair.Value);
+        foreach (var pair in values) writer.WriteString(propertyName: pair.Key, pair.Value);
         writer.WriteEndObject();
     }
     internal static ManagementNumber? Number(JsonElement value, string field)

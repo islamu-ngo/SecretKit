@@ -31,15 +31,15 @@ public sealed class ProjectTemplateEnvironment
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
-        writer.WriteString("name", Name);
-        writer.WriteString("slug", Slug);
+        writer.WriteString(propertyName: "name", value: Name);
+        writer.WriteString(propertyName: "slug", value: Slug);
         writer.WriteNumber("position", Position);
         writer.WriteEndObject();
     }
     internal ProjectTemplateEnvironment(ListProjectTemplatesResultProjectTemplatesItemEnvironmentsItem row)
     {
         Name = ProjectTemplateWire.Returned(row.Name, nonempty: true);
-        Slug = ProjectTemplateWire.Returned(row.Slug, 64, true);
+        Slug = ProjectTemplateWire.Returned(row.Slug, 64, nonempty: true);
         Position = row.Position.FiniteDouble();
         if (Position < 1) throw new ManagementContractException(SecretErrorCode.Unknown);
     }

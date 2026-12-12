@@ -49,7 +49,7 @@ public sealed class ProjectConnectionEnvironment
 {
     internal ProjectConnectionEnvironment(ListProjectIntegrationsPublicRowEnvironment row, string environmentId)
     {
-        GroupText.Compare(row.Id, environmentId);
+        GroupText.Compare(actual: row.Id, expected: environmentId);
         Id = CloudAuthJson.Text(row.Id);
         Name = CloudAuthJson.Text(row.Name);
         Slug = CloudAuthJson.Text(row.Slug);
@@ -159,7 +159,8 @@ public static class ProjectConnectionOperations
         ManagementRequest<ManagementPage<ProjectConnectionAuthorization>>.Create<ListProjectIntegrationAuthorizationsEvidence>(ManagementDescriptors.ProjectConnectionOperations.ListAuthorizations,
             _ => ManagementWire.ListProjectIntegrationAuthorizations(projectId),
             ProjectOperations.ProjectPath(projectId) + "/authorizations", new(organizationId, projectId), null,
-            (wire, _) => wire.Rows.Page(new(Project: projectId), static row => new ProjectConnectionAuthorization(row)));
+            (wire, _) => wire.Rows.Page(new() { Project = new(projectId) },
+                static row => new ProjectConnectionAuthorization(row)));
 
     /// <summary>Builds bounded unpaged integration metadata inventory; returned rows do not attest scope or delivery.</summary>
     public static ManagementRequest<ManagementPage<ProjectConnectionIntegration>> ListIntegrations(

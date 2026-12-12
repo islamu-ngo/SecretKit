@@ -61,14 +61,14 @@ public sealed class JwtAuthConfigurationInput
     }
     internal void Write(Utf8JsonWriter writer)
     {
-        writer.WriteString("configurationType", ConfigurationType == JwtAuthConfigurationType.Jwks ? "jwks" : "static");
-        WorkloadAuthJson.String(writer, "jwksUrl", JwksUrl);
-        WorkloadAuthJson.String(writer, "jwksCaCert", JwksCaCert);
+        writer.WriteString(propertyName: "configurationType", value: ConfigurationType == JwtAuthConfigurationType.Jwks ? "jwks" : "static");
+        WorkloadAuthJson.String(writer, field: "jwksUrl", value: JwksUrl);
+        WorkloadAuthJson.String(writer, field: "jwksCaCert", value: JwksCaCert);
         WorkloadAuthJson.Strings(writer, "publicKeys", PublicKeys);
         WorkloadAuthJson.Map(writer, "boundClaims", BoundClaims);
-        WorkloadAuthJson.String(writer, "boundIssuer", BoundIssuer);
-        WorkloadAuthJson.String(writer, "boundAudiences", BoundAudiences);
-        WorkloadAuthJson.String(writer, "boundSubject", BoundSubject);
+        WorkloadAuthJson.String(writer, field: "boundIssuer", value: BoundIssuer);
+        WorkloadAuthJson.String(writer, field: "boundAudiences", value: BoundAudiences);
+        WorkloadAuthJson.String(writer, field: "boundSubject", value: BoundSubject);
         Policy.Write(writer);
     }
     /// <summary>Returns a marker without JWT settings.</summary>

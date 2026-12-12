@@ -18,7 +18,7 @@ public sealed class TlsAuthSubjectAltNames
     public static TlsAuthSubjectAltNames FromValues(IEnumerable<string> values)
     {
         ArgumentNullException.ThrowIfNull(values);
-        return new(WorkloadAuthJson.Strings(values, true));
+        return new(WorkloadAuthJson.Strings(values, nonempty: true));
     }
     /// <summary>Returns a marker without subject alternative names.</summary>
     public override string ToString() => "[TlsAuthSubjectAltNames]";
@@ -35,7 +35,7 @@ public sealed class TlsCertAuthConfigurationInput : IDisposable
         WorkloadAuthNullableText? allowedCommonNames = null, TlsAuthSubjectAltNames? allowedSubjectAltNames = null,
         bool? verifyClientCertificateChain = null, WorkloadAuthTokenPolicy? policy = null)
     {
-        ExternalAuthJson.Secret(caCertificate, 1, 10240);
+        ExternalAuthJson.Secret(caCertificate, minimum: 1, maximum: 10240);
         ExternalAuthJson.Text(allowedCommonNames?.Value, 1);
         AllowedCommonNames = allowedCommonNames;
         AllowedSubjectAltNames = allowedSubjectAltNames;
@@ -105,11 +105,7 @@ public sealed class TlsCertAuthConfiguration : WorkloadAuthConfiguration, IDispo
             CloudAuthJson.TrustedIps(value.AccessTokenTrustedIps))
     {
         AllowedCommonNames = CloudAuthJson.NullableText(value.AllowedCommonNames);
-        var names = value.AllowedSubjectAltNames;
-        if (names is not null && (names.Length > 100 || names.Any(name => name is null || name.Length > 16384)))
-            throw new ManagementContractException(SecretErrorCode.Unknown);
-        AllowedSubjectAltNames = names is null ? ProjectField<IReadOnlyList<string>>.Null() :
-            ProjectField<IReadOnlyList<string>>.Present(Array.AsReadOnly(names));
+        AllowedSubjectAltNames = ReadNames(value.AllowedSubjectAltNames);
         VerifyClientCertificateChain = value.VerifyClientCertificateChain.HasValue ? value.VerifyClientCertificateChain.Value : null;
         CaCertificate = certificate is null ? null : ExternalAuthJson.BoundedMaterial(certificate);
         var encrypted = value.EncryptedCaCertificate.Material;
@@ -117,6 +113,14 @@ public sealed class TlsCertAuthConfiguration : WorkloadAuthConfiguration, IDispo
         if (encrypted is not null) scope.Transfer(encrypted);
         if (certificate is not null) scope.Transfer(certificate);
     }
+    private static ProjectField<IReadOnlyList<string>> ReadNames(string[]? names)
+    {
+        if (names is null) return ProjectField<IReadOnlyList<string>>.Null();
+        if (names.Length > 100 || names.Any(name => name is null || name.Length > 16384))
+            throw new ManagementContractException(SecretErrorCode.Unknown);
+        return ProjectField<IReadOnlyList<string>>.Present(Array.AsReadOnly(names));
+    }
+
     /// <summary>Gets returned common-name presence, retaining explicit null.</summary>
     [JsonIgnore] public ProjectField<string> AllowedCommonNames { get; }
     /// <summary>Gets returned SAN presence; explicit null differs from an empty array.</summary>

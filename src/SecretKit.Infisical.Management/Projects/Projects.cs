@@ -208,31 +208,26 @@ public static class ProjectOperations
         ProjectType? type = ProjectType.SecretManager, bool? includeRoles = false)
     {
         string? typeName = type is { } selected ? ProjectWire.TypeName(selected) : null;
-        string path = "/api/v1/projects";
-        if (typeName is not null) path += "?type=" + typeName;
-        if (includeRoles is { } roles) path += (typeName is null ? "?" : "&") + "includeRoles=" + (roles ? "true" : "false");
+        string path = ProjectWire.InventoryPath(typeName, includeRoles);
         return ManagementRequest<ManagementPage<ProjectSummary>>.Create<ListProjectsEvidence>(ManagementDescriptors.ProjectOperations.ListProjects,
-            _ => ManagementWire.ListProjects(typeName, includeRoles is { } selectedRoles ? selectedRoles ? "true" : "false" : null, null, null), path,
-            ProjectListTarget(organizationId, type, includeRoles), null, (wire, _) => wire.Rows.Page(new(Organization: organizationId, Type: typeName), static row => new ProjectSummary(row)));
+            _ => ManagementWire.ListProjects(type: typeName, includeRoles: includeRoles is { } selectedRoles ? selectedRoles ? "true" : "false" : null, limit: null, offset: null), path,
+            ProjectListTarget(organizationId, type, includeRoles), null,
+            (wire, _) => wire.Rows.Page(new() { Organization = new(organizationId), Type = typeName },
+                static row => new ProjectSummary(row)));
     }
 
     /// <summary>Builds independent inventory approval preserving omitted product and role-inclusion selectors.</summary>
     public static ManagementTarget ProjectListTarget(string organizationId,
         ProjectType? type = ProjectType.SecretManager, bool? includeRoles = false) =>
-        ProjectWire.Intent(organizationId, null, null, writer =>
-        {
-            writer.WriteStartObject();
-            if (type is { } selected) writer.WriteString("type", ProjectWire.TypeName(selected));
-            if (includeRoles is { } roles) writer.WriteBoolean("includeRoles", roles);
-            writer.WriteEndObject();
-        });
+        ProjectWire.InventoryTarget(organizationId, type, includeRoles);
 
     /// <summary>Builds exact project lookup under the selected organization.</summary>
     public static ManagementRequest<ProjectSummary> GetProject(string organizationId, string projectId) =>
         ManagementRequest<ProjectSummary>.Create<GetProjectByIdEvidence>(ManagementDescriptors.ProjectOperations.GetProject,
             _ => ManagementWire.GetProjectById(projectId), ProjectPath(projectId),
             new(organizationId, projectId), null,
-            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Type: "secret-manager", Id: projectId), static row => new ProjectSummary(row)));
+            (wire, _) => wire.Rows.Single(new() { Organization = new(organizationId), Type = "secret-manager", Id = projectId },
+                static row => new ProjectSummary(row)));
 
     /// <summary>Builds project lookup by native slug with response correspondence checks.</summary>
     public static ManagementRequest<ProjectSummary> GetProjectBySlug(string organizationId, string projectSlug) =>
@@ -240,220 +235,161 @@ public static class ProjectOperations
             _ => ManagementWire.GetProjectBySlug(projectSlug),
             "/api/v1/projects/slug/" + ManagementJson.Escape(projectSlug),
             new(organizationId, resourceId: projectSlug), null,
-            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Type: "secret-manager", Slug: projectSlug), static row => new ProjectSummary(row)));
+            (wire, _) => wire.Rows.Single(new() { Organization = new(organizationId), Type = "secret-manager", Slug = projectSlug },
+                static row => new ProjectSummary(row)));
 
     /// <summary>Builds secret-manager project creation with explicit protection/default-environment choices and optional fields.</summary>
-    public static ManagementRequest<ProjectSummary> CreateProject(string organizationId, string name, string slug,
-        string? description = null, bool deleteProtection = false, bool createDefaultEnvironments = true,
-        string? template = null, string? kmsKeyId = null)
+    public static ManagementRequest<ProjectSummary> CreateProject(string organizationId, ProjectCreation creation)
     {
-        ManagementJson.Text(name, 64);
-        ManagementJson.Text(slug, 64);
-        if (slug.Length < 5) throw new ArgumentException("Invalid project slug length.");
-        if (description is not null && (description.Length > 1024 || description.Any(char.IsControl)))
-            throw new ArgumentException("Invalid project description.");
-        if (template is not null) ManagementJson.Text(template, 64);
-        if (kmsKeyId is not null) ManagementJson.Text(kmsKeyId);
-        void Write(Utf8JsonWriter writer)
-        {
-            writer.WriteStartObject();
-            writer.WriteString("projectName", name);
-            writer.WriteString("slug", slug);
-            writer.WriteString("type", "secret-manager");
-            writer.WriteBoolean("hasDeleteProtection", deleteProtection);
-            writer.WriteBoolean("shouldCreateDefaultEnvs", createDefaultEnvironments);
-            if (description is not null) writer.WriteString("projectDescription", description);
-            if (template is not null) writer.WriteString("template", template);
-            if (kmsKeyId is not null) writer.WriteString("kmsKeyId", kmsKeyId);
-            writer.WriteEndObject();
-        }
+        ArgumentNullException.ThrowIfNull(creation);
+        creation.Validate();
         return ManagementRequest<ProjectSummary>.Create<CreateProjectEvidence>(ManagementDescriptors.ProjectOperations.CreateProject,
             body => ManagementWire.CreateProject(body!), "/api/v1/projects",
-            ProjectWire.Intent(organizationId, null, slug, Write), Write,
-            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Type: "secret-manager", Slug: slug), static row => new ProjectSummary(row)));
+            ProjectWire.Intent(organizationId, null, resourceId: creation.Slug, creation.Write), creation.Write,
+            (wire, _) => wire.Rows.Single(new() { Organization = new(organizationId), Type = "secret-manager", Slug = creation.Slug },
+                static row => new ProjectSummary(row)));
     }
 
     /// <summary>Builds independent approval for the complete project creation body.</summary>
-    public static ManagementTarget ProjectCreateTarget(string organizationId, string name, string slug,
-        string? description = null, bool deleteProtection = false, bool createDefaultEnvironments = true,
-        string? template = null, string? kmsKeyId = null)
-    {
-        using var request = CreateProject(organizationId, name, slug, description, deleteProtection,
-            createDefaultEnvironments, template, kmsKeyId);
-        return request.Target;
-    }
+    public static ManagementTarget ProjectCreateTarget(string organizationId, ProjectCreation creation) =>
+        ProjectWire.Approval(CreateProject(organizationId, creation));
 
     /// <summary>Retention and version inputs retain the explicit bounded integer subset; ignore values permit omitted or empty arrays.</summary>
-    public static ManagementRequest<ProjectSummary> UpdateProject(string organizationId, string projectId,
-        string? name = null, string? slug = null, string? description = null, bool? deleteProtection = null,
-        int? auditRetentionDays = null, bool? secretSharing = null, bool? autoCapitalization = null,
-        bool? encryptedMetadata = null, int? pointInTimeVersionLimit = null, bool? showLegacySnapshots = null,
-        IReadOnlyList<string>? secretDetectionIgnoreValues = null)
+    public static ManagementRequest<ProjectSummary> UpdateProject(string organizationId, string projectId, ProjectUpdate update)
     {
-        string[]? ignoreValues = ProjectWire.CopyStrings(secretDetectionIgnoreValues);
-        if (name is not null) ManagementJson.Text(name, 64);
-        if (slug is not null) ManagementJson.Text(slug, 64);
-        if (description is not null && (description.Length > 1024 || description.Any(char.IsControl)))
-            throw new ArgumentException("Invalid project description.");
-        if (auditRetentionDays is < 1 or > 365 || pointInTimeVersionLimit is < 1 or > 100)
-            throw new ArgumentException("Invalid project retention bounds.");
-        if (name is null && slug is null && description is null && deleteProtection is null &&
-            auditRetentionDays is null && secretSharing is null && autoCapitalization is null &&
-            encryptedMetadata is null && pointInTimeVersionLimit is null && showLegacySnapshots is null && ignoreValues is null)
-            throw new ArgumentException("A project change is required.");
-        void Write(Utf8JsonWriter writer)
-        {
-            writer.WriteStartObject();
-            if (name is not null) writer.WriteString("name", name);
-            if (slug is not null) writer.WriteString("slug", slug);
-            if (description is not null) writer.WriteString("description", description);
-            if (deleteProtection is { } protection) writer.WriteBoolean("hasDeleteProtection", protection);
-            if (auditRetentionDays is { } days) writer.WriteNumber("auditLogsRetentionDays", days);
-            if (secretSharing is { } sharing) writer.WriteBoolean("secretSharing", sharing);
-            if (autoCapitalization is { } caps) writer.WriteBoolean("autoCapitalization", caps);
-            if (encryptedMetadata is { } encryption) writer.WriteBoolean("enforceEncryptedSecretManagerSecretMetadata", encryption);
-            if (pointInTimeVersionLimit is { } versions) writer.WriteNumber("pitVersionLimit", versions);
-            if (showLegacySnapshots is { } snapshots) writer.WriteBoolean("showSnapshotsLegacy", snapshots);
-            if (ignoreValues is not null)
-            {
-                writer.WriteStartArray("secretDetectionIgnoreValues");
-                foreach (string value in ignoreValues) writer.WriteStringValue(value);
-                writer.WriteEndArray();
-            }
-            writer.WriteEndObject();
-        }
+        ArgumentNullException.ThrowIfNull(update);
+        update.Validate();
         return ManagementRequest<ProjectSummary>.Create<UpdateProjectEvidence>(ManagementDescriptors.ProjectOperations.UpdateProject,
             body => ManagementWire.UpdateProject(projectId, body!), ProjectPath(projectId),
-            ProjectWire.Intent(organizationId, projectId, null, Write), Write,
-            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Type: "secret-manager", Id: projectId), static row => new ProjectSummary(row)));
+            ProjectWire.Intent(organizationId, projectId, null, update.Write), update.Write,
+            (wire, _) => wire.Rows.Single(new() { Organization = new(organizationId), Type = "secret-manager", Id = projectId },
+                static row => new ProjectSummary(row)));
     }
 
     /// <summary>Builds independent approval for the complete project update; omitted fields and explicit empty ignore lists differ.</summary>
-    public static ManagementTarget ProjectUpdateTarget(string organizationId, string projectId,
-        string? name = null, string? slug = null, string? description = null, bool? deleteProtection = null,
-        int? auditRetentionDays = null, bool? secretSharing = null, bool? autoCapitalization = null,
-        bool? encryptedMetadata = null, int? pointInTimeVersionLimit = null, bool? showLegacySnapshots = null,
-        IReadOnlyList<string>? secretDetectionIgnoreValues = null)
-    {
-        using var request = UpdateProject(organizationId, projectId, name, slug, description, deleteProtection,
-            auditRetentionDays, secretSharing, autoCapitalization, encryptedMetadata, pointInTimeVersionLimit,
-            showLegacySnapshots, secretDetectionIgnoreValues);
-        return request.Target;
-    }
+    public static ManagementTarget ProjectUpdateTarget(string organizationId, string projectId, ProjectUpdate update) =>
+        ProjectWire.Approval(UpdateProject(organizationId, projectId, update));
 
     /// <summary>Builds project deletion; retain the caller receipt during cancellation or uncertain execution.</summary>
     public static ManagementRequest<ProjectSummary> DeleteProject(string organizationId, string projectId) =>
         ManagementRequest<ProjectSummary>.Create<DeleteProjectEvidence>(ManagementDescriptors.ProjectOperations.DeleteProject,
             _ => ManagementWire.DeleteProject(projectId, hardDelete: null), ProjectPath(projectId),
             new(organizationId, projectId), null,
-            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Type: "secret-manager", Id: projectId), static row => new ProjectSummary(row)));
+            (wire, _) => wire.Rows.Single(new() { Organization = new(organizationId), Type = "secret-manager", Id = projectId },
+                static row => new ProjectSummary(row)));
 
     /// <summary>Builds environment creation; optional numeric position is preserved without integer truncation.</summary>
     public static ManagementRequest<ProjectEnvironment> CreateEnvironment(string organizationId, string projectId,
         string name, string slug, double? position = null)
     {
-        EnvironmentFields(name, slug);
+        if (name is null || slug is null) throw new ArgumentException("An environment name and slug are required.");
+        ProjectWire.EnvironmentFields(name, slug);
         ProjectWire.Position(position, create: true);
-        void Write(Utf8JsonWriter writer) => WriteEnvironment(writer, name, slug, position);
+        void Write(Utf8JsonWriter writer) => ProjectWire.WriteEnvironment(writer, name, slug, position);
         return ManagementRequest<ProjectEnvironment>.Create<CreateEnvironmentEvidence>(ManagementDescriptors.ProjectOperations.CreateEnvironment,
             body => ManagementWire.CreateEnvironment(projectId, body!),
-            ProjectPath(projectId) + "/environments", ProjectWire.Intent(organizationId, projectId, slug, Write),
+            ProjectPath(projectId) + "/environments", ProjectWire.Intent(organizationId, projectId, resourceId: slug, Write),
             Write,
-            (wire, _) => wire.Rows.Single(new(Project: projectId, Slug: slug), static row => new ProjectEnvironment(row)));
+            (wire, _) => wire.Rows.Single(new() { Project = new(projectId), Slug = slug },
+                static row => new ProjectEnvironment(row)));
     }
 
     /// <summary>Builds independent approval for exact environment creation fields.</summary>
     public static ManagementTarget EnvironmentCreateTarget(string organizationId, string projectId,
-        string name, string slug, double? position = null)
-    {
-        using var request = CreateEnvironment(organizationId, projectId, name, slug, position);
-        return request.Target;
-    }
+        string name, string slug, double? position = null) =>
+        ProjectWire.Approval(CreateEnvironment(organizationId, projectId, name, slug, position));
 
     /// <summary>Builds exact environment lookup by identifier.</summary>
     public static ManagementRequest<ProjectEnvironment> GetEnvironment(string organizationId, string projectId, string environmentId) =>
         ManagementRequest<ProjectEnvironment>.Create<GetEnvironmentByIdEvidence>(ManagementDescriptors.ProjectOperations.GetEnvironment,
-            _ => ManagementWire.GetEnvironmentById(envId: environmentId, projectId: projectId),
-            EnvironmentPath(projectId, environmentId), new(organizationId, projectId, environmentId), null,
-            (wire, _) => wire.Rows.Single(new(Project: projectId, Id: environmentId), static row => new ProjectEnvironment(row)));
+            _ => ManagementWire.GetEnvironmentById(envId: environmentId, projectId),
+            ProjectWire.EnvironmentPath(projectId, id: environmentId), new(organizationId, projectId, resourceId: environmentId), null,
+            (wire, _) => wire.Rows.Single(new() { Project = new(projectId), Id = environmentId },
+                static row => new ProjectEnvironment(row)));
 
     /// <summary>Builds exact environment lookup by native slug.</summary>
     public static ManagementRequest<ProjectEnvironment> GetEnvironmentBySlug(string organizationId, string projectId, string slug) =>
         ManagementRequest<ProjectEnvironment>.Create<GetEnvironmentBySlugEvidence>(ManagementDescriptors.ProjectOperations.GetEnvironmentBySlug,
-            _ => ManagementWire.GetEnvironmentBySlug(projectId, slug),
+            _ => ManagementWire.GetEnvironmentBySlug(projectId, envSlug: slug),
             ProjectPath(projectId) + "/environments/slug/" + ManagementJson.Escape(slug),
-            new(organizationId, projectId, slug), null,
-            (wire, _) => wire.Rows.Single(new(Project: projectId, Slug: slug), static row => new ProjectEnvironment(row)));
+            new(organizationId, projectId, resourceId: slug), null,
+            (wire, _) => wire.Rows.Single(new() { Project = new(projectId), Slug = slug },
+                static row => new ProjectEnvironment(row)));
 
     /// <summary>Builds environment change; null fields omit changes and an entirely empty change is invalid.</summary>
     public static ManagementRequest<ProjectEnvironment> UpdateEnvironment(string organizationId, string projectId,
         string environmentId, string? name = null, string? slug = null, double? position = null)
     {
-        EnvironmentFields(name, slug);
+        ProjectWire.EnvironmentFields(name, slug);
         ProjectWire.Position(position, create: false);
         if (name is null && slug is null && position is null) throw new ArgumentException("An environment change is required.");
-        void Write(Utf8JsonWriter writer) => WriteEnvironment(writer, name, slug, position);
+        void Write(Utf8JsonWriter writer) => ProjectWire.WriteEnvironment(writer, name, slug, position);
         return ManagementRequest<ProjectEnvironment>.Create<UpdateEnvironmentEvidence>(ManagementDescriptors.ProjectOperations.UpdateEnvironment,
-            body => ManagementWire.UpdateEnvironment(projectId, environmentId, body!),
-            EnvironmentPath(projectId, environmentId), ProjectWire.Intent(organizationId, projectId, environmentId, Write),
+            body => ManagementWire.UpdateEnvironment(projectId, id: environmentId, body!),
+            ProjectWire.EnvironmentPath(projectId, id: environmentId), ProjectWire.Intent(organizationId, projectId, resourceId: environmentId, Write),
             Write,
-            (wire, _) => wire.Rows.Single(new(Project: projectId, Id: environmentId), static row => new ProjectEnvironment(row)));
+            (wire, _) => wire.Rows.Single(new() { Project = new(projectId), Id = environmentId },
+                static row => new ProjectEnvironment(row)));
     }
 
     /// <summary>Builds independent approval for the complete selected environment update.</summary>
     public static ManagementTarget EnvironmentUpdateTarget(string organizationId, string projectId,
-        string environmentId, string? name = null, string? slug = null, double? position = null)
-    {
-        using var request = UpdateEnvironment(organizationId, projectId, environmentId, name, slug, position);
-        return request.Target;
-    }
+        string environmentId, string? name = null, string? slug = null, double? position = null) =>
+        ProjectWire.Approval(UpdateEnvironment(organizationId, projectId, environmentId, name, slug, position));
 
     /// <summary>Builds explicit hard or soft environment deletion; default is soft and execution requires a fresh receipt.</summary>
     public static ManagementRequest<ProjectEnvironment> DeleteEnvironment(string organizationId, string projectId,
         string environmentId, bool permanently = false) =>
         ManagementRequest<ProjectEnvironment>.Create<DeleteEnvironmentEvidence>(ManagementDescriptors.ProjectOperations.DeleteEnvironment,
-            _ => ManagementWire.DeleteEnvironment(projectId, environmentId, permanently ? "true" : "false"),
-            EnvironmentPath(projectId, environmentId) + "?hardDelete=" + (permanently ? "true" : "false"),
-            new(organizationId, projectId, environmentId, permanently ? "hard-delete" : "soft-delete"), null,
-            (wire, _) => wire.Rows.Single(new(Project: projectId, Id: environmentId), static row => new ProjectEnvironment(row)));
+            _ => ManagementWire.DeleteEnvironment(projectId, id: environmentId, hardDelete: permanently ? "true" : "false"),
+            ProjectWire.EnvironmentPath(projectId, id: environmentId) + "?hardDelete=" + (permanently ? "true" : "false"),
+            new(organizationId, projectId, resourceId: environmentId, secondaryId: permanently ? "hard-delete" : "soft-delete"), null,
+            (wire, _) => wire.Rows.Single(new() { Project = new(projectId), Id = environmentId },
+                static row => new ProjectEnvironment(row)));
 
     /// <summary>Builds explicit restoration of one environment; construction performs no remote recovery.</summary>
     public static ManagementRequest<ProjectEnvironment> RestoreEnvironment(string organizationId, string projectId, string environmentId) =>
         ManagementRequest<ProjectEnvironment>.Create<RestoreEnvironmentEvidence>(ManagementDescriptors.ProjectOperations.RestoreEnvironment,
-            _ => ManagementWire.RestoreEnvironment(projectId, environmentId),
-            EnvironmentPath(projectId, environmentId) + "/restore", new(organizationId, projectId, environmentId), null,
-            (wire, _) => wire.Rows.Single(new(Project: projectId, Id: environmentId), static row => new ProjectEnvironment(row)));
+            _ => ManagementWire.RestoreEnvironment(projectId, id: environmentId),
+            ProjectWire.EnvironmentPath(projectId, id: environmentId) + "/restore", new(organizationId, projectId, resourceId: environmentId), null,
+            (wire, _) => wire.Rows.Single(new() { Project = new(projectId), Id = environmentId },
+                static row => new ProjectEnvironment(row)));
 
     /// <summary>Builds bounded unpaged tag inventory.</summary>
     public static ManagementRequest<ManagementPage<ProjectTag>> ListTags(string organizationId, string projectId) =>
         ManagementRequest<ManagementPage<ProjectTag>>.Create<ListSecretTagsEvidence>(ManagementDescriptors.ProjectOperations.ListTags,
             _ => ManagementWire.ListSecretTags(projectId), ProjectPath(projectId) + "/tags",
-            new(organizationId, projectId), null, (wire, _) => wire.Rows.Page(new(Project: projectId), static row => new ProjectTag(row)));
+            new(organizationId, projectId), null,
+            (wire, _) => wire.Rows.Page(new() { Project = new(projectId) },
+                static row => new ProjectTag(row)));
 
     /// <summary>Builds exact tag inspection by identifier.</summary>
     public static ManagementRequest<ProjectTag> GetTag(string organizationId, string projectId, string tagId) =>
         ManagementRequest<ProjectTag>.Create<GetSecretTagByIdEvidence>(ManagementDescriptors.ProjectOperations.GetTag,
-            _ => ManagementWire.GetSecretTagById(projectId, tagId), TagPath(projectId, tagId),
-            new(organizationId, projectId, tagId), null,
-            (wire, _) => wire.Rows.Single(new(Project: projectId, Id: tagId), static row => new ProjectTag(row)));
+            _ => ManagementWire.GetSecretTagById(projectId, tagId), ProjectWire.TagPath(projectId, id: tagId),
+            new(organizationId, projectId, resourceId: tagId), null,
+            (wire, _) => wire.Rows.Single(new() { Project = new(projectId), Id = tagId },
+                static row => new ProjectTag(row)));
 
     /// <summary>Builds exact tag inspection by native slug.</summary>
     public static ManagementRequest<ProjectTag> GetTagBySlug(string organizationId, string projectId, string slug) =>
         ManagementRequest<ProjectTag>.Create<GetSecretTagBySlugEvidence>(ManagementDescriptors.ProjectOperations.GetTagBySlug,
-            _ => ManagementWire.GetSecretTagBySlug(projectId, slug),
-            ProjectPath(projectId) + "/tags/slug/" + ManagementJson.Escape(slug), new(organizationId, projectId, slug), null,
-            (wire, _) => wire.Rows.Single(new(Project: projectId, Slug: slug), static row => new ProjectTag(row)));
+            _ => ManagementWire.GetSecretTagBySlug(projectId, tagSlug: slug),
+            ProjectPath(projectId) + "/tags/slug/" + ManagementJson.Escape(slug), new(organizationId, projectId, resourceId: slug), null,
+            (wire, _) => wire.Rows.Single(new() { Project = new(projectId), Slug = slug },
+                static row => new ProjectTag(row)));
 
     /// <summary>Builds tag creation with explicit slug and color.</summary>
     public static ManagementRequest<ProjectTag> CreateTag(string organizationId, string projectId, string slug, string color)
     {
         ManagementJson.Text(slug, 64);
         ManagementJson.Text(color, 64);
-        void Write(Utf8JsonWriter writer) => WriteTag(writer, slug, color);
+        void Write(Utf8JsonWriter writer) => ProjectWire.WriteTag(writer, slug, color);
         return ManagementRequest<ProjectTag>.Create<CreateSecretTagEvidence>(ManagementDescriptors.ProjectOperations.CreateTag,
             body => ManagementWire.CreateSecretTag(projectId, body!), ProjectPath(projectId) + "/tags",
-            ProjectWire.Intent(organizationId, projectId, slug, Write), Write,
-            (wire, _) => wire.Rows.Single(new(Project: projectId, Slug: slug), static row => new ProjectTag(row)));
+            ProjectWire.Intent(organizationId, projectId, resourceId: slug, Write), Write,
+            (wire, _) => wire.Rows.Single(new() { Project = new(projectId), Slug = slug },
+                static row => new ProjectTag(row)));
     }
 
     /// <summary>Builds tag update with explicit replacement slug and color.</summary>
@@ -461,87 +397,61 @@ public static class ProjectOperations
     {
         ManagementJson.Text(slug, 64);
         ManagementJson.Text(color, 64);
-        void Write(Utf8JsonWriter writer) => WriteTag(writer, slug, color);
+        void Write(Utf8JsonWriter writer) => ProjectWire.WriteTag(writer, slug, color);
         return ManagementRequest<ProjectTag>.Create<UpdateSecretTagEvidence>(ManagementDescriptors.ProjectOperations.UpdateTag,
-            body => ManagementWire.UpdateSecretTag(projectId, tagId, body!), TagPath(projectId, tagId),
-            ProjectWire.Intent(organizationId, projectId, tagId, Write), Write,
-            (wire, _) => wire.Rows.Single(new(Project: projectId, Id: tagId), static row => new ProjectTag(row)));
+            body => ManagementWire.UpdateSecretTag(projectId, tagId, body!), ProjectWire.TagPath(projectId, id: tagId),
+            ProjectWire.Intent(organizationId, projectId, resourceId: tagId, Write), Write,
+            (wire, _) => wire.Rows.Single(new() { Project = new(projectId), Id = tagId },
+                static row => new ProjectTag(row)));
     }
 
     /// <summary>Builds independent approval for exact tag creation fields.</summary>
-    public static ManagementTarget TagCreateTarget(string organizationId, string projectId, string slug, string color)
-    {
-        using var request = CreateTag(organizationId, projectId, slug, color);
-        return request.Target;
-    }
+    public static ManagementTarget TagCreateTarget(string organizationId, string projectId, string slug, string color) =>
+        ProjectWire.Approval(CreateTag(organizationId, projectId, slug, color));
 
     /// <summary>Builds independent approval for the selected tag and complete update body.</summary>
-    public static ManagementTarget TagUpdateTarget(string organizationId, string projectId, string tagId, string slug, string color)
-    {
-        using var request = UpdateTag(organizationId, projectId, tagId, slug, color);
-        return request.Target;
-    }
+    public static ManagementTarget TagUpdateTarget(string organizationId, string projectId, string tagId, string slug, string color) =>
+        ProjectWire.Approval(UpdateTag(organizationId, projectId, tagId, slug, color));
 
     /// <summary>Builds exact tag deletion; does not delete tagged secrets.</summary>
     public static ManagementRequest<ProjectTag> DeleteTag(string organizationId, string projectId, string tagId) =>
         ManagementRequest<ProjectTag>.Create<DeleteSecretTagEvidence>(ManagementDescriptors.ProjectOperations.DeleteTag,
-            _ => ManagementWire.DeleteSecretTag(projectId, tagId), TagPath(projectId, tagId),
-            new(organizationId, projectId, tagId), null,
-            (wire, _) => wire.Rows.Single(new(Project: projectId, Id: tagId), static row => new ProjectTag(row)));
+            _ => ManagementWire.DeleteSecretTag(projectId, tagId), ProjectWire.TagPath(projectId, id: tagId),
+            new(organizationId, projectId, resourceId: tagId), null,
+            (wire, _) => wire.Rows.Single(new() { Project = new(projectId), Id = tagId },
+                static row => new ProjectTag(row)));
 
     /// <summary>Builds bounded project-role inventory; metadata is not an effective-permission decision.</summary>
     public static ManagementRequest<ManagementPage<RoleSummary>> ListProjectRoles(string organizationId, string projectId) =>
         ManagementRequest<ManagementPage<RoleSummary>>.Create<ListProjectRolesV1Evidence>(ManagementDescriptors.ProjectOperations.ListProjectRoles,
             _ => ManagementWire.ListProjectRolesV1(projectId), ProjectPath(projectId) + "/roles",
-            new(organizationId, projectId), null, (wire, _) => wire.Rows.Page(new(Project: projectId), static row => new RoleSummary(row)));
+            new(organizationId, projectId), null,
+            (wire, _) => wire.Rows.Page(new() { Project = new(projectId) },
+                static row => new RoleSummary(row)));
 
     /// <summary>Builds exact project-role lookup by UUID.</summary>
-    public static ManagementRequest<RoleSummary> GetProjectRole(string organizationId, string projectId, string roleId) =>
-        ManagementRequest<RoleSummary>.Create<GetProjectRoleByIdV1Evidence>(ManagementDescriptors.ProjectOperations.GetProjectRole,
+    public static ManagementRequest<RoleSummary> GetProjectRole(string organizationId, string projectId, string roleId)
+    {
+        ManagementJson.Text(projectId);
+        return ManagementRequest<RoleSummary>.Create<GetProjectRoleByIdV1Evidence>(ManagementDescriptors.ProjectOperations.GetProjectRole,
             _ => ManagementWire.GetProjectRoleByIdV1(roleId),
-            "/api/v1/projects/roles/" + ManagementJson.Escape(ManagementJson.UuidInput(roleId)), new(organizationId, projectId, roleId), null,
-            (wire, _) => new RoleSummary(wire.Body, organizationId, projectId, roleId: roleId));
+            "/api/v1/projects/roles/" + ManagementJson.Escape(ManagementJson.UuidInput(roleId)), new(organizationId, projectId, resourceId: roleId), null,
+            (wire, _) => new RoleSummary(wire.Body, org: organizationId, project: projectId, roleId));
+    }
 
     /// <summary>Builds project-role lookup by native slug.</summary>
     public static ManagementRequest<RoleSummary> GetProjectRoleBySlug(string organizationId, string projectId, string roleSlug) =>
         ManagementRequest<RoleSummary>.Create<GetProjectRoleBySlugV1Evidence>(ManagementDescriptors.ProjectOperations.GetProjectRoleBySlug,
             _ => ManagementWire.GetProjectRoleBySlugV1(projectId, roleSlug),
-            ProjectPath(projectId) + "/roles/slug/" + ManagementJson.Escape(roleSlug), new(organizationId, projectId, roleSlug), null,
-            (wire, _) => new RoleSummary(wire.Body, organizationId, projectId, slug: roleSlug));
+            ProjectPath(projectId) + "/roles/slug/" + ManagementJson.Escape(roleSlug), new(organizationId, projectId, resourceId: roleSlug), null,
+            (wire, _) => new RoleSummary(wire.Body, org: organizationId, project: projectId, slug: roleSlug));
 
     /// <summary>Builds exact project-role deletion with retained mutation evidence required at execution.</summary>
     public static ManagementRequest<RoleSummary> DeleteProjectRole(string organizationId, string projectId, string roleId) =>
         ManagementRequest<RoleSummary>.Create<DeleteProjectRoleV1Evidence>(ManagementDescriptors.ProjectOperations.DeleteProjectRole,
             _ => ManagementWire.DeleteProjectRoleV1(projectId, roleId),
-            ProjectPath(projectId) + "/roles/" + ManagementJson.Escape(roleId), new(organizationId, projectId, roleId), null,
-            (wire, _) => new RoleSummary(wire.Body, organizationId, projectId, roleId: roleId));
+            ProjectPath(projectId) + "/roles/" + ManagementJson.Escape(roleId), new(organizationId, projectId, resourceId: roleId), null,
+            (wire, _) => new RoleSummary(wire.Body, org: organizationId, project: projectId, roleId));
 
     internal static string ProjectPath(string projectId) => "/api/v1/projects/" + ManagementJson.Escape(projectId);
-    private static string EnvironmentPath(string projectId, string id) => ProjectPath(projectId) + "/environments/" + ManagementJson.Escape(id);
-    private static string TagPath(string projectId, string id) => ProjectPath(projectId) + "/tags/" + ManagementJson.Escape(id);
-
-
-
-    private static void EnvironmentFields(string? name, string? slug)
-    {
-        if (name is not null) ManagementJson.Text(name, 255);
-        if (slug is not null) ManagementJson.Text(slug, 64);
-    }
-
-    private static void WriteEnvironment(Utf8JsonWriter writer, string? name, string? slug, double? position)
-    {
-        writer.WriteStartObject();
-        if (name is not null) writer.WriteString("name", name);
-        if (slug is not null) writer.WriteString("slug", slug);
-        if (position is { } order) writer.WriteNumber("position", order);
-        writer.WriteEndObject();
-    }
-
-    private static void WriteTag(Utf8JsonWriter writer, string slug, string color)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("slug", slug);
-        writer.WriteString("color", color);
-        writer.WriteEndObject();
-    }
 }

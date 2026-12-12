@@ -26,8 +26,18 @@ internal sealed class TemplateDateTextConverter : JsonConverter<string>
 // only the evidence needed to reproduce correspondence and domain check order.
 internal sealed class TemplateResponseEvidence
 {
-    private sealed record Row(string? Org, string? Id, string? Name, string? Method,
-        bool DomainValid, IdentityTemplateSummary? Summary);
+    private sealed record Row
+    {
+        internal required string? Org { get; init; }
+        internal required string? Id { get; init; }
+        internal required string? Name { get; init; }
+        internal required string? Method { get; init; }
+        internal required bool DomainValid { get; init; }
+        internal required IdentityTemplateSummary? Summary { get; init; }
+
+        public override string ToString() => "[IdentityTemplateRow]";
+    }
+
 
     private readonly List<Row> _rows = [];
     private readonly List<IdentityTemplateUsage> _usage = [];
@@ -92,7 +102,15 @@ internal sealed class TemplateResponseEvidence
             if (JsonSerializer.Deserialize(ref candidate, metadata) is { } wire)
             {
                 var summary = new IdentityTemplateSummary(wire);
-                _rows.Add(new(summary.OrganizationId, summary.Id, summary.Name, summary.NativeMethod, true, summary));
+                _rows.Add(new()
+                {
+                    Org = summary.OrganizationId,
+                    Id = summary.Id,
+                    Name = summary.Name,
+                    Method = summary.NativeMethod,
+                    DomainValid = true,
+                    Summary = summary
+                });
                 reader = candidate;
                 return;
             }
@@ -112,7 +130,15 @@ internal sealed class TemplateResponseEvidence
             }
         }
         else reader.Skip();
-        _rows.Add(new(org, id, name, method, valid, null));
+        _rows.Add(new()
+        {
+            Org = org,
+            Id = id,
+            Name = name,
+            Method = method,
+            DomainValid = valid,
+            Summary = null
+        });
     }
 
     private static string? ReadText(ref Utf8JsonReader reader)
@@ -134,14 +160,14 @@ internal sealed class TemplateResponseEvidence
                 var row = JsonSerializer.Deserialize(ref candidate, (JsonTypeInfo<DeleteIdentityAuthTemplateUsageResultValueItem>)
                     options.GetTypeInfo(typeof(DeleteIdentityAuthTemplateUsageResultValueItem)));
                 if (row is null) throw Unknown();
-                usage = new(row.IdentityId, row.IdentityName, row.AuthId);
+                usage = new(identity: row.IdentityId, name: row.IdentityName, auth: row.AuthId);
             }
             else
             {
                 var row = JsonSerializer.Deserialize(ref candidate, (JsonTypeInfo<GetIdentityAuthTemplateUsageResultValueItem>)
                     options.GetTypeInfo(typeof(GetIdentityAuthTemplateUsageResultValueItem)));
                 if (row is null) throw Unknown();
-                usage = new(row.IdentityId, row.IdentityName, null);
+                usage = new(identity: row.IdentityId, name: row.IdentityName, null);
             }
             _usage.Add(usage);
             reader = candidate;
@@ -149,7 +175,12 @@ internal sealed class TemplateResponseEvidence
         }
         catch (Exception error) when (error is JsonException or ManagementContractException) { }
         _strict = false;
-        // Unlink's subset check precedes closure, but follows construction of every row.
+        ReadRejectedUsage(ref reader, unlink);
+    }
+
+    // Unlink's subset check precedes closure, but follows construction of every row.
+    private void ReadRejectedUsage(ref Utf8JsonReader reader, bool unlink)
+    {
         string? id = null, name = null, auth = null;
         if (unlink && reader.TokenType == JsonTokenType.StartObject)
         {
@@ -162,8 +193,13 @@ internal sealed class TemplateResponseEvidence
             }
         }
         else reader.Skip();
+        RecordRejectedUsage(id, name, auth);
+    }
+
+    private void RecordRejectedUsage(string? id, string? name, string? auth)
+    {
         if (string.IsNullOrWhiteSpace(id) || name is null || string.IsNullOrWhiteSpace(auth)) _badUsage = true;
-        else _usage.Add(new(id, name, auth));
+        else _usage.Add(new(identity: id, name, auth));
     }
 
     private static ManagementContractException Unknown() => new(SecretErrorCode.Unknown);
@@ -174,31 +210,31 @@ internal sealed class TemplateResponseEvidence
         if (actual != expected) throw new ManagementContractException(SecretErrorCode.Invalid);
     }
 
-    private IdentityTemplateSummary[] Summaries(string org, string? id, string? name, string? method)
+    private IdentityTemplateSummary[] Summaries(string org, string? id, string? name, IdentityTemplateAuthMethod? method)
     {
         if (_overflow) throw Unknown();
         foreach (var row in _rows)
         {
-            Compare(row.Org, org);
-            Compare(row.Id, id);
-            Compare(row.Name, name);
-            Compare(row.Method, method);
+            Compare(actual: row.Org, expected: org);
+            Compare(actual: row.Id, expected: id);
+            Compare(actual: row.Name, expected: name);
+            if (method is { } selected) Compare(actual: row.Method, expected: IdentityTemplateWire.NativeMethod(selected));
             if (!row.DomainValid) throw Unknown();
         }
         if (!_strict || _rows.Any(row => row.Summary is null)) throw Unknown();
         return _rows.Select(row => row.Summary!).ToArray();
     }
 
-    internal IdentityTemplateSummary Single(string org, string? id = null, string? name = null, string? method = null) =>
+    internal IdentityTemplateSummary Single(string org, string? id = null, string? name = null, IdentityTemplateAuthMethod? method = null) =>
         Summaries(org, id, name, method).Single();
 
-    internal ManagementPage<IdentityTemplateSummary> List(string org, string method) =>
-        _array ? new(Summaries(org, null, null, method), true) : throw Unknown();
+    internal ManagementPage<IdentityTemplateSummary> List(string org, IdentityTemplateAuthMethod method) =>
+        _array ? new(Summaries(org, id: null, name: null, method), isComplete: true) : throw Unknown();
 
     internal ManagementPage<IdentityTemplateSummary> Search(string org, int offset, int limit)
     {
         if (!_array) throw Unknown();
-        var rows = Summaries(org, null, null, null);
+        var rows = Summaries(org, id: null, name: null, method: null);
         int end = offset + rows.Length;
         if (_total is not { } total || total < 0 || rows.Length > limit || rows.Length > 0 && total < end ||
             rows.Length == 0 && total > offset) throw Unknown();
@@ -212,6 +248,6 @@ internal sealed class TemplateResponseEvidence
             _usage.Select(row => row.IdentityId).Distinct(StringComparer.Ordinal).Count() != _usage.Count))
             throw new ManagementContractException(SecretErrorCode.Invalid);
         if (!_strict) throw Unknown();
-        return new(_usage, true);
+        return new(_usage, isComplete: true);
     }
 }

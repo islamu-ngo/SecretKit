@@ -15,6 +15,25 @@ internal sealed class ManagementContractException(SecretErrorCode code) : Except
     internal SecretError Error { get; } = new(code);
 }
 
+// One validated window drives the approval fingerprint, generated query and response bounds.
+internal sealed record ManagementPageWindow
+{
+    internal ManagementPageWindow(int offset, int limit)
+    {
+        Query = ManagementJson.Paging(offset, limit);
+        Offset = offset;
+        Limit = limit;
+    }
+
+    internal int Offset { get; }
+    internal int Limit { get; }
+    internal string Query { get; }
+    internal string OffsetText => Offset.ToString(CultureInfo.InvariantCulture);
+    internal string LimitText => Limit.ToString(CultureInfo.InvariantCulture);
+
+    public override string ToString() => "[ManagementPageWindow]";
+}
+
 internal static class ManagementJson
 {
     internal const int BodyBudget = 64 * 1024;
@@ -58,10 +77,23 @@ internal static class ManagementJson
     internal static void Text(string value, int maximum = 1024)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Length > maximum ||
-            value is "." or ".." || value.Any(char.IsControl))
+            value is "." or ".." || !IsValidText(value))
         {
             throw new ArgumentException("Invalid protected management input.");
         }
+    }
+
+    // Escaping replaces isolated surrogates with U+FFFD, which would merge distinct approval inputs.
+    internal static bool IsValidText(string value)
+    {
+        for (int i = 0; i < value.Length; i++)
+        {
+            if (char.IsControl(value[i])) return false;
+            if (!char.IsSurrogate(value[i])) continue;
+            if (!char.IsSurrogatePair(value, i)) return false;
+            i++;
+        }
+        return true;
     }
 
     internal static string Escape(string value)
@@ -72,7 +104,7 @@ internal static class ManagementJson
 
     internal static string UuidInput(string value)
     {
-        if (value is not { Length: 36 } || !Guid.TryParseExact(value, "D", out _))
+        if (!WireUuidFormat.IsValid(value))
             throw new ArgumentException("Invalid management UUID coordinate.");
         return value;
     }

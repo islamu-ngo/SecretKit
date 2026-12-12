@@ -101,54 +101,17 @@ public readonly struct ManagementNumber
         ReadOnlySpan<char> token = _token;
         bool negative = token[0] == '-';
         int start = negative ? 1 : 0;
-        int exponentStart = token.IndexOfAny('e', 'E');
+        int exponentStart = token.IndexOfAny(value0: 'e', value1: 'E');
         int end = exponentStart < 0 ? token.Length : exponentStart;
-        int digits = 0, fraction = 0, first = -1, last = -1;
-        bool afterPoint = false;
-        for (int i = start; i < end; i++)
-        {
-            if (token[i] == '.')
-            {
-                afterPoint = true;
-                continue;
-            }
-            if (token[i] != '0')
-            {
-                if (first < 0) first = digits;
-                last = digits;
-            }
-            digits++;
-            if (afterPoint) fraction++;
-        }
+        ReadOnlySpan<char> significand = token[start..end];
+        var (first, last, shift) = SignificantDigits(significand);
         // Zero is exact for every exponent, including exponents too large for Int64.
         if (first < 0) return true;
         if (last - first + 1 > 29) return false;
-
-        long exponent = 0;
-        if (exponentStart >= 0)
-        {
-            int cursor = exponentStart + 1;
-            bool exponentNegative = token[cursor] == '-';
-            if (token[cursor] is '+' or '-') cursor++;
-            // Fractional digits and trailing zeroes can shift the exponent by at
-            // most token.Length. Beyond this cap neither can restore decimal range.
-            long cap = (long)token.Length + 29;
-            for (; cursor < token.Length; cursor++)
-                exponent = Math.Min(cap, exponent * 10 + token[cursor] - '0');
-            if (exponentNegative) exponent = -exponent;
-        }
-        exponent += digits - last - 1L - fraction;
+        long exponent = ReadExponent(token, exponentStart) + shift;
         if (exponent is < -28 or > 28) return false;
 
-        UInt128 coefficient = 0;
-        int position = 0;
-        for (int i = start; i < end; i++)
-        {
-            if (token[i] == '.') continue;
-            if (position >= first && position <= last)
-                coefficient = coefficient * 10 + (uint)(token[i] - '0');
-            position++;
-        }
+        UInt128 coefficient = ReadCoefficient(significand, first, last);
         // The coefficient has no trailing zeroes. Negative scale below -28 cannot
         // be reduced exactly; coefficient overflow cannot be fixed by rounding.
         UInt128 maximum = ((UInt128)1 << 96) - 1;
@@ -163,6 +126,57 @@ public readonly struct ManagementNumber
             unchecked((int)(uint)(coefficient >> 32)),
             unchecked((int)(uint)(coefficient >> 64)), negative, (byte)-exponent);
         return true;
+    }
+
+    private static (int First, int Last, long Shift) SignificantDigits(ReadOnlySpan<char> significand)
+    {
+        int digits = 0, fraction = 0, first = -1, last = -1;
+        bool afterPoint = false;
+        foreach (char digit in significand)
+        {
+            if (digit == '.')
+            {
+                afterPoint = true;
+                continue;
+            }
+            if (digit != '0')
+            {
+                if (first < 0) first = digits;
+                last = digits;
+            }
+            digits++;
+            if (afterPoint) fraction++;
+        }
+        return (first, last, digits - last - 1L - fraction);
+    }
+
+    private static long ReadExponent(ReadOnlySpan<char> token, int exponentStart)
+    {
+        if (exponentStart < 0) return 0;
+        long exponent = 0;
+        int cursor = exponentStart + 1;
+        bool negative = token[cursor] == '-';
+        if (token[cursor] is '+' or '-') cursor++;
+        // Fractional digits and trailing zeroes can shift the exponent by at
+        // most token.Length. Beyond this cap neither can restore decimal range.
+        long cap = (long)token.Length + 29;
+        for (; cursor < token.Length; cursor++)
+            exponent = Math.Min(val1: cap, val2: exponent * 10 + token[cursor] - '0');
+        return negative ? -exponent : exponent;
+    }
+
+    private static UInt128 ReadCoefficient(ReadOnlySpan<char> significand, int first, int last)
+    {
+        UInt128 coefficient = 0;
+        int position = 0;
+        foreach (char digit in significand)
+        {
+            if (digit == '.') continue;
+            if (position >= first && position <= last)
+                coefficient = coefficient * 10 + (uint)(digit - '0');
+            position++;
+        }
+        return coefficient;
     }
 
     /// <summary>Returns a marker without the numeric token.</summary>

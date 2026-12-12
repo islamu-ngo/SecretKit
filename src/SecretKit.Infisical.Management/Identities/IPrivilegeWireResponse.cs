@@ -51,7 +51,8 @@ internal sealed class PrivilegeWireResponse
     }
     internal IdentityPrivilegeSummary Single(string? membership = null, string? slug = null, string? id = null, bool precheck = false)
     {
-        var summary = _rows[0].Project(membership, slug, id, precheck, true);
+        var summary = _rows[0].Project(membership, slug, id,
+            precheck ? PrivilegeWireRow.Projection.Change : PrivilegeWireRow.Projection.Permissions);
         Admit();
         return summary;
     }
@@ -61,10 +62,11 @@ internal sealed class PrivilegeWireResponse
         var values = new IdentityPrivilegeSummary[_rows.Count];
         for (int i = 0; i < values.Length; i++)
         {
-            values[i] = _rows[i].Project(membership, null, null, membership is not null, membership is not null);
+            values[i] = _rows[i].Project(membership, slug: null, id: null,
+                membership is null ? PrivilegeWireRow.Projection.Metadata : PrivilegeWireRow.Projection.Change);
             if (seen?.Add(values[i].Id) == false) throw new ManagementContractException(SecretErrorCode.Invalid);
         }
         Admit();
-        return new(values, true);
+        return new(values, isComplete: true);
     }
 }

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Infisical.Management.Internal.Access;
+using static SecretKit.Infisical.Management.OrganizationRoleAction;
 
 namespace SecretKit.Infisical.Management;
 
@@ -50,16 +51,16 @@ public enum OrganizationRoleAction
     Justification = "This native organization role permission describes provider policy, not Code Access Security.")]
 public sealed class OrganizationRolePermission
 {
-    private readonly string _subject;
-    private readonly string[] _actions;
-    private readonly bool _scalar;
+    private readonly OrganizationRoleSubject _subject;
+    private readonly OrganizationRoleAction[] _actions;
+    private readonly RoleActionShape _shape;
     private readonly bool? _inverted;
     private readonly RoleCondition[]? _conditions;
 
     /// <summary>Captures a scalar native organization action with optional inversion and copied conditions.</summary>
     public OrganizationRolePermission(OrganizationRoleSubject subject, OrganizationRoleAction action,
         bool? inverted = null, IReadOnlyList<RoleCondition>? conditions = null)
-        : this(subject, [action], inverted, conditions) => _scalar = true;
+        : this(subject, [action], inverted, conditions) => _shape = RoleActionShape.Scalar;
 
     /// <summary>Copies validated organization actions; only application connections admit inversion and connection conditions.</summary>
     public static OrganizationRolePermission WithActions(OrganizationRoleSubject subject, IReadOnlyList<OrganizationRoleAction> actions,
@@ -69,7 +70,7 @@ public sealed class OrganizationRolePermission
     private OrganizationRolePermission(OrganizationRoleSubject subject, IReadOnlyList<OrganizationRoleAction> actions,
         bool? inverted, IReadOnlyList<RoleCondition>? conditions)
     {
-        _subject = RolePermissionWire.Name(subject);
+        _subject = subject;
         _actions = RolePermissionWire.Actions(actions, OrganizationActions(subject));
         if (inverted is not null && subject != OrganizationRoleSubject.AppConnections)
             throw new ArgumentException("Inversion is not supported for this subject.");
@@ -78,39 +79,39 @@ public sealed class OrganizationRolePermission
             ? [RoleConditionField.ConnectionId] : []);
     }
 
-    private static string OrganizationActions(OrganizationRoleSubject subject) => subject switch
+    private static OrganizationRoleAction[] OrganizationActions(OrganizationRoleSubject subject) => subject switch
     {
-        OrganizationRoleSubject.Workspace => "create",
-        OrganizationRoleSubject.Project => "create request-access",
-        OrganizationRoleSubject.SubOrganization => "create edit delete direct-access link-group",
-        OrganizationRoleSubject.Member => "read create edit delete grant-privileges",
-        OrganizationRoleSubject.Sso => "read create edit delete bypass-sso-enforcement",
-        OrganizationRoleSubject.Groups => "read create edit delete grant-privileges add-identities add-members remove-members remove-identities",
-        OrganizationRoleSubject.Billing => "read manage-billing",
-        OrganizationRoleSubject.Identity => "read create edit delete grant-privileges revoke-auth edit-auth create-token get-token delete-token",
-        OrganizationRoleSubject.AuditLogs => "read edit",
-        OrganizationRoleSubject.AppConnections => "read create edit delete connect rotate-credentials",
-        OrganizationRoleSubject.OrganizationAdminConsole => "access-all-projects",
-        OrganizationRoleSubject.SecretShare => "manage-settings",
-        OrganizationRoleSubject.Kmip => "proxy",
-        OrganizationRoleSubject.MachineIdentityAuthTemplate => "list-templates edit-templates create-templates delete-templates unlink-templates attach-templates",
-        OrganizationRoleSubject.Gateway => "create-gateways list-gateways edit-gateways delete-gateways attach-gateways revoke-gateway-access",
-        OrganizationRoleSubject.GatewayPool => "create-gateway-pools list-gateway-pools edit-gateway-pools delete-gateway-pools attach-gateway-pools",
-        OrganizationRoleSubject.Relay => "create-relays list-relays edit-relays delete-relays revoke-relay-access",
-        OrganizationRoleSubject.KmipServer => "create-kmip-servers list-kmip-servers edit-kmip-servers delete-kmip-servers revoke-kmip-server-access",
-        OrganizationRoleSubject.EmailDomains => "read create verify-domain delete",
-        OrganizationRoleSubject.CertificateManager => "read manage-instance manage-settings",
-        OrganizationRoleSubject.HoneyTokens => "setup",
-        OrganizationRoleSubject.SecretsManagementInsights => "read generate-report delete-report search-all-secret-values",
+        OrganizationRoleSubject.Workspace => [Create],
+        OrganizationRoleSubject.Project => [Create, RequestAccess],
+        OrganizationRoleSubject.SubOrganization => [Create, Edit, Delete, DirectAccess, LinkGroup],
+        OrganizationRoleSubject.Member => [Read, Create, Edit, Delete, GrantPrivileges],
+        OrganizationRoleSubject.Sso => [Read, Create, Edit, Delete, BypassSsoEnforcement],
+        OrganizationRoleSubject.Groups => [Read, Create, Edit, Delete, GrantPrivileges, AddIdentities, AddMembers, RemoveMembers, RemoveIdentities],
+        OrganizationRoleSubject.Billing => [Read, ManageBilling],
+        OrganizationRoleSubject.Identity => [Read, Create, Edit, Delete, GrantPrivileges, RevokeAuth, EditAuth, CreateToken, GetToken, DeleteToken],
+        OrganizationRoleSubject.AuditLogs => [Read, Edit],
+        OrganizationRoleSubject.AppConnections => [Read, Create, Edit, Delete, Connect, RotateCredentials],
+        OrganizationRoleSubject.OrganizationAdminConsole => [AccessAllProjects],
+        OrganizationRoleSubject.SecretShare => [ManageSettings],
+        OrganizationRoleSubject.Kmip => [Proxy],
+        OrganizationRoleSubject.MachineIdentityAuthTemplate => [ListTemplates, EditTemplates, CreateTemplates, DeleteTemplates, UnlinkTemplates, AttachTemplates],
+        OrganizationRoleSubject.Gateway => [CreateGateways, ListGateways, EditGateways, DeleteGateways, AttachGateways, RevokeGatewayAccess],
+        OrganizationRoleSubject.GatewayPool => [CreateGatewayPools, ListGatewayPools, EditGatewayPools, DeleteGatewayPools, AttachGatewayPools],
+        OrganizationRoleSubject.Relay => [CreateRelays, ListRelays, EditRelays, DeleteRelays, RevokeRelayAccess],
+        OrganizationRoleSubject.KmipServer => [CreateKmipServers, ListKmipServers, EditKmipServers, DeleteKmipServers, RevokeKmipServerAccess],
+        OrganizationRoleSubject.EmailDomains => [Read, Create, VerifyDomain, Delete],
+        OrganizationRoleSubject.CertificateManager => [Read, ManageInstance, ManageSettings],
+        OrganizationRoleSubject.HoneyTokens => [Setup],
+        OrganizationRoleSubject.SecretsManagementInsights => [Read, GenerateReport, DeleteReport, SearchAllSecretValues],
         OrganizationRoleSubject.Role or OrganizationRoleSubject.Settings or OrganizationRoleSubject.IncidentContact or
         OrganizationRoleSubject.Scim or OrganizationRoleSubject.GithubOrgSync or OrganizationRoleSubject.GithubOrgSyncManual or
         OrganizationRoleSubject.Ldap or OrganizationRoleSubject.SecretScanning or OrganizationRoleSubject.Kms or
-        OrganizationRoleSubject.ProjectTemplates or OrganizationRoleSubject.OauthClients => "read create edit delete",
+        OrganizationRoleSubject.ProjectTemplates or OrganizationRoleSubject.OauthClients => [Read, Create, Edit, Delete],
         _ => throw new ArgumentOutOfRangeException(nameof(subject))
     };
 
     internal void Write(Utf8JsonWriter writer) =>
-        RolePermissionWire.Write(writer, _subject, _actions, _scalar, _inverted, _conditions, null, null);
+        RolePermissionWire.Write(writer, _subject, _actions, _shape, _inverted, _conditions, tags: null, metadata: null);
     /// <summary>Returns a marker without permission conditions.</summary>
     public override string ToString() => "[OrganizationRolePermission]";
 }

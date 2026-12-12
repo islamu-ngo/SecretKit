@@ -25,8 +25,8 @@ public readonly struct IdentityField<T> where T : notnull
     [JsonIgnore]
     public T Value => IsPresent && !IsNull
         ? _value! : throw new InvalidOperationException("The identity field has no value.");
-    internal static IdentityField<T> Present(T value) => new(value, false);
-    internal static IdentityField<T> Null() => new(default, true);
+    internal static IdentityField<T> Present(T value) => new(value, isNull: false);
+    internal static IdentityField<T> Null() => new(default, isNull: true);
     /// <summary>Returns a marker without exporting the field value.</summary>
     public override string ToString() => "[IdentityField]";
 }
@@ -125,7 +125,7 @@ public sealed class IdentityMembershipMetadata
     {
         Id = IdentityMetadataWire.RequiredString(value, "id");
         if (value.TryGetProperty("identityId", out _))
-            ManagementJson.RequireEqual(value, "identityId", identityId);
+            ManagementJson.RequireEqual(value, field: "identityId", expected: identityId);
         IdentityId = identityId;
         CreatedAt = IdentityField<string>.Present(IdentityMetadataWire.RequiredString(value, "createdAt"));
         UpdatedAt = IdentityField<string>.Present(IdentityMetadataWire.RequiredString(value, "updatedAt"));

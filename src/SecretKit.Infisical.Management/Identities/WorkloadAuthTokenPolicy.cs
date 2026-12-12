@@ -31,8 +31,8 @@ public sealed class WorkloadAuthTokenPolicy
     public WorkloadAuthTokenPolicy(int? accessTokenTTL = null, int? accessTokenMaxTTL = null,
         long? accessTokenNumUsesLimit = null, IEnumerable<IdentityTrustedIp>? accessTokenTrustedIps = null)
     {
-        AuthenticationJson.Number(accessTokenTTL, 0, 315360000);
-        AuthenticationJson.Number(accessTokenMaxTTL, 0, 315360000);
+        AuthenticationJson.Number(accessTokenTTL, minimum: 0, maximum: 315360000);
+        AuthenticationJson.Number(accessTokenMaxTTL, minimum: 0, maximum: 315360000);
         if (accessTokenNumUsesLimit < 0) throw new ArgumentException("Invalid use limit.");
         AccessTokenTTL = accessTokenTTL;
         AccessTokenMaxTTL = accessTokenMaxTTL;

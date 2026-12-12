@@ -34,7 +34,7 @@ public sealed class ProjectTemplateStringClause
     public static ProjectTemplateStringClause Literal(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        return new(value, null, null, null, null);
+        return new(literal: value, equal: null, notEqual: null, glob: null, included: null);
     }
     /// <summary>Copies native comparison operands; all omitted operands produce an explicit empty comparison object.</summary>
     public static ProjectTemplateStringClause Compare(string? equal = null, string? notEqual = null,
@@ -44,16 +44,16 @@ public sealed class ProjectTemplateStringClause
     internal RoleStringClause ValidationClause => _literal is not null ? RoleStringClause.Literal(_literal) :
         _equal is null && _notEqual is null && _glob is null && _included is null
             ? RoleStringClause.Compare(equal: "shape")
-            : RoleStringClause.Compare(_equal, _notEqual,
+            : RoleStringClause.Compare(equal: _equal, notEqual: _notEqual,
                 _included is { Length: 0 } ? ["shape"] : _included, _glob);
     internal void Write(Utf8JsonWriter writer)
     {
         if (_literal is not null) { writer.WriteStringValue(_literal); return; }
         writer.WriteStartObject();
-        if (_equal is not null) writer.WriteString("$eq", _equal);
-        if (_notEqual is not null) writer.WriteString("$ne", _notEqual);
+        if (_equal is not null) writer.WriteString(propertyName: "$eq", value: _equal);
+        if (_notEqual is not null) writer.WriteString(propertyName: "$ne", value: _notEqual);
         if (_included is not null) ProjectTemplateWire.Array(writer, "$in", _included, (w, v) => w.WriteStringValue(v));
-        if (_glob is not null) writer.WriteString("$glob", _glob);
+        if (_glob is not null) writer.WriteString(propertyName: "$glob", value: _glob);
         writer.WriteEndObject();
     }
     /// <summary>Returns a marker without comparison operands.</summary>
@@ -113,8 +113,8 @@ public sealed class ProjectTemplateMetadataMatch
         _ = ValidationMatch;
     }
     internal RoleMetadataMatch ValidationMatch => new(
-        _key?.ValidationClause ?? (_value is null ? RoleStringClause.Compare(equal: "shape") : null),
-        _value?.ValidationClause);
+        key: _key?.ValidationClause ?? (_value is null ? RoleStringClause.Compare(equal: "shape") : null),
+        value: _value?.ValidationClause);
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject("metadata");

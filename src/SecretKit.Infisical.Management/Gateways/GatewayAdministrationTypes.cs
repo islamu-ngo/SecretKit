@@ -46,9 +46,9 @@ public sealed class GatewayAuthenticationInput : IDisposable
         return new(writer =>
         {
             writer.WriteStartObject();
-            writer.WriteString("method", "aws");
-            if (allowedAccountIds is not null) writer.WriteString("allowedAccountIds", allowedAccountIds);
-            if (allowedPrincipalArns is not null) writer.WriteString("allowedPrincipalArns", allowedPrincipalArns);
+            writer.WriteString(propertyName: "method", value: "aws");
+            if (allowedAccountIds is not null) writer.WriteString(propertyName: "allowedAccountIds", value: allowedAccountIds);
+            if (allowedPrincipalArns is not null) writer.WriteString(propertyName: "allowedPrincipalArns", value: allowedPrincipalArns);
             writer.WriteEndObject();
         });
     }
@@ -68,14 +68,22 @@ public sealed class GatewayAuthenticationInput : IDisposable
         return new(writer =>
         {
             writer.WriteStartObject();
-            writer.WriteString("method", "gcp");
-            if (allowedProjects is not null) writer.WriteString("allowedProjects", allowedProjects);
-            if (allowedServiceAccounts is not null) writer.WriteString("allowedServiceAccounts", allowedServiceAccounts);
-            if (allowedZones is not null) writer.WriteString("allowedZones", allowedZones);
-            if (wireType is not null) writer.WriteString("type", wireType);
+            writer.WriteString(propertyName: "method", value: "gcp");
+            if (allowedProjects is not null) writer.WriteString(propertyName: "allowedProjects", value: allowedProjects);
+            if (allowedServiceAccounts is not null) writer.WriteString(propertyName: "allowedServiceAccounts", value: allowedServiceAccounts);
+            if (allowedZones is not null) writer.WriteString(propertyName: "allowedZones", value: allowedZones);
+            if (wireType is not null) writer.WriteString(propertyName: "type", value: wireType);
             writer.WriteEndObject();
         });
     }
+
+    private static string? ReviewMode(GatewayTokenReviewMode? mode) => mode switch
+    {
+        null => null,
+        GatewayTokenReviewMode.Api => "api",
+        GatewayTokenReviewMode.Gateway => "gateway",
+        _ => throw new ArgumentException("Invalid gateway token review mode.")
+    };
 
     /// <summary>Copies Kubernetes reviewer material into the owned serialized body; caller retains the original token.</summary>
     public static GatewayAuthenticationInput Kubernetes(string allowedNames, string allowedNamespaces,
@@ -89,14 +97,8 @@ public sealed class GatewayAuthenticationInput : IDisposable
         GatewayJson.InputText(allowedNamespaces, 1024);
         GatewayJson.InputText(allowedAudience, 255);
         GatewayJson.InputText(caCertificate, 10240);
-        GatewayJson.InputText(kubernetesHost, 255, 1);
-        string? mode = tokenReviewMode switch
-        {
-            null => null,
-            GatewayTokenReviewMode.Api => "api",
-            GatewayTokenReviewMode.Gateway => "gateway",
-            _ => throw new ArgumentException("Invalid gateway token review mode.")
-        };
+        GatewayJson.InputText(kubernetesHost, maximum: 255, minimum: 1);
+        string? mode = ReviewMode(tokenReviewMode);
         using SecretMaterial? ownedJwt = tokenReviewerJwt?.Copy();
         ownedJwt?.Use(static characters =>
         {
@@ -105,16 +107,16 @@ public sealed class GatewayAuthenticationInput : IDisposable
         return new(writer =>
         {
             writer.WriteStartObject();
-            writer.WriteString("method", "kubernetes");
-            writer.WriteString("allowedNames", allowedNames);
-            writer.WriteString("allowedNamespaces", allowedNamespaces);
-            if (allowedAudience is not null) writer.WriteString("allowedAudience", allowedAudience);
-            if (caCertificate is not null) writer.WriteString("caCertificate", caCertificate);
-            if (gatewayId is not null) writer.WriteString("gatewayId", gatewayId.Value);
-            if (gatewayPoolId is not null) writer.WriteString("gatewayPoolId", gatewayPoolId.Value);
-            if (kubernetesHost is not null) writer.WriteString("kubernetesHost", kubernetesHost);
+            writer.WriteString(propertyName: "method", value: "kubernetes");
+            writer.WriteString(propertyName: "allowedNames", value: allowedNames);
+            writer.WriteString(propertyName: "allowedNamespaces", value: allowedNamespaces);
+            GatewayJson.WriteOptionalText(writer, property: "allowedAudience", text: allowedAudience);
+            GatewayJson.WriteOptionalText(writer, property: "caCertificate", text: caCertificate);
+            if (gatewayId is not null) writer.WriteString(propertyName: "gatewayId", gatewayId.Value);
+            if (gatewayPoolId is not null) writer.WriteString(propertyName: "gatewayPoolId", gatewayPoolId.Value);
+            GatewayJson.WriteOptionalText(writer, property: "kubernetesHost", text: kubernetesHost);
             ownedJwt?.Use(writer, static (characters, w) => w.WriteString("tokenReviewerJwt", characters));
-            if (mode is not null) writer.WriteString("tokenReviewMode", mode);
+            GatewayJson.WriteOptionalText(writer, property: "tokenReviewMode", text: mode);
             if (verifyTlsCertificate is { } verify) writer.WriteBoolean("verifyTlsCertificate", verify);
             writer.WriteEndObject();
         });
@@ -124,7 +126,7 @@ public sealed class GatewayAuthenticationInput : IDisposable
     public static GatewayAuthenticationInput Token() => new(writer =>
     {
         writer.WriteStartObject();
-        writer.WriteString("method", "token");
+        writer.WriteString(propertyName: "method", value: "token");
         writer.WriteEndObject();
     });
 
@@ -154,14 +156,14 @@ public sealed class GatewayCreation
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(authentication);
-        GatewayJson.InputText(name, 64, 1);
+        GatewayJson.InputText(name, maximum: 64, minimum: 1);
         Name = name;
         _authentication = authentication;
     }
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
-        writer.WriteString("name", Name);
+        writer.WriteString(propertyName: "name", value: Name);
         _authentication.Write(writer);
         writer.WriteEndObject();
     }
@@ -177,14 +179,14 @@ public sealed class GatewayUpdate
     /// <summary>Captures an optional name and borrowed authentication input; null omits each field.</summary>
     public GatewayUpdate(string? name = null, GatewayAuthenticationInput? authentication = null)
     {
-        GatewayJson.InputText(name, 64, 1);
+        GatewayJson.InputText(name, maximum: 64, minimum: 1);
         _name = name;
         _authentication = authentication;
     }
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
-        if (_name is not null) writer.WriteString("name", _name);
+        if (_name is not null) writer.WriteString(propertyName: "name", value: _name);
         _authentication?.Write(writer);
         writer.WriteEndObject();
     }
@@ -228,7 +230,7 @@ public sealed class GatewayAuthenticationSummary
         if (Method == GatewayAuthenticationMethod.Identity)
         {
             IdentityId = config.IdentityId.Required;
-            IdentityName = GatewayJson.Text(config.IdentityName, true);
+            IdentityName = GatewayJson.RequiredNullableText(config.IdentityName);
         }
         if (Method == GatewayAuthenticationMethod.Kubernetes)
         {
@@ -236,8 +238,8 @@ public sealed class GatewayAuthenticationSummary
             AllowedNames = config.AllowedNames.Required;
             AllowedNamespaces = config.AllowedNamespaces.Required;
             CaCertificate = config.CaCertificate.Required;
-            GatewayId = GatewayJson.Text(config.GatewayId, true);
-            GatewayPoolId = GatewayJson.Text(config.GatewayPoolId, true);
+            GatewayId = GatewayJson.RequiredNullableText(config.GatewayId);
+            GatewayPoolId = GatewayJson.RequiredNullableText(config.GatewayPoolId);
             HasTokenReviewerJwt = config.HasTokenReviewerJwt.Required;
             KubernetesHost = config.KubernetesHost.Required;
             TokenReviewMode = config.TokenReviewMode.Required;
@@ -301,15 +303,13 @@ public sealed class GatewaySummary
         if (name is not null) MembershipWireRow.Equal(value.Name, name);
         Id = GatewayJson.Uuid(value.Id);
         Name = value.Name.Required;
-        CreatedAt = GatewayJson.Timestamp(value.CreatedAt)!;
-        UpdatedAt = GatewayJson.Timestamp(value.UpdatedAt)!;
+        CreatedAt = GatewayJson.Timestamp(value.CreatedAt);
+        UpdatedAt = GatewayJson.Timestamp(value.UpdatedAt);
         CanRevoke = value.CanRevoke.Required;
         Authentication = new(value.AuthMethod.Required);
         DirectAddress = value.DirectAddress.Field(nullable: true);
-        _ = GatewayJson.Timestamp(value.DirectHeartbeat, false, true);
-        DirectHeartbeat = value.DirectHeartbeat.Field(nullable: true);
-        _ = GatewayJson.Timestamp(value.Heartbeat, false, true);
-        Heartbeat = value.Heartbeat.Field(nullable: true);
+        DirectHeartbeat = GatewayJson.OptionalTimestamp(value.DirectHeartbeat);
+        Heartbeat = GatewayJson.OptionalTimestamp(value.Heartbeat);
         HeartbeatTTL = value.HeartbeatTTL.Field(nullable: true);
         _ = GatewayJson.OptionalUuid(value.IdentityId);
         IdentityId = value.IdentityId.Field(nullable: true);
@@ -349,7 +349,7 @@ public sealed class GatewayEnrollmentToken : IDisposable
 {
     internal GatewayEnrollmentToken(GatewayResponseFields value)
     {
-        ExpiresAt = GatewayJson.Timestamp(value.ExpiresAt)!;
+        ExpiresAt = GatewayJson.Timestamp(value.ExpiresAt);
         Material = value.Token.Required;
     }
     /// <summary>Gets the provider-reported enrollment expiry timestamp.</summary>

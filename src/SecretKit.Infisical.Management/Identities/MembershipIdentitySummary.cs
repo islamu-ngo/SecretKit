@@ -21,7 +21,7 @@ public sealed partial class IdentitySummary
         ActiveLockoutAuthMethods = IdentityMetadataWire.Array(row.ActiveLockoutAuthMethods.Optional, IdentityMetadataWire.Checked);
         HasDeleteProtection = row.HasDeleteProtection.IdentityField();
         Metadata = IdentityMetadataWire.Array(row.Metadata.Optional,
-            static item => new IdentityMetadataEntry(item.Id.Required, item.Key.Required, item.Value.Required, true));
+            static item => new IdentityMetadataEntry(id: item.Id.Required, key: item.Key.Required, value: item.Value.Required, nonempty: true));
         if (requireAuthMethods && !AuthMethods.IsPresent) throw new ManagementContractException(SecretErrorCode.Unknown);
     }
 }

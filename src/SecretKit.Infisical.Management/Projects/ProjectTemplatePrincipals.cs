@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecretKit.Core;
 using SecretKit.Infisical.Management.Internal.Projects;
+using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
 namespace SecretKit.Infisical.Management;
@@ -26,7 +27,7 @@ public sealed class ProjectTemplateUser
     [JsonIgnore] public string Username { get; }
     /// <summary>Gets copied native role slugs, not an effective role set.</summary>
     [JsonIgnore] public IReadOnlyList<string> Roles { get; }
-    internal void Write(Utf8JsonWriter writer) => ProjectTemplateWire.Principal(writer, "username", Username, Roles);
+    internal void Write(Utf8JsonWriter writer) => ProjectTemplateWire.Principal(writer, field: "username", value: Username, Roles);
     /// <summary>Returns a marker without user assignments.</summary>
     public override string ToString() => "[ProjectTemplateUser]";
 }
@@ -50,7 +51,7 @@ public sealed class ProjectTemplateGroup
     [JsonIgnore] public string GroupSlug { get; }
     /// <summary>Gets copied native role slugs without evaluating permissions.</summary>
     [JsonIgnore] public IReadOnlyList<string> Roles { get; }
-    internal void Write(Utf8JsonWriter writer) => ProjectTemplateWire.Principal(writer, "groupSlug", GroupSlug, Roles);
+    internal void Write(Utf8JsonWriter writer) => ProjectTemplateWire.Principal(writer, field: "groupSlug", value: GroupSlug, Roles);
     /// <summary>Returns a marker without group assignments.</summary>
     public override string ToString() => "[ProjectTemplateGroup]";
 }
@@ -61,9 +62,7 @@ public sealed class ProjectTemplateIdentity
     /// <summary>Captures an identity UUID and copies nonempty role slugs; does not infer an identity name.</summary>
     public ProjectTemplateIdentity(string identityId, IReadOnlyList<string> roles)
     {
-        if (!Guid.TryParseExact(identityId, "D", out _))
-            throw new ArgumentException("Invalid project template identity identifier.");
-        IdentityId = identityId;
+        IdentityId = ManagementJson.UuidInput(identityId);
         Roles = Array.AsReadOnly(ProjectTemplateWire.RoleNames(roles));
     }
     internal ProjectTemplateIdentity(ListProjectTemplatesResultProjectTemplatesItemIdentitiesItem row)
@@ -78,7 +77,7 @@ public sealed class ProjectTemplateIdentity
     [JsonIgnore] public string? IdentityName { get; }
     /// <summary>Gets copied native role slugs, not runtime authorization evidence.</summary>
     [JsonIgnore] public IReadOnlyList<string> Roles { get; }
-    internal void Write(Utf8JsonWriter writer) => ProjectTemplateWire.Principal(writer, "identityId", IdentityId, Roles);
+    internal void Write(Utf8JsonWriter writer) => ProjectTemplateWire.Principal(writer, field: "identityId", value: IdentityId, Roles);
     /// <summary>Returns a marker without identity assignments.</summary>
     public override string ToString() => "[ProjectTemplateIdentity]";
 }
@@ -102,7 +101,7 @@ public sealed class ProjectTemplateManagedIdentity
     [JsonIgnore] public string Name { get; }
     /// <summary>Gets copied native role slugs, not effective access.</summary>
     [JsonIgnore] public IReadOnlyList<string> Roles { get; }
-    internal void Write(Utf8JsonWriter writer) => ProjectTemplateWire.Principal(writer, "name", Name, Roles);
+    internal void Write(Utf8JsonWriter writer) => ProjectTemplateWire.Principal(writer, field: "name", value: Name, Roles);
     /// <summary>Returns a marker without managed-identity assignments.</summary>
     public override string ToString() => "[ProjectTemplateManagedIdentity]";
 }

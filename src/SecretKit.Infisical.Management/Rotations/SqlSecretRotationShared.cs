@@ -25,8 +25,8 @@ internal static partial class SqlSecretRotationShared
     internal static void Validate(double length, double digits, double lowercase,
         double symbols, double uppercase, string? allowedSymbols)
     {
-        if (!InRange(length, 1, 250) || !InRange(digits, 0) || !InRange(lowercase, 0) ||
-            !InRange(symbols, 0) || !InRange(uppercase, 0))
+        if (!InRange(value: length, minimum: 1, maximum: 250) || !InRange(value: digits, minimum: 0) || !InRange(value: lowercase, minimum: 0) ||
+            !InRange(value: symbols, minimum: 0) || !InRange(value: uppercase, minimum: 0))
             throw new ArgumentException("Invalid rotation password number.");
         if (allowedSymbols is not null && !ValidSymbols(allowedSymbols))
             throw new ArgumentException("Invalid rotation symbols.");
@@ -38,7 +38,7 @@ internal static partial class SqlSecretRotationShared
         value.RequireClosed();
         SqlRotationWire required = value.Required.Required;
         required.RequireClosed();
-        double length = Number(value.Length, 1, 250);
+        double length = Number(value.Length, minimum: 1, maximum: 250);
         double digits = Number(required.Digits, 0);
         double lowercase = Number(required.Lowercase, 0);
         double symbols = Number(required.Symbols, 0);
@@ -54,7 +54,7 @@ internal static partial class SqlSecretRotationShared
     {
         writer.WriteStartObject("passwordRequirements");
         writer.WriteNumber("length", length);
-        if (allowedSymbols is not null) writer.WriteString("allowedSymbols", allowedSymbols);
+        if (allowedSymbols is not null) writer.WriteString(propertyName: "allowedSymbols", value: allowedSymbols);
         writer.WriteStartObject("required");
         writer.WriteNumber("digits", digits);
         writer.WriteNumber("lowercase", lowercase);
@@ -69,20 +69,20 @@ internal static partial class SqlSecretRotationShared
 
     internal static void InputUuid(string value)
     {
-        if (!Guid.TryParseExact(value, "D", out _)) throw new ArgumentException("Invalid SQL rotation UUID.");
+        if (!WireUuidFormat.IsValid(value)) throw new ArgumentException("Invalid SQL rotation UUID.");
     }
 
     internal static string Uuid(MembershipField<string> field)
     {
         string text = field.Required;
-        return Guid.TryParseExact(text, "D", out _) ? text : throw new ManagementContractException(SecretErrorCode.Unknown);
+        return WireUuidFormat.IsValid(text) ? text : throw new ManagementContractException(SecretErrorCode.Unknown);
     }
 
     internal static double Number(MembershipField<double> field,
         double minimum = -double.MaxValue, double maximum = double.MaxValue)
     {
         double result = field.Required;
-        return InRange(result, minimum, maximum) ? result : throw new ManagementContractException(SecretErrorCode.Unknown);
+        return InRange(value: result, minimum, maximum) ? result : throw new ManagementContractException(SecretErrorCode.Unknown);
     }
 
     private static bool ValidSymbols(string value) => value.Length <= 16384 && SymbolRegex().IsMatch(value);

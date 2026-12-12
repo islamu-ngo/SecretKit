@@ -34,7 +34,7 @@ public sealed class LegacyPrivilegeSelection
     public ManagementTarget GrantTarget(string? privilegeSlug = null)
     {
         if (privilegeSlug is not null) ManagementJson.Text(privilegeSlug);
-        return new(OrganizationId, ProjectId, IdentityId, ManagementJson.IntentFingerprint(writer =>
+        return new(OrganizationId, ProjectId, resourceId: IdentityId, secondaryId: ManagementJson.IntentFingerprint(writer =>
         {
             writer.WriteStartArray();
             writer.WriteStringValue(ProjectSlug);
@@ -68,7 +68,7 @@ public static class LegacyIdentityPrivilegeOperations
             _ => ManagementWire.GetIdentityProjectAdditionalPrivilegeBySlugV1(privilegeSlug, selection.IdentityId, selection.ProjectSlug),
             "/api/v1/additional-privilege/identity/" + ManagementJson.Escape(privilegeSlug) + "?" + Query(selection),
             selection.GrantTarget(privilegeSlug), null,
-            (wire, _) => wire.Body.Single(selection.MembershipId, privilegeSlug, precheck: true));
+            (wire, _) => wire.Body.Single(membership: selection.MembershipId, slug: privilegeSlug, precheck: true));
     }
 
     /// <summary>Builds a v1 deletion request bound to the selected membership and privilege slug; does not execute it.</summary>
@@ -81,11 +81,11 @@ public static class LegacyIdentityPrivilegeOperations
             "/api/v1/additional-privilege/identity", selection.GrantTarget(privilegeSlug), writer =>
             {
                 writer.WriteStartObject();
-                writer.WriteString("identityId", selection.IdentityId);
-                writer.WriteString("projectSlug", selection.ProjectSlug);
-                writer.WriteString("privilegeSlug", privilegeSlug);
+                writer.WriteString(propertyName: "identityId", value: selection.IdentityId);
+                writer.WriteString(propertyName: "projectSlug", value: selection.ProjectSlug);
+                writer.WriteString(propertyName: "privilegeSlug", value: privilegeSlug);
                 writer.WriteEndObject();
-            }, (wire, _) => wire.Body.Single(selection.MembershipId, privilegeSlug, precheck: true));
+            }, (wire, _) => wire.Body.Single(membership: selection.MembershipId, slug: privilegeSlug, precheck: true));
     }
 
     private static string Query(LegacyPrivilegeSelection selection) =>

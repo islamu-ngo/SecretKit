@@ -39,9 +39,9 @@ public sealed class AwsAuthConfigurationInput
     }
     internal void Write(Utf8JsonWriter writer)
     {
-        WorkloadAuthJson.String(writer, "allowedPrincipalArns", AllowedPrincipalArns);
-        WorkloadAuthJson.String(writer, "allowedAccountIds", AllowedAccountIds);
-        WorkloadAuthJson.String(writer, "stsEndpoint", StsEndpoint);
+        WorkloadAuthJson.String(writer, field: "allowedPrincipalArns", value: AllowedPrincipalArns);
+        WorkloadAuthJson.String(writer, field: "allowedAccountIds", value: AllowedAccountIds);
+        WorkloadAuthJson.String(writer, field: "stsEndpoint", value: StsEndpoint);
         Policy.Write(writer);
     }
     /// <summary>Returns a marker without cloud selectors.</summary>
@@ -77,9 +77,9 @@ public sealed class AzureAuthConfigurationInput
     }
     internal void Write(Utf8JsonWriter writer)
     {
-        WorkloadAuthJson.String(writer, "tenantId", TenantId);
-        WorkloadAuthJson.String(writer, "resource", Resource);
-        WorkloadAuthJson.String(writer, "allowedServicePrincipalIds", AllowedServicePrincipalIds);
+        WorkloadAuthJson.String(writer, field: "tenantId", value: TenantId);
+        WorkloadAuthJson.String(writer, field: "resource", value: Resource);
+        WorkloadAuthJson.String(writer, field: "allowedServicePrincipalIds", value: AllowedServicePrincipalIds);
         Policy.Write(writer);
     }
     /// <summary>Returns a marker without tenant or resource selectors.</summary>
@@ -119,10 +119,10 @@ public sealed class GcpAuthConfigurationInput
     }
     internal void Write(Utf8JsonWriter writer)
     {
-        if (Type is { } type) writer.WriteString("type", type == GcpAuthConfigurationType.Iam ? "iam" : "gce");
-        WorkloadAuthJson.String(writer, "allowedServiceAccounts", AllowedServiceAccounts);
-        WorkloadAuthJson.String(writer, "allowedProjects", AllowedProjects);
-        WorkloadAuthJson.String(writer, "allowedZones", AllowedZones);
+        if (Type is { } type) writer.WriteString(propertyName: "type", value: type == GcpAuthConfigurationType.Iam ? "iam" : "gce");
+        WorkloadAuthJson.String(writer, field: "allowedServiceAccounts", value: AllowedServiceAccounts);
+        WorkloadAuthJson.String(writer, field: "allowedProjects", value: AllowedProjects);
+        WorkloadAuthJson.String(writer, field: "allowedZones", value: AllowedZones);
         Policy.Write(writer);
     }
     /// <summary>Returns a marker without GCP selectors.</summary>
@@ -151,7 +151,7 @@ public sealed class AliCloudAuthConfigurationInput
     }
     internal void Write(Utf8JsonWriter writer)
     {
-        writer.WriteString("allowedArns", AllowedArns);
+        writer.WriteString(propertyName: "allowedArns", value: AllowedArns);
         Policy.Write(writer);
     }
     /// <summary>Returns a marker without allowed ARNs.</summary>

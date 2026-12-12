@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using SecretKit.Core;
 using SecretKit.Infisical.Management;
+using SecretKit.Infisical.Management.Internal.Access;
 using SecretKit.Infisical.Management.Internal.Transport;
 using SecretKit.Infisical.Wire;
 
@@ -29,8 +30,17 @@ internal sealed class OptionalIdentityDateTextConverter : WireOptionalConverter<
 }
 
 internal enum IdentityRowMode { Flat, Listed, Detail, Organization, Search }
-internal readonly record struct IdentitySelection(string Org, string? Project = null, string? Id = null,
-    IdentityRowMode Mode = IdentityRowMode.Flat, IdentitySearchScope Scope = default);
+
+internal readonly record struct IdentitySelection
+{
+    internal required OrganizationId Org { get; init; }
+    internal ProjectId? Project { get; init; }
+    internal MachineIdentityId? Id { get; init; }
+    internal IdentityRowMode Mode { get; init; }
+    internal IdentitySearchScope Scope { get; init; }
+
+    public override string ToString() => "[IdentitySelection]";
+}
 
 internal sealed class IdentityWirePage<T> where T : class
 {
@@ -44,31 +54,46 @@ internal sealed class IdentityWirePage<T> where T : class
     {
         var result = new IdentityWirePage<T>();
         if (reader.TokenType != JsonTokenType.StartObject) { reader.Skip(); return result; }
-        bool convert = true;
         if (page)
         {
             var preflight = reader;
             if (!result.Preflight(ref preflight, envelope, out int rows)) { reader.Skip(); return result; }
-            convert = result.PageMatches(rows, offset, limit);
+            result.ReadPage(ref reader, options, envelope, domain, result.PageMatches(rows, offset, limit));
         }
+        else result.ReadSingle(ref reader, options, envelope, domain);
+        return result;
+    }
+
+    private void ReadSingle(ref Utf8JsonReader reader, JsonSerializerOptions options, string envelope, JsonElement domain)
+    {
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            bool data = reader.ValueTextEquals(envelope);
+            reader.Read();
+            if (!data) { _closed = false; reader.Skip(); continue; }
+            _found = true;
+            Row(ref reader, options, domain, convert: true);
+        }
+    }
+
+    private void ReadPage(ref Utf8JsonReader reader, JsonSerializerOptions options, string envelope, JsonElement domain, bool convert)
+    {
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
             bool rows = reader.ValueTextEquals(envelope);
-            bool count = page && reader.ValueTextEquals("totalCount"u8);
+            bool count = reader.ValueTextEquals("totalCount"u8);
             reader.Read();
-            if (rows && !page) { result._found = true; result.Row(ref reader, options, domain, true); }
-            else if (rows && reader.TokenType == JsonTokenType.StartArray)
+            if (rows && reader.TokenType == JsonTokenType.StartArray)
             {
-                result._found = true;
-                while (reader.Read() && reader.TokenType != JsonTokenType.EndArray) result.Row(ref reader, options, domain, convert);
+                _found = true;
+                while (reader.Read() && reader.TokenType != JsonTokenType.EndArray) Row(ref reader, options, domain, convert);
             }
             else
             {
-                if (!count) result._closed = false;
+                if (!count) _closed = false;
                 reader.Skip();
             }
         }
-        return result;
     }
 
     private bool Preflight(ref Utf8JsonReader scan, string envelope, out int rows)
@@ -80,17 +105,23 @@ internal sealed class IdentityWirePage<T> where T : class
             scan.Read();
             if (array && scan.TokenType == JsonTokenType.StartArray)
             {
-                while (scan.Read() && scan.TokenType != JsonTokenType.EndArray)
-                {
-                    if (++rows > 1000) return false;
-                    scan.Skip();
-                }
+                if (!CountRows(ref scan, ref rows)) return false;
             }
             else
             {
                 if (count && scan.TokenType == JsonTokenType.Number && scan.TryGetInt32(out int total)) _count = total;
                 scan.Skip();
             }
+        }
+        return true;
+    }
+
+    private static bool CountRows(ref Utf8JsonReader scan, ref int rows)
+    {
+        while (scan.Read() && scan.TokenType != JsonTokenType.EndArray)
+        {
+            if (++rows > 1000) return false;
+            scan.Skip();
         }
         return true;
     }
@@ -104,18 +135,22 @@ internal sealed class IdentityWirePage<T> where T : class
                 if (++count > maximum || !WithinRowLimits(ref scan, item)) return false;
         }
         else if (scan.TokenType == JsonTokenType.StartObject && shape.TryGetProperty("properties", out var properties))
-        {
-            while (scan.Read() && scan.TokenType == JsonTokenType.PropertyName)
-            {
-                JsonElement child = default;
-                foreach (var property in properties.EnumerateObject())
-                    if (scan.ValueTextEquals(property.Name)) { child = property.Value; break; }
-                scan.Read();
-                if (child.ValueKind == JsonValueKind.Undefined) scan.Skip();
-                else if (!WithinRowLimits(ref scan, child)) return false;
-            }
-        }
+            return WithinObjectLimits(ref scan, properties);
         else scan.Skip();
+        return true;
+    }
+
+    private static bool WithinObjectLimits(ref Utf8JsonReader scan, JsonElement properties)
+    {
+        while (scan.Read() && scan.TokenType == JsonTokenType.PropertyName)
+        {
+            JsonElement child = default;
+            foreach (var property in properties.EnumerateObject())
+                if (scan.ValueTextEquals(property.Name)) { child = property.Value; break; }
+            scan.Read();
+            if (child.ValueKind == JsonValueKind.Undefined) scan.Skip();
+            else if (!WithinRowLimits(ref scan, child)) return false;
+        }
         return true;
     }
 
@@ -158,7 +193,7 @@ internal sealed class IdentityWirePage<T> where T : class
     internal ManagementPage<TResult> Page<TResult>(IdentitySelection expected, Func<T, TResult> project,
         int offset = 0, int? limit = null) where TResult : notnull
     {
-        bool valid = PageMatches(_rows.Count, offset, limit);
+        bool valid = PageMatches(rows: _rows.Count, offset, limit);
         if (!valid)
         {
             // The lexical/page verdict cannot publish rows. Preserve earlier correspondence.
@@ -175,6 +210,6 @@ internal sealed class IdentityWirePage<T> where T : class
     }
 
     private bool PageMatches(int rows, int offset, int? limit) => _count is >= 0 && (limit is null ? rows <= _count :
-        rows == Math.Min(limit.Value, Math.Max(0, _count.Value - offset)));
+        rows == Math.Min(val1: limit.Value, val2: Math.Max(val1: 0, val2: _count.Value - offset)));
 }
 

@@ -31,11 +31,11 @@ public sealed class LegacyPrivilegeConditions
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject("conditions");
-        if (_environment is not null) writer.WriteString("environment", _environment);
+        if (_environment is not null) writer.WriteString(propertyName: "environment", value: _environment);
         if (_path is not null)
         {
             writer.WriteStartObject("secretPath");
-            writer.WriteString("$glob", _path);
+            writer.WriteString(propertyName: "$glob", value: _path);
             writer.WriteEndObject();
         }
         writer.WriteEndObject();
@@ -49,24 +49,26 @@ public sealed class LegacyPrivilegeConditions
     Justification = "This native privilege permission describes provider policy, not Code Access Security.")]
 public sealed class LegacyPrivilegePermission
 {
-    private readonly string _subject;
-    private readonly string _action;
+    private readonly ProjectRoleSubject _subject;
+    private readonly LegacyPrivilegeAction _action;
     private readonly LegacyPrivilegeConditions? _conditions;
 
     /// <summary>Captures a native subject/action pair and optional conditions without granting access.</summary>
     public LegacyPrivilegePermission(ProjectRoleSubject subject, LegacyPrivilegeAction action,
         LegacyPrivilegeConditions? conditions = null)
     {
-        _subject = RolePermissionWire.Name(subject);
-        _action = RolePermissionWire.Name(action);
+        if (!Enum.IsDefined(subject)) throw new ArgumentOutOfRangeException(nameof(subject));
+        if (!Enum.IsDefined(action)) throw new ArgumentOutOfRangeException(nameof(action));
+        _subject = subject;
+        _action = action;
         _conditions = conditions;
     }
 
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
-        writer.WriteString("subject", _subject);
-        writer.WriteString("action", _action);
+        writer.WriteString(propertyName: "subject", value: RolePermissionWire.Name(_subject));
+        writer.WriteString(propertyName: "action", value: RolePermissionWire.Name(_action));
         _conditions?.Write(writer);
         writer.WriteEndObject();
     }
@@ -79,7 +81,7 @@ public sealed class LegacyPrivilegePermission
     Justification = "This native secret privilege permission describes provider policy, not Code Access Security.")]
 public sealed class LegacySecretPrivilegePermission
 {
-    private readonly string[] _actions;
+    private readonly LegacyPrivilegeAction[] _actions;
     private readonly LegacyPrivilegeConditions _conditions;
 
     /// <summary>Copies selected secret CRUD actions and requires an explicit environment condition.</summary>
@@ -88,15 +90,16 @@ public sealed class LegacySecretPrivilegePermission
     {
         ArgumentNullException.ThrowIfNull(conditions);
         if (!conditions.HasEnvironment) throw new ArgumentException("An environment condition is required.");
-        _actions = RolePermissionWire.Actions(actions, "read create edit delete");
+        _actions = RolePermissionWire.Actions(actions,
+            [LegacyPrivilegeAction.Read, LegacyPrivilegeAction.Create, LegacyPrivilegeAction.Edit, LegacyPrivilegeAction.Delete]);
         _conditions = conditions;
     }
 
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject("privilegePermission");
-        writer.WriteString("subject", "secrets");
-        RolePermissionWire.Strings(writer, "actions", _actions);
+        writer.WriteString(propertyName: "subject", value: "secrets");
+        RolePermissionWire.WriteActions(writer, "actions", _actions);
         _conditions.Write(writer);
         writer.WriteEndObject();
     }
@@ -112,7 +115,7 @@ public sealed class PrivilegeLifetime
     internal bool IsTemporary => _range is not null;
     private PrivilegeLifetime(string? range, DateTimeOffset? start) { _range = range; _start = start; }
     /// <summary>Selects permanent validity without temporary timestamps or duration.</summary>
-    public static PrivilegeLifetime Permanent() => new(null, null);
+    public static PrivilegeLifetime Permanent() => new(range: null, start: null);
     /// <summary>Selects positive minute, hour or day validity from an explicit start time.</summary>
     public static PrivilegeLifetime Temporary(string range, DateTimeOffset startsAt)
     {
@@ -124,9 +127,9 @@ public sealed class PrivilegeLifetime
         if (includeDiscriminator) writer.WriteBoolean("isTemporary", IsTemporary);
         if (_range is not null)
         {
-            writer.WriteString("temporaryMode", "relative");
-            writer.WriteString("temporaryRange", _range);
-            writer.WriteString("temporaryAccessStartTime", _start!.Value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
+            writer.WriteString(propertyName: "temporaryMode", value: "relative");
+            writer.WriteString(propertyName: "temporaryRange", value: _range);
+            writer.WriteString(propertyName: "temporaryAccessStartTime", value: _start!.Value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
         }
     }
     /// <summary>Returns a marker without validity details.</summary>
@@ -154,10 +157,7 @@ public sealed class LegacyPrivilegeChange
         if (slug is not null) ManagementJson.Text(slug, 60);
         if (temporaryMode is { } mode && !Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(temporaryMode));
         if (temporaryRange is not null) IdentityPrivilegeChangeOperations.Range(temporaryRange);
-        if (isTemporary == true && (temporaryMode is null || temporaryRange is null || temporaryAccessStartTime is null))
-            throw new ArgumentException("Temporary access requires mode, range and start time.");
-        if (isTemporary == false && (temporaryMode is not null || temporaryRange is not null || temporaryAccessStartTime is not null))
-            throw new ArgumentException("Permanent access cannot include temporary validity.");
+        CheckLifetime(isTemporary, temporaryMode, temporaryRange, temporaryAccessStartTime);
         Slug = slug;
         _permissions = permissions is null ? null : RoleChangeOperations.Copy(permissions);
         _permission = privilegePermission;
@@ -167,9 +167,17 @@ public sealed class LegacyPrivilegeChange
         _start = temporaryAccessStartTime;
     }
 
+    private static void CheckLifetime(bool? temporary, PrivilegeTemporaryMode? mode, string? range, DateTimeOffset? start)
+    {
+        if (temporary == true && (mode is null || range is null || start is null))
+            throw new ArgumentException("Temporary access requires mode, range and start time.");
+        if (temporary == false && (mode is not null || range is not null || start is not null))
+            throw new ArgumentException("Permanent access cannot include temporary validity.");
+    }
+
     internal void WriteFields(Utf8JsonWriter writer)
     {
-        if (Slug is not null) writer.WriteString("slug", Slug);
+        if (Slug is not null) writer.WriteString(propertyName: "slug", value: Slug);
         if (_permissions is not null)
         {
             writer.WriteStartArray("permissions");
@@ -178,9 +186,9 @@ public sealed class LegacyPrivilegeChange
         }
         _permission?.Write(writer);
         if (_temporary is { } temporary) writer.WriteBoolean("isTemporary", temporary);
-        if (_mode is not null) writer.WriteString("temporaryMode", "relative");
-        if (_range is not null) writer.WriteString("temporaryRange", _range);
-        if (_start is { } start) writer.WriteString("temporaryAccessStartTime", start.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
+        if (_mode is not null) writer.WriteString(propertyName: "temporaryMode", value: "relative");
+        if (_range is not null) writer.WriteString(propertyName: "temporaryRange", value: _range);
+        if (_start is { } start) writer.WriteString(propertyName: "temporaryAccessStartTime", value: start.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
     }
     /// <summary>Returns a marker without privilege changes.</summary>
     public override string ToString() => "[LegacyPrivilegeChange]";
@@ -206,12 +214,12 @@ public sealed class ProjectPrivilegeChange
     }
     internal void WriteFields(Utf8JsonWriter writer)
     {
-        if (Slug is not null) writer.WriteString("slug", Slug);
+        if (Slug is not null) writer.WriteString(propertyName: "slug", value: Slug);
         writer.WriteStartArray("permissions");
         foreach (var permission in _permissions) permission.Write(writer);
         writer.WriteEndArray();
         writer.WriteStartObject("type");
-        _lifetime.Write(writer, true);
+        _lifetime.Write(writer, includeDiscriminator: true);
         writer.WriteEndObject();
     }
     /// <summary>Returns a marker without permissions or validity.</summary>
@@ -306,7 +314,7 @@ public static class IdentityPrivilegeChangeOperations
             (slug is not null ? "" : lifetime!.IsTemporary ? "/temporary" : "/permanent");
         return ManagementRequest<IdentityPrivilegeSummary>.Create<TWire>(descriptor, build, path, target,
             writer => WriteLegacy(writer, selection, change, slug, lifetime),
-            (wire, _) => wire.Body.Single(selection.MembershipId, change.Slug ?? slug, precheck: true));
+            (wire, _) => wire.Body.Single(membership: selection.MembershipId, slug: change.Slug ?? slug, precheck: true));
     }
 
     private static ManagementRequest<IdentityPrivilegeSummary> Project<TWire>(ManagementDescriptor<IdentityPrivilegeSummary, TWire> descriptor, LegacyPrivilegeSelection selection,
@@ -332,15 +340,15 @@ public static class IdentityPrivilegeChangeOperations
         LegacyPrivilegeChange change, string? slug, PrivilegeLifetime? lifetime)
     {
         writer.WriteStartObject();
-        writer.WriteString("identityId", selection.IdentityId);
-        writer.WriteString("projectSlug", selection.ProjectSlug);
+        writer.WriteString(propertyName: "identityId", value: selection.IdentityId);
+        writer.WriteString(propertyName: "projectSlug", value: selection.ProjectSlug);
         if (slug is not null)
         {
-            writer.WriteString("privilegeSlug", slug);
+            writer.WriteString(propertyName: "privilegeSlug", value: slug);
             writer.WriteStartObject("privilegeDetails");
         }
         change.WriteFields(writer);
-        lifetime?.Write(writer, false);
+        lifetime?.Write(writer, includeDiscriminator: false);
         if (slug is not null) writer.WriteEndObject();
         writer.WriteEndObject();
     }
@@ -351,8 +359,8 @@ public static class IdentityPrivilegeChangeOperations
         writer.WriteStartObject();
         if (create)
         {
-            writer.WriteString("identityId", selection.IdentityId);
-            writer.WriteString("projectId", selection.ProjectId);
+            writer.WriteString(propertyName: "identityId", value: selection.IdentityId);
+            writer.WriteString(propertyName: "projectId", value: selection.ProjectId);
         }
         change.WriteFields(writer);
         writer.WriteEndObject();
@@ -360,7 +368,7 @@ public static class IdentityPrivilegeChangeOperations
 
     private static ManagementTarget Intent(LegacyPrivilegeSelection selection, string? resource,
         Action<Utf8JsonWriter> write) =>
-        new(selection.OrganizationId, selection.ProjectId, selection.IdentityId, ManagementJson.IntentFingerprint(writer =>
+        new(selection.OrganizationId, selection.ProjectId, resourceId: selection.IdentityId, secondaryId: ManagementJson.IntentFingerprint(writer =>
         {
             writer.WriteStartArray();
             writer.WriteStringValue(selection.ProjectSlug);
@@ -374,8 +382,8 @@ public static class IdentityPrivilegeChangeOperations
     {
         RolePermissionWire.Text(range, 32);
         if (range.Length < 2 || range[0] is < '1' or > '9' || range[^1] is not ('m' or 'h' or 'd') ||
-            range.AsSpan(0, range.Length - 1).ContainsAnyExceptInRange('0', '9') ||
-            !ulong.TryParse(range.AsSpan(0, range.Length - 1), NumberStyles.None, CultureInfo.InvariantCulture, out _))
+            range.AsSpan(start: 0, length: range.Length - 1).ContainsAnyExceptInRange(lowInclusive: '0', highInclusive: '9') ||
+            !ulong.TryParse(range.AsSpan(start: 0, length: range.Length - 1), NumberStyles.None, CultureInfo.InvariantCulture, out _))
             throw new ArgumentException("A positive minute, hour or day range is required.");
     }
 }

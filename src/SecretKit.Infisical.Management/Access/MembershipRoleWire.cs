@@ -8,7 +8,7 @@ internal static class MembershipRoleWire
 {
     internal static ManagementTarget Intent(string organizationId, string? projectId, string resourceId,
         Action<Utf8JsonWriter> write, string? expectedMembershipId = null) =>
-        new(organizationId, projectId, resourceId, ManagementJson.IntentFingerprint(writer =>
+        new(organizationId, projectId, resourceId, secondaryId: ManagementJson.IntentFingerprint(writer =>
         {
             writer.WriteStartArray();
             writer.WriteStringValue(expectedMembershipId);

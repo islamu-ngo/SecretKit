@@ -28,7 +28,7 @@ public sealed class OciAuthConfigurationInput
     [JsonIgnore] public WorkloadAuthTokenPolicy Policy { get; }
     internal void Write(Utf8JsonWriter writer)
     {
-        writer.WriteString("tenancyOcid", TenancyOcid);
+        writer.WriteString(propertyName: "tenancyOcid", value: TenancyOcid);
         WorkloadAuthJson.Nullable(writer, "allowedUsernames", AllowedUsernames);
         Policy.Write(writer);
     }

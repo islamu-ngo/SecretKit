@@ -39,10 +39,10 @@ public sealed class SqlSecretRotationSummary : IDisposable
         MembershipWireRow.Equal(folder.Id, FolderId);
         SecretPath = folder.Path.Required;
         if (secretPath is not null) MembershipWireRow.Equal(folder.Path, secretPath);
-        CreatedAt = SqlSecretRotationShared.Timestamp(value.CreatedAt, true)!;
-        UpdatedAt = SqlSecretRotationShared.Timestamp(value.UpdatedAt, true)!;
-        LastRotatedAt = SqlSecretRotationShared.Timestamp(value.LastRotatedAt, true)!;
-        LastRotationAttemptedAt = SqlSecretRotationShared.Timestamp(value.LastRotationAttemptedAt, true)!;
+        CreatedAt = SqlSecretRotationShared.Timestamp(value.CreatedAt, required: true)!;
+        UpdatedAt = SqlSecretRotationShared.Timestamp(value.UpdatedAt, required: true)!;
+        LastRotatedAt = SqlSecretRotationShared.Timestamp(value.LastRotatedAt, required: true)!;
+        LastRotationAttemptedAt = SqlSecretRotationShared.Timestamp(value.LastRotationAttemptedAt, required: true)!;
         RotationStatus = value.RotationStatus.Required;
         ActiveIndex = value.ActiveIndex.Present ? SqlSecretRotationShared.Number(value.ActiveIndex) : null;
         IsAutoRotationEnabled = value.IsAutoRotationEnabled.Present ? value.IsAutoRotationEnabled.Required : null;
@@ -50,11 +50,11 @@ public sealed class SqlSecretRotationSummary : IDisposable
         Description = value.Description.Field(nullable: true);
         LastRotationJobId = value.LastRotationJobId.Field(nullable: true);
         LastRotationMessage = value.LastRotationMessage.Field(nullable: true);
-        _ = SqlSecretRotationShared.Timestamp(value.NextRotationAt, false);
+        _ = SqlSecretRotationShared.Timestamp(value.NextRotationAt, required: false);
         NextRotationAt = value.NextRotationAt.Field(nullable: true);
         RotateAtUtc = new(value.RotateAtUtc.Required, strictFields: true);
         RotationInterval = SqlSecretRotationShared.Number(value.RotationInterval);
-        SecretsMapping = new(value.SecretsMapping.Required, strictFields: true);
+        SecretsMapping = new(value.SecretsMapping.Required);
         // Material is allocated last so a rejected coordinate cannot leak an owned result.
         Parameters = new(value.Parameters.Required);
     }

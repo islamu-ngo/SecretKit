@@ -94,7 +94,8 @@ public static class ProjectTemplateOperations
             _ => ManagementWire.ListProjectTemplates(nativeType),
             "/api/v1/project-templates" + (nativeType is null ? "" : "?type=" + nativeType),
             new(organizationId, secondaryId: nativeType), null,
-            (wire, _) => wire.Rows.Page(new(Organization: organizationId, Type: nativeType), static row => new ProjectTemplateSummary(row)));
+            (wire, _) => wire.Rows.Page(new() { Organization = new(organizationId), Type = nativeType },
+                static row => new ProjectTemplateSummary(row)));
     }
 
     /// <summary>Builds lookup of one exact template UUID under the selected organization.</summary>
@@ -102,7 +103,8 @@ public static class ProjectTemplateOperations
         ManagementRequest<ProjectTemplateSummary>.Create<GetProjectTemplateByIdEvidence>(ManagementDescriptors.ProjectTemplateOperations.GetProjectTemplate,
             _ => ManagementWire.GetProjectTemplateById(templateId), TemplatePath(templateId),
             new(organizationId, resourceId: templateId), null,
-            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Id: templateId), static row => new ProjectTemplateSummary(row)));
+            (wire, _) => wire.Rows.Single(new() { Organization = new(organizationId), Id = templateId },
+                static row => new ProjectTemplateSummary(row)));
 
     /// <summary>Builds template creation; nullable principal-collection clearing is rejected on creation.</summary>
     public static ManagementRequest<ProjectTemplateSummary> CreateProjectTemplate(string organizationId,
@@ -116,8 +118,9 @@ public static class ProjectTemplateOperations
         return ManagementRequest<ProjectTemplateSummary>.Create<CreateProjectTemplateEvidence>(ManagementDescriptors.ProjectTemplateOperations.CreateProjectTemplate,
             static body => ManagementWire.CreateProjectTemplate(body!), "/api/v1/project-templates",
             ProjectTemplateCreateTarget(organizationId, name, type, description, configuration),
-            writer => Write(writer, name, description, nativeType, configuration),
-            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Name: name, Type: nativeType), static row => new ProjectTemplateSummary(row)));
+            writer => Write(writer, name, description, type: nativeType, configuration),
+            (wire, _) => wire.Rows.Single(new() { Organization = new(organizationId), Name = name, Type = nativeType },
+                static row => new ProjectTemplateSummary(row)));
     }
 
     /// <summary>Builds template update; omitted fields are retained and explicit nullable collections preserve clearing intent.</summary>
@@ -132,7 +135,8 @@ public static class ProjectTemplateOperations
             body => ManagementWire.UpdateProjectTemplate(templateId, body!), TemplatePath(templateId),
             ProjectTemplateUpdateTarget(organizationId, templateId, name, description, configuration),
             writer => Write(writer, name, description, null, configuration),
-            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Id: templateId, Name: name), static row => new ProjectTemplateSummary(row)));
+            (wire, _) => wire.Rows.Single(new() { Organization = new(organizationId), Id = templateId, Name = name },
+                static row => new ProjectTemplateSummary(row)));
     }
 
     /// <summary>Builds exact template deletion; does not delete projects created from the template.</summary>
@@ -140,7 +144,8 @@ public static class ProjectTemplateOperations
         ManagementRequest<ProjectTemplateSummary>.Create<DeleteProjectTemplateEvidence>(ManagementDescriptors.ProjectTemplateOperations.DeleteProjectTemplate,
             _ => ManagementWire.DeleteProjectTemplate(templateId), TemplatePath(templateId),
             new(organizationId, resourceId: templateId), null,
-            (wire, _) => wire.Rows.Single(new(Organization: organizationId, Id: templateId), static row => new ProjectTemplateSummary(row)));
+            (wire, _) => wire.Rows.Single(new() { Organization = new(organizationId), Id = templateId },
+                static row => new ProjectTemplateSummary(row)));
 
     /// <summary>Host-owned approved fields, selected independently of an incoming request.</summary>
     public static ManagementTarget ProjectTemplateCreateTarget(string organizationId, string name,
@@ -151,7 +156,7 @@ public static class ProjectTemplateOperations
         Description(description);
         string nativeType = NativeType(type);
         configuration?.ValidateCreate();
-        return ProjectTemplateWire.Intent(organizationId, name, writer => Write(writer, name, description, nativeType, configuration));
+        return ProjectTemplateWire.Intent(organizationId, resourceId: name, writer => Write(writer, name, description, type: nativeType, configuration));
     }
 
     /// <summary>Builds independent approval for the complete selected update body, including absent/null/empty distinctions.</summary>
@@ -163,15 +168,11 @@ public static class ProjectTemplateOperations
         Description(description);
         if (name is null && description is null && configuration?.HasFields != true)
             throw new ArgumentException("A project template change is required.");
-        return ProjectTemplateWire.Intent(organizationId, templateId, writer => Write(writer, name, description, null, configuration));
+        return ProjectTemplateWire.Intent(organizationId, resourceId: templateId, writer => Write(writer, name, description, null, configuration));
     }
 
-    private static string TemplatePath(string templateId)
-    {
-        ManagementJson.Text(templateId);
-        if (!Guid.TryParseExact(templateId, "D", out _)) throw new ArgumentException("Invalid project template identifier.");
-        return "/api/v1/project-templates/" + ManagementJson.Escape(templateId);
-    }
+    private static string TemplatePath(string templateId) =>
+        "/api/v1/project-templates/" + ManagementJson.Escape(ManagementJson.UuidInput(templateId));
 
     private static string NativeType(ProjectTemplateType type) => type switch
     {
@@ -186,7 +187,7 @@ public static class ProjectTemplateOperations
 
     private static void Description(string? value)
     {
-        if (value is not null && (value.Length > 256 || value.Any(char.IsControl)))
+        if (value is not null && (value.Length > 256 || !ManagementJson.IsValidText(value)))
             throw new ArgumentException("Invalid project template description.");
     }
 
@@ -194,9 +195,9 @@ public static class ProjectTemplateOperations
         ProjectTemplateConfiguration? configuration)
     {
         writer.WriteStartObject();
-        if (name is not null) writer.WriteString("name", name);
-        if (type is not null) writer.WriteString("type", type);
-        if (description is not null) writer.WriteString("description", description);
+        if (name is not null) writer.WriteString(propertyName: "name", value: name);
+        if (type is not null) writer.WriteString(propertyName: "type", value: type);
+        if (description is not null) writer.WriteString(propertyName: "description", value: description);
         configuration?.Write(writer);
         writer.WriteEndObject();
     }

@@ -26,16 +26,10 @@ public sealed class RoleSummary
         string? slug = null, bool change = false)
     {
         var row = evidence.Role ?? throw new ManagementContractException(SecretErrorCode.Unknown);
-        if (change)
-        {
-            if (row.BadOrganization) throw new ManagementContractException(SecretErrorCode.Unknown);
-            if (row.UnexpectedOrganization is { } returned) GroupText.Compare(returned, org);
-            if (row.CreatedAt is null || row.UpdatedAt is null || !row.PermissionsArray)
-                throw new ManagementContractException(SecretErrorCode.Unknown);
-        }
-        GroupText.Compare(row.ProjectId, project);
-        GroupText.Compare(row.Id, roleId);
-        GroupText.Compare(row.Slug, slug);
+        if (change) CheckProjectChange(row, org);
+        GroupText.Compare(actual: row.ProjectId, expected: project);
+        GroupText.Compare(actual: row.Id, expected: roleId);
+        GroupText.Compare(actual: row.Slug, expected: slug);
         if (evidence.Invalid || row.Invalid || row.Id is null || row.Name is null || row.Slug is null ||
             row.CreatedAt is null || row.UpdatedAt is null) throw new ManagementContractException(SecretErrorCode.Unknown);
         Id = row.Id;
@@ -45,6 +39,14 @@ public sealed class RoleSummary
         CreatedAt = row.CreatedAt;
         UpdatedAt = row.UpdatedAt;
         Permissions = row.Permissions;
+    }
+
+    private static void CheckProjectChange(CreateProjectRoleV1EvidenceRole row, string organization)
+    {
+        if (row.BadOrganization) throw new ManagementContractException(SecretErrorCode.Unknown);
+        if (row.UnexpectedOrganization is { } returned) GroupText.Compare(actual: returned, expected: organization);
+        if (row.CreatedAt is null || row.UpdatedAt is null || !row.PermissionsArray)
+            throw new ManagementContractException(SecretErrorCode.Unknown);
     }
 
     internal RoleSummary(ListOrganizationRolesResultRolesItem row)
@@ -60,12 +62,10 @@ public sealed class RoleSummary
     internal RoleSummary(GetOrganizationRoleByIdEvidence evidence, string organizationId, string? roleId = null,
         string? slug = null, bool change = false)
     {
-        var role = evidence.Role;
-        if (role is null || change && (role.CreatedAt is null || role.UpdatedAt is null || !role.PermissionsArray))
-            throw new ManagementContractException(SecretErrorCode.Unknown);
-        GroupText.Compare(role.OrgId, organizationId);
-        GroupText.Compare(role.Id, roleId);
-        GroupText.Compare(role.Slug, slug);
+        var role = OrganizationRole(evidence, change);
+        GroupText.Compare(actual: role.OrgId, expected: organizationId);
+        GroupText.Compare(actual: role.Id, expected: roleId);
+        GroupText.Compare(actual: role.Slug, expected: slug);
         if (evidence.Invalid || role.Invalid || role.Id is null || role.Name is null || role.Slug is null ||
             role.CreatedAt is null || role.UpdatedAt is null)
             throw new ManagementContractException(SecretErrorCode.Unknown);
@@ -76,6 +76,14 @@ public sealed class RoleSummary
         CreatedAt = role.CreatedAt;
         UpdatedAt = role.UpdatedAt;
         Permissions = role.Permissions;
+    }
+
+    private static GetOrganizationRoleByIdEvidenceRole OrganizationRole(GetOrganizationRoleByIdEvidence evidence, bool change)
+    {
+        var role = evidence.Role;
+        if (role is null || change && (role.CreatedAt is null || role.UpdatedAt is null || !role.PermissionsArray))
+            throw new ManagementContractException(SecretErrorCode.Unknown);
+        return role;
     }
 
     /// <summary>Gets the returned role identifier.</summary>

@@ -36,9 +36,9 @@ public sealed class LdapAuthSettings
         double? lockoutCounterResetSeconds = null, WorkloadAuthTokenPolicy? policy = null)
     {
         ExternalAuthJson.Text(searchFilter, 1);
-        ExternalAuthJson.Range(lockoutThreshold, 1, 30);
-        ExternalAuthJson.Range(lockoutDurationSeconds, 30, 86400);
-        ExternalAuthJson.Range(lockoutCounterResetSeconds, 5, 3600);
+        ExternalAuthJson.Range(lockoutThreshold, minimum: 1, maximum: 30);
+        ExternalAuthJson.Range(lockoutDurationSeconds, minimum: 30, maximum: 86400);
+        ExternalAuthJson.Range(lockoutCounterResetSeconds, minimum: 5, maximum: 3600);
         var copy = allowedFields?.Take(101).ToArray();
         if (copy is not null && (copy.Length > 100 || copy.Any(field => field is null)))
             throw new ArgumentException("Invalid LDAP field budget.");
@@ -66,15 +66,15 @@ public sealed class LdapAuthSettings
     [JsonIgnore] public WorkloadAuthTokenPolicy Policy { get; }
     internal void Write(Utf8JsonWriter writer)
     {
-        WorkloadAuthJson.String(writer, "searchFilter", SearchFilter);
+        WorkloadAuthJson.String(writer, field: "searchFilter", value: SearchFilter);
         if (AllowedFields is not null)
         {
             writer.WriteStartArray("allowedFields");
             foreach (var field in AllowedFields)
             {
                 writer.WriteStartObject();
-                writer.WriteString("key", field.Key);
-                writer.WriteString("value", field.Value);
+                writer.WriteString(propertyName: "key", value: field.Key);
+                writer.WriteString(propertyName: "value", field.Value);
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
@@ -121,7 +121,7 @@ public sealed class LdapAuthConfigurationInput : IDisposable
         LdapAuthSettings? settings = null)
     {
         ArgumentNullException.ThrowIfNull(templateId);
-        return new(templateId, null, null, null, null, ldapCaCertificate, settings, false);
+        return new(templateId, url: null, bindDN: null, bindPass: null, searchBase: null, ldapCaCertificate, settings, update: false);
     }
     /// <summary>Creates attachment from explicit connection fields, copying bind password and optional CA material.</summary>
     public static LdapAuthConfigurationInput FromConnection(string url, string bindDN, SecretMaterial bindPass,
@@ -131,12 +131,12 @@ public sealed class LdapAuthConfigurationInput : IDisposable
         ArgumentNullException.ThrowIfNull(bindDN);
         ArgumentNullException.ThrowIfNull(bindPass);
         ArgumentNullException.ThrowIfNull(searchBase);
-        return new(null, url, bindDN, bindPass, searchBase, ldapCaCertificate, settings, false);
+        return new(null, url, bindDN, bindPass, searchBase, ldapCaCertificate, settings, update: false);
     }
     /// <summary>Creates update input; null fields omit changes and supplied bind material is copied.</summary>
     public static LdapAuthConfigurationInput Patch(string? templateId = null, string? url = null,
         string? bindDN = null, SecretMaterial? bindPass = null, string? searchBase = null,
-        LdapAuthSettings? settings = null) => new(templateId, url, bindDN, bindPass, searchBase, null, settings, true);
+        LdapAuthSettings? settings = null) => new(templateId, url, bindDN, bindPass, searchBase, null, settings, update: true);
     /// <summary>Gets the template selector, or null when omitted.</summary>
     [JsonIgnore] public string? TemplateId { get; }
     /// <summary>Gets the directory URL, or null when omitted.</summary>
@@ -154,11 +154,11 @@ public sealed class LdapAuthConfigurationInput : IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            WorkloadAuthJson.String(writer, "templateId", TemplateId);
-            WorkloadAuthJson.String(writer, "url", Url);
-            WorkloadAuthJson.String(writer, "bindDN", BindDN);
+            WorkloadAuthJson.String(writer, field: "templateId", value: TemplateId);
+            WorkloadAuthJson.String(writer, field: "url", value: Url);
+            WorkloadAuthJson.String(writer, field: "bindDN", value: BindDN);
             WorkloadAuthJson.WriteSecret(writer, "bindPass", _bindPass);
-            WorkloadAuthJson.String(writer, "searchBase", SearchBase);
+            WorkloadAuthJson.String(writer, field: "searchBase", value: SearchBase);
             WorkloadAuthJson.WriteSecret(writer, "ldapCaCertificate", _certificate);
             Settings.Write(writer);
         }

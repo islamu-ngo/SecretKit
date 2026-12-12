@@ -130,31 +130,18 @@ public static class OrganizationMembershipOperations
         if (role is null && isActive is null && metadata is null)
             throw new ArgumentException("An organization membership change is required.");
         if (role is not null) ManagementJson.Text(role, 255);
-        IdentityAttribute[]? copy = metadata?.Take(101).ToArray();
-        if (copy is not null && (copy.Length > 100 || copy.Any(item => item is null)))
-            throw new ArgumentException("Invalid membership metadata budget.");
+        var copy = IdentityAttribute.Copy(metadata);
         void Write(Utf8JsonWriter writer)
         {
             writer.WriteStartObject();
-            if (role is not null) writer.WriteString("role", role);
+            if (role is not null) writer.WriteString(propertyName: "role", value: role);
             if (isActive is { } active) writer.WriteBoolean("isActive", active);
-            if (copy is not null)
-            {
-                writer.WriteStartArray("metadata");
-                foreach (IdentityAttribute item in copy)
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("key", item.Key);
-                    writer.WriteString("value", item.Value);
-                    writer.WriteEndObject();
-                }
-                writer.WriteEndArray();
-            }
+            IdentityAttribute.Write(writer, copy);
             writer.WriteEndObject();
         }
         return ManagementRequest<OrganizationMembershipSummary>.Create<UpdateOrgMembershipEvidence>(ManagementDescriptors.OrganizationMembershipOperations.UpdateOrganizationMembership,
             body => ManagementWire.UpdateOrgMembership(organizationId, membershipId, body!), MembershipPath(organizationId, membershipId),
-            ProjectWire.Intent(organizationId, null, membershipId, Write), Write,
+            ProjectWire.Intent(organizationId, null, resourceId: membershipId, Write), Write,
             (wire, _) => wire.Body.Single(value => new OrganizationMembershipSummary(value, organizationId, membershipId)));
     }
 

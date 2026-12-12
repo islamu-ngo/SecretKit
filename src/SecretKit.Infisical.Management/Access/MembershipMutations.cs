@@ -76,7 +76,7 @@ public static class MembershipMutationOperations
         return ManagementRequest<ManagementPage<ProjectMembershipMutationSummary>>.Create<InviteProjectMembersEvidence>(ManagementDescriptors.MembershipMutationOperations.InviteProjectMembers,
             body => ManagementWire.InviteProjectMembers(projectId, body!),
             ProjectOperations.ProjectPath(projectId) + "/memberships",
-            ProjectTarget(organizationId, projectId, principals, roles),
+            ProjectTarget(org: organizationId, project: projectId, principals, roles),
             writer => WritePrincipals(writer, principals, roles),
             (wire, _) => ProjectResponse(wire.Body, organizationId, projectId));
     }
@@ -89,7 +89,7 @@ public static class MembershipMutationOperations
         return ManagementRequest<ManagementPage<ProjectMembershipMutationSummary>>.Create<RemoveProjectMembersEvidence>(ManagementDescriptors.MembershipMutationOperations.RemoveProjectMembers,
             body => ManagementWire.RemoveProjectMembers(projectId, body!),
             ProjectOperations.ProjectPath(projectId) + "/memberships",
-            ProjectTarget(organizationId, projectId, principals, null),
+            ProjectTarget(org: organizationId, project: projectId, principals, null),
             writer => WritePrincipals(writer, principals, null),
             (wire, _) => ProjectResponse(wire.Body, organizationId, projectId));
     }
@@ -118,7 +118,7 @@ public static class MembershipMutationOperations
         MembershipPrincipals principals, IReadOnlyList<string>? roleSlugs = null)
     {
         ArgumentNullException.ThrowIfNull(principals);
-        return ProjectTarget(organizationId, projectId, principals, Roles(roleSlugs));
+        return ProjectTarget(org: organizationId, project: projectId, principals, Roles(roleSlugs));
     }
 
     /// <summary>Builds independent host intent for the complete ordered project-principal removal selection.</summary>
@@ -126,7 +126,7 @@ public static class MembershipMutationOperations
         MembershipPrincipals principals)
     {
         ArgumentNullException.ThrowIfNull(principals);
-        return ProjectTarget(organizationId, projectId, principals, null);
+        return ProjectTarget(org: organizationId, project: projectId, principals, null);
     }
 
     /// <summary>Builds independent host intent for the complete ordered organization membership deletion batch.</summary>
@@ -134,10 +134,10 @@ public static class MembershipMutationOperations
         IReadOnlyList<string> membershipIds) => OrganizationTarget(organizationId, Ids(membershipIds));
 
     private static ManagementTarget ProjectTarget(string org, string project, MembershipPrincipals principals,
-        string[]? roles) => new(org, project, Fingerprint(principals.Emails, principals.Usernames, roles));
+        string[]? roles) => new(organizationId: org, projectId: project, resourceId: Fingerprint(first: principals.Emails, second: principals.Usernames, third: roles));
 
     private static ManagementTarget OrganizationTarget(string org, string[] ids) =>
-        new(org, resourceId: Fingerprint(ids, [], null));
+        new(organizationId: org, resourceId: Fingerprint(first: ids, second: [], null));
 
     // Length-framed fields and explicit absence bind the complete ordered batch intent,
     // including invitation role default versus explicit role selection.
@@ -211,7 +211,7 @@ public static class MembershipMutationOperations
         {
             string id = value.Id.Required;
             if (!ids.Contains(id, StringComparer.Ordinal) || !seen.Add(id)) throw new ManagementContractException(SecretErrorCode.Invalid);
-            return new OrganizationMembershipSummary(value, org, id);
+            return new OrganizationMembershipSummary(value, organizationId: org, membershipId: id);
         });
     }
 

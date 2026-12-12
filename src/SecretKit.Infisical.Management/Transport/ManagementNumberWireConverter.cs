@@ -23,11 +23,18 @@ internal sealed class ManagementNumberWireConverter : JsonConverter<ManagementNu
         bool hasMaximum = shape.TryGetProperty("maximum", out var maximum);
         if (!hasEnum && !hasMinimum && !hasMaximum) return true;
         var value = Normalize(new ManagementNumber(ref reader).Export());
-        if (hasEnum && !values.EnumerateArray().Any(candidate => Compare(value, Normalize(candidate.GetRawText())) == 0))
+        if (hasEnum && !values.EnumerateArray().Any(candidate => Compare(left: value, right: Normalize(candidate.GetRawText())) == 0))
             return false;
+        return WithinBounds(value, shape, minimum, maximum);
+    }
+
+    private static bool WithinBounds((int Sign, string Digits, string Exponent) value,
+        JsonElement shape, JsonElement minimum, JsonElement maximum)
+    {
         bool exclusive = shape.TryGetProperty("exclusiveMinimum", out var bound) && bound.GetBoolean();
-        return (!hasMinimum || Compare(value, Normalize(minimum.GetRawText())) >= (exclusive ? 1 : 0)) &&
-            (!hasMaximum || Compare(value, Normalize(maximum.GetRawText())) <= 0);
+        return (minimum.ValueKind == JsonValueKind.Undefined ||
+                Compare(left: value, right: Normalize(minimum.GetRawText())) >= (exclusive ? 1 : 0)) &&
+            (maximum.ValueKind == JsonValueKind.Undefined || Compare(left: value, right: Normalize(maximum.GetRawText())) <= 0);
     }
 
     // value = sign * 0.digits * 10^exponent. Exponents remain decimal text:
@@ -40,7 +47,7 @@ internal sealed class ManagementNumberWireConverter : JsonConverter<ManagementNu
         string coefficient = token[start..end];
         int point = coefficient.IndexOf('.');
         int beforePoint = point < 0 ? coefficient.Length : point;
-        string digits = coefficient.Replace(".", "", StringComparison.Ordinal);
+        string digits = coefficient.Replace(oldValue: ".", newValue: "", StringComparison.Ordinal);
         int leading = 0;
         while (leading < digits.Length && digits[leading] == '0') leading++;
         if (leading == digits.Length) return (0, "", "0");
@@ -54,18 +61,24 @@ internal sealed class ManagementNumberWireConverter : JsonConverter<ManagementNu
     {
         if (left.Sign != right.Sign) return left.Sign.CompareTo(right.Sign);
         if (left.Sign == 0) return 0;
-        bool leftNegative = left.Exponent[0] == '-', rightNegative = right.Exponent[0] == '-';
-        int order = leftNegative != rightNegative ? leftNegative ? -1 : 1 :
-            CompareMagnitude(left.Exponent.AsSpan(leftNegative ? 1 : 0),
-                right.Exponent.AsSpan(rightNegative ? 1 : 0)) * (leftNegative ? -1 : 1);
+        int order = CompareExponent(left: left.Exponent, right: right.Exponent);
         if (order != 0) return order * left.Sign;
-        for (int i = 0; i < Math.Max(left.Digits.Length, right.Digits.Length); i++)
+        for (int i = 0; i < Math.Max(val1: left.Digits.Length, val2: right.Digits.Length); i++)
         {
             char a = i < left.Digits.Length ? left.Digits[i] : '0';
             char b = i < right.Digits.Length ? right.Digits[i] : '0';
             if (a != b) return a.CompareTo(b) * left.Sign;
         }
         return 0;
+    }
+
+    private static int CompareExponent(string left, string right)
+    {
+        bool leftNegative = left[0] == '-', rightNegative = right[0] == '-';
+        if (leftNegative != rightNegative) return leftNegative ? -1 : 1;
+        return leftNegative
+            ? CompareMagnitude(left: right.AsSpan(1), right: left.AsSpan(1))
+            : CompareMagnitude(left, right);
     }
 
     private static int CompareMagnitude(ReadOnlySpan<char> left, ReadOnlySpan<char> right) =>
@@ -81,7 +94,7 @@ internal sealed class ManagementNumberWireConverter : JsonConverter<ManagementNu
         bool add = negative == (offset < 0);
         if (!add)
         {
-            int order = CompareMagnitude(magnitude, adjustment);
+            int order = CompareMagnitude(left: magnitude, right: adjustment);
             if (order == 0) return "0";
             if (order < 0)
             {
@@ -89,7 +102,13 @@ internal sealed class ManagementNumberWireConverter : JsonConverter<ManagementNu
                 negative = !negative;
             }
         }
-        char[] result = new char[Math.Max(magnitude.Length, adjustment.Length) + 1];
+        string text = AdjustMagnitude(magnitude, adjustment, add);
+        return negative ? "-" + text : text;
+    }
+
+    private static string AdjustMagnitude(string magnitude, string adjustment, bool add)
+    {
+        char[] result = new char[Math.Max(val1: magnitude.Length, val2: adjustment.Length) + 1];
         int carry = 0, a = magnitude.Length - 1, b = adjustment.Length - 1;
         for (int i = result.Length - 1; i >= 0; i--, a--, b--)
         {
@@ -98,7 +117,6 @@ internal sealed class ManagementNumberWireConverter : JsonConverter<ManagementNu
             carry = add ? digit / 10 : digit < 0 ? -1 : 0;
             result[i] = (char)('0' + (digit + 10) % 10);
         }
-        string text = new string(result).TrimStart('0');
-        return negative ? "-" + text : text;
+        return new string(result).TrimStart('0');
     }
 }

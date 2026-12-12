@@ -112,7 +112,7 @@ public sealed class ProjectIdentityMembershipSummary
         if (identityId is not null) MembershipWireRow.Equal(identity.Id, identityId);
         string? owner = MembershipWireRow.Optional(identity.ProjectId);
         if (owner is not null && owner != projectId) throw new ManagementContractException(SecretErrorCode.Invalid);
-        Identity = new IdentitySummary(identity, organizationId, owner, IdentityId);
+        Identity = new IdentitySummary(identity, organizationId, projectId: owner, id: IdentityId);
         IdentityMetadata = new(identity, details: identityId is not null);
         if (identityId is not null)
         {
@@ -167,12 +167,12 @@ public static class ProjectMembershipOperations
         return ManagementRequest<ManagementPage<ProjectMembershipRole>>.Create<UpdateProjectMembershipEvidence>(ManagementDescriptors.ProjectMembershipOperations.UpdateProjectMembershipRoles,
             body => ManagementWire.UpdateProjectMembership(projectId, membershipId, body!),
             Path(projectId) + "/" + ManagementJson.Escape(membershipId),
-            MembershipOperations.RoleChangeTarget(organizationId, projectId, membershipId, copy), writer =>
+            MembershipOperations.RoleChangeTarget(organizationId, projectId, principalId: membershipId, copy), writer =>
             {
                 writer.WriteStartObject();
                 MembershipRole.Write(writer, copy);
                 writer.WriteEndObject();
-            }, (wire, _) => wire.Body.Page(value => new ProjectMembershipRole(value, membershipId)), reader: new UpdateProjectMembershipEvidence.Reader(0, 100));
+            }, (wire, _) => wire.Body.Page(value => new ProjectMembershipRole(value, membershipId)), reader: new UpdateProjectMembershipEvidence.Reader(offset: 0, limit: 100));
     }
 
     /// <summary>Native POST inspection: no mutation receipt or provisioning effect.</summary>
@@ -182,10 +182,10 @@ public static class ProjectMembershipOperations
         ManagementJson.Text(username);
         return ManagementRequest<ProjectMembershipSummary>.Create<GetProjectMembershipByUsernameEvidence>(ManagementDescriptors.ProjectMembershipOperations.InspectProjectMembershipByUsername,
             body => ManagementWire.GetProjectMembershipByUsername(projectId, body!),
-            Path(projectId) + "/details", new(organizationId, projectId, username), writer =>
+            Path(projectId) + "/details", new(organizationId, projectId, resourceId: username), writer =>
             {
                 writer.WriteStartObject();
-                writer.WriteString("username", username);
+                writer.WriteString(propertyName: "username", value: username);
                 writer.WriteEndObject();
             }, (wire, _) => wire.Body.Single(value => new ProjectMembershipSummary(value, projectId, username)));
     }
@@ -194,10 +194,10 @@ public static class ProjectMembershipOperations
     public static ManagementRequest<ManagementPage<AccessCandidate>> ListAvailableProjectIdentities(
         string organizationId, string projectId, int offset = 0, int limit = 20, string? identityName = null) =>
         ManagementRequest<ManagementPage<AccessCandidate>>.Create<ListAvailableProjectIdentitiesEvidence>(ManagementDescriptors.ProjectMembershipOperations.ListAvailableProjectIdentities,
-            _ => ManagementWire.ListAvailableProjectIdentities(projectId, offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit.ToString(System.Globalization.CultureInfo.InvariantCulture), identityName),
+            _ => ManagementWire.ListAvailableProjectIdentities(projectId, offset: offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit: limit.ToString(System.Globalization.CultureInfo.InvariantCulture), identityName),
             Path(projectId) + "/available-identities?" + Query(offset, limit, identityName),
             AvailableProjectIdentityListTarget(organizationId, projectId, offset, limit, identityName), null,
-            (wire, _) => wire.Body.Page(value => new AccessCandidate(value.Id.Required, value.Name.Required), offset, limit), reader: new ListAvailableProjectIdentitiesEvidence.Reader(offset, limit));
+            (wire, _) => wire.Body.Page(value => new AccessCandidate(id: value.Id.Required, name: value.Name.Required), offset, limit), reader: new ListAvailableProjectIdentitiesEvidence.Reader(offset, limit));
 
     /// <summary>Builds count-validated identity-membership inventory with exact paging and optional name/role filters.</summary>
     public static ManagementRequest<ManagementPage<ProjectIdentityMembershipSummary>> ListProjectIdentityMemberships(
@@ -207,7 +207,7 @@ public static class ProjectMembershipOperations
         string query = Query(offset, limit, identityName);
         if (roles is not null) query += "&roles=" + InventorySelectorWire.Escape(roles);
         return ManagementRequest<ManagementPage<ProjectIdentityMembershipSummary>>.Create<ListProjectIdentityMembershipsEvidence>(ManagementDescriptors.ProjectMembershipOperations.ListProjectIdentityMemberships,
-            _ => ManagementWire.ListProjectIdentityMemberships(projectId, offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit.ToString(System.Globalization.CultureInfo.InvariantCulture), identityName, roles),
+            _ => ManagementWire.ListProjectIdentityMemberships(projectId, offset: offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit: limit.ToString(System.Globalization.CultureInfo.InvariantCulture), identityName, roles),
             Path(projectId) + "/identities?" + query,
             InventorySelectorWire.Intent(organizationId, projectId, query), null,
             (wire, _) => wire.Body.Page(value => new ProjectIdentityMembershipSummary(value, organizationId, projectId), offset, limit), reader: new ListProjectIdentityMembershipsEvidence.Reader(offset, limit));
@@ -215,13 +215,17 @@ public static class ProjectMembershipOperations
 
     /// <summary>Builds independent inventory approval for exact paging and optional identity-name selection.</summary>
     public static ManagementTarget AvailableProjectIdentityListTarget(string organizationId, string projectId,
-        int offset = 0, int limit = 20, string? identityName = null) =>
-        InventorySelectorWire.Intent(organizationId, projectId, Query(offset, limit, identityName));
+        int offset = 0, int limit = 20, string? identityName = null)
+    {
+        ManagementJson.Text(projectId);
+        return InventorySelectorWire.Intent(organizationId, projectId, query: Query(offset, limit, identityName));
+    }
 
     /// <summary>Builds independent approval for identity-membership paging and optional name/role selectors.</summary>
     public static ManagementTarget ProjectIdentityMembershipListTarget(string organizationId, string projectId,
         int offset = 0, int limit = 20, string? identityName = null, string? roles = null)
     {
+        ManagementJson.Text(projectId);
         string query = Query(offset, limit, identityName);
         if (roles is not null) query += "&roles=" + InventorySelectorWire.Escape(roles);
         return InventorySelectorWire.Intent(organizationId, projectId, query);

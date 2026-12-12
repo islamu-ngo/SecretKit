@@ -29,7 +29,7 @@ internal static class ProjectTemplateWire
     internal static void Principal(Utf8JsonWriter writer, string field, string value, IReadOnlyList<string> roles)
     {
         writer.WriteStartObject();
-        writer.WriteString(field, value);
+        writer.WriteString(propertyName: field, value);
         Array(writer, "roles", roles, (w, v) => w.WriteStringValue(v));
         writer.WriteEndObject();
     }

@@ -72,8 +72,8 @@ public sealed class SqlRotationParameters : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             writer.WriteStartObject("parameters");
-            writer.WriteString("username1", Username1);
-            writer.WriteString("username2", Username2);
+            writer.WriteString(propertyName: "username1", value: Username1);
+            writer.WriteString(propertyName: "username2", value: Username2);
             PasswordRequirements?.Write(writer);
             _statement?.Use(writer, static (characters, w) => w.WriteString("rotationStatement", characters));
             writer.WriteEndObject();

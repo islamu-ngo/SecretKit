@@ -10,7 +10,7 @@ internal static class InventorySelectorWire
     internal static string Escape(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        if (value.Length > 1024 || value.Any(char.IsControl))
+        if (value.Length > 1024 || !ManagementJson.IsValidText(value))
             throw new ArgumentException("Invalid protected inventory selector.");
         return Uri.EscapeDataString(value);
     }
@@ -21,7 +21,7 @@ internal static class InventorySelectorWire
         return new(organizationId, projectId, resourceId, secondaryId: ManagementJson.IntentFingerprint(writer =>
         {
             writer.WriteStartObject();
-            writer.WriteString("query", query);
+            writer.WriteString(propertyName: "query", value: query);
             if (roleArray is { } array) writer.WriteBoolean("roleArray", array);
             else writer.WriteNull("roleArray");
             writer.WriteEndObject();

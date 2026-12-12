@@ -26,7 +26,7 @@ internal static class RoleLookupPermissions
 
     // Privilege envelopes apply final closure only after every public row has projected.
     internal static IReadOnlyList<RolePermissionSummary>? ReadProjection(ref Utf8JsonReader reader) =>
-        Read(ref reader, default, null, validateShape: false);
+        Read(ref reader, itemShape: default, options: null, validateShape: false);
 
     private static ReadOnlyCollection<RolePermissionSummary>? Read(ref Utf8JsonReader reader, JsonElement itemShape,
         JsonSerializerOptions? options, bool validateShape)

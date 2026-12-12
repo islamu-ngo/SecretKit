@@ -45,8 +45,8 @@ public readonly struct ProjectField<T> where T : notnull
     [JsonIgnore]
     public T Value => IsPresent && !IsNull
         ? _value! : throw new InvalidOperationException("The project field has no value.");
-    internal static ProjectField<T> Present(T value) => new(value, false);
-    internal static ProjectField<T> Null() => new(default, true);
+    internal static ProjectField<T> Present(T value) => new(value, isNull: false);
+    internal static ProjectField<T> Null() => new(default, isNull: true);
     /// <summary>Returns a marker without exporting the field value.</summary>
     public override string ToString() => "[ProjectField]";
 }
@@ -146,7 +146,7 @@ public sealed class ProjectRoleMetadata
 {
     internal ProjectRoleMetadata(ListProjectsPublicRowRolesItem row, string project)
     {
-        GroupText.Compare(row.ProjectId, project);
+        GroupText.Compare(actual: row.ProjectId, expected: project);
         Id = CloudAuthJson.Text(row.Id);
         Name = CloudAuthJson.Text(row.Name);
         Slug = CloudAuthJson.Text(row.Slug);

@@ -87,7 +87,7 @@ internal static class AuthenticationJson
 
     internal static void Uuid(string value)
     {
-        if (!Guid.TryParseExact(value, "D", out _))
+        if (!WireUuidFormat.IsValid(value))
             throw new ManagementContractException(SecretErrorCode.Unknown);
     }
 
@@ -137,7 +137,7 @@ internal static class AuthenticationJson
     internal static SecretMaterial Material(JsonElement root, string field)
     {
         string value = ManagementJson.Required(root, field);
-        if (value.Length is < 1 or > 16384 || value.Any(char.IsControl))
+        if (value.Length is < 1 or > 16384 || !ManagementJson.IsValidText(value))
             throw new ManagementContractException(SecretErrorCode.Unknown);
         return SecretMaterial.FromText(value);
     }
@@ -156,14 +156,14 @@ internal static class AuthenticationJson
         foreach (var value in values)
         {
             writer.WriteStartObject();
-            writer.WriteString("ipAddress", value.IpAddress);
+            writer.WriteString(propertyName: "ipAddress", value: value.IpAddress);
             writer.WriteEndObject();
         }
         writer.WriteEndArray();
     }
     internal static void OptionalText(string? value, int maximum)
     {
-        if (value is not null && (value.Length > maximum || value.Any(char.IsControl)))
+        if (value is not null && (value.Length > maximum || !ManagementJson.IsValidText(value)))
             throw new ArgumentException("Invalid protected authentication text.");
     }
     internal static ManagementTarget Intent(string organizationId, string resourceId, string action,

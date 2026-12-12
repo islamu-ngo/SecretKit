@@ -26,7 +26,7 @@ public static class GatewayAdministrationOperations
     public static ManagementTarget CreationTarget(string organizationId, GatewayCreation creation)
     {
         ArgumentNullException.ThrowIfNull(creation);
-        return GatewayJson.BodyTarget(organizationId, null, creation.Name, creation.Write);
+        return GatewayJson.BodyTarget(org: organizationId, null, resource: creation.Name, creation.Write);
     }
 
     /// <summary>Builds lookup of one exact gateway UUID without performing agent health checks.</summary>
@@ -49,7 +49,7 @@ public static class GatewayAdministrationOperations
     {
         ArgumentNullException.ThrowIfNull(update);
         GatewayJson.UuidInput(gatewayId);
-        return GatewayJson.BodyTarget(organizationId, null, gatewayId, update.Write);
+        return GatewayJson.BodyTarget(org: organizationId, null, resource: gatewayId, update.Write);
     }
 
     /// <summary>Builds receipt-bearing enrollment-token issuance; dispose returned material after use and retain uncertainty evidence.</summary>

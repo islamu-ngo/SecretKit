@@ -44,7 +44,7 @@ public sealed class OrganizationRoleChange
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
-        RoleChangeOperations.WriteFields(writer, _name, Slug, _description);
+        RoleChangeOperations.WriteFields(writer, name: _name, Slug, _description);
         if (_permissions is not null)
         {
             writer.WriteStartArray("permissions");
@@ -79,7 +79,7 @@ public sealed class ProjectRoleChange
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
-        RoleChangeOperations.WriteFields(writer, _name, Slug, _description);
+        RoleChangeOperations.WriteFields(writer, name: _name, Slug, _description);
         if (_permissions is not null)
         {
             writer.WriteStartArray("permissions");
@@ -128,7 +128,7 @@ public static class RoleChangeOperations
             body => SecretKit.Infisical.Wire.ManagementWire.CreateProjectRoleV1(projectId, body!),
             ProjectOperations.ProjectPath(projectId) + "/roles",
             ProjectCreationTarget(organizationId, projectId, change), change.Write,
-            (wire, _) => new(wire, organizationId, projectId, slug: change.Slug, change: true));
+            (wire, _) => new(wire, org: organizationId, project: projectId, slug: change.Slug, change: true));
     }
 
     /// <summary>Builds project-role update; omitted permission fields differ from an explicit empty permission list.</summary>
@@ -140,7 +140,7 @@ public static class RoleChangeOperations
             body => SecretKit.Infisical.Wire.ManagementWire.UpdateProjectRoleV1(projectId, roleId, body!),
             ProjectOperations.ProjectPath(projectId) + "/roles/" + ManagementJson.Escape(roleId),
             ProjectUpdateTarget(organizationId, projectId, roleId, change), change.Write,
-            (wire, _) => new(wire.Body, organizationId, projectId, roleId, change.Slug, change: true));
+            (wire, _) => new(wire.Body, org: organizationId, project: projectId, roleId, change.Slug, change: true));
     }
 
     /// <summary>Host intent from independent scope and changes, never from an incoming request target.</summary>
@@ -148,7 +148,7 @@ public static class RoleChangeOperations
     {
         ArgumentNullException.ThrowIfNull(change);
         if (!change.CanCreate) throw new ArgumentException("Creation requires name, slug and permissions.");
-        return Intent(organizationId, null, change.Slug!, change.Write);
+        return Intent(org: organizationId, null, change.Slug!, change.Write);
     }
 
     /// <summary>Builds independent organization-role update approval including every serialized change field.</summary>
@@ -156,7 +156,7 @@ public static class RoleChangeOperations
         OrganizationRoleChange change)
     {
         ArgumentNullException.ThrowIfNull(change);
-        return Intent(organizationId, null, roleId, change.Write);
+        return Intent(org: organizationId, null, role: roleId, change.Write);
     }
 
     /// <summary>Builds independent project-role creation approval from trusted scope and complete change fields.</summary>
@@ -164,7 +164,7 @@ public static class RoleChangeOperations
     {
         ArgumentNullException.ThrowIfNull(change);
         if (!change.CanCreate) throw new ArgumentException("Creation requires name, slug and permissions.");
-        return Intent(organizationId, projectId, change.Slug!, change.Write);
+        return Intent(org: organizationId, project: projectId, change.Slug!, change.Write);
     }
 
     /// <summary>Builds independent project-role update approval from trusted scope, exact role and complete change fields.</summary>
@@ -172,13 +172,13 @@ public static class RoleChangeOperations
         ProjectRoleChange change)
     {
         ArgumentNullException.ThrowIfNull(change);
-        return Intent(organizationId, projectId, roleId, change.Write);
+        return Intent(org: organizationId, project: projectId, role: roleId, change.Write);
     }
 
     // The bounded canonical wire body binds scalar/array actions, ordering,
     // inversion, every constraint, and absent/null/empty update distinctions.
     private static ManagementTarget Intent(string org, string? project, string role, Action<Utf8JsonWriter> write) =>
-        new(org, project, role, ManagementJson.IntentFingerprint(write, "role"));
+        new(organizationId: org, projectId: project, resourceId: role, secondaryId: ManagementJson.IntentFingerprint(write, "role"));
 
 
     internal static void Fields(string? name, string? slug, RoleDescription? description, bool permissions)
@@ -199,8 +199,8 @@ public static class RoleChangeOperations
 
     internal static void WriteFields(Utf8JsonWriter writer, string? name, string? slug, RoleDescription? description)
     {
-        if (name is not null) writer.WriteString("name", name);
-        if (slug is not null) writer.WriteString("slug", slug);
-        if (description is not null) writer.WriteString("description", description.Value);
+        if (name is not null) writer.WriteString(propertyName: "name", value: name);
+        if (slug is not null) writer.WriteString(propertyName: "slug", value: slug);
+        if (description is not null) writer.WriteString(propertyName: "description", description.Value);
     }
 }

@@ -45,9 +45,16 @@ public sealed class ManagementTransport : IDisposable
     {
         ArgumentNullException.ThrowIfNull(origin);
         ArgumentNullException.ThrowIfNull(network.Transport);
-        var selection = new HttpTransportSettings(network.Transport.Client, network.Transport.Handler,
-            network.Transport.CopyRoots, network.Proxy, network.AllowLoopbackDevelopmentHttp,
-            network.MaximumRequestBytes, network.OperationTimeout);
+        var selection = new HttpTransportSettings
+        {
+            Client = network.Transport.Client,
+            Handler = network.Transport.Handler,
+            CopyRoots = network.Transport.CopyRoots,
+            Proxy = network.Proxy,
+            AllowLoopbackDevelopmentHttp = network.AllowLoopbackDevelopmentHttp,
+            MaximumRequestBytes = network.MaximumRequestBytes,
+            OperationTimeout = network.OperationTimeout
+        };
         HttpTransportBinding.ValidateOrigin(origin, selection);
         if (!TransferLimits.IsValidByteBudget(network.MaximumResponseBytes))
         {
@@ -76,16 +83,13 @@ public sealed class ManagementTransport : IDisposable
             Uri? actual = message.RequestUri;
             if (actual is not null && !actual.IsAbsoluteUri)
             {
-                actual = new Uri(_origin, actual);
+                actual = new Uri(baseUri: _origin, relativeUri: actual);
                 message.RequestUri = actual;
             }
             Dictionary<string, List<string>> actualRepeatedValues = request.RepeatedQueryKeys.ToDictionary(
                 key => key, _ => new List<string>(), StringComparer.Ordinal);
-            if (actual is null || expected.Scheme != _origin.Scheme || expected.Authority != _origin.Authority ||
-                expected.UserInfo.Length != 0 || expected.Fragment.Length != 0 ||
-                actual.Scheme != _origin.Scheme || actual.Authority != _origin.Authority ||
-                actual.AbsolutePath != expected.AbsolutePath || actual.UserInfo.Length != 0 ||
-                actual.Fragment.Length != 0 || message.Method != request.Method ||
+            if (actual is null || !MatchesOrigin(expected) || !MatchesOrigin(actual) ||
+                actual.AbsolutePath != expected.AbsolutePath || message.Method != request.Method ||
                 !Query(actual, actualRepeatedValues).OrderBy(pair => pair.Key, StringComparer.Ordinal)
                     .SequenceEqual(query.OrderBy(pair => pair.Key, StringComparer.Ordinal)) ||
                 repeatedValues.Any(pair => !pair.Value.SequenceEqual(actualRepeatedValues[pair.Key])))
@@ -94,10 +98,15 @@ public sealed class ManagementTransport : IDisposable
         }
         catch
         {
+            // A rejected builder result has no caller to dispose it.
             message.Dispose();
             throw;
         }
     }
+
+    private bool MatchesOrigin(Uri uri) =>
+        uri.Scheme == _origin.Scheme && uri.Authority == _origin.Authority &&
+        uri.UserInfo.Length == 0 && uri.Fragment.Length == 0;
 
     private static Dictionary<string, string> Query(Uri uri, Dictionary<string, List<string>> repeatedValues)
     {
@@ -201,8 +210,7 @@ public sealed class ManagementClient
         {
             return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Denied));
         }
-        if (request.IsMutation && (receipt is null || !receipt.Matches(request, Authority) ||
-            receipt.Evidence != DispatchEvidence.NotDispatched) || !request.IsMutation && receipt is not null)
+        if (!AcceptsReceipt(request, receipt))
         {
             return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid));
         }
@@ -215,32 +223,7 @@ public sealed class ManagementClient
             using var content = body is null ? null : new ByteArrayContent(body);
             if (content is not null) content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             using HttpRequestMessage message = await _transport.BuildAsync(request, content, cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            SecretOutcome<InfisicalAccessToken> tokenOutcome =
-                await authority.Tokens.GetTokenAsync(cancellationToken).ConfigureAwait(false);
-            if (!tokenOutcome.IsSuccess)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                return tokenOutcome.ConvertFailure<T>();
-            }
-            using InfisicalAccessToken token = tokenOutcome.Value;
-            cancellationToken.ThrowIfCancellationRequested();
-            if (token.ExpiresAt is { } expiry && expiry <= _time.GetUtcNow())
-            {
-                return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Expired));
-            }
-            if (BearerHeader.CreateHeader(token.Material) is not { } authorization)
-            {
-                return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid));
-            }
-            message.Headers.Authorization = authorization;
-            cancellationToken.ThrowIfCancellationRequested();
-            if (receipt is not null && !receipt.TryBeginDispatch())
-            {
-                return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid));
-            }
-            HttpResponseMessage response = await _transport.SendAsync(message, cancellationToken).ConfigureAwait(false);
-            return await ReadOwnedResponseAsync(request, response, receipt, cancellationToken).ConfigureAwait(false);
+            return await DispatchAsync(request, authority, message, receipt, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (FatalException.Find(error) is { } fatal && !ReferenceEquals(error, fatal))
         {
@@ -257,19 +240,49 @@ public sealed class ManagementClient
             cancellationToken.ThrowIfCancellationRequested();
             return SecretOutcome<T>.Failure(error.Error);
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or
-            InvalidOperationException or FormatException or ObjectDisposedException)
+        catch (Exception error) when (IsTransportFailure(error))
         {
             cancellationToken.ThrowIfCancellationRequested();
             return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Unknown));
         }
         finally
         {
-            if (body is not null)
-            {
-                CryptographicOperations.ZeroMemory(body);
-            }
+            if (body is not null) CryptographicOperations.ZeroMemory(body);
         }
+    }
+
+    private bool AcceptsReceipt<T>(ManagementRequest<T> request, ManagementReceipt? receipt) where T : notnull =>
+        request.IsMutation
+            ? receipt is not null && receipt.Matches(request, Authority) && receipt.Evidence == DispatchEvidence.NotDispatched
+            : receipt is null;
+
+    private static bool IsTransportFailure(Exception error) =>
+        error is HttpRequestException or IOException or JsonException or InvalidOperationException or FormatException;
+
+    private async ValueTask<SecretOutcome<T>> DispatchAsync<T>(ManagementRequest<T> request,
+        ManagementAuthority authority, HttpRequestMessage message, ManagementReceipt? receipt,
+        CancellationToken cancellationToken) where T : notnull
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        SecretOutcome<InfisicalAccessToken> tokenOutcome =
+            await authority.Tokens.GetTokenAsync(cancellationToken).ConfigureAwait(false);
+        if (!tokenOutcome.IsSuccess)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return tokenOutcome.ConvertFailure<T>();
+        }
+        using InfisicalAccessToken token = tokenOutcome.Value;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (token.ExpiresAt is { } expiry && expiry <= _time.GetUtcNow())
+            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Expired));
+        if (BearerHeader.CreateHeader(token.Material) is not { } authorization)
+            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid));
+        message.Headers.Authorization = authorization;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (receipt is not null && !receipt.TryBeginDispatch())
+            return SecretOutcome<T>.Failure(new SecretError(SecretErrorCode.Invalid));
+        HttpResponseMessage response = await _transport.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        return await ReadOwnedResponseAsync(request, response, receipt, cancellationToken).ConfigureAwait(false);
     }
 
     private async ValueTask<SecretOutcome<T>> ReadOwnedResponseAsync<T>(ManagementRequest<T> request,
@@ -315,15 +328,7 @@ public sealed class ManagementClient
         if ((int)response.StatusCode != request.SuccessStatus)
         {
             SecretErrorCode code = HttpStatusClassifier.ClassifyCode(response.StatusCode, HttpFailureProfile.InfisicalManagement);
-            if (code == SecretErrorCode.Conflict)
-            {
-                receipt?.Record(DispatchEvidence.Conflict);
-            }
-            else if (code is SecretErrorCode.Invalid or SecretErrorCode.Denied or SecretErrorCode.Throttled ||
-                response.StatusCode == HttpStatusCode.NotFound)
-            {
-                receipt?.Record(DispatchEvidence.Rejected);
-            }
+            RecordFailure(receipt, code, response.StatusCode);
             cancellationToken.ThrowIfCancellationRequested();
             return await HttpFailureResponse.ReadAsync<T>(response, _transport.ResponseLimit, _time,
                 code, InfisicalErrorResponse.Project, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -340,6 +345,15 @@ public sealed class ManagementClient
             cancellationToken.ThrowIfCancellationRequested();
         }
         return SecretOutcome<T>.Success(result);
+    }
+
+    private static void RecordFailure(ManagementReceipt? receipt, SecretErrorCode code, HttpStatusCode status)
+    {
+        if (code == SecretErrorCode.Conflict)
+            receipt?.Record(DispatchEvidence.Conflict);
+        else if (code is SecretErrorCode.Invalid or SecretErrorCode.Denied or SecretErrorCode.Throttled ||
+            status == HttpStatusCode.NotFound)
+            receipt?.Record(DispatchEvidence.Rejected);
     }
 
     /// <summary>Returns a redacted marker without credentials or administrative scope.</summary>

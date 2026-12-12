@@ -44,7 +44,7 @@ public sealed class RoleStringClause
     public static RoleStringClause Literal(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        return new(value, null, null, null, null);
+        return new(literal: value, equal: null, notEqual: null, glob: null, included: null);
     }
 
     /// <summary>Copies explicit comparison operands; subject validation later restricts unsupported operators.</summary>
@@ -56,10 +56,10 @@ public sealed class RoleStringClause
     {
         if (_literal is not null) { writer.WriteStringValue(_literal); return; }
         writer.WriteStartObject();
-        if (_equal is not null) writer.WriteString("$eq", _equal);
-        if (_notEqual is not null) writer.WriteString("$ne", _notEqual);
+        if (_equal is not null) writer.WriteString(propertyName: "$eq", value: _equal);
+        if (_notEqual is not null) writer.WriteString(propertyName: "$ne", value: _notEqual);
         if (_included is not null) RolePermissionWire.Strings(writer, "$in", _included);
-        if (_glob is not null) writer.WriteString("$glob", _glob);
+        if (_glob is not null) writer.WriteString(propertyName: "$glob", value: _glob);
         writer.WriteEndObject();
     }
 
