@@ -37,7 +37,7 @@ public sealed class WorkflowTests
                 break;
             case "zero-discovery":
                 JsonNode step = job["steps"]!.AsArray().Single(s => s!["id"]?.GetValue<string>() == "tests")!;
-                step["run"] = step["run"]!.GetValue<string>().Replace("--minimum-expected-tests 1", "--minimum-expected-tests 0", StringComparison.Ordinal);
+                step["run"] = step["run"]!.GetValue<string>().Replace(oldValue: "--minimum-expected-tests 1", newValue: "--minimum-expected-tests 0", StringComparison.Ordinal);
                 break;
         }
 
@@ -136,10 +136,10 @@ public sealed class WorkflowTests
                 if (step!["run"] is JsonValue command)
                     step["run"] = change switch
                     {
-                        "continuation" => command.GetValue<string>().Replace("verification ",
-                            "verification \\\n  ", StringComparison.Ordinal),
+                        "continuation" => command.GetValue<string>().Replace(oldValue: "verification ",
+                            newValue: "verification \\\n  ", StringComparison.Ordinal),
                         "comment" => "# Reviewed workflow annotation\n" + command.GetValue<string>(),
-                        _ => "\n  " + command.GetValue<string>().Replace("\n", "\n  ", StringComparison.Ordinal) + "\n\n"
+                        _ => "\n  " + command.GetValue<string>().Replace(oldValue: "\n", newValue: "\n  ", StringComparison.Ordinal) + "\n\n"
                     };
 
         WorkflowPolicy.ValidateRoutine(JsonSerializer.SerializeToUtf8Bytes(root,
@@ -150,6 +150,7 @@ public sealed class WorkflowTests
     [Arguments("format", "", "append")]
     [Arguments("offline", "restore", "append")]
     [Arguments("offline", "offline_conformance_guards", "append")]
+    [Arguments("offline", "installed_aot", "ignore")]
     [Arguments("offline", "tests", "append")]
     [Arguments("offline", "tests", "comment")]
     [Arguments("offline", "local_install", "ignore")]
@@ -210,6 +211,7 @@ public sealed class WorkflowTests
 
     [Test]
     [Arguments("omitted-architecture-host")]
+    [Arguments("omitted-coverage")]
     [Arguments("zero-discovery")]
     [Arguments("unsafe-authority")]
     [Arguments("tag-push")]
@@ -228,13 +230,17 @@ public sealed class WorkflowTests
         JsonNode Step(string id) => steps.Single(s => s?["id"]?.GetValue<string>() == id)!;
         switch (fault)
         {
+            case "omitted-coverage":
+                Step("tests")["run"] = Step("tests")["run"]!.GetValue<string>()
+                    .Replace(oldValue: " --coverage", newValue: "", StringComparison.Ordinal);
+                break;
             case "omitted-architecture-host":
                 offline["env"]!["SECRETKIT_TEST_HOSTS"] = offline["env"]!["SECRETKIT_TEST_HOSTS"]!.GetValue<string>()
-                    .Replace(" SecretKit.Architecture.Tests", "", StringComparison.Ordinal);
+                    .Replace(oldValue: " SecretKit.Architecture.Tests", newValue: "", StringComparison.Ordinal);
                 break;
             case "zero-discovery":
                 Step("tests")["run"] = Step("tests")["run"]!.GetValue<string>()
-                    .Replace("verification ordinary", "verification", StringComparison.Ordinal);
+                    .Replace(oldValue: "verification ordinary", newValue: "verification", StringComparison.Ordinal);
                 break;
             case "unsafe-authority": root["permissions"]!["id-token"] = "write"; break;
             case "tag-push": root["on"]!["push"]!["tags"] = new JsonArray("v*"); break;
@@ -328,7 +334,7 @@ public sealed class WorkflowTests
         JsonNode attestation = root["jobs"]!["publish_one"]!["steps"]!.AsArray()
             .Single(s => s?["id"]?.GetValue<string>() == "verify_provenance")!;
         string script = attestation["run"]!.GetValue<string>();
-        attestation["run"] = script.Replace(expected, replacement, StringComparison.Ordinal);
+        attestation["run"] = script.Replace(oldValue: expected, newValue: replacement, StringComparison.Ordinal);
 
         await Assert.That(() => WorkflowPolicy.Validate(JsonSerializer.SerializeToUtf8Bytes(root)))
             .Throws<ReleaseException>().WithMessage("workflow-required-hash-program");
@@ -348,7 +354,7 @@ public sealed class WorkflowTests
         JsonNode step = root["jobs"]!["publish_one"]!["steps"]!.AsArray()
             .Single(s => s?["id"]?.GetValue<string>() == stepId)!;
         string[] lines = step["run"]!.GetValue<string>().Split('\n');
-        int lineIndex = Enumerable.Range(0, lines.Length)
+        int lineIndex = Enumerable.Range(start: 0, count: lines.Length)
             .Where(i => lines[i].TrimEnd().EndsWith("sha256sum --check --status", StringComparison.Ordinal))
             .ElementAt(checkIndex);
         lines[lineIndex] = lines[lineIndex].TrimEnd() + " || true";

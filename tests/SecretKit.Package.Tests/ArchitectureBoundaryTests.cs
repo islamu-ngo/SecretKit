@@ -75,7 +75,7 @@ public sealed class ArchitectureBoundaryTests
     [Arguments("SecretKit.AzureKeyVault.Management", true)]
     public async Task CompiledSharedPlumbingStaysPrivateAndOutsideCore(string package, bool consumesSharedSource)
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using var assembly = File.OpenRead(Path.Combine(root, "src", package,
             "bin", "Release", "net10.0", package + ".dll"));
         using var image = new PEReader(assembly, PEStreamOptions.PrefetchMetadata);
@@ -94,7 +94,7 @@ public sealed class ArchitectureBoundaryTests
     [Test]
     public async Task CompiledRuntimeDoesNotGrantManagementInternalAccess()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         using var assembly = File.OpenRead(Path.Combine(root, "src", "SecretKit.Infisical",
             "bin", "Release", "net10.0", "SecretKit.Infisical.dll"));
         using var image = new PEReader(assembly, PEStreamOptions.PrefetchMetadata);
@@ -116,7 +116,7 @@ public sealed class ArchitectureBoundaryTests
     [Arguments("SecretKit.AzureHostingConsumer")]
     public async Task EvaluatedFixturesAreNonpackableAndRespectDependencyBoundaries(string fixture)
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         string output = await PackageInstallTests.Run(root,
         [
             "msbuild", $"tests/fixtures/{fixture}/{fixture}.csproj", "-nologo",
@@ -129,16 +129,28 @@ public sealed class ArchitectureBoundaryTests
         bool consumer = fixture is "SecretKit.PackageConsumer" or "SecretKit.InfisicalConsumer" or "SecretKit.AzureHostingConsumer";
         await Assert.That(properties.GetProperty("OutputType").GetString()).IsEqualTo(consumer ? "Exe" : "Library");
         JsonElement items = evaluation.RootElement.GetProperty("Items");
-        string[] references = items.GetProperty("ProjectReference").EnumerateArray()
-            .Select(item => item.GetProperty("Filename").GetString()!).Order(StringComparer.Ordinal).ToArray();
+        JsonElement[] projects = items.GetProperty("ProjectReference").EnumerateArray().ToArray();
+        const string analyzer = "SecretKit.CodeStyle.Analyzers";
+        string[] references = projects.Select(item => item.GetProperty("Filename").GetString()!)
+            .Order(StringComparer.Ordinal).ToArray();
         string[] expected = fixture switch
         {
-            "SecretKit.Testing" => ["SecretKit.Core"],
-            "SecretKit.Testing.Infisical" => ["SecretKit.Infisical", "SecretKit.Testing"],
-            "SecretKit.TestHarness" => ["SecretKit.Release"],
+            "SecretKit.Testing" => [analyzer, "SecretKit.Core"],
+            "SecretKit.Testing.Infisical" => [analyzer, "SecretKit.Infisical", "SecretKit.Testing"],
+            "SecretKit.TestHarness" => [analyzer, "SecretKit.Release"],
+            "DemoDiagnosticsHook" => [analyzer],
             _ => []
         };
         await Assert.That(references.SequenceEqual(expected, StringComparer.Ordinal)).IsTrue();
+        if (!consumer)
+        {
+            JsonElement tool = projects.Single(item => item.GetProperty("Filename").GetString() == analyzer);
+            await Assert.That(tool.GetProperty("FullPath").GetString())
+                .IsEqualTo(Path.Combine(root, "eng", "analyzers", analyzer, analyzer + ".csproj"));
+            await Assert.That(tool.GetProperty("OutputItemType").GetString()).IsEqualTo("Analyzer");
+            await Assert.That(tool.GetProperty("ReferenceOutputAssembly").GetString()).IsEqualTo("false");
+            await Assert.That(tool.GetProperty("PrivateAssets").GetString()).IsEqualTo("all");
+        }
         string[] packages = items.GetProperty("PackageReference").EnumerateArray()
             .Select(item => item.GetProperty("Identity").GetString()!).Order(StringComparer.Ordinal).ToArray();
         string[] expectedPackages = fixture switch
@@ -163,7 +175,7 @@ public sealed class ArchitectureBoundaryTests
     [Arguments("SecretKit.AzureKeyVault.Management")]
     public async Task ShippedAssemblyDependenciesAndFriendshipsRespectReviewedBoundaries(string package)
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         PackageCandidate candidate = PackageCandidate.FromEnvironment(root);
         ArchiveContent archive = PackageArchive.Read(File.ReadAllBytes(candidate.ArchivePath(package)));
         using var assembly = new MemoryStream(archive.Files[$"lib/net10.0/{package}.dll"], writable: false);
@@ -239,7 +251,7 @@ public sealed class ArchitectureBoundaryTests
         await Assert.That(HasPublicSecretMaterialPropertyWithoutJsonIgnore(metadata)).IsFalse();
         bool aotCompatible = metadata.GetAssemblyDefinition().GetCustomAttributes()
             .Select(handle => metadata.GetCustomAttribute(handle))
-            .Any(attribute => IsAssemblyMetadata(metadata, attribute, "IsAotCompatible", "True"));
+            .Any(attribute => IsAssemblyMetadata(metadata, attribute, expectedKey: "IsAotCompatible", expectedValue: "True"));
         bool expectsAot = package is "SecretKit.Core" or "SecretKit.Extensions.Configuration" or "SecretKit.Extensions.Hosting" or
             "SecretKit.Extensions.Hosting.Infisical" or "SecretKit.Infisical" or "SecretKit.Infisical.Management";
         await Assert.That(aotCompatible).IsEqualTo(expectsAot);
@@ -247,7 +259,7 @@ public sealed class ArchitectureBoundaryTests
         {
             bool trimmable = metadata.GetAssemblyDefinition().GetCustomAttributes()
                 .Select(handle => metadata.GetCustomAttribute(handle))
-                .Any(attribute => IsAssemblyMetadata(metadata, attribute, "IsTrimmable", "True"));
+                .Any(attribute => IsAssemblyMetadata(metadata, attribute, expectedKey: "IsTrimmable", expectedValue: "True"));
             await Assert.That(trimmable).IsTrue();
             await Assert.That(HasTrimmingIncompatibleAttribute(metadata)).IsFalse();
             await Assert.That(HasRefitContentSerializerReference(metadata)).IsFalse();
@@ -286,7 +298,7 @@ public sealed class ArchitectureBoundaryTests
                 bool hasJsonIgnore = property.GetCustomAttributes()
                     .Select(metadata.GetCustomAttribute)
                     .Any(attribute => HasAttributeName(metadata, attribute,
-                        "System.Text.Json.Serialization", "JsonIgnoreAttribute"));
+                        expectedNamespace: "System.Text.Json.Serialization", expectedName: "JsonIgnoreAttribute"));
                 if (!hasJsonIgnore) return true;
             }
         }

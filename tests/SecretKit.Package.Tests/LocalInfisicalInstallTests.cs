@@ -26,11 +26,11 @@ public sealed class LocalInfisicalInstallTests
             throw new InvalidOperationException("runtime-hardening-originals-missing");
         string version = Environment.GetEnvironmentVariable("SECRETKIT_RUNTIME_HARDENING_VERSION") ??
             throw new InvalidOperationException("runtime-hardening-version-missing");
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         string output = Path.Combine(root, "artifacts", "runtime-hardening", Guid.NewGuid().ToString("N"));
-        LocalPackageCandidate candidate = LocalPackageCandidate.Select(selected, version);
-        var hashes = LocalPackageCandidate.PackageIds.ToDictionary(id => id,
-            id => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(candidate.ArchivePath(id)))));
+        LocalPackageCandidate candidate = LocalPackageCandidate.Select(directory: selected, version);
+        var hashes = LocalPackageCandidate.PackageIds.ToDictionary(keySelector: id => id,
+            elementSelector: id => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(candidate.ArchivePath(id)))));
         foreach (string id in LocalPackageCandidate.PackageIds)
         {
             using ZipArchive archive = ZipFile.OpenRead(candidate.ArchivePath(id));
@@ -40,7 +40,7 @@ public sealed class LocalInfisicalInstallTests
         string project = Path.Combine(root, "tests/fixtures/SecretKit.InfisicalConsumer/SecretKit.InfisicalConsumer.csproj");
         await Run(root, ["restore", project, "--configfile", installation.Configuration, .. installation.Properties]);
         string assets = Path.Combine(installation.Intermediate, "project.assets.json");
-        candidate.VerifyRestored(assets, installation.Packages, mode);
+        candidate.VerifyRestored(assetsPath: assets, cache: installation.Packages, mode);
         await Run(root, ["build", project, "--configuration", "Release", "--no-restore", .. installation.Properties]);
         string consumer = Path.Combine(installation.Binary, "Release/net10.0/SecretKit.InfisicalConsumer.dll");
         if (mode == "minimal")
@@ -70,11 +70,11 @@ public sealed class LocalInfisicalInstallTests
             c.GetProperty("mode").GetString() == mode && c.GetProperty("status").GetString() == "passed" &&
             c.GetProperty("reason").GetString() == "controlled-observed" &&
             !c.GetProperty("nativeQualified").GetBoolean())).IsTrue();
-        candidate.VerifyRestored(assets, installation.Packages, mode);
+        candidate.VerifyRestored(assetsPath: assets, cache: installation.Packages, mode);
         foreach (string id in LocalPackageCandidate.PackageIds)
             await Assert.That(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(candidate.ArchivePath(id)))))
                 .IsEqualTo(hashes[id]);
-        await File.WriteAllTextAsync(Path.Combine(output, "runtime-hardening.json"), JsonSerializer.Serialize(new
+        await File.WriteAllTextAsync(path: Path.Combine(output, "runtime-hardening.json"), contents: JsonSerializer.Serialize(new
         {
             schemaVersion = 1,
             profile = "runtime-hardening",
@@ -97,14 +97,14 @@ public sealed class LocalInfisicalInstallTests
     [Arguments("full")]
     public async Task OriginalLocalProfileInstallsAndRunsIndependentModes(string mode)
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         string outputs = Path.Combine(root, "artifacts", "local-package-consumers", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(outputs);
         string selected = Environment.GetEnvironmentVariable("SECRETKIT_LOCAL_CANDIDATE_DIRECTORY") ??
             throw new InvalidOperationException("Select verified local originals.");
         string version = Environment.GetEnvironmentVariable("SECRETKIT_LOCAL_CANDIDATE_VERSION") ??
             throw new InvalidOperationException("Select the verified local version.");
-        LocalPackageCandidate candidate = LocalPackageCandidate.Select(selected, version);
+        LocalPackageCandidate candidate = LocalPackageCandidate.Select(directory: selected, version);
         foreach (string package in LocalPackageCandidate.PackageIds)
         {
             using ZipArchive archive = ZipFile.OpenRead(candidate.ArchivePath(package));
@@ -135,11 +135,11 @@ public sealed class LocalInfisicalInstallTests
                 }
             });
         }
-        ConsumerInstallation installation = candidate.PrepareConsumer(Path.Combine(outputs, "consumer"), mode);
+        ConsumerInstallation installation = candidate.PrepareConsumer(output: Path.Combine(outputs, "consumer"), mode);
         string project = Path.Combine(root, "tests", "fixtures", "SecretKit.InfisicalConsumer",
             "SecretKit.InfisicalConsumer.csproj");
         await Run(root, ["restore", project, "--configfile", installation.Configuration, .. installation.Properties]);
-        candidate.VerifyRestored(Path.Combine(installation.Intermediate, "project.assets.json"), installation.Packages, mode);
+        candidate.VerifyRestored(assetsPath: Path.Combine(installation.Intermediate, "project.assets.json"), cache: installation.Packages, mode);
         await Run(root, ["build", project, "--configuration", "Release", "--no-restore", .. installation.Properties]);
         string output = await Run(root,
             [Path.Combine(installation.Binary, "Release", "net10.0", "SecretKit.InfisicalConsumer.dll"), "offline"]);
@@ -157,7 +157,7 @@ public sealed class LocalInfisicalInstallTests
         await Assert.That(report.RootElement.GetProperty("unqualifiedScenarios").EnumerateArray()
             .Select(s => s.GetString()).SequenceEqual(new[] { "S15" })).IsTrue();
         await Assert.That(report.RootElement.GetProperty("requests").GetInt32() > 0).IsTrue();
-        candidate.VerifyRestored(Path.Combine(installation.Intermediate, "project.assets.json"), installation.Packages, mode);
+        candidate.VerifyRestored(assetsPath: Path.Combine(installation.Intermediate, "project.assets.json"), cache: installation.Packages, mode);
         if (qualificationDirectory is not null)
             await Run(root, [release, "local-check", root, candidate.Directory, qualificationDirectory]);
         var record = new
@@ -183,11 +183,11 @@ public sealed class LocalInfisicalInstallTests
             }
         };
         string evidence = Path.Combine(outputs, "installation.json");
-        await File.WriteAllTextAsync(evidence, JsonSerializer.Serialize(record));
+        await File.WriteAllTextAsync(path: evidence, contents: JsonSerializer.Serialize(record));
         if (Environment.GetEnvironmentVariable("SECRETKIT_LOCAL_INSTALL_REPORTS") is { } reports)
         {
             Directory.CreateDirectory(reports);
-            File.Copy(evidence, Path.Combine(reports, mode + ".json"), overwrite: false);
+            File.Copy(sourceFileName: evidence, destFileName: Path.Combine(reports, mode + ".json"), overwrite: false);
         }
     }
 
@@ -207,15 +207,15 @@ public sealed class LocalInfisicalInstallTests
         {
             case "missing": File.Delete(core); break;
             case "mixed":
-                fixture.Archive("SecretKit.Core", version: "0.1.0-local.20261023.2");
+                fixture.Archive(id: "SecretKit.Core", version: "0.1.0-local.20261023.2");
                 File.Delete(core);
                 break;
             case "extra": fixture.Archive("SecretKit.AzureKeyVault"); break;
-            case "duplicate": File.Copy(core, Path.Combine(fixture.Originals, "duplicate.nupkg")); break;
-            case "missing-closure": fixture.Archive("SecretKit.Infisical", dependency: ""); break;
-            case "foreign-dependency": fixture.Archive("SecretKit.Infisical", dependency: "Azure.Core"); break;
+            case "duplicate": File.Copy(sourceFileName: core, destFileName: Path.Combine(fixture.Originals, "duplicate.nupkg")); break;
+            case "missing-closure": fixture.Archive(id: "SecretKit.Infisical", dependency: ""); break;
+            case "foreign-dependency": fixture.Archive(id: "SecretKit.Infisical", dependency: "Azure.Core"); break;
         }
-        await Assert.That(() => LocalPackageCandidate.Select(fixture.Originals, Version))
+        await Assert.That(() => LocalPackageCandidate.Select(directory: fixture.Originals, Version))
             .Throws<InvalidOperationException>();
     }
 
@@ -237,16 +237,16 @@ public sealed class LocalInfisicalInstallTests
     {
         using var fixture = new Fixture();
         fixture.Family();
-        LocalPackageCandidate candidate = LocalPackageCandidate.Select(fixture.Originals, Version);
+        LocalPackageCandidate candidate = LocalPackageCandidate.Select(directory: fixture.Originals, Version);
         (string assets, string cache) = fixture.Restore();
         JsonObject graph = JsonNode.Parse(File.ReadAllText(assets))!.AsObject();
         JsonObject libraries = graph["libraries"]!.AsObject();
         string core = "SecretKit.Core/" + Version;
         switch (defect)
         {
-            case "mutated-original": fixture.Archive("SecretKit.Core", marker: "mutated"); break;
+            case "mutated-original": fixture.Archive(id: "SecretKit.Core", marker: "mutated"); break;
             case "mutated-cache":
-                File.AppendAllText(Path.Combine(cache, "secretkit.core", Version, $"secretkit.core.{Version}.nupkg"), "mutation");
+                File.AppendAllText(path: Path.Combine(cache, "secretkit.core", Version, $"secretkit.core.{Version}.nupkg"), contents: "mutation");
                 break;
             case "mixed-version":
                 libraries["SecretKit.Core/0.1.0-local.20261023.2"] = libraries[core]!.DeepClone();
@@ -256,8 +256,8 @@ public sealed class LocalInfisicalInstallTests
             case "default-cache": graph["packageFolders"] = new JsonObject { [fixture.Originals] = new JsonObject() }; break;
             case "polluted-cache": graph["packageFolders"]![fixture.Originals] = new JsonObject(); break;
             case "wrong-source":
-                File.WriteAllText(Path.Combine(cache, "secretkit.core", Version, ".nupkg.metadata"),
-                    JsonSerializer.Serialize(new { source = fixture.Root }));
+                File.WriteAllText(path: Path.Combine(cache, "secretkit.core", Version, ".nupkg.metadata"),
+                    contents: JsonSerializer.Serialize(new { source = fixture.Root }));
                 break;
             case "project-reference": libraries[core]!["type"] = "project"; break;
             case "aspnet":
@@ -275,8 +275,8 @@ public sealed class LocalInfisicalInstallTests
                 libraries[name] = new JsonObject { ["type"] = "package" };
                 break;
         }
-        File.WriteAllText(assets, graph.ToJsonString());
-        await Assert.That(() => candidate.VerifyRestored(assets, cache, "full")).Throws<InvalidOperationException>();
+        File.WriteAllText(path: assets, contents: graph.ToJsonString());
+        await Assert.That(() => candidate.VerifyRestored(assetsPath: assets, cache, mode: "full")).Throws<InvalidOperationException>();
     }
 
     [Test]
@@ -284,17 +284,17 @@ public sealed class LocalInfisicalInstallTests
     {
         using var fixture = new Fixture();
         fixture.Family();
-        LocalPackageCandidate candidate = LocalPackageCandidate.Select(fixture.Originals, Version);
+        LocalPackageCandidate candidate = LocalPackageCandidate.Select(directory: fixture.Originals, Version);
         string source = Path.Combine(fixture.Root, "source");
         candidate.CreateBundle(source);
         string moved = Path.Combine(fixture.Root, "moved");
-        Directory.Move(source, moved);
-        Directory.Move(fixture.Originals, fixture.Originals + "-unavailable");
+        Directory.Move(sourceDirName: source, destDirName: moved);
+        Directory.Move(sourceDirName: fixture.Originals, destDirName: fixture.Originals + "-unavailable");
         XElement config = XDocument.Load(Path.Combine(moved, "NuGet.Config")).Root!;
         await Assert.That(config.Element("packageSources")!.Elements("add")
             .Single(e => (string?)e.Attribute("key") == "local").Attribute("value")!.Value).IsEqualTo("feed/");
-        LocalPackageCandidate relocated = LocalPackageCandidate.SelectBundle(moved, Version);
-        ConsumerInstallation installation = relocated.PrepareBundledConsumer(Path.Combine(fixture.Root, "consumer"), "minimal");
+        LocalPackageCandidate relocated = LocalPackageCandidate.SelectBundle(bundle: moved, Version);
+        ConsumerInstallation installation = relocated.PrepareBundledConsumer(output: Path.Combine(fixture.Root, "consumer"), mode: "minimal");
         await Assert.That(installation.Configuration).IsEqualTo(Path.Combine(moved, "NuGet.Config"));
         await Assert.That(Directory.EnumerateFileSystemEntries(installation.Packages).Any()).IsFalse();
         await Assert.That(Directory.GetFiles(relocated.Directory).Length).IsEqualTo(5);
@@ -320,13 +320,13 @@ public sealed class LocalInfisicalInstallTests
         using var fixture = new Fixture();
         fixture.Family();
         string bundle = Path.Combine(fixture.Root, "bundle");
-        LocalPackageCandidate.Select(fixture.Originals, Version).CreateBundle(bundle);
+        LocalPackageCandidate.Select(directory: fixture.Originals, Version).CreateBundle(bundle);
         string core = Path.Combine(bundle, "feed", $"SecretKit.Core.{Version}.nupkg");
         string config = Path.Combine(bundle, "NuGet.Config");
         switch (defect)
         {
             case "missing": File.Delete(core); break;
-            case "changed": File.AppendAllText(core, "changed"); break;
+            case "changed": File.AppendAllText(path: core, contents: "changed"); break;
             case "absolute-source":
             case "public-fallback":
                 XDocument document = XDocument.Load(config);
@@ -336,11 +336,11 @@ public sealed class LocalInfisicalInstallTests
                     document.Root!.Element("packageSourceMapping")!.Elements("packageSource").First().Remove();
                 document.Save(config);
                 break;
-            case "absent-feed": Directory.Move(Path.Combine(bundle, "feed"), Path.Combine(bundle, "absent")); break;
-            case "hash-record": File.WriteAllText(Path.Combine(bundle, "packages.sha256"), "substituted"); break;
+            case "absent-feed": Directory.Move(sourceDirName: Path.Combine(bundle, "feed"), destDirName: Path.Combine(bundle, "absent")); break;
+            case "hash-record": File.WriteAllText(path: Path.Combine(bundle, "packages.sha256"), contents: "substituted"); break;
         }
         await Assert.That(() => LocalPackageCandidate.SelectBundle(bundle,
-            defect == "stale-version" ? "0.1.0-local.20261023.2" : Version)).Throws<InvalidOperationException>();
+            version: defect == "stale-version" ? "0.1.0-local.20261023.2" : Version)).Throws<InvalidOperationException>();
     }
 
     [Test]
@@ -354,14 +354,14 @@ public sealed class LocalInfisicalInstallTests
     {
         using var fixture = new Fixture();
         fixture.Family();
-        LocalPackageCandidate candidate = LocalPackageCandidate.Select(fixture.Originals, Version);
+        LocalPackageCandidate candidate = LocalPackageCandidate.Select(directory: fixture.Originals, Version);
         string output = Path.Combine(fixture.Root, "bundle");
         switch (defect)
         {
             case "missing-original": File.Delete(fixture.ArchivePath("SecretKit.Core")); break;
-            case "changed-original": File.AppendAllText(fixture.ArchivePath("SecretKit.Core"), "changed"); break;
+            case "changed-original": File.AppendAllText(path: fixture.ArchivePath("SecretKit.Core"), contents: "changed"); break;
             case "existing-directory": Directory.CreateDirectory(output); break;
-            case "existing-file": File.WriteAllText(output, "preserve"); break;
+            case "existing-file": File.WriteAllText(path: output, contents: "preserve"); break;
             case "relative-output": output = "relative-bundle"; break;
             case "invalid-output": output += ";invalid"; break;
         }
@@ -374,13 +374,13 @@ public sealed class LocalInfisicalInstallTests
     {
         using var fixture = new Fixture();
         fixture.Family();
-        LocalPackageCandidate candidate = LocalPackageCandidate.Select(fixture.Originals, Version);
+        LocalPackageCandidate candidate = LocalPackageCandidate.Select(directory: fixture.Originals, Version);
         string output = Path.Combine(fixture.Root, "consumer");
-        ConsumerInstallation first = candidate.PrepareConsumer(output, "minimal");
-        ConsumerInstallation second = candidate.PrepareConsumer(Path.Combine(fixture.Root, "other"), "hosting");
+        ConsumerInstallation first = candidate.PrepareConsumer(output, mode: "minimal");
+        ConsumerInstallation second = candidate.PrepareConsumer(output: Path.Combine(fixture.Root, "other"), mode: "hosting");
         await Assert.That(Directory.EnumerateFileSystemEntries(first.Packages).Any()).IsFalse();
         await Assert.That(first.Packages != second.Packages).IsTrue();
-        await Assert.That(() => candidate.PrepareConsumer(output, "minimal")).Throws<InvalidOperationException>();
+        await Assert.That(() => candidate.PrepareConsumer(output, mode: "minimal")).Throws<InvalidOperationException>();
         XElement config = XDocument.Load(first.Configuration).Root!;
         await Assert.That(config.Element("packageSources")!.Elements("add")
             .Single(e => (string?)e.Attribute("key") == "local").Attribute("value")!.Value).IsEqualTo(fixture.Originals);
@@ -388,7 +388,7 @@ public sealed class LocalInfisicalInstallTests
             .Single(e => (string?)e.Attribute("key") == "local").Element("package")!.Attribute("pattern")!.Value)
             .IsEqualTo("SecretKit.*");
         (string assets, string cache) = fixture.Restore();
-        candidate.VerifyRestored(assets, cache, "full");
+        candidate.VerifyRestored(assetsPath: assets, cache, mode: "full");
     }
 
     [Test]
@@ -398,11 +398,11 @@ public sealed class LocalInfisicalInstallTests
         fixture.Family();
         foreach (string id in PackageCandidate.PackageIds.Except(LocalPackageCandidate.PackageIds))
             fixture.Archive(id);
-        Dictionary<string, string> before = PackageCandidate.PackageIds.ToDictionary(id => id,
-            id => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(fixture.ArchivePath(id)))));
+        Dictionary<string, string> before = PackageCandidate.PackageIds.ToDictionary(keySelector: id => id,
+            elementSelector: id => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(fixture.ArchivePath(id)))));
         LocalPackageCandidate selected = LocalPackageCandidate.CopyFromFamily(fixture.Root, Version,
-            fixture.Originals, Path.Combine(fixture.Root, "local"));
-        await Assert.That(Directory.GetFiles(selected.Directory, "*.nupkg").Length).IsEqualTo(5);
+            family: fixture.Originals, output: Path.Combine(fixture.Root, "local"));
+        await Assert.That(Directory.GetFiles(path: selected.Directory, searchPattern: "*.nupkg").Length).IsEqualTo(5);
         foreach (string id in PackageCandidate.PackageIds)
         {
             await Assert.That(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(fixture.ArchivePath(id)))))
@@ -568,12 +568,12 @@ public sealed class LocalInfisicalInstallTests
                 string relative = $"{id.ToLowerInvariant()}/{Version}";
                 string destination = Path.Combine(cache, relative);
                 Directory.CreateDirectory(destination);
-                File.Copy(ArchivePath(id), Path.Combine(destination, $"{id.ToLowerInvariant()}.{Version}.nupkg"));
-                File.WriteAllText(Path.Combine(destination, ".nupkg.metadata"), JsonSerializer.Serialize(new { source = Originals }));
+                File.Copy(sourceFileName: ArchivePath(id), destFileName: Path.Combine(destination, $"{id.ToLowerInvariant()}.{Version}.nupkg"));
+                File.WriteAllText(path: Path.Combine(destination, ".nupkg.metadata"), contents: JsonSerializer.Serialize(new { source = Originals }));
                 libraries.Add(id + "/" + Version, new { type = "package", path = relative });
             }
             string assets = Path.Combine(Root, "project.assets.json");
-            File.WriteAllText(assets, JsonSerializer.Serialize(new
+            File.WriteAllText(path: assets, contents: JsonSerializer.Serialize(new
             {
                 libraries,
                 packageFolders = new Dictionary<string, object> { [cache] = new { } },
@@ -602,7 +602,7 @@ public sealed class LocalInfisicalBundleTests
     [Test]
     public async Task RetainedBundleInstallsAllModesAfterRelocation()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         string? auditGraphs = Environment.GetEnvironmentVariable("SECRETKIT_DEPENDENCY_AUDIT_GRAPHS");
         string parent = auditGraphs is null ? Path.GetTempPath() :
             Path.Combine(Path.GetDirectoryName(auditGraphs)!, "retained-bundles");
@@ -615,42 +615,42 @@ public sealed class LocalInfisicalBundleTests
             string originals = Path.Combine(scratch, "originals");
             string selected = Environment.GetEnvironmentVariable("SECRETKIT_LOCAL_CANDIDATE_DIRECTORY") ??
                 throw new InvalidOperationException("Select verified local originals.");
-            LocalPackageCandidate input = LocalPackageCandidate.Select(selected, version);
+            LocalPackageCandidate input = LocalPackageCandidate.Select(directory: selected, version);
             Directory.CreateDirectory(originals);
             foreach (string id in LocalPackageCandidate.PackageIds)
-                File.Copy(input.ArchivePath(id), Path.Combine(originals, Path.GetFileName(input.ArchivePath(id))));
-            LocalPackageCandidate candidate = LocalPackageCandidate.Select(originals, version);
+                File.Copy(sourceFileName: input.ArchivePath(id), destFileName: Path.Combine(originals, Path.GetFileName(input.ArchivePath(id))));
+            LocalPackageCandidate candidate = LocalPackageCandidate.Select(directory: originals, version);
             string[] ids = ["SecretKit.Core", "SecretKit.Infisical",
                 "SecretKit.Extensions.Configuration", "SecretKit.Extensions.Hosting", "SecretKit.Extensions.Hosting.Infisical"];
-            Dictionary<string, string> expectedHashes = ids.ToDictionary(id => id,
-                id => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(candidate.ArchivePath(id)))));
+            Dictionary<string, string> expectedHashes = ids.ToDictionary(keySelector: id => id,
+                elementSelector: id => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(candidate.ArchivePath(id)))));
             string retained = Environment.GetEnvironmentVariable("SECRETKIT_LOCAL_HANDOFF_DIRECTORY") ??
                 Path.Combine(scratch, "handoff");
             candidate.CreateBundle(retained);
             string source = Path.Combine(scratch, "source-bundle");
-            foreach (string file in Directory.GetFiles(retained, "*", SearchOption.AllDirectories))
+            foreach (string file in Directory.GetFiles(path: retained, searchPattern: "*", SearchOption.AllDirectories))
             {
-                string destination = Path.Combine(source, Path.GetRelativePath(retained, file));
+                string destination = Path.Combine(source, Path.GetRelativePath(relativeTo: retained, path: file));
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                File.Copy(file, destination);
+                File.Copy(sourceFileName: file, destFileName: destination);
             }
             string moved = Path.Combine(scratch, "relocated-checkout", "vendor", "secretkit");
             Directory.CreateDirectory(Path.GetDirectoryName(moved)!);
-            Directory.Move(source, moved);
-            Directory.Move(originals, originals + "-unavailable");
+            Directory.Move(sourceDirName: source, destDirName: moved);
+            Directory.Move(sourceDirName: originals, destDirName: originals + "-unavailable");
             await Assert.That(Directory.Exists(source) || Directory.Exists(originals)).IsFalse();
-            LocalPackageCandidate relocated = LocalPackageCandidate.SelectBundle(moved, version);
+            LocalPackageCandidate relocated = LocalPackageCandidate.SelectBundle(bundle: moved, version);
             var caches = new HashSet<string>(StringComparer.Ordinal);
             string project = Path.Combine(root, "tests", "fixtures", "SecretKit.InfisicalConsumer", "SecretKit.InfisicalConsumer.csproj");
             foreach (string mode in new[] { "minimal", "configuration", "hosting", "full" })
             {
-                ConsumerInstallation installation = relocated.PrepareBundledConsumer(Path.Combine(scratch, mode), mode);
+                ConsumerInstallation installation = relocated.PrepareBundledConsumer(output: Path.Combine(scratch, mode), mode);
                 await Assert.That(installation.Configuration).IsEqualTo(Path.Combine(moved, "NuGet.Config"));
                 await Assert.That(caches.Add(installation.Packages)).IsTrue();
                 await Assert.That(Directory.EnumerateFileSystemEntries(installation.Packages).Any()).IsFalse();
                 await LocalInfisicalInstallTests.Run(root, ["restore", project, "--configfile", installation.Configuration, .. installation.Properties]);
                 string assets = Path.Combine(installation.Intermediate, "project.assets.json");
-                relocated.VerifyRestored(assets, installation.Packages, mode);
+                relocated.VerifyRestored(assetsPath: assets, cache: installation.Packages, mode);
                 using (JsonDocument graph = JsonDocument.Parse(File.ReadAllText(assets)))
                 {
                     string[] expectedIds = mode switch
@@ -688,12 +688,12 @@ public sealed class LocalInfisicalBundleTests
                     : ["S03", "S04", "S05", "S06", "S07", "S08", "S09", "S10", "S12", "S13", "S16"];
                 await Assert.That(scenarios.Select(s => s.GetProperty("id").GetString()).Order().SequenceEqual(expectedScenarios)).IsTrue();
                 await Assert.That(scenarios.All(s => s.GetProperty("status").GetString() == "passed")).IsTrue();
-                relocated.VerifyRestored(assets, installation.Packages, mode);
-                await Assert.That(() => relocated.PrepareBundledConsumer(Path.Combine(scratch, mode), mode))
+                relocated.VerifyRestored(assetsPath: assets, cache: installation.Packages, mode);
+                await Assert.That(() => relocated.PrepareBundledConsumer(output: Path.Combine(scratch, mode), mode))
                     .Throws<InvalidOperationException>();
             }
-            ConsumerInstallation missing = relocated.PrepareBundledConsumer(Path.Combine(scratch, "missing"), "minimal");
-            File.Move(relocated.ArchivePath("SecretKit.Core"), Path.Combine(scratch, "unavailable.nupkg"));
+            ConsumerInstallation missing = relocated.PrepareBundledConsumer(output: Path.Combine(scratch, "missing"), mode: "minimal");
+            File.Move(sourceFileName: relocated.ArchivePath("SecretKit.Core"), destFileName: Path.Combine(scratch, "unavailable.nupkg"));
             await LocalInfisicalInstallTests.Run(root,
                 ["restore", project, "--configfile", missing.Configuration, .. missing.Properties], expectedExit: 1);
             foreach (string id in ids)

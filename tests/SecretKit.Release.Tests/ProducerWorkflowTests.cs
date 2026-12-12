@@ -90,12 +90,12 @@ public sealed class ProducerWorkflowTests
         JsonNode workflow = WorkflowTests.ReadWorkflow(File.ReadAllBytes(Workflow()));
         using var bundle = new TestBundle();
         DateTimeOffset now = TestBundle.RunStart.AddMinutes(11);
-        bundle.WriteRun("in_progress", null);
+        bundle.WriteRun(status: "in_progress", null);
         File.Delete(Path.Combine(bundle.OracleRoot, "artifact-metadata.json"));
         bundle.Write("candidate-inputs.json", new CandidateInputs(1, "candidate-inputs-not-approved", 1,
             bundle.Data with { Gates = [] }));
-        File.Copy(Path.Combine(bundle.OracleRoot, "THIRD-PARTY-NOTICES.md"),
-            Path.Combine(bundle.Root, "THIRD-PARTY-NOTICES.md"));
+        File.Copy(sourceFileName: Path.Combine(bundle.OracleRoot, "THIRD-PARTY-NOTICES.md"),
+            destFileName: Path.Combine(bundle.Root, "THIRD-PARTY-NOTICES.md"));
         ReportOrigin origin = bundle.Index.Reports.First(report => report.Kind == "native-operations");
         MachineReport report = Manifest.Parse<MachineReport>(
             File.ReadAllBytes(Path.Combine(bundle.OracleRoot, origin.Report.File)));
@@ -103,15 +103,15 @@ public sealed class ProducerWorkflowTests
         string candidate = Path.Combine(bundle.Root, "candidate");
         Directory.CreateDirectory(preparation);
         File.WriteAllBytes(Path.Combine(preparation, "preparation.json"), JsonSerializer.SerializeToUtf8Bytes(
-            new CandidatePreparation(1, TestBundle.Commit, 12, 1, bundle.Data.Scope.Sha256, "setup-owner", "reviewer",
-                TestBundle.RunStart.AddMinutes(6), now.AddDays(120), report.Prerequisites, bundle.Index.Attestations),
+            new CandidatePreparation(1, TestBundle.Commit, 12, 1, ScopeSha256: bundle.Data.Scope.Sha256, Issuer: "setup-owner", Reviewer: "reviewer",
+                ObservedAt: TestBundle.RunStart.AddMinutes(6), RetainUntil: now.AddDays(120), report.Prerequisites, bundle.Index.Attestations),
             Manifest.JsonOptions));
         foreach (ReportOrigin item in bundle.Index.Reports)
         {
             string artifact = Path.Combine(bundle.OracleRoot, $"{item.ArtifactId}-artifact.json");
             JsonNode metadata = JsonNode.Parse(File.ReadAllBytes(artifact))!;
             metadata["expires_at"] = now.AddDays(120);
-            File.WriteAllText(artifact, metadata.ToJsonString());
+            File.WriteAllText(path: artifact, contents: metadata.ToJsonString());
         }
         // Offline fixture of GitHub's required-job semantics, not a CI observation:
         // the Linux demo passed, but one failed Windows matrix child fails demos.
@@ -121,13 +121,13 @@ public sealed class ProducerWorkflowTests
             .All(dependency => outcomes[dependency!.GetValue<string>()]);
 
         if (admitted)
-            Candidate.Assemble(bundle.Root, bundle.OracleRoot, preparation, candidate, now);
+            Candidate.Assemble(inputsDirectory: bundle.Root, independentDirectory: bundle.OracleRoot, preparationDirectory: preparation, output: candidate, now);
 
         await Assert.That(File.Exists(Path.Combine(candidate, "manifest.json"))).IsEqualTo(windowsPassed);
         if (windowsPassed)
         {
             Manifest.CheckCandidate(candidate, new IndependentEvidence(bundle.OracleRoot));
-            await Assert.That(Directory.GetFiles(candidate, "*.nupkg").Length).IsEqualTo(9);
+            await Assert.That(Directory.GetFiles(path: candidate, searchPattern: "*.nupkg").Length).IsEqualTo(9);
         }
     }
 

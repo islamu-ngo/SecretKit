@@ -9,8 +9,8 @@ public sealed class SourceCoverageTests
     public async Task NestedHandwrittenSourceCannotBeOmitted()
     {
         using var fixture = new SourceTree();
-        FileDigest top = fixture.Add("Client.cs", "top");
-        _ = fixture.Add("Secrets/Reads.cs", "nested");
+        FileDigest top = fixture.Add(relative: "Client.cs", content: "top");
+        _ = fixture.Add(relative: "Secrets/Reads.cs", content: "nested");
 
         await Assert.That(() => fixture.Verify([top])).Throws<ReleaseException>();
     }
@@ -19,9 +19,9 @@ public sealed class SourceCoverageTests
     public async Task ChangedNestedSourceBytesCannotReuseAnEarlierDigest()
     {
         using var fixture = new SourceTree();
-        FileDigest source = fixture.Add("Secrets/Reads.cs", "original");
+        FileDigest source = fixture.Add(relative: "Secrets/Reads.cs", content: "original");
         fixture.Verify([source]);
-        _ = fixture.Add("Secrets/Reads.cs", "changed");
+        _ = fixture.Add(relative: "Secrets/Reads.cs", content: "changed");
 
         await Assert.That(() => fixture.Verify([source])).Throws<InvalidDataException>();
     }
@@ -30,10 +30,10 @@ public sealed class SourceCoverageTests
     public void GeneratedDirectoriesDoNotEnterHandwrittenSourceCoverage()
     {
         using var fixture = new SourceTree();
-        FileDigest source = fixture.Add("Secrets/Reads.cs", "handwritten");
-        _ = fixture.Add("obj/Release/net10.0/Generated.cs", "generated");
-        _ = fixture.Add("bin/Release/net10.0/Generated.cs", "generated");
-        _ = fixture.Add("Secrets/obj/Generated.cs", "generated");
+        FileDigest source = fixture.Add(relative: "Secrets/Reads.cs", content: "handwritten");
+        _ = fixture.Add(relative: "obj/Release/net10.0/Generated.cs", content: "generated");
+        _ = fixture.Add(relative: "bin/Release/net10.0/Generated.cs", content: "generated");
+        _ = fixture.Add(relative: "Secrets/obj/Generated.cs", content: "generated");
 
         fixture.Verify([source]);
     }
@@ -42,7 +42,7 @@ public sealed class SourceCoverageTests
     public async Task DuplicateSourceEntriesCannotReplaceCompleteCoverage()
     {
         using var fixture = new SourceTree();
-        FileDigest source = fixture.Add("Client.cs", "handwritten");
+        FileDigest source = fixture.Add(relative: "Client.cs", content: "handwritten");
 
         await Assert.That(() => fixture.Verify([source, source])).Throws<ReleaseException>();
     }
@@ -58,7 +58,7 @@ public sealed class SourceCoverageTests
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             byte[] bytes = Encoding.UTF8.GetBytes(content);
             File.WriteAllBytes(path, bytes);
-            return new(Path.GetRelativePath(_root, path).Replace('\\', '/'), Manifest.Hash(bytes));
+            return new(File: Path.GetRelativePath(relativeTo: _root, path).Replace(oldChar: '\\', newChar: '/'), Sha256: Manifest.Hash(bytes));
         }
 
         internal void Verify(IEnumerable<FileDigest> sources) =>

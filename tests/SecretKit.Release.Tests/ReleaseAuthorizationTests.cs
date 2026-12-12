@@ -6,19 +6,19 @@ namespace SecretKit.Release.Tests;
 
 public sealed class ReleaseAuthorizationTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 10, 12, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Now = new(year: 2026, month: 10, day: 12, hour: 12, minute: 0, second: 0, TimeSpan.Zero);
     private sealed class Clock : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => Now;
     }
     private static readonly string Hash = new('a', 64);
     private static readonly string Head = new('b', 64);
-    private static Approval Approval() => new(Hash, new string('c', 40), "0.1.0-preview.1",
-        12, 34, Hash, Hash, "publisher", "owner", Hash, Head, Hash);
-    private static OriginalAdmission Original(TimeSpan age) => new(1, Hash, Hash, 34, Hash, Now - age, Now - age);
-    private static ActionAuthorization Action(TimeSpan age) => new(1, "protected-mutation-action",
-        Hash, Head, Now - age, "independent-reviewer", true, true, false,
-        Manifest.PackageIds[0], Hash, "12-1", new string('c', 40));
+    private static Approval Approval() => new(ManifestSha256: Hash, SourceCommit: new string('c', 40), Version: "0.1.0-preview.1",
+        SourceRunId: 12, ArtifactId: 34, ArtifactDigest: Hash, ScopeSha256: Hash, Publisher: "publisher", Owner: "owner", RepositoryCertificateSha256: Hash, JournalHead: Head, EvidenceSha256: Hash);
+    private static OriginalAdmission Original(TimeSpan age) => new(1, ManifestSha256: Hash, EvidenceSha256: Hash, 34, Hash, AdmittedAt: Now - age, ProducerCompletedAt: Now - age);
+    private static ActionAuthorization Action(TimeSpan age) => new(1, Kind: "protected-mutation-action",
+        ManifestSha256: Hash, JournalHead: Head, Now - age, "independent-reviewer", RightsConfirmed: true, EnvironmentConfirmed: true, Revoked: false,
+        PackageId: Manifest.PackageIds[0], PackageSha256: Hash, ExecutionAttempt: "12-1", WorkflowCommit: new string('c', 40));
 
     [Test]
     public async Task OriginalAgeCannotBeResetWhilePreservingTheEvidenceDigest()
@@ -26,8 +26,8 @@ public sealed class ReleaseAuthorizationTests
         using var bundle = new TestBundle();
         var independent = new IndependentEvidence(bundle.OracleRoot);
         OriginalAdmission original = new(1, bundle.Approval.ManifestSha256,
-            independent.IndexSha256, bundle.Approval.ArtifactId, bundle.Approval.ArtifactDigest,
-            independent.Index.ReviewedAt, TestBundle.RunStart.AddMinutes(6));
+            EvidenceSha256: independent.IndexSha256, bundle.Approval.ArtifactId, bundle.Approval.ArtifactDigest,
+            AdmittedAt: independent.Index.ReviewedAt, ProducerCompletedAt: TestBundle.RunStart.AddMinutes(6));
         bundle.WriteOracle("producer-job.json", new
         {
             run_id = 12,
@@ -58,8 +58,8 @@ public sealed class ReleaseAuthorizationTests
         using var bundle = new TestBundle();
         var independent = new IndependentEvidence(bundle.OracleRoot);
         OriginalAdmission original = new(1, bundle.Approval.ManifestSha256,
-            independent.IndexSha256, bundle.Approval.ArtifactId, bundle.Approval.ArtifactDigest,
-            independent.Index.ReviewedAt, TestBundle.RunStart.AddMinutes(6));
+            EvidenceSha256: independent.IndexSha256, bundle.Approval.ArtifactId, bundle.Approval.ArtifactDigest,
+            AdmittedAt: independent.Index.ReviewedAt, ProducerCompletedAt: TestBundle.RunStart.AddMinutes(6));
         DateTimeOffset horizon = original.ProducerCompletedAt.AddDays(90);
         bundle.WriteOracle("artifact-metadata.json", new
         {
@@ -86,9 +86,9 @@ public sealed class ReleaseAuthorizationTests
     {
         OriginalAdmission original = Original(TimeSpan.FromDays(30));
         ReleaseAuthorization.Validate(AuthorizationPurpose.ReadOnlyRecovery, original,
-            Approval(), Hash, Head, true, null, new Clock());
+            Approval(), manifestSha256: Hash, journalHead: Head, artifactAvailable: true, null, new Clock());
         ReleaseAuthorization.Validate(AuthorizationPurpose.MutationAction, original,
-            Approval(), Hash, Head, true, Action(TimeSpan.FromHours(1)), new Clock());
+            Approval(), manifestSha256: Hash, journalHead: Head, artifactAvailable: true, Action(TimeSpan.FromHours(1)), new Clock());
     }
 
     [Test]
@@ -97,7 +97,7 @@ public sealed class ReleaseAuthorizationTests
     public async Task JustOverExpiryIsRejected(AuthorizationPurpose purpose, double hours)
     {
         await Assert.That(() => ReleaseAuthorization.Validate(purpose, Original(TimeSpan.FromHours(hours).Add(TimeSpan.FromTicks(1))),
-            Approval(), Hash, Head, true, null, new Clock())).Throws<ReleaseException>();
+            Approval(), manifestSha256: Hash, journalHead: Head, artifactAvailable: true, null, new Clock())).Throws<ReleaseException>();
     }
 
     [Test]
@@ -105,12 +105,12 @@ public sealed class ReleaseAuthorizationTests
     {
         ReleaseAuthorization.Validate(AuthorizationPurpose.InitialAdmission,
             Original(TimeSpan.FromHours(24)),
-            Approval(), Hash, Head, true, null, new Clock());
+            Approval(), manifestSha256: Hash, journalHead: Head, artifactAvailable: true, null, new Clock());
         ReleaseAuthorization.Validate(AuthorizationPurpose.ReadOnlyRecovery,
             Original(TimeSpan.FromDays(90)),
-            Approval(), Hash, Head, true, null, new Clock());
+            Approval(), manifestSha256: Hash, journalHead: Head, artifactAvailable: true, null, new Clock());
         ReleaseAuthorization.Validate(AuthorizationPurpose.MutationAction,
-            Original(TimeSpan.FromDays(30)), Approval(), Hash, Head, true,
+            Original(TimeSpan.FromDays(30)), Approval(), manifestSha256: Hash, journalHead: Head, artifactAvailable: true,
             Action(TimeSpan.FromHours(24)), new Clock());
     }
 
@@ -120,7 +120,7 @@ public sealed class ReleaseAuthorizationTests
         OriginalAdmission original = Original(TimeSpan.FromDays(90).Add(TimeSpan.FromTicks(1)));
         original = original with { AdmittedAt = original.ProducerCompletedAt.AddHours(23) };
         await Assert.That(() => ReleaseAuthorization.Validate(AuthorizationPurpose.ReadOnlyRecovery,
-            original, Approval(), Hash, Head, true, null, new Clock())).Throws<ReleaseException>();
+            original, Approval(), manifestSha256: Hash, journalHead: Head, artifactAvailable: true, null, new Clock())).Throws<ReleaseException>();
     }
 
     [Test]
@@ -131,7 +131,7 @@ public sealed class ReleaseAuthorizationTests
             AdmittedAt = Now.AddDays(-29).AddTicks(1)
         };
         await Assert.That(() => ReleaseAuthorization.Validate(AuthorizationPurpose.ReadOnlyRecovery,
-            original, Approval(), Hash, Head, true, null, new Clock()))
+            original, Approval(), manifestSha256: Hash, journalHead: Head, artifactAvailable: true, null, new Clock()))
             .Throws<ReleaseException>().WithMessage("original-admission-binding");
     }
 
@@ -142,7 +142,7 @@ public sealed class ReleaseAuthorizationTests
         original = original with { AdmittedAt = original.ProducerCompletedAt.AddTicks(-1) };
 
         await Assert.That(() => ReleaseAuthorization.Validate(AuthorizationPurpose.InitialAdmission,
-            original, Approval(), Hash, Head, true, null, new Clock()))
+            original, Approval(), manifestSha256: Hash, journalHead: Head, artifactAvailable: true, null, new Clock()))
             .Throws<ReleaseException>().WithMessage("original-admission-binding");
     }
 
@@ -161,17 +161,17 @@ public sealed class ReleaseAuthorizationTests
             PackageSha256 = release.Manifest.Packages.Single(p => p.Id == package).Sha256,
             WorkflowCommit = TestBundle.Commit
         };
-        ReleaseAuthorization.ValidateTransaction(action, journal, release, package, "12-1", TestBundle.Commit, false);
+        ReleaseAuthorization.ValidateTransaction(action, journal, release, packageId: package, attempt: "12-1", workflowCommit: TestBundle.Commit, dispatch: false);
         var publication = new Publication(release, journal, new NoFeed());
-        await Assert.That(publication.Prepare(package, "12-1")).IsTrue();
-        ReleaseAuthorization.ValidateTransaction(action, journal, release, package, "12-1", TestBundle.Commit, true);
+        await Assert.That(publication.Prepare(id: package, attempt: "12-1")).IsTrue();
+        ReleaseAuthorization.ValidateTransaction(action, journal, release, packageId: package, attempt: "12-1", workflowCommit: TestBundle.Commit, dispatch: true);
         await Assert.That(() => ReleaseAuthorization.ValidateTransaction(action, journal, release,
-            package, "12-2", TestBundle.Commit, true)).Throws<ReleaseException>();
+            packageId: package, attempt: "12-2", workflowCommit: TestBundle.Commit, dispatch: true)).Throws<ReleaseException>();
         await Assert.That(() => ReleaseAuthorization.ValidateTransaction(action, journal, release,
-            Manifest.PackageIds[1], "12-1", TestBundle.Commit, true)).Throws<ReleaseException>();
+            packageId: Manifest.PackageIds[1], attempt: "12-1", workflowCommit: TestBundle.Commit, dispatch: true)).Throws<ReleaseException>();
         journal.Save(journal.Head.Packages);
         await Assert.That(() => ReleaseAuthorization.ValidateTransaction(action, journal, release,
-            package, "12-1", TestBundle.Commit, true))
+            packageId: package, attempt: "12-1", workflowCommit: TestBundle.Commit, dispatch: true))
             .Throws<ReleaseException>().WithMessage("action-successor-head");
         await Assert.That(journal.Head.Packages.Single(p => p.Id == package).State).IsEqualTo("unknown");
     }
@@ -194,7 +194,7 @@ public sealed class ReleaseAuthorizationTests
         action = action with { JournalHead = action.JournalHead == Head ? Hash : Head };
 
         await Assert.That(() => ReleaseAuthorization.ValidateTransaction(action, journal, release,
-            package, "12-1", TestBundle.Commit, dispatch: false))
+            packageId: package, attempt: "12-1", workflowCommit: TestBundle.Commit, dispatch: false))
             .Throws<ReleaseException>().WithMessage("action-starting-head");
     }
 
@@ -267,7 +267,7 @@ public sealed class ReleaseAuthorizationTests
             }
         });
         Action check = () => Program.ValidateCheckpointMetadata(
-            Path.Combine(bundle.OracleRoot, "checkpoint.json"), 34, Hash, 12, "1", TestBundle.Commit, Original(TimeSpan.Zero));
+            Path.Combine(bundle.OracleRoot, "checkpoint.json"), 34, Hash, 12, executionAttempt: "1", workflowCommit: TestBundle.Commit, Original(TimeSpan.Zero));
         if (fault is "valid" or "retention-boundary")
             check();
         else
@@ -294,7 +294,7 @@ public sealed class ReleaseAuthorizationTests
         });
 
         Action check = () => Program.ValidateCheckpointMetadata(
-            Path.Combine(bundle.OracleRoot, "checkpoint.json"), 34, Hash, 12, "1", TestBundle.Commit, original);
+            Path.Combine(bundle.OracleRoot, "checkpoint.json"), 34, Hash, 12, executionAttempt: "1", workflowCommit: TestBundle.Commit, original);
 
         if (shorter)
             await Assert.That(check).Throws<ReleaseException>().WithMessage("checkpoint-retention-window");
@@ -322,7 +322,7 @@ public sealed class ReleaseAuthorizationTests
         bundle.WriteOracle("checkpoint.json", metadata);
 
         await Assert.That(() => Program.ValidateCheckpointMetadata(
-            Path.Combine(bundle.OracleRoot, "checkpoint.json"), 34, Hash, 12, "1", TestBundle.Commit, Original(TimeSpan.Zero)))
+            Path.Combine(bundle.OracleRoot, "checkpoint.json"), 34, Hash, 12, executionAttempt: "1", workflowCommit: TestBundle.Commit, Original(TimeSpan.Zero)))
             .Throws<ReleaseException>().WithMessage("checkpoint-retention-window");
     }
 
@@ -356,7 +356,7 @@ public sealed class ReleaseAuthorizationTests
         };
         string reason = fault == "absent" ? "mutation-authorization-required" : "mutation-authorization-invalid";
         await Assert.That(() => ReleaseAuthorization.Validate(AuthorizationPurpose.MutationAction,
-            Original(TimeSpan.FromDays(30)), Approval(), Hash, Head, true, action, new Clock()))
+            Original(TimeSpan.FromDays(30)), Approval(), manifestSha256: Hash, journalHead: Head, artifactAvailable: true, action, new Clock()))
             .Throws<ReleaseException>().WithMessage(reason);
     }
 
@@ -377,7 +377,7 @@ public sealed class ReleaseAuthorizationTests
             _ => original
         };
         await Assert.That(() => ReleaseAuthorization.Validate(AuthorizationPurpose.ReadOnlyRecovery,
-            original, Approval(), Hash, Head, fault != "unavailable",
+            original, Approval(), manifestSha256: Hash, journalHead: Head, fault != "unavailable",
             fault == "recovery-with-action" ? Action(TimeSpan.Zero) : null, new Clock()))
             .Throws<ReleaseException>().WithMessage(fault == "recovery-with-action"
                 ? "recovery-mutation-authority" : "original-admission-binding");

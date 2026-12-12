@@ -14,7 +14,7 @@ public sealed class PackageInstallTests
     {
         DateTimeOffset startedAt = DateTimeOffset.UtcNow;
         string? sourceCommit = null;
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         var candidate = PackageCandidate.FromEnvironment(root);
         string fixture = Path.Combine(root, "tests", "fixtures", "SecretKit.PackageConsumer");
         string outputs = Path.Combine(root, "artifacts", "package-consumers", Guid.NewGuid().ToString("N"));
@@ -44,7 +44,7 @@ public sealed class PackageInstallTests
         string[] properties = installation.Properties;
         await Run(root, ["restore", Path.Combine(fixture, "SecretKit.PackageConsumer.csproj"),
             "--configfile", installation.Configuration, .. properties]);
-        candidate.VerifyRestored(Path.Combine(intermediate, "project.assets.json"), installation.Packages);
+        candidate.VerifyRestored(assetsPath: Path.Combine(intermediate, "project.assets.json"), packagesPath: installation.Packages);
         await Run(root, ["build", Path.Combine(fixture, "SecretKit.PackageConsumer.csproj"), "--no-restore",
             "--configuration", "Release", .. properties]);
         string result = await Run(root, [Path.Combine(binary, "Release", "net10.0", "SecretKit.PackageConsumer.dll")]);
@@ -64,13 +64,13 @@ public sealed class PackageInstallTests
                 .EnumerateObject().Any(reference => reference.Name == "Microsoft.AspNetCore.App")).IsFalse();
         }
         string sdkVersion = (await Run(root, ["--version"])).Trim();
-        await PlatformInstallTests.ObserveAsync(candidate, sourceCommit!, startedAt, 0, 0, sdkVersion);
+        await PlatformInstallTests.ObserveAsync(candidate, sourceCommit!, startedAt, processExitCode: 0, projectReferences: 0, sdkVersion);
     }
 
     [Test]
     public async Task AzureHostingAloneRestoresAnIsolatedClosureAndBorrowsSelectedDependencies()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         var candidate = PackageCandidate.FromEnvironment(root);
         const string fixture = "SecretKit.AzureHostingConsumer";
         string project = Path.Combine(root, "tests", "fixtures", fixture, fixture + ".csproj");
@@ -78,7 +78,7 @@ public sealed class PackageInstallTests
         ConsumerInstallation installation = candidate.PrepareConsumer(outputs);
         await Run(root, ["restore", project, "--configfile", installation.Configuration, .. installation.Properties]);
         string assetsPath = Path.Combine(installation.Intermediate, "project.assets.json");
-        candidate.VerifyRestored(assetsPath, installation.Packages,
+        candidate.VerifyRestored(assetsPath, packagesPath: installation.Packages,
             ["SecretKit.Extensions.Hosting.AzureKeyVault", "SecretKit.AzureKeyVault", "SecretKit.Core"]);
         using JsonDocument assets = JsonDocument.Parse(await File.ReadAllTextAsync(assetsPath));
         await Assert.That(assets.RootElement.GetProperty("libraries").EnumerateObject()

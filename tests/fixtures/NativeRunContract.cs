@@ -6,17 +6,38 @@ namespace SecretKit.TestFixtures;
 
 public enum NativeIdentityRole { Setup, Runtime, Denied, Administrative, Observer }
 
-public sealed record NativeProviderScope(string Label, string Provider, string Deployment, string ApiVersion,
-    string RuntimeIdentity, string ObserverIdentity, string SetupIdentity, string DeniedIdentity,
-    string AdministrativeIdentity);
+public sealed record NativeProviderScope
+{
+    public required string Label { get; init; }
+    public required string Provider { get; init; }
+    public required string Deployment { get; init; }
+    public required string ApiVersion { get; init; }
+    public required string RuntimeIdentity { get; init; }
+    public required string ObserverIdentity { get; init; }
+    public required string SetupIdentity { get; init; }
+    public required string DeniedIdentity { get; init; }
+    public required string AdministrativeIdentity { get; init; }
+}
 
 public sealed record NativePrerequisiteKey(string Provider, string Scope, string Prerequisite);
 public sealed record NativePrerequisiteResult(string Provider, string Scope, string Prerequisite, bool Confirmed);
 
-public sealed record NativeRunRequest(string Purpose, string Provider, string Kind, string Platform,
-    string Version, string SourceCommit, string ScopeSha256, long RunId, int RunAttempt, long JobId,
-    NativeProviderScope[] Scopes, NativeCaseDefinition[] Expected, NativePrerequisiteKey[] Prerequisites)
+public sealed record NativeRunRequest
 {
+    public required string Purpose { get; init; }
+    public required string Provider { get; init; }
+    public required string Kind { get; init; }
+    public required string Platform { get; init; }
+    public required string Version { get; init; }
+    public required string SourceCommit { get; init; }
+    public required string ScopeSha256 { get; init; }
+    public required long RunId { get; init; }
+    public required int RunAttempt { get; init; }
+    public required long JobId { get; init; }
+    public required NativeProviderScope[] Scopes { get; init; }
+    public required NativeCaseDefinition[] Expected { get; init; }
+    public required NativePrerequisiteKey[] Prerequisites { get; init; }
+
     [JsonIgnore] public JsonElement FixtureSettings { get; init; }
     public override string ToString() => "[NativeRunRequest]";
 
@@ -58,10 +79,24 @@ public sealed record NativeRunRequest(string Purpose, string Provider, string Ki
 }
 
 public sealed record NativeInstallationResult(string OperatingSystem, string Architecture, string Framework);
-public sealed record NativeRunResult(string Purpose, string Provider, string Kind, string Platform, string Version,
-    string SourceCommit, string ScopeSha256, long RunId, int RunAttempt, long JobId,
-    DateTimeOffset StartedAt, DateTimeOffset CompletedAt,
-    NativeCaseResult[] Cases, NativePrerequisiteResult[] Prerequisites, NativeInstallationResult Installation);
+public sealed record NativeRunResult
+{
+    public required string Purpose { get; init; }
+    public required string Provider { get; init; }
+    public required string Kind { get; init; }
+    public required string Platform { get; init; }
+    public required string Version { get; init; }
+    public required string SourceCommit { get; init; }
+    public required string ScopeSha256 { get; init; }
+    public required long RunId { get; init; }
+    public required int RunAttempt { get; init; }
+    public required long JobId { get; init; }
+    public required DateTimeOffset StartedAt { get; init; }
+    public required DateTimeOffset CompletedAt { get; init; }
+    public required NativeCaseResult[] Cases { get; init; }
+    public required NativePrerequisiteResult[] Prerequisites { get; init; }
+    public required NativeInstallationResult Installation { get; init; }
+}
 
 public sealed record NativeRunEnvelope(NativeRunRequest Request, JsonElement FixtureSettings)
 {
@@ -96,15 +131,15 @@ public static class NativeRunProtocol
                 int required = length + count;
                 if (required > buffer.Length)
                 {
-                    byte[] next = new byte[Math.Min(MaximumBytes, Math.Max(required, buffer.Length * 2))];
-                    buffer.AsSpan(0, length).CopyTo(next);
+                    byte[] next = new byte[Math.Min(val1: MaximumBytes, val2: Math.Max(val1: required, val2: buffer.Length * 2))];
+                    buffer.AsSpan(start: 0, length).CopyTo(next);
                     CryptographicOperations.ZeroMemory(buffer);
                     buffer = next;
                 }
-                chunk.AsSpan(0, count).CopyTo(buffer.AsSpan(length));
+                chunk.AsSpan(start: 0, length: count).CopyTo(buffer.AsSpan(length));
                 length = required;
             }
-            return buffer.AsSpan(0, length).ToArray();
+            return buffer.AsSpan(start: 0, length).ToArray();
         }
         finally
         {

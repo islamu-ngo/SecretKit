@@ -50,7 +50,7 @@ public sealed class SbomPackHookTests
             }
             """;
         var filtered = JsonNode.Parse(await File.ReadAllTextAsync(pack.FilteredAssetsPath));
-        await Assert.That(JsonNode.DeepEquals(filtered, JsonNode.Parse(expected))).IsTrue();
+        await Assert.That(JsonNode.DeepEquals(node1: filtered, node2: JsonNode.Parse(expected))).IsTrue();
         await Assert.That(await File.ReadAllTextAsync(pack.AssetsPath)).IsEqualTo(assets);
     }
 
@@ -80,13 +80,13 @@ public sealed class SbomPackHookTests
 
     private sealed class PackHookFixture : IDisposable
     {
-        private readonly string _root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        private readonly string _root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         private readonly DirectoryInfo _scratch = Directory.CreateTempSubdirectory("secretkit-sbom-");
         public string ArchivePath => Path.Combine(_scratch.FullName, "SecretKit.SbomProbe.1.0.0.nupkg");
         public string AssetsPath => Path.Combine(_scratch.FullName, "project.assets.json");
         public string FilteredAssetsPath => Path.Combine(_scratch.FullName, "sbom-components", "project.assets.json");
 
-        public void WriteAssets(string json) => File.WriteAllText(AssetsPath, json);
+        public void WriteAssets(string json) => File.WriteAllText(path: AssetsPath, contents: json);
 
         public void WriteArchive(bool mismatchedDigest)
         {

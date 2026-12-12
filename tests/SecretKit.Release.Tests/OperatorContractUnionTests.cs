@@ -55,7 +55,7 @@ public sealed class OperatorContractUnionTests
     public async Task EveryUnionBranchMustBeEstablishedBeforeSelectingAMatch(string keyword, string branches)
     {
         JsonNode spec = JsonNode.Parse(Specification)!;
-        Shape(spec, true)["properties"]!["value"] = new JsonObject { [keyword] = JsonNode.Parse(branches) };
+        Shape(spec, request: true)["properties"]!["value"] = new JsonObject { [keyword] = JsonNode.Parse(branches) };
 
         var result = Compare(spec, JsonNode.Parse(Contract)!);
 
@@ -101,10 +101,10 @@ public sealed class OperatorContractUnionTests
             """);
         switch (change)
         {
-            case "removed": Shape(spec, false)["properties"]!.AsObject().Remove("value"); break;
-            case "base-type": Shape(spec, false)["properties"]!["value"]!["type"] = "boolean"; break;
+            case "removed": Shape(spec, request: false)["properties"]!.AsObject().Remove("value"); break;
+            case "base-type": Shape(spec, request: false)["properties"]!["value"]!["type"] = "boolean"; break;
             case "undeclared": contract["operations"]![0]!.AsObject().Remove("narrowings"); break;
-            case "stale": Shape(spec, false)["properties"]!["value"]!["enum"] = new JsonArray("shared"); break;
+            case "stale": Shape(spec, request: false)["properties"]!["value"]!["enum"] = new JsonArray("shared"); break;
             case "rule-changed":
                 contract["operations"]![0]!["narrowings"]![0]!["sdkRule"]!["enum"] = new JsonArray("personal"); break;
         }
@@ -120,7 +120,7 @@ public sealed class OperatorContractUnionTests
     {
         JsonNode spec = JsonNode.Parse(Specification)!;
         JsonNode contract = JsonNode.Parse(Contract)!;
-        Shape(spec, false)["properties"]!["value"] = JsonNode.Parse(
+        Shape(spec, request: false)["properties"]!["value"] = JsonNode.Parse(
             """{"anyOf":[{"type":"string"},{"type":"number"}]}""");
         contract["operations"]![0]!["narrowings"] = JsonNode.Parse("""
             [{"path":"response.value","sdkRule":{"type":"string"},
@@ -141,7 +141,7 @@ public sealed class OperatorContractUnionTests
             [{"path":"response","sdkRule":{"type":"object","required":["value"]},
               "openApiRule":{"type":"object"},"rationale":"The reader requires a value."}]
             """);
-        Shape(spec, false)["properties"]!.AsObject().Remove("value");
+        Shape(spec, request: false)["properties"]!.AsObject().Remove("value");
 
         var result = Compare(spec, contract);
 
@@ -153,7 +153,7 @@ public sealed class OperatorContractUnionTests
     {
         JsonNode spec = JsonNode.Parse(Specification)!;
         JsonNode contract = JsonNode.Parse(Contract)!;
-        Shape(spec, false)["properties"]!["value"] = JsonNode.Parse("""{"type":"number"}""");
+        Shape(spec, request: false)["properties"]!["value"] = JsonNode.Parse("""{"type":"number"}""");
         contract["operations"]![0]!["response"]!["properties"]!["value"] = JsonNode.Parse(
             """{"type":"integer","minimum":1,"maximum":2147483647}""");
         contract["operations"]![0]!["narrowings"] = JsonNode.Parse("""
@@ -184,7 +184,7 @@ public sealed class OperatorContractUnionTests
         JsonNode spec = JsonNode.Parse(Specification)!;
         JsonNode contract = JsonNode.Parse(Contract)!;
         spec["components"] = JsonNode.Parse("""{"text":{"type":"string"},"numeric":{"type":"number"}}""");
-        Shape(spec, false)["properties"]!["value"] = JsonNode.Parse(
+        Shape(spec, request: false)["properties"]!["value"] = JsonNode.Parse(
             """{"anyOf":[{"$ref":"#/components/text"},{"$ref":"#/components/numeric"}]}""");
         contract["operations"]![0]!["response"]!["properties"]!["value"] = JsonNode.Parse(
             """{"anyOf":[{"type":"string"},{"type":"number"}]}""");
@@ -197,7 +197,7 @@ public sealed class OperatorContractUnionTests
     {
         JsonNode spec = JsonNode.Parse(Specification)!;
         JsonNode contract = JsonNode.Parse(Contract)!;
-        JsonNode response = Shape(spec, false);
+        JsonNode response = Shape(spec, request: false);
         response.AsObject().Clear();
         response["anyOf"] = JsonNode.Parse("""
             [{"type":"object","properties":{"value":{"type":"number"}}},
@@ -220,12 +220,12 @@ public sealed class OperatorContractUnionTests
     public async Task NullableNestedAlternativeRequiresAnEstablishedType(bool typed, int findings)
     {
         JsonNode spec = JsonNode.Parse(Specification)!;
-        Shape(spec, true)["properties"]!["value"] = JsonNode.Parse("""
+        Shape(spec, request: true)["properties"]!["value"] = JsonNode.Parse("""
             {"anyOf":[{"type":"string"},
               {"type":"object","properties":{"hint":{"nullable":true}}}]}
             """);
         if (typed)
-            Shape(spec, true)["properties"]!["value"]!["anyOf"]![1]!["properties"]!["hint"]!["type"] = "integer";
+            Shape(spec, request: true)["properties"]!["value"]!["anyOf"]![1]!["properties"]!["hint"]!["type"] = "integer";
 
         var result = Compare(spec, JsonNode.Parse(Contract)!);
 
@@ -241,5 +241,5 @@ public sealed class OperatorContractUnionTests
     }
 
     private static OperatorContractReport Compare(JsonNode spec, JsonNode contract) =>
-        OperatorContractCheck.Compare(JsonSerializer.SerializeToUtf8Bytes(spec), JsonSerializer.SerializeToUtf8Bytes(contract));
+        OperatorContractCheck.Compare(specification: JsonSerializer.SerializeToUtf8Bytes(spec), contract: JsonSerializer.SerializeToUtf8Bytes(contract));
 }

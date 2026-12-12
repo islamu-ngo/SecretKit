@@ -11,25 +11,25 @@ public sealed class PackageDebuggingTests
     [Test]
     public async Task SupplementalReleaseFamilyEvidenceUsesOriginalSymbolsAndIndependentRebuild()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         string cohort = Required("SECRETKIT_VERIFICATION_COHORT_DIRECTORY");
-        VerificationCohortRecord record = VerificationCohort.Check(root, cohort);
+        VerificationCohortRecord record = VerificationCohort.Check(source: root, directory: cohort);
         var observations = new Dictionary<string, object>();
         foreach (string id in PackageCandidate.PackageIds)
         {
             string archive = Path.Combine(cohort, "family", $"{id}.{record.Version}.nupkg");
             string symbols = Path.Combine(cohort, "symbols", $"{id}.{record.Version}.snupkg");
-            LocalDebuggingEvidence debugging = LocalQualification.VerifyDebugging(root, archive, symbols, id);
+            LocalDebuggingEvidence debugging = LocalQualification.VerifyDebugging(source: root, packagePath: archive, symbolsPath: symbols, id);
             await Assert.That(debugging.RemoteSource).IsEqualTo("unverified");
-            LocalRebuildEvidence rebuild = LocalQualification.CompareRebuild(root, archive, symbols,
-                Path.Combine(cohort, "rebuild-family", $"{id}.{record.Version}.nupkg"),
-                Path.Combine(cohort, "rebuild-symbols", $"{id}.{record.Version}.snupkg"), id);
+            LocalRebuildEvidence rebuild = LocalQualification.CompareRebuild(source: root, firstPackage: archive, firstSymbols: symbols,
+                secondPackage: Path.Combine(cohort, "rebuild-family", $"{id}.{record.Version}.nupkg"),
+                secondSymbols: Path.Combine(cohort, "rebuild-symbols", $"{id}.{record.Version}.snupkg"), id);
             observations.Add(id, new { debugging, rebuild });
         }
-        _ = VerificationCohort.Check(root, cohort);
+        _ = VerificationCohort.Check(source: root, directory: cohort);
         string output = Path.Combine(root, "artifacts/enterprise-hardening/debugging", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(output);
-        await File.WriteAllTextAsync(Path.Combine(output, "debugging.json"), JsonSerializer.Serialize(new
+        await File.WriteAllTextAsync(path: Path.Combine(output, "debugging.json"), contents: JsonSerializer.Serialize(new
         {
             schemaVersion = 1,
             profile = "enterprise-hardening",
@@ -43,11 +43,11 @@ public sealed class PackageDebuggingTests
     [Test]
     public async Task SelectedOriginalSymbolsBindExactCapturedCompileInputs()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         string originals = Required("SECRETKIT_INTEGRATION_QUALITY_ORIGINALS");
         string version = Required("SECRETKIT_INTEGRATION_QUALITY_VERSION");
         string symbols = Required("SECRETKIT_INTEGRATION_QUALITY_SYMBOLS");
-        LocalPackageCandidate candidate = LocalPackageCandidate.Select(originals, version);
+        LocalPackageCandidate candidate = LocalPackageCandidate.Select(directory: originals, version);
         var observations = new Dictionary<string, LocalDebuggingEvidence>();
         foreach (string id in LocalPackageCandidate.PackageIds)
         {
@@ -65,7 +65,7 @@ public sealed class PackageDebuggingTests
             using ZipArchive archive = ZipFile.OpenRead(candidate.ArchivePath(id));
             await PackageInstallTests.VerifyXmlDocumentationAsync(archive, id);
             LocalDebuggingEvidence evidence = LocalQualification.VerifyDebugging(
-                root, candidate.ArchivePath(id), Path.Combine(symbols, $"{id}.{version}.snupkg"), id);
+                source: root, packagePath: candidate.ArchivePath(id), symbolsPath: Path.Combine(symbols, $"{id}.{version}.snupkg"), id);
             await Assert.That(evidence.RemoteSource).IsEqualTo("unverified");
             await Assert.That(evidence.Documents.Any(d => d.Kind == "captured-source")).IsTrue();
             observations.Add(id, evidence);
@@ -76,14 +76,14 @@ public sealed class PackageDebuggingTests
         await Assert.That(profile.Scenarios.Length).IsEqualTo(16);
         string output = Path.Combine(root, "artifacts/integration-quality/debugging", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(output);
-        await File.WriteAllTextAsync(Path.Combine(output, "debugging.json"), JsonSerializer.Serialize(new
+        await File.WriteAllTextAsync(path: Path.Combine(output, "debugging.json"), contents: JsonSerializer.Serialize(new
         {
             schemaVersion = 1,
             profile = "integration-quality",
             kind = "controlled-artifact-offline",
             nativeQualified = false,
             version,
-            denominator = Enumerable.Range(1, 20).Select(i => $"IQ-S{i:D2}").ToArray(),
+            denominator = Enumerable.Range(start: 1, count: 20).Select(i => $"IQ-S{i:D2}").ToArray(),
             scenarios = new[]
             {
                 new { id = "IQ-S19", status = "passed", subset = "selected-archive-xml-portable-pdb-local-source" },
@@ -97,22 +97,22 @@ public sealed class PackageDebuggingTests
     [Test]
     public async Task IndependentRebuildMatchesCompileOutputsWithoutRequiringIdenticalZipBytes()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         string version = Required("SECRETKIT_INTEGRATION_QUALITY_VERSION");
         LocalPackageCandidate first = LocalPackageCandidate.Select(
-            Required("SECRETKIT_INTEGRATION_QUALITY_ORIGINALS"), version);
+            directory: Required("SECRETKIT_INTEGRATION_QUALITY_ORIGINALS"), version);
         LocalPackageCandidate second = LocalPackageCandidate.Select(
-            Required("SECRETKIT_INTEGRATION_QUALITY_REBUILD_ORIGINALS"), version);
+            directory: Required("SECRETKIT_INTEGRATION_QUALITY_REBUILD_ORIGINALS"), version);
         string firstSymbols = Required("SECRETKIT_INTEGRATION_QUALITY_SYMBOLS");
         string secondSymbols = Required("SECRETKIT_INTEGRATION_QUALITY_REBUILD_SYMBOLS");
         var observations = new Dictionary<string, LocalRebuildEvidence>();
         foreach (string id in LocalPackageCandidate.PackageIds)
-            observations.Add(id, LocalQualification.CompareRebuild(root,
-                first.ArchivePath(id), Path.Combine(firstSymbols, $"{id}.{version}.snupkg"),
-                second.ArchivePath(id), Path.Combine(secondSymbols, $"{id}.{version}.snupkg"), id));
+            observations.Add(id, LocalQualification.CompareRebuild(source: root,
+                firstPackage: first.ArchivePath(id), firstSymbols: Path.Combine(firstSymbols, $"{id}.{version}.snupkg"),
+                secondPackage: second.ArchivePath(id), secondSymbols: Path.Combine(secondSymbols, $"{id}.{version}.snupkg"), id));
         string output = Path.Combine(root, "artifacts/integration-quality/rebuild", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(output);
-        await File.WriteAllTextAsync(Path.Combine(output, "rebuild.json"), JsonSerializer.Serialize(new
+        await File.WriteAllTextAsync(path: Path.Combine(output, "rebuild.json"), contents: JsonSerializer.Serialize(new
         {
             schemaVersion = 1,
             kind = "independent-build-comparison-not-attestation",

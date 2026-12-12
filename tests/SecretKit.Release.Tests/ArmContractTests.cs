@@ -11,7 +11,7 @@ public sealed class ArmContractTests
         new("item", new XElement("term", $" {label}. "), new XElement("description", $" {value}. "));
 
     private static XElement Route(string path, string operation, string version) =>
-        new("list", Item("Request Path", path), Item("Operation Id", operation), Item("Default Api Version", version));
+        new("list", Item(label: "Request Path", value: path), Item(label: "Operation Id", value: operation), Item(label: "Default Api Version", value: version));
 
     private static XDocument Doc(params XElement[] lists) =>
         new(new XElement("doc", new XElement("members",
@@ -21,9 +21,9 @@ public sealed class ArmContractTests
     public async Task UpstreamRouteAndRevisionChangeWithoutRebinding()
     {
         ArmMethod Read(string path, string version) => ArmContractReader.Select(Doc(
-            Route("/other", "Other_List", "1"), Route(path, "Example_List", version)), Member, "Example_List");
-        await Assert.That(Read("/one/{name}", "1")).IsEqualTo(new ArmMethod("/one/{name}", "1"));
-        await Assert.That(Read("/two/{name}", "2")).IsEqualTo(new ArmMethod("/two/{name}", "2"));
+            Route(path: "/other", operation: "Other_List", version: "1"), Route(path, operation: "Example_List", version)), Member, operation: "Example_List");
+        await Assert.That(Read(path: "/one/{name}", version: "1")).IsEqualTo(new ArmMethod(RequestPath: "/one/{name}", ApiVersion: "1"));
+        await Assert.That(Read(path: "/two/{name}", version: "2")).IsEqualTo(new ArmMethod(RequestPath: "/two/{name}", ApiVersion: "2"));
     }
 
     [Test]
@@ -33,11 +33,11 @@ public sealed class ArmContractTests
     [Arguments("incomplete")]
     public async Task MissingOrAmbiguousMetadataIsRejected(string defect)
     {
-        XElement first = Route("/one", "Example_List", "1");
+        XElement first = Route(path: "/one", operation: "Example_List", version: "1");
         if (defect == "incomplete") first.Elements().Last().Remove();
         XDocument input = defect == "duplicate" ? Doc(first, new XElement(first)) : Doc(first);
-        await Assert.That(() => ArmContractReader.Select(input, defect == "wrong-member" ? "M:Other" : Member,
-            defect == "missing" ? "Other_List" : "Example_List")).Throws<InvalidDataException>();
+        await Assert.That(() => ArmContractReader.Select(input, member: defect == "wrong-member" ? "M:Other" : Member,
+            operation: defect == "missing" ? "Other_List" : "Example_List")).Throws<InvalidDataException>();
     }
 
     [Test]
@@ -45,8 +45,8 @@ public sealed class ArmContractTests
     [Arguments("1", "other")]
     public async Task MismatchedPackageBindingIsRejected(string version, string hash)
     {
-        ArmContractReader.VerifyLock("1", "hash", "1", "hash");
-        await Assert.That(() => ArmContractReader.VerifyLock(version, hash, "1", "hash")).Throws<InvalidDataException>();
+        ArmContractReader.VerifyLock(version: "1", hash: "hash", lockedVersion: "1", lockedHash: "hash");
+        await Assert.That(() => ArmContractReader.VerifyLock(version, hash, lockedVersion: "1", lockedHash: "hash")).Throws<InvalidDataException>();
     }
 
     [Test]
@@ -55,11 +55,11 @@ public sealed class ArmContractTests
         string file = Path.GetTempFileName();
         try
         {
-            ArmContractReader.WriteChanged(file, "one\n");
+            ArmContractReader.WriteChanged(file, text: "one\n");
             File.SetLastWriteTimeUtc(file, DateTime.UnixEpoch);
-            ArmContractReader.WriteChanged(file, "one\n");
+            ArmContractReader.WriteChanged(file, text: "one\n");
             await Assert.That(File.GetLastWriteTimeUtc(file)).IsEqualTo(DateTime.UnixEpoch);
-            ArmContractReader.WriteChanged(file, "two\n");
+            ArmContractReader.WriteChanged(file, text: "two\n");
             await Assert.That(File.ReadAllText(file)).IsEqualTo("two\n");
         }
         finally { File.Delete(file); }

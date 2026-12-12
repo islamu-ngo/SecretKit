@@ -18,7 +18,7 @@ public sealed class DemoLockInputTests
             {
                 string target = Path.Combine(directory, "target");
                 Directory.CreateDirectory(target);
-                Directory.CreateSymbolicLink(selection, target);
+                Directory.CreateSymbolicLink(path: selection, pathToTarget: target);
             }
             await Assert.That(async () => await new DemoProcess(stagedLockDirectory: selection)
                 .ConsoleAsync("", "--help")).Throws<InvalidOperationException>();

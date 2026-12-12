@@ -109,7 +109,8 @@ public sealed class WorkerDemoTests
                     tokenType = "Bearer",
                     expiresIn = 120,
                     accessTokenMaxTTL = 600
-                }), Drop: loseResponse, Release: release.Task);
+                }))
+                { Drop = loseResponse, Release = release.Task };
             }
             return new(200, Secret());
         });
@@ -180,7 +181,7 @@ public sealed class WorkerDemoTests
             if (request.Method == "POST" || Interlocked.Increment(ref reads) == 2)
             {
                 entered.TrySetResult();
-                return new(200, "", Hold: true);
+                return new(200, "") { Hold = true };
             }
             return new(200, Secret());
         });

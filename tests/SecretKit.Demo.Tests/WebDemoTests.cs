@@ -16,7 +16,7 @@ public sealed class WebDemoTests
     {
         await using var provider = new ControlledInfisicalServer(_ => Secret(Value));
         await using var downstream = new ControlledInfisicalServer(_ => new(202, "{}"));
-        DemoResult result = await ExerciseAsync(provider.Origin, downstream.Origin, async session =>
+        DemoResult result = await ExerciseAsync(provider: provider.Origin, downstream: downstream.Origin, async session =>
         {
             for (int i = 0; i < 3; i++)
             {
@@ -25,7 +25,7 @@ public sealed class WebDemoTests
                 await Assert.That(reply.Revision).IsEqualTo(1);
             }
             await Assert.That(provider.Requests.Count).IsEqualTo(1);
-            await session.CommandAsync("enable", "enabled");
+            await session.CommandAsync(command: "enable", expected: "enabled");
             await Assert.That((await session.WorkAsync()).Revision).IsEqualTo(2);
             await Assert.That(provider.Requests.Count).IsEqualTo(2);
         });
@@ -74,7 +74,7 @@ public sealed class WebDemoTests
     {
         await using var provider = new ControlledInfisicalServer(_ => Secret(Value));
         DemoResult result = await new DemoProcess().WebAsync(
-            () => Input(provider.Origin, new Uri(downstream)), ["serve"]);
+            () => Input(provider: provider.Origin, downstream: new Uri(downstream)), ["serve"]);
         await Assert.That(result.ExitCode).IsEqualTo(2);
         await Assert.That(provider.Requests.Count).IsEqualTo(0);
         await Assert.That((result.Output + result.Error).Contains(downstream, StringComparison.Ordinal)).IsFalse();
@@ -93,21 +93,21 @@ public sealed class WebDemoTests
             if (Interlocked.Increment(ref calls) == 1)
             {
                 held.TrySetResult();
-                return new(202, "{}", Release: release.Task);
+                return new(202, "{}") { Release = release.Task };
             }
             return new(202, "{}");
         });
-        DemoResult result = await ExerciseAsync(provider.Origin, downstream.Origin, async session =>
+        DemoResult result = await ExerciseAsync(provider: provider.Origin, downstream: downstream.Origin, async session =>
         {
             Task<WebReply> old = session.WorkAsync();
             try
             {
                 await held.Task.WaitAsync(session.Token);
-                Volatile.Write(ref value, Value + "-replacement");
-                await session.CommandAsync("check", "checked");
+                Volatile.Write(location: ref value, value: Value + "-replacement");
+                await session.CommandAsync(command: "check", expected: "checked");
                 WebReply checkedWork = await session.WorkAsync();
                 await Assert.That(checkedWork.Revision).IsEqualTo(1);
-                await session.CommandAsync("enable", "enabled");
+                await session.CommandAsync(command: "enable", expected: "enabled");
                 WebReply replacement = await session.WorkAsync();
                 await Assert.That(replacement.Status).IsEqualTo(HttpStatusCode.OK);
                 await Assert.That(replacement.Revision).IsEqualTo(3);
@@ -142,18 +142,18 @@ public sealed class WebDemoTests
             return response with { Release = release.Task };
         });
         await using var downstream = new ControlledInfisicalServer(_ => new(202, "{}"));
-        DemoResult result = await ExerciseAsync(provider.Origin, downstream.Origin, async session =>
+        DemoResult result = await ExerciseAsync(provider: provider.Origin, downstream: downstream.Origin, async session =>
         {
             await session.SendAsync("enable");
             await entered.Task.WaitAsync(session.Token);
-            await session.CommandAsync("disable", "disabled");
+            await session.CommandAsync(command: "disable", expected: "disabled");
             await Assert.That((await session.GetAsync("health/live")).Status).IsEqualTo(HttpStatusCode.OK);
             await Assert.That((await session.GetAsync("health/ready")).Status).IsEqualTo(HttpStatusCode.ServiceUnavailable);
             release.TrySetResult();
             JsonElement late = await session.EventAsync("enabled");
             await Assert.That(late.GetProperty("active").GetBoolean()).IsFalse();
             await Assert.That((await session.WorkAsync()).Status).IsEqualTo(HttpStatusCode.ServiceUnavailable);
-            await session.CommandAsync("enable", "enabled");
+            await session.CommandAsync(command: "enable", expected: "enabled");
             await Assert.That((await session.WorkAsync()).Revision).IsEqualTo(4);
         });
         release.TrySetResult();
@@ -168,11 +168,11 @@ public sealed class WebDemoTests
             request.Target.Contains("optional", StringComparison.Ordinal) ? new(404, Hostile) :
             Volatile.Read(ref reject) ? new(403, Hostile) : Secret(Value));
         await using var downstream = new ControlledInfisicalServer(_ => new(202, "{}"));
-        DemoResult result = await ExerciseAsync(provider.Origin, downstream.Origin, async session =>
+        DemoResult result = await ExerciseAsync(provider: provider.Origin, downstream: downstream.Origin, async session =>
         {
             await Assert.That((await session.WorkAsync(optional: true)).Status).IsEqualTo(HttpStatusCode.ServiceUnavailable);
-            Volatile.Write(ref reject, true);
-            JsonElement rejected = await session.CommandAsync("enable", "enabled");
+            Volatile.Write(location: ref reject, value: true);
+            JsonElement rejected = await session.CommandAsync(command: "enable", expected: "enabled");
             await Assert.That(rejected.GetProperty("status").GetString()).IsEqualTo("Denied".ToLowerInvariant());
             await Assert.That((await session.GetAsync("health/ready")).Status).IsEqualTo(HttpStatusCode.OK);
             WebReply work = await session.WorkAsync();
@@ -196,7 +196,7 @@ public sealed class WebDemoTests
         await using var downstream = new ControlledInfisicalServer(_ => new(202, "{}"));
         try
         {
-            DemoResult result = await ExerciseAsync(provider.Origin, downstream.Origin, async session =>
+            DemoResult result = await ExerciseAsync(provider: provider.Origin, downstream: downstream.Origin, async session =>
             {
                 await optionalEntered.Task.WaitAsync(session.Token);
                 await Assert.That((await session.GetAsync("health/ready")).Status).IsEqualTo(HttpStatusCode.OK);
@@ -221,9 +221,9 @@ public sealed class WebDemoTests
         await using var downstream = new ControlledInfisicalServer(_ =>
         {
             entered.TrySetResult();
-            return new(500, Hostile, Release: cancel ? release.Task : null);
+            return new(500, Hostile) { Release = cancel ? release.Task : null };
         });
-        DemoResult result = await ExerciseAsync(provider.Origin, downstream.Origin, async session =>
+        DemoResult result = await ExerciseAsync(provider: provider.Origin, downstream: downstream.Origin, async session =>
         {
             using var cancellation = new CancellationTokenSource();
             Task<WebReply> request = session.WorkAsync(cancellation.Token);
@@ -256,9 +256,9 @@ public sealed class WebDemoTests
         await using var downstream = new ControlledInfisicalServer(_ =>
         {
             entered.TrySetResult();
-            return new(202, "{}", Release: release.Task);
+            return new(202, "{}") { Release = release.Task };
         });
-        DemoResult result = await ExerciseAsync(provider.Origin, downstream.Origin, async session =>
+        DemoResult result = await ExerciseAsync(provider: provider.Origin, downstream: downstream.Origin, async session =>
         {
             Task<WebReply> work = session.WorkAsync();
             await entered.Task.WaitAsync(session.Token);
@@ -280,9 +280,9 @@ public sealed class WebDemoTests
         await using var downstream = new ControlledInfisicalServer(_ =>
         {
             entered.TrySetResult();
-            return new(202, "{}", Release: release.Task);
+            return new(202, "{}") { Release = release.Task };
         });
-        DemoResult result = await ExerciseAsync(provider.Origin, downstream.Origin, async session =>
+        DemoResult result = await ExerciseAsync(provider: provider.Origin, downstream: downstream.Origin, async session =>
         {
             Task<WebReply> work = session.WorkAsync();
             await entered.Task.WaitAsync(session.Token);
@@ -347,7 +347,7 @@ public sealed class WebDemoTests
                 else events.Writer.TryWrite(item);
                 return Task.CompletedTask;
             });
-        await Task.WhenAny(ready.Task, process).WaitAsync(deadline.Token);
+        await Task.WhenAny(task1: ready.Task, task2: process).WaitAsync(deadline.Token);
         if (!ready.Task.IsCompleted)
         {
             DemoResult failed = await process;
@@ -410,7 +410,7 @@ public sealed class WebDemoTests
         }
         internal async Task<WebReply> WorkAsync(CancellationToken cancellation = default, bool optional = false)
         {
-            using var combined = CancellationTokenSource.CreateLinkedTokenSource(token, cancellation);
+            using var combined = CancellationTokenSource.CreateLinkedTokenSource(token1: token, token2: cancellation);
             using var response = await _http.PostAsync(optional ? "work?optional=true" : "work", null, combined.Token);
             return await ReplyAsync(response, combined.Token);
         }

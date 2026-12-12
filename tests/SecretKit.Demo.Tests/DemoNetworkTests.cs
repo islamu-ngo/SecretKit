@@ -16,7 +16,7 @@ public sealed class DemoNetworkTests
     {
         await using var foreign = new ControlledInfisicalServer(_ => new(200, "{}"));
         await using var selected = new ControlledInfisicalServer(_ =>
-            new(302, Canary, Location: new Uri(foreign.Origin, "foreign")));
+            new(302, Canary) { Location = new Uri(foreign.Origin, "foreign") });
         DemoResult result = await new DemoProcess().ConsoleAsync(Input(selected.Origin), "read");
         await Assert.That(result.ExitCode).IsEqualTo(2);
         await Assert.That(selected.Requests.Count).IsEqualTo(1);
@@ -52,8 +52,8 @@ public sealed class DemoNetworkTests
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new System.Security.Cryptography.X509Certificates.CertificateRequest(
             "CN=untrusted.invalid", key, HashAlgorithmName.SHA256);
-        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1),
-            DateTimeOffset.UtcNow.AddMinutes(30));
+        using var certificate = request.CreateSelfSigned(notBefore: DateTimeOffset.UtcNow.AddMinutes(-1),
+            notAfter: DateTimeOffset.UtcNow.AddMinutes(30));
         using var stop = new CancellationTokenSource();
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();

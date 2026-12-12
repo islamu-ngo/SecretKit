@@ -34,7 +34,7 @@ public sealed class LocalPackageCandidate
     // Never install directly from the release feed or modify its witnesses.
     public static LocalPackageCandidate CopyFromFamily(string root, string version, string family, string output)
     {
-        PackageCandidate candidate = PackageCandidate.Select(root, version, family);
+        PackageCandidate candidate = PackageCandidate.Select(root, version, directory: family);
         Require(!System.IO.Directory.Exists(output) && !File.Exists(output));
         System.IO.Directory.CreateDirectory(output);
         foreach (string id in PackageIds)
@@ -42,22 +42,22 @@ public sealed class LocalPackageCandidate
             string original = candidate.ArchivePath(id);
             byte[] expected = Hash(original);
             string destination = Path.Combine(output, Path.GetFileName(original));
-            File.Copy(original, destination);
+            File.Copy(sourceFileName: original, destFileName: destination);
             Require(Hash(destination).AsSpan().SequenceEqual(expected) && Hash(original).AsSpan().SequenceEqual(expected));
         }
-        return Select(output, version);
+        return Select(directory: output, version);
     }
 
     public static LocalPackageCandidate Select(string directory, string version)
     {
-        Require(version.Length <= 100 && Regex.IsMatch(version,
-            @"\A(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?\z",
+        Require(version.Length <= 100 && Regex.IsMatch(input: version,
+            pattern: @"\A(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?\z",
             RegexOptions.CultureInvariant | RegexOptions.NonBacktracking));
         SafePath(directory);
         string full = Path.GetFullPath(directory);
         NoLinks(full);
         Require(System.IO.Directory.Exists(full));
-        string[] archives = System.IO.Directory.GetFiles(full, "*.nupkg");
+        string[] archives = System.IO.Directory.GetFiles(path: full, searchPattern: "*.nupkg");
         Require(archives.Length == PackageIds.Length);
         var hashes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         var dependencies = new Dictionary<string, string[]>(StringComparer.Ordinal);
@@ -110,7 +110,7 @@ public sealed class LocalPackageCandidate
             Require(dependencies[id].Where(name => name.StartsWith("SecretKit.", StringComparison.OrdinalIgnoreCase))
                 .Order(StringComparer.Ordinal).SequenceEqual(expected, StringComparer.Ordinal));
         }
-        return new(full, version, hashes, dependencies);
+        return new(directory: full, version, hashes, dependencies);
     }
 
     public void CreateBundle(string output)
@@ -128,13 +128,13 @@ public sealed class LocalPackageCandidate
         foreach (string id in PackageIds)
         {
             string destination = Path.Combine(feed, Path.GetFileName(ArchivePath(id)));
-            File.Copy(ArchivePath(id), destination);
+            File.Copy(sourceFileName: ArchivePath(id), destFileName: destination);
             Require(Hash(destination).AsSpan().SequenceEqual(_hashes[id]));
         }
         Configuration("feed/").Save(Path.Combine(output, "NuGet.Config"));
-        File.WriteAllText(Path.Combine(output, "packages.sha256"), HashRecord());
-        File.WriteAllText(Path.Combine(output, "README.md"),
-            $"""
+        File.WriteAllText(path: Path.Combine(output, "packages.sha256"), contents: HashRecord());
+        File.WriteAllText(path: Path.Combine(output, "README.md"),
+            contents: $"""
             # SecretKit local development bundle
 
             In development. Not ready for production. APIs may change without backward compatibility.
@@ -156,13 +156,13 @@ public sealed class LocalPackageCandidate
         SafePath(bundle);
         Require(System.IO.Directory.Exists(bundle) && System.IO.Directory.Exists(Path.Combine(bundle, "feed")));
         NoLinks(bundle);
-        LocalPackageCandidate candidate = Select(Path.Combine(bundle, "feed"), version);
+        LocalPackageCandidate candidate = Select(directory: Path.Combine(bundle, "feed"), version);
         string configuration = Path.Combine(bundle, "NuGet.Config");
         string hashes = Path.Combine(bundle, "packages.sha256");
         Require(File.Exists(configuration) && File.Exists(hashes));
         NoLinks(configuration);
         NoLinks(hashes);
-        Require(XNode.DeepEquals(XDocument.Load(configuration), Configuration("feed/")) &&
+        Require(XNode.DeepEquals(n1: XDocument.Load(configuration), n2: Configuration("feed/")) &&
             File.ReadAllText(hashes) == candidate.HashRecord());
         return candidate;
     }
@@ -174,7 +174,7 @@ public sealed class LocalPackageCandidate
     {
         string bundle = Path.GetDirectoryName(Directory)!;
         _ = SelectBundle(bundle, Version);
-        return PrepareConsumer(output, mode, Path.Combine(bundle, "NuGet.Config"));
+        return PrepareConsumer(output, mode, bundledConfiguration: Path.Combine(bundle, "NuGet.Config"));
     }
 
     public ConsumerInstallation PrepareConsumer(string output, string mode) => PrepareConsumer(output, mode, null);
@@ -192,13 +192,20 @@ public sealed class LocalPackageCandidate
         string binary = Path.Combine(output, "bin") + Path.DirectorySeparatorChar;
         string configuration = bundledConfiguration ?? Path.Combine(output, "NuGet.Config");
         if (bundledConfiguration is null) Configuration(Directory).Save(configuration);
-        return new(configuration, packages, intermediate, binary,
-        [
-            $"-p:SecretKitCandidateVersion={Version}", $"-p:LocalConsumerMode={mode}",
-            $"-p:RestorePackagesPath={packages}", $"-p:BaseIntermediateOutputPath={intermediate}",
-            $"-p:MSBuildProjectExtensionsPath={intermediate}", $"-p:BaseOutputPath={binary}",
-            "-p:RestoreFallbackFolders=", "-p:NuGetAudit=false"
-        ]);
+        return new()
+        {
+            Configuration = configuration,
+            Packages = packages,
+            Intermediate = intermediate,
+            Binary = binary,
+            Properties =
+            [
+                $"-p:SecretKitCandidateVersion={Version}", $"-p:LocalConsumerMode={mode}",
+                $"-p:RestorePackagesPath={packages}", $"-p:BaseIntermediateOutputPath={intermediate}",
+                $"-p:MSBuildProjectExtensionsPath={intermediate}", $"-p:BaseOutputPath={binary}",
+                "-p:RestoreFallbackFolders=", "-p:NuGetAudit=false"
+            ]
+        };
     }
 
     private static XDocument Configuration(string source) => new(new XElement("configuration",
@@ -218,7 +225,7 @@ public sealed class LocalPackageCandidate
         using JsonDocument assets = JsonDocument.Parse(File.ReadAllText(assetsPath));
         JsonElement document = assets.RootElement;
         JsonProperty[] folders = document.GetProperty("packageFolders").EnumerateObject().ToArray();
-        Require(folders.Length == 1 && SamePath(folders[0].Name, cache));
+        Require(folders.Length == 1 && SamePath(left: folders[0].Name, right: cache));
         NoLinks(cache);
         string[] expected = Expected(mode);
         var resolved = new HashSet<string>(StringComparer.Ordinal);
@@ -239,7 +246,7 @@ public sealed class LocalPackageCandidate
             Require(Hash(restored).AsSpan().SequenceEqual(_hashes[identity[0]]) &&
                 Hash(ArchivePath(identity[0])).AsSpan().SequenceEqual(_hashes[identity[0]]));
             using JsonDocument metadata = JsonDocument.Parse(File.ReadAllText(Path.Combine(restoredDirectory, ".nupkg.metadata")));
-            Require(metadata.RootElement.GetProperty("source").GetString() is { } source && SamePath(source, Directory));
+            Require(metadata.RootElement.GetProperty("source").GetString() is { } source && SamePath(left: source, right: Directory));
         }
         Require(resolved.SetEquals(expected));
         foreach (string id in expected)

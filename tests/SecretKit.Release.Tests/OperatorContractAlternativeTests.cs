@@ -97,5 +97,5 @@ public sealed class OperatorContractAlternativeTests
         spec["paths"]!["/widgets"]!["get"]!["responses"]!["200"]!["content"]!["application/json"]!["schema"]!;
 
     private static OperatorContractReport Compare(JsonNode spec, JsonNode contract) =>
-        OperatorContractCheck.Compare(JsonSerializer.SerializeToUtf8Bytes(spec), JsonSerializer.SerializeToUtf8Bytes(contract));
+        OperatorContractCheck.Compare(specification: JsonSerializer.SerializeToUtf8Bytes(spec), contract: JsonSerializer.SerializeToUtf8Bytes(contract));
 }

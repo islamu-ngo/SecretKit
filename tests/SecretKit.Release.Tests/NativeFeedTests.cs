@@ -12,7 +12,7 @@ public sealed class NativeFeedTests
     public async Task AuthorityLostDuringNativeObservationCannotReachPut(string fault, string reason)
     {
         using var bundle = new TestBundle();
-        DateTimeOffset now = new(2026, 10, 12, 12, 0, 0, TimeSpan.Zero);
+        DateTimeOffset now = new(year: 2026, month: 10, day: 12, hour: 12, minute: 0, second: 0, TimeSpan.Zero);
         var clock = new Clock { Now = now };
         VerifiedRelease release = bundle.Verify();
         using var journal = new Journal(bundle.JournalPath, release);
@@ -21,11 +21,11 @@ public sealed class NativeFeedTests
         DateTimeOffset produced = now - (fault == "original-expired" ? TimeSpan.FromDays(90) : TimeSpan.FromDays(30))
             + TimeSpan.FromTicks(1);
         var original = new OriginalAdmission(1, approval.ManifestSha256, approval.EvidenceSha256,
-            approval.ArtifactId, approval.ArtifactDigest, produced, produced);
-        var action = new ActionAuthorization(1, "protected-mutation-action", release.ManifestSha256,
-            journal.HeadSha256, now - (fault == "action-expired" ? TimeSpan.FromHours(24) : TimeSpan.FromHours(1))
-                + TimeSpan.FromTicks(1), "independent-reviewer", true, true, false,
-            Manifest.PackageIds[0], release.Manifest.Packages[0].Sha256, "12-1", TestBundle.Commit);
+            approval.ArtifactId, approval.ArtifactDigest, AdmittedAt: produced, ProducerCompletedAt: produced);
+        var action = new ActionAuthorization(1, Kind: "protected-mutation-action", release.ManifestSha256,
+            JournalHead: journal.HeadSha256, now - (fault == "action-expired" ? TimeSpan.FromHours(24) : TimeSpan.FromHours(1))
+                + TimeSpan.FromTicks(1), "independent-reviewer", RightsConfirmed: true, EnvironmentConfirmed: true, Revoked: false,
+            PackageId: Manifest.PackageIds[0], PackageSha256: release.Manifest.Packages[0].Sha256, ExecutionAttempt: "12-1", WorkflowCommit: TestBundle.Commit);
         var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int puts = 0;
@@ -40,18 +40,18 @@ public sealed class NativeFeedTests
             puts++;
             return new HttpResponseMessage(HttpStatusCode.Created);
         });
-        NativeFeed feed = new(new string('a', 64), "test-owner", "synthetic-test-key")
+        NativeFeed feed = new(certificateSha256: new string('a', 64), owner: "test-owner", apiKey: "synthetic-test-key")
         {
             ClientFactory = () => new HttpClient(transport, disposeHandler: false),
             AuthorizePush = () => ReleaseAuthorization.Validate(AuthorizationPurpose.MutationAction,
-                original, approval, release.ManifestSha256, action.JournalHead, true, action, clock)
+                original, approval, release.ManifestSha256, action.JournalHead, artifactAvailable: true, action, clock)
         };
         var publication = new Publication(release, journal, feed);
         ReleaseAuthorization.Validate(AuthorizationPurpose.MutationAction, original, approval,
-            release.ManifestSha256, action.JournalHead, true, action, clock);
-        publication.Prepare(Manifest.PackageIds[0], "12-1");
+            release.ManifestSha256, action.JournalHead, artifactAvailable: true, action, clock);
+        publication.Prepare(id: Manifest.PackageIds[0], attempt: "12-1");
         string head = journal.HeadSha256;
-        Task dispatch = publication.DispatchAsync(Manifest.PackageIds[0], "12-1", CancellationToken.None);
+        Task dispatch = publication.DispatchAsync(id: Manifest.PackageIds[0], attempt: "12-1", CancellationToken.None);
         await observed.Task.WaitAsync(TimeSpan.FromSeconds(10));
         if (fault == "rights-revoked")
             action = action with { Revoked = true };
@@ -80,7 +80,7 @@ public sealed class NativeFeedTests
             requests++;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created));
         });
-        NativeFeed feed = new(new string('a', 64), "test-owner", "synthetic-test-key")
+        NativeFeed feed = new(certificateSha256: new string('a', 64), owner: "test-owner", apiKey: "synthetic-test-key")
         {
             ClientFactory = () => new HttpClient(transport, disposeHandler: false)
         };
@@ -137,10 +137,10 @@ public sealed class NativeFeedTests
                 "https://api.nuget.org/v3-flatcontainer/secretkit.core/0.1.0-preview.1/secretkit.core.0.1.0-preview.1.nupkg");
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
-        await Assert.That(await Feed(transport).DownloadAsync(Manifest.PackageIds[0], TestBundle.Version, CancellationToken.None))
+        await Assert.That(await Feed(transport).DownloadAsync(id: Manifest.PackageIds[0], TestBundle.Version, CancellationToken.None))
             .IsNull();
         using var denied = new Transport((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)));
-        await Assert.That(() => Feed(denied).DownloadAsync(Manifest.PackageIds[0], TestBundle.Version, CancellationToken.None))
+        await Assert.That(() => Feed(denied).DownloadAsync(id: Manifest.PackageIds[0], TestBundle.Version, CancellationToken.None))
             .Throws<ReleaseException>();
     }
 
@@ -153,14 +153,14 @@ public sealed class NativeFeedTests
             response.Content.Headers.ContentLength = PackageArchive.MaximumBytes + 1;
             return Task.FromResult(response);
         });
-        await Assert.That(() => Feed(transport).DownloadAsync(Manifest.PackageIds[0], TestBundle.Version, CancellationToken.None))
+        await Assert.That(() => Feed(transport).DownloadAsync(id: Manifest.PackageIds[0], TestBundle.Version, CancellationToken.None))
             .Throws<ReleaseException>();
         using var broken = new Transport((_, _) => throw new HttpRequestException("synthetic wire failure"));
         await Assert.That(() => Feed(broken).PushAsync(Manifest.PackageIds[0], [1], CancellationToken.None))
             .Throws<HttpRequestException>();
     }
 
-    private static NativeFeed Feed(HttpMessageHandler handler) => new(new string('a', 64), "test-owner", "synthetic-test-key")
+    private static NativeFeed Feed(HttpMessageHandler handler) => new(certificateSha256: new string('a', 64), owner: "test-owner", apiKey: "synthetic-test-key")
     {
         ClientFactory = () => new HttpClient(handler, disposeHandler: false),
         AuthorizePush = () => { } // Transport-only fixture; the authority-loss cases use the real validator.

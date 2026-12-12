@@ -103,7 +103,7 @@ public class InMemorySecretReader : ISecretReader, IDisposable
             SecretObservation[] observations = _values.Values.Where(entry => includes(entry.Address))
                 .Take(maximumItems + 1).Select(entry => Observe(new(Authority, entry.Address))).ToArray();
             return ValueTask.FromResult(SecretOutcome<SecretInventory>.Success(new(
-                observations.Take(maximumItems), now, now, observations.Length <= maximumItems)));
+                observations.Take(maximumItems), startedAt: now, completedAt: now, observations.Length <= maximumItems)));
         }
     }
 

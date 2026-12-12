@@ -22,13 +22,13 @@ public sealed class GateEvidenceTests
             foreach (AdmissionOperation operation in inventory.Operations)
                 foreach (string variant in operation.Variants)
                     foreach (string required in operation.RequiredCases)
-                        cases.Add(new(inventory.Provider, operation.Id, variant, "fixture-scope",
-                            required, true, true, "fixture-control"));
+                        cases.Add(new(inventory.Provider, Operation: operation.Id, variant, Scope: "fixture-scope",
+                            Case: required, Passed: true, EffectObserved: true, "fixture-control"));
         }
-        MachineReport report = new(2, "fixture-only", "native-operations", "0.1.0-preview.1",
-            new string('a', 40), 1, 1, 1, "linux-x64-net10.0", "fixture-environment",
-            new string('a', 64), [], [], [], DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch,
-            cases.Count, 0, 0, 0, [], cases.ToArray(), [], null);
+        MachineReport report = new(2, Purpose: "fixture-only", Kind: "native-operations", Version: "0.1.0-preview.1",
+            SourceCommit: new string('a', 40), 1, 1, 1, Platform: "linux-x64-net10.0", Environment: "fixture-environment",
+            ScopeSha256: new string('a', 64), [], [], [], StartedAt: DateTimeOffset.UnixEpoch, CompletedAt: DateTimeOffset.UnixEpoch,
+            Discovered: cases.Count, Failed: 0, Skipped: 0, ExitCode: 0, [], cases.ToArray(), [], null);
         byte[] reportBytes = JsonSerializer.SerializeToUtf8Bytes(report, Manifest.JsonOptions);
         await Assert.That(reportBytes.Length > 4 * 1024 * 1024).IsTrue();
         await Assert.That(reportBytes.Length <= EvidenceLimits.ReportBytes).IsTrue();
@@ -136,7 +136,7 @@ public sealed class GateEvidenceTests
     public async Task CandidateCheckCannotMintFinalArtifactOrRunApproval()
     {
         using var bundle = new TestBundle();
-        bundle.WriteRun("in_progress", null);
+        bundle.WriteRun(status: "in_progress", null);
         File.Delete(Path.Combine(bundle.OracleRoot, "artifact-metadata.json"));
         Manifest.CheckCandidate(bundle.Root, new IndependentEvidence(bundle.OracleRoot));
         await Assert.That(await Program.Main(["candidate-check", bundle.Root, bundle.OracleRoot])).IsEqualTo(0);
@@ -147,7 +147,7 @@ public sealed class GateEvidenceTests
     public async Task CompletedRunAndProtectedIndependentIndexRemainMandatory()
     {
         using var bundle = new TestBundle();
-        bundle.WriteRun("in_progress", null);
+        bundle.WriteRun(status: "in_progress", null);
         await Assert.That(bundle.Verify).Throws<ReleaseException>();
         bundle.WriteRun();
         IndependentEvidence oracle = new(bundle.OracleRoot);
@@ -167,10 +167,10 @@ public sealed class GateEvidenceTests
         // packages.sha256, plus test-host TRX files, not a release manifest.
         string offline = Path.Combine(bundle.Root, "offline");
         Directory.CreateDirectory(offline);
-        File.WriteAllText(Path.Combine(offline, "checks.txt"),
-            $"purpose=offline-verification\nsource={TestBundle.Commit}\nversion={TestBundle.Version}\n" +
+        File.WriteAllText(path: Path.Combine(offline, "checks.txt"),
+            contents: $"purpose=offline-verification\nsource={TestBundle.Commit}\nversion={TestBundle.Version}\n" +
             "restore=success\nbuild=success\npack=success\ntests=success\nsamples=success\n");
-        File.WriteAllText(Path.Combine(offline, "sdk.txt"), "10.0.404\n");
+        File.WriteAllText(path: Path.Combine(offline, "sdk.txt"), contents: "10.0.404\n");
         File.WriteAllLines(Path.Combine(offline, "packages.sha256"),
             bundle.Data.Packages.Select(p => $"{p.Sha256}  {p.File}"));
         // Even independently successful canonical verify.yml metadata cannot
@@ -439,18 +439,18 @@ public sealed class GateEvidenceTests
             Path.Combine(bundle.OracleRoot, bundle.Index.Reports[0].Report.File)));
         byte[] archive = ArchiveTests.Zip(("report.json", JsonSerializer.Serialize(report, Manifest.JsonOptions)));
         File.WriteAllBytes(Path.Combine(bundle.Root, "400.zip"), archive);
-        Program.ExtractReport(bundle.Root, 400, Manifest.Hash(archive), bundle.OracleRoot);
+        Program.ExtractReport(bundle.Root, 400, digest: Manifest.Hash(archive), outputDirectory: bundle.OracleRoot);
         await Assert.That(Manifest.Parse<MachineReport>(
             File.ReadAllBytes(Path.Combine(bundle.OracleRoot, "400-report.json"))).JobId).IsEqualTo(report.JobId);
-        await Assert.That(() => Program.ExtractReport(bundle.Root, 400, new string('f', 64), bundle.OracleRoot))
+        await Assert.That(() => Program.ExtractReport(bundle.Root, 400, digest: new string('f', 64), outputDirectory: bundle.OracleRoot))
             .Throws<ReleaseException>();
         byte[] extra = ArchiveTests.Zip(("report.json", "{}"), ("extra.json", "{}"));
         File.WriteAllBytes(Path.Combine(bundle.Root, "401.zip"), extra);
-        await Assert.That(() => Program.ExtractReport(bundle.Root, 401, Manifest.Hash(extra), bundle.OracleRoot))
+        await Assert.That(() => Program.ExtractReport(bundle.Root, 401, digest: Manifest.Hash(extra), outputDirectory: bundle.OracleRoot))
             .Throws<ReleaseException>();
         byte[] oversized = ArchiveTests.Zip(("report.json", new string('x', 4 * 1024 * 1024 + 1)));
         File.WriteAllBytes(Path.Combine(bundle.Root, "402.zip"), oversized);
-        await Assert.That(() => Program.ExtractReport(bundle.Root, 402, Manifest.Hash(oversized), bundle.OracleRoot))
+        await Assert.That(() => Program.ExtractReport(bundle.Root, 402, digest: Manifest.Hash(oversized), outputDirectory: bundle.OracleRoot))
             .Throws<ReleaseException>();
     }
 
@@ -485,10 +485,10 @@ public sealed class GateEvidenceTests
         {
             JsonElement actual = Manifest.Parse<JsonElement>(bytes);
             JsonElement contract = definitions.GetProperty(definition);
-            Manifest.ExactSet(actual.EnumerateObject().Select(p => p.Name),
-                contract.GetProperty("required").EnumerateArray().Select(p => p.GetString()!), "schema-required-fields");
-            Manifest.ExactSet(actual.EnumerateObject().Select(p => p.Name),
-                contract.GetProperty("properties").EnumerateObject().Select(p => p.Name), "schema-properties");
+            Manifest.ExactSet(actual: actual.EnumerateObject().Select(p => p.Name),
+                expected: contract.GetProperty("required").EnumerateArray().Select(p => p.GetString()!), "schema-required-fields");
+            Manifest.ExactSet(actual: actual.EnumerateObject().Select(p => p.Name),
+                expected: contract.GetProperty("properties").EnumerateObject().Select(p => p.Name), "schema-properties");
         }
         Check("scope", File.ReadAllBytes(Path.Combine(bundle.Root, bundle.Data.Scope.File)));
         ReleaseScope scope = Manifest.Parse<ReleaseScope>(

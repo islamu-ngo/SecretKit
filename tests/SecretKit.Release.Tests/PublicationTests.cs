@@ -37,7 +37,7 @@ public sealed class PublicationTests
             File.Delete(Path.Combine(bundle.JournalPath, "000001.json"));
         var original = new OriginalAdmission(1, bundle.Approval.ManifestSha256,
             bundle.Approval.EvidenceSha256, bundle.Approval.ArtifactId, bundle.Approval.ArtifactDigest,
-            bundle.Index.ReviewedAt, produced);
+            AdmittedAt: bundle.Index.ReviewedAt, ProducerCompletedAt: produced);
         FileDigest originalFile = bundle.WriteOracle("original-admission.json", original);
         bundle.WriteOracle("producer-job.json", new
         {
@@ -95,9 +95,9 @@ public sealed class PublicationTests
         };
         start.ArgumentList.Add("exec");
         start.ArgumentList.Add("--runtimeconfig");
-        start.ArgumentList.Add(Path.ChangeExtension(testAssembly, ".runtimeconfig.json"));
+        start.ArgumentList.Add(Path.ChangeExtension(path: testAssembly, extension: ".runtimeconfig.json"));
         start.ArgumentList.Add("--depsfile");
-        start.ArgumentList.Add(Path.ChangeExtension(testAssembly, ".deps.json"));
+        start.ArgumentList.Add(Path.ChangeExtension(path: testAssembly, extension: ".deps.json"));
         start.ArgumentList.Add(typeof(Program).Assembly.Location);
         start.ArgumentList.Add("verify");
         start.ArgumentList.Add(bundle.Root);
@@ -126,7 +126,7 @@ public sealed class PublicationTests
         };
         foreach (var input in inputs)
             start.Environment[input.Key] = input.Value;
-        string[] checkpoints = Directory.GetFiles(bundle.JournalPath, "*.json").Order().ToArray();
+        string[] checkpoints = Directory.GetFiles(path: bundle.JournalPath, searchPattern: "*.json").Order().ToArray();
         byte[][] before = checkpoints.Select(File.ReadAllBytes).ToArray();
         using var process = System.Diagnostics.Process.Start(start)!;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -157,7 +157,7 @@ public sealed class PublicationTests
             _ => throw new InvalidOperationException()
         };
         await Assert.That((await stderr).Trim()).IsEqualTo(expectedError);
-        await Assert.That(Directory.GetFiles(bundle.JournalPath, "*.json").Length).IsEqualTo(checkpoints.Length);
+        await Assert.That(Directory.GetFiles(path: bundle.JournalPath, searchPattern: "*.json").Length).IsEqualTo(checkpoints.Length);
         for (int i = 0; i < checkpoints.Length; i++)
             await Assert.That(File.ReadAllBytes(checkpoints[i]).SequenceEqual(before[i])).IsTrue();
         await Assert.That(Directory.Exists(Path.Combine(bundle.Root, "absent"))).IsFalse();
@@ -170,7 +170,7 @@ public sealed class PublicationTests
         VerifiedRelease release = bundle.Verify();
         string id = Manifest.PackageIds[0];
         ArchiveContent original = PackageArchive.Read(release.Packages[id]);
-        byte[] changed = ArchiveTests.ZipAt(new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero),
+        byte[] changed = ArchiveTests.ZipAt(new DateTimeOffset(year: 2021, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero),
             [.. original.Files.Select(p => (p.Key, System.Text.Encoding.UTF8.GetString(p.Value))),
                 (".signature.p7s", "test-signature")]);
         ArchiveContent reconstructed = PackageArchive.Read(changed);
@@ -191,8 +191,8 @@ public sealed class PublicationTests
         var feed = new TestFeed { HoldAcknowledgement = true };
         var publication = new Publication(bundle.Verify(), journal, feed);
         using var cancellation = new CancellationTokenSource();
-        publication.Prepare(Manifest.PackageIds[0], "1-1");
-        Task dispatch = publication.DispatchAsync(Manifest.PackageIds[0], "1-1", cancellation.Token);
+        publication.Prepare(id: Manifest.PackageIds[0], attempt: "1-1");
+        Task dispatch = publication.DispatchAsync(id: Manifest.PackageIds[0], attempt: "1-1", cancellation.Token);
         await feed.Committed.Task.WaitAsync(TimeSpan.FromSeconds(10));
         cancellation.Cancel();
         await Assert.That(async () => await dispatch).Throws<OperationCanceledException>();
@@ -212,14 +212,14 @@ public sealed class PublicationTests
         var publication = new Publication(release, journal, feed);
         await publication.ReconcileAsync(CancellationToken.None);
         string id = Manifest.PackageIds[0];
-        publication.Prepare(id, "1-1");
-        await Assert.That(() => publication.DispatchAsync(id, "1-1", CancellationToken.None)).Throws<IOException>();
+        publication.Prepare(id, attempt: "1-1");
+        await Assert.That(() => publication.DispatchAsync(id, attempt: "1-1", CancellationToken.None)).Throws<IOException>();
         await Assert.That(journal.Head.Packages.Single(p => p.Id == id).State).IsEqualTo("unknown");
-        await Assert.That(() => publication.Prepare(id, "1-2")).Throws<ReleaseException>();
-        await Assert.That(() => publication.DispatchAsync(id, "1-2", CancellationToken.None)).Throws<ReleaseException>();
+        await Assert.That(() => publication.Prepare(id, attempt: "1-2")).Throws<ReleaseException>();
+        await Assert.That(() => publication.DispatchAsync(id, attempt: "1-2", CancellationToken.None)).Throws<ReleaseException>();
         await publication.ReconcileAsync(CancellationToken.None);
         await Assert.That(journal.Head.Packages.Single(p => p.Id == id).Available).IsTrue();
-        await Assert.That(publication.Prepare(id, "2-1")).IsFalse();
+        await Assert.That(publication.Prepare(id, attempt: "2-1")).IsFalse();
         await Assert.That(feed.Published.Count).IsEqualTo(1);
     }
 
@@ -229,10 +229,10 @@ public sealed class PublicationTests
         using var bundle = new TestBundle();
         using var journal = new Journal(bundle.JournalPath, bundle.Verify(), "new");
         var publication = new Publication(bundle.Verify(), journal, new TestFeed());
-        publication.Prepare(Manifest.PackageIds[0], "1-1");
+        publication.Prepare(id: Manifest.PackageIds[0], attempt: "1-1");
         await publication.ReconcileAsync(CancellationToken.None);
         await Assert.That(journal.Head.Packages[0].State).IsEqualTo("unknown");
-        await Assert.That(() => publication.Prepare(Manifest.PackageIds[1], "2-1")).Throws<ReleaseException>();
+        await Assert.That(() => publication.Prepare(id: Manifest.PackageIds[1], attempt: "2-1")).Throws<ReleaseException>();
     }
 
     [Test]
@@ -247,8 +247,8 @@ public sealed class PublicationTests
             var publication = new Publication(release, journal, feed);
             for (int i = 0; i < 2; i++)
             {
-                publication.Prepare(Manifest.PackageIds[i], "1-1");
-                await publication.DispatchAsync(Manifest.PackageIds[i], "1-1", CancellationToken.None);
+                publication.Prepare(id: Manifest.PackageIds[i], attempt: "1-1");
+                await publication.DispatchAsync(id: Manifest.PackageIds[i], attempt: "1-1", CancellationToken.None);
             }
 
             await Assert.That(publication.Complete).IsFalse();
@@ -261,9 +261,9 @@ public sealed class PublicationTests
             await publication.ReconcileAsync(CancellationToken.None);
             foreach (string id in Manifest.PackageIds)
             {
-                if (publication.Prepare(id, "2-1"))
+                if (publication.Prepare(id, attempt: "2-1"))
                 {
-                    await publication.DispatchAsync(id, "2-1", CancellationToken.None);
+                    await publication.DispatchAsync(id, attempt: "2-1", CancellationToken.None);
                 }
             }
 
@@ -280,12 +280,12 @@ public sealed class PublicationTests
         using var journal = new Journal(bundle.JournalPath, bundle.Verify(), "new");
         var feed = new TestFeed { HideDownloads = true };
         var publication = new Publication(bundle.Verify(), journal, feed);
-        publication.Prepare(Manifest.PackageIds[0], "1-1");
-        await publication.DispatchAsync(Manifest.PackageIds[0], "1-1", CancellationToken.None);
+        publication.Prepare(id: Manifest.PackageIds[0], attempt: "1-1");
+        await publication.DispatchAsync(id: Manifest.PackageIds[0], attempt: "1-1", CancellationToken.None);
         await publication.ReconcileAsync(CancellationToken.None);
         await Assert.That(journal.Head.Packages[0].State).IsEqualTo("accepted");
         await Assert.That(publication.Complete).IsFalse();
-        await Assert.That(publication.Prepare(Manifest.PackageIds[0], "2-1")).IsFalse();
+        await Assert.That(publication.Prepare(id: Manifest.PackageIds[0], attempt: "2-1")).IsFalse();
     }
 
     [Test]
@@ -299,8 +299,8 @@ public sealed class PublicationTests
         await Assert.That(() => publication.ReconcileAsync(CancellationToken.None)).Throws<ReleaseException>();
         await Assert.That(feed.Published.Count).IsEqualTo(0);
         feed.Stored.Clear();
-        publication.Prepare(Manifest.PackageIds[0], "1-1");
-        await publication.DispatchAsync(Manifest.PackageIds[0], "1-1", CancellationToken.None);
+        publication.Prepare(id: Manifest.PackageIds[0], attempt: "1-1");
+        await publication.DispatchAsync(id: Manifest.PackageIds[0], attempt: "1-1", CancellationToken.None);
         feed.SignatureTrusted = false;
         await Assert.That(() => publication.ReconcileAsync(CancellationToken.None)).Throws<ReleaseException>();
         await Assert.That(journal.Head.Packages[0].Available).IsFalse();
@@ -318,7 +318,7 @@ public sealed class PublicationTests
         }
 
         await Assert.That(() => new Journal(bundle.JournalPath, release, "new")).Throws<ReleaseException>();
-        File.AppendAllText(Path.Combine(bundle.JournalPath, "000001.json"), " ");
+        File.AppendAllText(path: Path.Combine(bundle.JournalPath, "000001.json"), contents: " ");
         await Assert.That(() => new Journal(bundle.JournalPath, release, new string('f', 64))).Throws<ReleaseException>();
     }
 

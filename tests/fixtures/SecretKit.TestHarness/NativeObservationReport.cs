@@ -81,18 +81,18 @@ public static class NativeObservationReport
             { passed = false; reason = "missing-prerequisite"; }
             if (!passed && reason == "observed") reason = "missing-effect";
             rows.Add(new(definition.Key.Provider, definition.Key.Operation, definition.Key.Variant,
-                definition.Key.Scope, definition.Key.Case, passed, measured?.EffectObserved == true, reason));
+                definition.Key.Scope, definition.Key.Case, passed, EffectObserved: measured?.EffectObserved == true, reason));
         }
         CheckObservation[] checks = rows.GroupBy(c => new NativeOperation(c.Provider, c.Operation,
-            c.Variant, c.Scope, "complete").Key).Select(g =>
+            c.Variant, c.Scope, Depth: "complete").Key).Select(g =>
                 new CheckObservation(g.Key, g.All(c => c.Passed), g.All(c => c.Passed) ? "observed" : "native-case-failed")).ToArray();
         int failed = rows.Count(c => !c.Passed);
         bool successful = failed == 0 && processExitCode == 0 && installed && prerequisites.All(p => p.Confirmed);
         return new(2, request.Purpose, request.Kind, request.Version, request.SourceCommit,
             request.RunId, request.RunAttempt, request.JobId, request.Platform,
-            request.Purpose == "release-observation" ? "release-evidence" : "development",
+            Environment: request.Purpose == "release-observation" ? "release-evidence" : "development",
             request.ScopeSha256, context.Scope.Inventories, context.Packages, context.Scope.ProviderScopes,
-            started, completed, request.Expected.Length, failed, 0, successful ? 0 : processExitCode == 0 ? 1 : processExitCode,
+            StartedAt: started, CompletedAt: completed, Discovered: request.Expected.Length, failed, Skipped: 0, ExitCode: successful ? 0 : processExitCode == 0 ? 1 : processExitCode,
             checks, rows.ToArray(), prerequisites, installation);
     }
 
@@ -106,7 +106,14 @@ public static class NativeObservationReport
     }
 
     private static NativeCaseKey Key(NativeCaseResult result) =>
-        new(result.Provider, result.Operation, result.Variant, result.Scope, result.Case);
+        new()
+        {
+            Provider = result.Provider,
+            Operation = result.Operation,
+            Variant = result.Variant,
+            Scope = result.Scope,
+            Case = result.Case
+        };
     public static void Require(bool condition, string code)
     {
         if (!condition) throw new InvalidOperationException(code);

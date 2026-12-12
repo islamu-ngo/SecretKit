@@ -15,13 +15,13 @@ public sealed class AdmissionSourceRefreshTests
             "src/SecretKit.AzureKeyVault.Management/packages.lock.json" };
         Directory.CreateDirectory(Path.Combine(fixture.Root, "eng/ArmContracts"));
         foreach (string path in paths.Append("eng/ArmContracts/Unowned.cs"))
-            File.WriteAllText(Path.Combine(fixture.Root, path), path);
+            File.WriteAllText(path: Path.Combine(fixture.Root, path), contents: path);
         JsonObject original = JsonNode.Parse(File.ReadAllBytes(fixture.Inventory))!.AsObject();
         original.Remove("sources");
         for (int pass = 0; pass < 2; pass++)
         {
             if (pass == 1)
-                foreach (string path in paths) File.AppendAllText(Path.Combine(fixture.Root, path), "changed");
+                foreach (string path in paths) File.AppendAllText(path: Path.Combine(fixture.Root, path), contents: "changed");
             await Assert.That(await Program.Main(["admission-refresh-sources", fixture.Root, fixture.Inventory])).IsEqualTo(0);
             var refreshed = Manifest.Parse<AdmissionInventory>(File.ReadAllBytes(fixture.Inventory));
             foreach (string path in paths)
@@ -36,13 +36,13 @@ public sealed class AdmissionSourceRefreshTests
             await Assert.That(refreshed.Sources.Any(s => s.File.EndsWith("Unowned.cs", StringComparison.Ordinal))).IsFalse();
             JsonObject current = JsonNode.Parse(File.ReadAllBytes(fixture.Inventory))!.AsObject();
             current.Remove("sources");
-            await Assert.That(JsonNode.DeepEquals(original, current)).IsTrue();
+            await Assert.That(JsonNode.DeepEquals(node1: original, node2: current)).IsTrue();
         }
         byte[] before = File.ReadAllBytes(fixture.Inventory);
         string bindings = Path.Combine(fixture.Root, paths[0]);
         File.Delete(bindings);
         await Assert.That(await Program.Main(["admission-refresh-sources", fixture.Root, fixture.Inventory])).IsEqualTo(1);
-        File.CreateSymbolicLink(bindings, Path.Combine(fixture.Root, paths[1]));
+        File.CreateSymbolicLink(path: bindings, pathToTarget: Path.Combine(fixture.Root, paths[1]));
         await Assert.That(await Program.Main(["admission-refresh-sources", fixture.Root, fixture.Inventory])).IsEqualTo(1);
         await Assert.That(File.ReadAllBytes(fixture.Inventory).SequenceEqual(before)).IsTrue();
     }
@@ -52,8 +52,8 @@ public sealed class AdmissionSourceRefreshTests
     {
         using var fixture = new Sources();
         JsonObject before = JsonNode.Parse(File.ReadAllBytes(fixture.Inventory))!.AsObject();
-        fixture.WriteSource("Secrets/Added.cs", "added");
-        fixture.WriteSource("Client.cs", "changed");
+        fixture.WriteSource(path: "Secrets/Added.cs", content: "added");
+        fixture.WriteSource(path: "Client.cs", content: "changed");
 
         int exit = await Program.Main(["admission-refresh-sources", fixture.Root, fixture.Inventory]);
 
@@ -63,7 +63,7 @@ public sealed class AdmissionSourceRefreshTests
         JsonObject after = JsonNode.Parse(File.ReadAllBytes(fixture.Inventory))!.AsObject();
         before.Remove("sources");
         after.Remove("sources");
-        await Assert.That(JsonNode.DeepEquals(before, after)).IsTrue();
+        await Assert.That(JsonNode.DeepEquals(node1: before, node2: after)).IsTrue();
     }
 
     [Test]
@@ -72,7 +72,7 @@ public sealed class AdmissionSourceRefreshTests
         using var fixture = new Sources();
         string shared = Path.Combine(fixture.Root, "src", "Shared", "Http", "Policy.cs");
         Directory.CreateDirectory(Path.GetDirectoryName(shared)!);
-        File.WriteAllText(shared, "shared-policy-original");
+        File.WriteAllText(path: shared, contents: "shared-policy-original");
         JsonObject before = JsonNode.Parse(File.ReadAllBytes(fixture.Inventory))!.AsObject();
 
         int exit = await Program.Main(["admission-refresh-sources", fixture.Root, fixture.Inventory]);
@@ -84,9 +84,9 @@ public sealed class AdmissionSourceRefreshTests
         JsonObject after = JsonNode.Parse(File.ReadAllBytes(fixture.Inventory))!.AsObject();
         before.Remove("sources");
         after.Remove("sources");
-        await Assert.That(JsonNode.DeepEquals(before, after)).IsTrue();
+        await Assert.That(JsonNode.DeepEquals(node1: before, node2: after)).IsTrue();
 
-        File.WriteAllText(shared, "shared-policy-changed");
+        File.WriteAllText(path: shared, contents: "shared-policy-changed");
         await Assert.That(await Program.Main(["admission-refresh-sources", fixture.Root, fixture.Inventory])).IsEqualTo(0);
         AdmissionInventory refreshed = Manifest.Parse<AdmissionInventory>(File.ReadAllBytes(fixture.Inventory));
         AdmissionSourceCoverage.Verify(fixture.Root,
@@ -131,14 +131,14 @@ public sealed class AdmissionSourceRefreshTests
                 inventory["sources"]![0]!["file"] = "src/SecretKit.Infisical/Missing.cs";
                 break;
             case "link":
-                File.CreateSymbolicLink(Path.Combine(fixture.SourceRoots[0], "Link.cs"),
-                    Path.Combine(fixture.SourceRoots[0], "Client.cs"));
+                File.CreateSymbolicLink(path: Path.Combine(fixture.SourceRoots[0], "Link.cs"),
+                    pathToTarget: Path.Combine(fixture.SourceRoots[0], "Client.cs"));
                 break;
             case "directory-link":
-                Directory.CreateSymbolicLink(Path.Combine(fixture.SourceRoots[0], "Linked"), fixture.SourceRoots[1]);
+                Directory.CreateSymbolicLink(path: Path.Combine(fixture.SourceRoots[0], "Linked"), pathToTarget: fixture.SourceRoots[1]);
                 break;
             case "shared-link":
-                Directory.CreateSymbolicLink(Path.Combine(fixture.Root, "src", "Shared"), fixture.SourceRoots[0]);
+                Directory.CreateSymbolicLink(path: Path.Combine(fixture.Root, "src", "Shared"), pathToTarget: fixture.SourceRoots[0]);
                 break;
             case "member-drift":
                 inventory["operations"]![0]!["member"] = "SecretKit.Infisical.Client.NewRemoteAsync()";
@@ -150,7 +150,7 @@ public sealed class AdmissionSourceRefreshTests
                 inventory["operations"]!.AsArray().Add(inventory["operations"]![0]!.DeepClone());
                 break;
         }
-        File.WriteAllText(fixture.Inventory, inventory.ToJsonString(Manifest.JsonOptions));
+        File.WriteAllText(path: fixture.Inventory, contents: inventory.ToJsonString(Manifest.JsonOptions));
         byte[] before = File.ReadAllBytes(fixture.Inventory);
 
         int exit = await Program.Main(["admission-refresh-sources", fixture.Root, fixture.Inventory]);
@@ -164,7 +164,7 @@ public sealed class AdmissionSourceRefreshTests
     {
         using var fixture = new Sources();
         static byte[] WithPolicyFormatting(string inventory) => System.Text.Encoding.UTF8.GetBytes(
-            inventory.Replace("\"complete-live\"", "\"complete\\u002dlive\"", StringComparison.Ordinal) + "\n");
+            inventory.Replace(oldValue: "\"complete-live\"", newValue: "\"complete\\u002dlive\"", StringComparison.Ordinal) + "\n");
         byte[] expected = WithPolicyFormatting(File.ReadAllText(fixture.Inventory));
         string[] retired = ["src/SecretKit.Infisical/Removed/Api.cs", "src/Shared/Old.cs",
             "eng/openapi/templates/Previous.liquid", "eng/openapi/PreviousDerivation.cs"];
@@ -172,7 +172,7 @@ public sealed class AdmissionSourceRefreshTests
         // A replacement fixed input is on disk but has never been inventoried.
         var previous = current.Sources.Where(s =>
             s.File is not ("eng/openapi/templates/WireShape.liquid" or "eng/openapi/DeriveWire.cs"));
-        fixture.SetSources([.. previous, .. retired.Select(p => new FileDigest(p, Manifest.Hash([1])))]);
+        fixture.SetSources([.. previous, .. retired.Select(p => new FileDigest(File: p, Sha256: Manifest.Hash([1])))]);
         byte[] before = WithPolicyFormatting(File.ReadAllText(fixture.Inventory));
         File.WriteAllBytes(fixture.Inventory, before);
         string[] command = ["admission-refresh-sources", fixture.Root, fixture.Inventory];
@@ -226,19 +226,19 @@ public sealed class AdmissionSourceRefreshTests
             _ => "src/SecretKit.Infisical/Old.cs"
         };
         if (fault is not ("unknown" or "present" or "required" or "required-generator"))
-            rows.Add(new(path, fault == "malformed-digest" ? "invalid" : Manifest.Hash([1])));
+            rows.Add(new(File: path, Sha256: fault == "malformed-digest" ? "invalid" : Manifest.Hash([1])));
         if (fault == "duplicate-inventory") rows.Add(rows[^1]);
         if (fault is "required" or "required-generator" or "missing-replacement")
             File.Delete(Path.Combine(fixture.Root, required));
         if (fault == "missing-replacement") rows.RemoveAll(s => s.File == required);
         if (fault is "dangling-leaf" or "linked-generator")
-            File.CreateSymbolicLink(Path.Combine(fixture.Root, path), Path.Combine(fixture.Root, "absent"));
-        if (fault == "present-generator") File.WriteAllText(Path.Combine(fixture.Root, path), "existing");
+            File.CreateSymbolicLink(path: Path.Combine(fixture.Root, path), pathToTarget: Path.Combine(fixture.Root, "absent"));
+        if (fault == "present-generator") File.WriteAllText(path: Path.Combine(fixture.Root, path), contents: "existing");
         if (fault == "linked-ancestor")
         {
             string templates = Path.Combine(fixture.Root, "eng/openapi/templates");
-            Directory.Move(templates, templates + "-target");
-            Directory.CreateSymbolicLink(templates, templates + "-target");
+            Directory.Move(sourceDirName: templates, destDirName: templates + "-target");
+            Directory.CreateSymbolicLink(path: templates, pathToTarget: templates + "-target");
         }
         fixture.SetSources([.. rows]);
         byte[] before = File.ReadAllBytes(fixture.Inventory);
@@ -264,8 +264,8 @@ public sealed class AdmissionSourceRefreshTests
             _provider = provider;
             foreach (string source in SourceRoots) Directory.CreateDirectory(source);
             Directory.CreateDirectory(Path.GetDirectoryName(Inventory)!);
-            WriteSource("Client.cs", "original");
-            File.WriteAllText(Path.Combine(SourceRoots[1], "Client.cs"), "management");
+            WriteSource(path: "Client.cs", content: "original");
+            File.WriteAllText(path: Path.Combine(SourceRoots[1], "Client.cs"), contents: "management");
             System.Reflection.Assembly[] assemblies = provider == "AzureKeyVault" ?
                 [typeof(SecretKit.AzureKeyVault.AzureKeyVaultClient).Assembly,
                     typeof(SecretKit.AzureKeyVault.Management.VaultAdministration).Assembly] :
@@ -276,7 +276,7 @@ public sealed class AdmissionSourceRefreshTests
                 string name = assembly.GetName().Name!;
                 string output = Path.Combine(Root, "src", name, "bin", "Release", "net10.0");
                 Directory.CreateDirectory(output);
-                File.Copy(assembly.Location, Path.Combine(output, name + ".dll"));
+                File.Copy(sourceFileName: assembly.Location, destFileName: Path.Combine(output, name + ".dll"));
             }
             AdmissionInventory original = Manifest.Parse<AdmissionInventory>(File.ReadAllBytes(
                 Path.Combine(VerificationTests.Repository.Source, "docs/internal/releases/admission", FileName)));
@@ -284,11 +284,11 @@ public sealed class AdmissionSourceRefreshTests
             foreach (string path in fixedFiles)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllText(path, "build input");
+                File.WriteAllText(path, contents: "build input");
             }
             FileDigest[] sources = SourceRoots.Select(directory => Path.Combine(directory, "Client.cs")).Concat(fixedFiles)
-                .Select(path => new FileDigest(Path.GetRelativePath(Root, path).Replace('\\', '/'),
-                    Manifest.Hash(File.ReadAllBytes(path)))).OrderBy(item => item.File, StringComparer.Ordinal).ToArray();
+                .Select(path => new FileDigest(File: Path.GetRelativePath(relativeTo: Root, path).Replace(oldChar: '\\', newChar: '/'),
+                    Sha256: Manifest.Hash(File.ReadAllBytes(path)))).OrderBy(item => item.File, StringComparer.Ordinal).ToArray();
             File.WriteAllBytes(Inventory, JsonSerializer.SerializeToUtf8Bytes(original with { Sources = sources }, Manifest.JsonOptions));
         }
 
@@ -296,7 +296,7 @@ public sealed class AdmissionSourceRefreshTests
         {
             string destination = Path.Combine(SourceRoots[0], path);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.WriteAllText(destination, content);
+            File.WriteAllText(path: destination, contents: content);
         }
 
         internal void SetSources(FileDigest[] sources)

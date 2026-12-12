@@ -4,14 +4,14 @@ namespace SecretKit.Release.Tests;
 
 public sealed class PlatformEvidenceTests
 {
-    private static ReleaseScope Scope() => new("0.1.0-preview.1", new string('a', 40),
+    private static ReleaseScope Scope() => new(Version: "0.1.0-preview.1", SourceCommit: new string('a', 40),
         Manifest.PackageIds.ToArray(), [], ["linux-x64-net10.0", "windows-x64-net10.0"],
         [], "complete-live", []);
     private static PlatformObservation Observation(string operatingSystem = "linux") =>
-        new(1, "installed-platform-observation", Scope().Version, Scope().SourceCommit,
-            operatingSystem, "x64", "net10.0", "10.0.15", "10.0.404", 0, 0, true, "candidate-only",
-            Manifest.PackageIds.Select(id => new PackageRecord(id, $"{id}.{Scope().Version}.nupkg",
-                new string('b', 64))).ToArray(), DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddSeconds(1));
+        new(1, Purpose: "installed-platform-observation", Scope().Version, Scope().SourceCommit,
+            operatingSystem, Architecture: "x64", Framework: "net10.0", RuntimeVersion: "10.0.15", SdkVersion: "10.0.404", ProcessExitCode: 0, ProjectReferences: 0, IsolatedCache: true, "candidate-only",
+            Manifest.PackageIds.Select(id => new PackageRecord(id, File: $"{id}.{Scope().Version}.nupkg",
+                Sha256: new string('b', 64))).ToArray(), StartedAt: DateTimeOffset.UnixEpoch, CompletedAt: DateTimeOffset.UnixEpoch.AddSeconds(1));
 
     [Test]
     [Arguments("linux")]

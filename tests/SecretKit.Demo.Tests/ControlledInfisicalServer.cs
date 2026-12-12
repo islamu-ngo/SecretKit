@@ -54,15 +54,15 @@ internal sealed class ControlledInfisicalServer : IAsyncDisposable
                     headerBytes += line.Length;
                     if (headerBytes > 65536) throw new InvalidOperationException("Controlled header budget.");
                     int colon = line.IndexOf(':');
-                    headers.Add(line[..colon], line[(colon + 1)..].Trim());
+                    headers.Add(key: line[..colon], value: line[(colon + 1)..].Trim());
                 }
-                int length = headers.TryGetValue("Content-Length", out string? size) ? int.Parse(size) : 0;
+                int length = headers.TryGetValue(key: "Content-Length", value: out string? size) ? int.Parse(size) : 0;
                 if (length is < 0 or > 65536) throw new InvalidOperationException("Controlled body budget.");
                 char[] body = new char[length];
                 if (length > 0 && await reader.ReadBlockAsync(body.AsMemory(), _stop.Token) != length)
                     throw new EndOfStreamException("Incomplete controlled request.");
                 string[] requestLine = start.Split(' ');
-                var request = new DemoRequest(requestLine[0], requestLine[1], headers, new string(body));
+                var request = new DemoRequest(Method: requestLine[0], Target: requestLine[1], headers, new string(body));
                 Requests.Enqueue(request);
                 DemoResponse response = _respond(request);
                 if (response.Release is { } release) await release.WaitAsync(_stop.Token);
@@ -96,5 +96,11 @@ internal sealed class ControlledInfisicalServer : IAsyncDisposable
 
 internal sealed record DemoRequest(string Method, string Target,
     IReadOnlyDictionary<string, string> Headers, string Body);
-internal sealed record DemoResponse(int Status, string Body, bool Drop = false, bool Hold = false,
-    Task? Release = null, Uri? Location = null);
+
+internal sealed record DemoResponse(int Status, string Body)
+{
+    internal bool Drop { get; init; }
+    internal bool Hold { get; init; }
+    internal Task? Release { get; init; }
+    internal Uri? Location { get; init; }
+}

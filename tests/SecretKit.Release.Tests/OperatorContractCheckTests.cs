@@ -287,7 +287,7 @@ public sealed class OperatorContractCheckTests
             expected["properties"]!["p" + index] = new JsonObject { ["type"] = "string" };
         }
 
-        var result = OperatorContractCheck.Compare(Bytes(spec), Bytes(contract));
+        var result = OperatorContractCheck.Compare(specification: Bytes(spec), contract: Bytes(contract));
 
         await Assert.That(result.Findings.Count).IsEqualTo(failures);
         if (failures != 0)
@@ -305,9 +305,9 @@ public sealed class OperatorContractCheckTests
         spec.CopyTo(padded, 0);
 
         if (excess == 0)
-            await Assert.That(OperatorContractCheck.Compare(padded, Encoding.UTF8.GetBytes(Contract)).Findings.Count).IsEqualTo(0);
+            await Assert.That(OperatorContractCheck.Compare(specification: padded, contract: Encoding.UTF8.GetBytes(Contract)).Findings.Count).IsEqualTo(0);
         else
-            await Assert.That(() => OperatorContractCheck.Compare(padded, Encoding.UTF8.GetBytes(Contract)))
+            await Assert.That(() => OperatorContractCheck.Compare(specification: padded, contract: Encoding.UTF8.GetBytes(Contract)))
                 .Throws<ReleaseException>().WithMessage("operator-input-size");
     }
 
@@ -321,19 +321,19 @@ public sealed class OperatorContractCheckTests
         byte[] spec = Encoding.UTF8.GetBytes(Specification.TrimEnd()[..^1] + ",\"unused\":" + nested + "0" + suffix + "}");
 
         if (rejected)
-            await Assert.That(() => OperatorContractCheck.Compare(spec, Encoding.UTF8.GetBytes(Contract)))
+            await Assert.That(() => OperatorContractCheck.Compare(specification: spec, contract: Encoding.UTF8.GetBytes(Contract)))
                 .Throws<ReleaseException>().WithMessage("operator-json");
         else
-            await Assert.That(OperatorContractCheck.Compare(spec, Encoding.UTF8.GetBytes(Contract)).Findings.Count).IsEqualTo(0);
+            await Assert.That(OperatorContractCheck.Compare(specification: spec, contract: Encoding.UTF8.GetBytes(Contract)).Findings.Count).IsEqualTo(0);
     }
 
     [Test]
     public async Task DuplicateJsonPropertiesCannotSilentlyReplaceAContract()
     {
-        byte[] spec = Encoding.UTF8.GetBytes(Specification.Replace("\"openapi\":\"3.0.3\"",
-            "\"openapi\":\"3.0.3\",\"openapi\":\"3.0.3\"", StringComparison.Ordinal));
+        byte[] spec = Encoding.UTF8.GetBytes(Specification.Replace(oldValue: "\"openapi\":\"3.0.3\"",
+            newValue: "\"openapi\":\"3.0.3\",\"openapi\":\"3.0.3\"", StringComparison.Ordinal));
 
-        await Assert.That(() => OperatorContractCheck.Compare(spec, Encoding.UTF8.GetBytes(Contract)))
+        await Assert.That(() => OperatorContractCheck.Compare(specification: spec, contract: Encoding.UTF8.GetBytes(Contract)))
             .Throws<ReleaseException>().WithMessage("operator-json-duplicate");
     }
 
@@ -353,7 +353,7 @@ public sealed class OperatorContractCheckTests
         actual["enum"] = narrowActual ? new JsonArray("a") : new JsonArray("a", "b");
         expected["enum"] = narrowActual ? new JsonArray("a", "b") : new JsonArray("a");
 
-        var result = OperatorContractCheck.Compare(Bytes(spec), Bytes(contract));
+        var result = OperatorContractCheck.Compare(specification: Bytes(spec), contract: Bytes(contract));
 
         await Assert.That(result.Findings.Count).IsEqualTo(failures);
         if (failures != 0) await Assert.That(result.Findings.Single().Code).IsEqualTo("enum");
@@ -375,7 +375,7 @@ public sealed class OperatorContractCheckTests
         actual["minLength"] = actualMinimum;
         expected["minLength"] = 2;
 
-        var result = OperatorContractCheck.Compare(Bytes(spec), Bytes(contract));
+        var result = OperatorContractCheck.Compare(specification: Bytes(spec), contract: Bytes(contract));
 
         await Assert.That(result.Findings.Count).IsEqualTo(failures);
         if (failures != 0) await Assert.That(result.Findings.Single().Code).IsEqualTo("constraint");
@@ -398,7 +398,7 @@ public sealed class OperatorContractCheckTests
         actual["type"] = actualType;
         expected["type"] = expectedType;
 
-        var result = OperatorContractCheck.Compare(Bytes(spec), Bytes(contract));
+        var result = OperatorContractCheck.Compare(specification: Bytes(spec), contract: Bytes(contract));
 
         await Assert.That(result.Findings.Count).IsEqualTo(failures);
         if (failures != 0) await Assert.That(result.Findings.Single().Code).IsEqualTo("type");
@@ -429,7 +429,7 @@ public sealed class OperatorContractCheckTests
         string specPath = Path.Combine(directory, "spec.json");
         try
         {
-            await File.WriteAllTextAsync(contractPath, Contract);
+            await File.WriteAllTextAsync(path: contractPath, contents: Contract);
             JsonNode spec = Spec();
             if (drift) spec["paths"]!.AsObject().Clear();
             await File.WriteAllBytesAsync(specPath, Bytes(spec));
@@ -457,7 +457,7 @@ public sealed class OperatorContractCheckTests
             await Assert.That(await error).IsEqualTo("");
             await Assert.That((await output).Contains("operator-contract-checked:1:findings:" +
                 (drift ? "1" : "0"), StringComparison.Ordinal)).IsTrue();
-            await Assert.That(Directory.GetFiles(directory, "*", SearchOption.AllDirectories).Length).IsEqualTo(2);
+            await Assert.That(Directory.GetFiles(path: directory, searchPattern: "*", SearchOption.AllDirectories).Length).IsEqualTo(2);
             await Assert.That(await File.ReadAllTextAsync(contractPath)).IsEqualTo(Contract);
         }
         finally { Directory.Delete(directory, recursive: true); }
@@ -487,7 +487,7 @@ public sealed class OperatorContractCheckTests
             spec["paths"]!["/api/v1/auth/token/revoke"]!["post"]!["responses"]!["200"]!["content"]!["application/json"]!["schema"]!["properties"]!["extra"] =
                 JsonNode.Parse("""{"type":"boolean"}""");
 
-        var result = OperatorContractCheck.Compare(Bytes(spec), Bytes(manifest));
+        var result = OperatorContractCheck.Compare(specification: Bytes(spec), contract: Bytes(manifest));
 
         await Assert.That(result.Findings.Count).IsEqualTo(findings);
         if (extra) await Assert.That(result.Findings.Single().Code).IsEqualTo("response-additional-properties");
@@ -500,5 +500,5 @@ public sealed class OperatorContractCheckTests
     private static JsonNode Response(JsonNode spec) => Operation(spec)["responses"]!["200"]!["content"]!["application/json"]!["schema"]!;
     private static byte[] Bytes(JsonNode node) => JsonSerializer.SerializeToUtf8Bytes(node);
     private static OperatorContractReport Compare(JsonNode spec) =>
-        OperatorContractCheck.Compare(Bytes(spec), Encoding.UTF8.GetBytes(Contract));
+        OperatorContractCheck.Compare(specification: Bytes(spec), contract: Encoding.UTF8.GetBytes(Contract));
 }

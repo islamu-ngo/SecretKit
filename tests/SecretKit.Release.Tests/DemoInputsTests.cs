@@ -13,7 +13,7 @@ public sealed class DemoInputsTests
         await Assert.That(await fixture.CheckAsync()).IsEqualTo(0);
         string path = Path.Combine(fixture.Bundle, $"originals/SecretKit.Core.{TestBundle.Version}.nupkg");
         ArchiveContent original = PackageArchive.Read(File.ReadAllBytes(path));
-        byte[] repacked = ArchiveTests.ZipAt(new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero),
+        byte[] repacked = ArchiveTests.ZipAt(new DateTimeOffset(year: 2025, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero),
             original.Files.Select(f => (f.Key, System.Text.Encoding.UTF8.GetString(f.Value))).ToArray());
         await Assert.That(PackageArchive.Read(repacked).Files.All(f =>
             original.Files[f.Key].SequenceEqual(f.Value))).IsTrue();
@@ -73,35 +73,35 @@ public sealed class DemoInputsTests
             case "missing-qualification":
                 File.Delete(Path.Combine(fixture.Bundle, "qualification/local-qualification.json"));
                 break;
-            case "extra-root": File.WriteAllText(Path.Combine(fixture.Bundle, "unexpected"), "extra"); break;
+            case "extra-root": File.WriteAllText(path: Path.Combine(fixture.Bundle, "unexpected"), contents: "extra"); break;
             case "duplicate-field":
                 string path = Path.Combine(fixture.Bundle, "demo-inputs.json");
-                File.WriteAllText(path, File.ReadAllText(path).Replace("\"schemaVersion\": 1",
-                    "\"schemaVersion\": 1, \"schemaVersion\": 1", StringComparison.Ordinal));
+                File.WriteAllText(path, contents: File.ReadAllText(path).Replace(oldValue: "\"schemaVersion\": 1",
+                    newValue: "\"schemaVersion\": 1, \"schemaVersion\": 1", StringComparison.Ordinal));
                 break;
             case "qualification":
-                File.AppendAllText(Path.Combine(fixture.Bundle, "qualification/local-qualification.json"), " ");
+                File.AppendAllText(path: Path.Combine(fixture.Bundle, "qualification/local-qualification.json"), contents: " ");
                 break;
-            case "source": File.AppendAllText(Path.Combine(fixture.Local.Source, "input.cs"), "changed"); break;
+            case "source": File.AppendAllText(path: Path.Combine(fixture.Local.Source, "input.cs"), contents: "changed"); break;
             case "archive":
-                File.AppendAllText(Path.Combine(fixture.Bundle, $"originals/SecretKit.Core.{TestBundle.Version}.nupkg"), " ");
+                File.AppendAllText(path: Path.Combine(fixture.Bundle, $"originals/SecretKit.Core.{TestBundle.Version}.nupkg"), contents: " ");
                 break;
             case "source-lock":
-                File.AppendAllText(Path.Combine(fixture.Local.Source, "tests/PackageQualification/Infisical.ConsoleDemo/packages.lock.json"), " ");
+                File.AppendAllText(path: Path.Combine(fixture.Local.Source, "tests/PackageQualification/Infisical.ConsoleDemo/packages.lock.json"), contents: " ");
                 break;
             case "input":
-                File.AppendAllText(Path.Combine(fixture.Local.Source, "tests/PackageQualification/Infisical.ConsoleDemo/Program.cs"), "changed");
+                File.AppendAllText(path: Path.Combine(fixture.Local.Source, "tests/PackageQualification/Infisical.ConsoleDemo/Program.cs"), contents: "changed");
                 break;
-            case "extra-input": File.WriteAllText(Path.Combine(fixture.Bundle, "locks/console/extra"), "extra"); break;
+            case "extra-input": File.WriteAllText(path: Path.Combine(fixture.Bundle, "locks/console/extra"), contents: "extra"); break;
             case "lock-link":
-                File.Move(staged, Path.Combine(fixture.Local.Root, "original-lock"));
-                File.CreateSymbolicLink(staged, Path.Combine(fixture.Local.Root, "original-lock"));
+                File.Move(sourceFileName: staged, destFileName: Path.Combine(fixture.Local.Root, "original-lock"));
+                File.CreateSymbolicLink(path: staged, pathToTarget: Path.Combine(fixture.Local.Root, "original-lock"));
                 break;
             case "directory-link":
                 Directory.Move(Path.GetDirectoryName(staged)!, Path.Combine(fixture.Local.Root, "original-directory"));
                 Directory.CreateSymbolicLink(Path.GetDirectoryName(staged)!, Path.Combine(fixture.Local.Root, "original-directory"));
                 break;
-            case "staged-lock": File.AppendAllText(staged, " "); break;
+            case "staged-lock": File.AppendAllText(path: staged, contents: " "); break;
             case "external-hash":
             case "dependency":
             case "framework":
@@ -112,7 +112,7 @@ public sealed class DemoInputsTests
                 if (fault == "dependency") framework["SecretKit.Infisical"]!["dependencies"]!["SecretKit.Core"] = "99.0.0";
                 if (fault == "range") framework["SecretKit.Core"]!["requested"] = "[0.0.0, )";
                 if (fault == "framework") graph["dependencies"]!["net9.0"] = framework.DeepClone();
-                File.WriteAllText(staged, graph.ToJsonString());
+                File.WriteAllText(path: staged, contents: graph.ToJsonString());
                 fixture.ChangeManifest(m => m["apps"]!.AsArray().Single(a => a!["id"]!.GetValue<string>() == app)!
                     ["lockSha256"] = Manifest.Hash(File.ReadAllBytes(staged)));
                 break;
@@ -157,9 +157,9 @@ public sealed class DemoInputsTests
         JsonNode mixed = JsonNode.Parse(File.ReadAllBytes(path))!;
         mixed["dependencies"]!["net10.0"]!["SecretKit.Core"]!["resolved"] = "0.2.0";
         mixed["dependencies"]!["net10.0"]!["SecretKit.Core"]!["requested"] = "[0.2.0, 0.2.0]";
-        File.WriteAllText(path, mixed.ToJsonString());
+        File.WriteAllText(path, contents: mixed.ToJsonString());
         string qualification = Path.Combine(fixture.Local.Root, "changed-record");
-        LocalQualification.Prepare(fixture.Local.Source, fixture.Local.Packages, qualification);
+        LocalQualification.Prepare(fixture.Local.Source, originals: fixture.Local.Packages, output: qualification);
         byte[] baseline = File.ReadAllBytes(path);
         string output = Path.Combine(fixture.Local.Root, "new-bundle");
         await Assert.That(await Program.Main(["local-demo-prepare", fixture.Local.Source, fixture.Local.Packages,
@@ -177,13 +177,13 @@ public sealed class DemoInputsTests
 
         internal DemoFixture()
         {
-            string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+            string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
             foreach (string kind in Kinds)
             {
                 string relative = $"tests/PackageQualification/Infisical.{kind}Demo";
                 Directory.CreateDirectory(Path.Combine(Local.Source, relative));
                 foreach (string path in Directory.GetFiles(Path.Combine(root, relative)))
-                    File.Copy(path, Path.Combine(Local.Source, relative, Path.GetFileName(path)));
+                    File.Copy(sourceFileName: path, destFileName: Path.Combine(Local.Source, relative, Path.GetFileName(path)));
                 string sourceLock = Path.Combine(Local.Source, relative, "packages.lock.json");
                 // Fixture versions are independent of the parent's current local candidate.
                 JsonObject graph = JsonNode.Parse(File.ReadAllBytes(sourceLock))!.AsObject();
@@ -191,10 +191,10 @@ public sealed class DemoInputsTests
                 {
                     if (!entry.Key.StartsWith("SecretKit.", StringComparison.Ordinal)) continue;
                     string previous = entry.Value!["resolved"]!.GetValue<string>();
-                    graph = JsonNode.Parse(graph.ToJsonString().Replace(previous, TestBundle.Version,
+                    graph = JsonNode.Parse(graph.ToJsonString().Replace(oldValue: previous, newValue: TestBundle.Version,
                         StringComparison.Ordinal))!.AsObject();
                 }
-                File.WriteAllText(sourceLock, graph.ToJsonString());
+                File.WriteAllText(path: sourceLock, contents: graph.ToJsonString());
                 _locks.Add(kind, File.ReadAllBytes(sourceLock));
             }
             foreach (string relative in new[]
@@ -206,14 +206,14 @@ public sealed class DemoInputsTests
             })
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(Local.Source, relative))!);
-                File.Copy(Path.Combine(root, relative), Path.Combine(Local.Source, relative));
+                File.Copy(sourceFileName: Path.Combine(root, relative), destFileName: Path.Combine(Local.Source, relative));
             }
-            LocalQualification.Prepare(Local.Source, Local.Packages, Local.Output);
+            LocalQualification.Prepare(Local.Source, originals: Local.Packages, Local.Output);
             Directory.CreateDirectory(Path.Combine(Bundle, "qualification"));
             Directory.CreateDirectory(Path.Combine(Bundle, "originals"));
-            File.Copy(Local.RecordPath, Path.Combine(Bundle, "qualification/local-qualification.json"));
+            File.Copy(sourceFileName: Local.RecordPath, destFileName: Path.Combine(Bundle, "qualification/local-qualification.json"));
             foreach (string path in Directory.GetFiles(Local.Packages))
-                File.Copy(path, Path.Combine(Bundle, "originals", Path.GetFileName(path)));
+                File.Copy(sourceFileName: path, destFileName: Path.Combine(Bundle, "originals", Path.GetFileName(path)));
             var apps = new List<object>();
             foreach (string kind in Kinds)
             {
@@ -258,7 +258,7 @@ public sealed class DemoInputsTests
                     id,
                     sourceLockSha256 = Manifest.Hash(_locks[kind]),
                     lockSha256 = Manifest.Hash(staged),
-                    inputs = inputs.Select(path => new FileDigest(path, Manifest.Hash(
+                    inputs = inputs.Select(path => new FileDigest(File: path, Sha256: Manifest.Hash(
                         File.ReadAllBytes(Path.Combine(Local.Source, path))))).ToArray()
                 });
             }
@@ -287,7 +287,7 @@ public sealed class DemoInputsTests
             string path = Path.Combine(Bundle, "demo-inputs.json");
             JsonObject manifest = JsonNode.Parse(File.ReadAllBytes(path))!.AsObject();
             change(manifest);
-            File.WriteAllText(path, manifest.ToJsonString(Manifest.JsonOptions));
+            File.WriteAllText(path, contents: manifest.ToJsonString(Manifest.JsonOptions));
         }
 
         public void Dispose() => Local.Dispose();

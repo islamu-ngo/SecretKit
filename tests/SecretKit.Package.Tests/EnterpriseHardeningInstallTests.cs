@@ -10,10 +10,10 @@ public sealed class EnterpriseHardeningInstallTests
     [Test]
     public async Task ReleaseFamilyOriginalsExerciseSupplementalManagementAndAzureContracts()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         string cohort = Environment.GetEnvironmentVariable("SECRETKIT_VERIFICATION_COHORT_DIRECTORY") ??
             throw new InvalidOperationException("enterprise-hardening-cohort-missing");
-        VerificationCohortRecord binding = VerificationCohort.Check(root, cohort);
+        VerificationCohortRecord binding = VerificationCohort.Check(source: root, directory: cohort);
         var candidate = PackageCandidate.FromEnvironment(root);
         await Assert.That(candidate.Version).IsEqualTo(binding.Version);
         await Assert.That(Path.GetFullPath(candidate.Directory))
@@ -24,33 +24,33 @@ public sealed class EnterpriseHardeningInstallTests
         await PackageInstallTests.Run(root, ["restore", project, "--configfile", installation.Configuration,
             .. installation.Properties]);
         string assets = Path.Combine(installation.Intermediate, "project.assets.json");
-        candidate.VerifyRestored(assets, installation.Packages);
+        candidate.VerifyRestored(assetsPath: assets, packagesPath: installation.Packages);
         await PackageInstallTests.Run(root, ["build", project, "-c", "Release", "--no-restore",
             "-p:UseSharedCompilation=false", .. installation.Properties]);
         string text = await PackageInstallTests.Run(root,
             [Path.Combine(installation.Binary, "Release/net10.0/SecretKit.PackageConsumer.dll"),
                 "enterprise-hardening", "offline"]);
-        await RecordAsync(text, "seven-package", output, cohort);
-        candidate.VerifyRestored(assets, installation.Packages);
-        _ = VerificationCohort.Check(root, cohort);
+        await RecordAsync(text, mode: "seven-package", output, cohort);
+        candidate.VerifyRestored(assetsPath: assets, packagesPath: installation.Packages);
+        _ = VerificationCohort.Check(source: root, directory: cohort);
     }
 
     internal static async Task ObserveLocalAsync(string root, ConsumerInstallation installation, string mode, string output)
     {
         string cohort = Environment.GetEnvironmentVariable("SECRETKIT_VERIFICATION_COHORT_DIRECTORY") ??
             throw new InvalidOperationException("enterprise-hardening-cohort-missing");
-        _ = VerificationCohort.Check(root, cohort);
+        _ = VerificationCohort.Check(source: root, directory: cohort);
         string text = await PackageInstallTests.Run(root,
             [Path.Combine(installation.Binary, "Release/net10.0/SecretKit.InfisicalConsumer.dll"),
                 "enterprise-hardening", "offline"]);
         await RecordAsync(text, mode, output, cohort);
-        _ = VerificationCohort.Check(root, cohort);
+        _ = VerificationCohort.Check(source: root, directory: cohort);
     }
 
     private static async Task RecordAsync(string text, string mode, string output, string cohort)
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
-        VerificationCohortRecord binding = VerificationCohort.Check(root, cohort);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
+        VerificationCohortRecord binding = VerificationCohort.Check(source: root, directory: cohort);
         string reports = Environment.GetEnvironmentVariable("SECRETKIT_ENTERPRISE_HARDENING_REPORTS") ??
             throw new InvalidOperationException("enterprise-hardening-reports-missing");
         using JsonDocument report = JsonDocument.Parse(text);
@@ -87,7 +87,7 @@ public sealed class EnterpriseHardeningInstallTests
             Environment.GetEnvironmentVariable("SECRETKIT_LOCAL_CANDIDATE_DIRECTORY"),
             Environment.GetEnvironmentVariable("SECRETKIT_INTEGRATION_QUALITY_ORIGINALS"),
             Environment.GetEnvironmentVariable("SECRETKIT_DEMO_CANDIDATE_DIRECTORY")
-        }.OfType<string>().Select(path => Path.GetFullPath(path, root)).ToArray();
+        }.OfType<string>().Select(path => Path.GetFullPath(path, basePath: root)).ToArray();
         await PublishAsync(Path.Combine(reports, mode + ".json"), bytes, producers);
         await PublishAsync(Path.Combine(output, "enterprise-hardening.json"), bytes, producers);
     }
@@ -98,7 +98,7 @@ public sealed class EnterpriseHardeningInstallTests
         path = Path.GetFullPath(path);
         foreach (string producer in producers)
         {
-            string relative = Path.GetRelativePath(producer, path);
+            string relative = Path.GetRelativePath(relativeTo: producer, path);
             if (relative == "." || !Path.IsPathRooted(relative) && relative != ".." &&
                 !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
                 throw new IOException("hardening-report-producer-destination");
@@ -134,7 +134,7 @@ public sealed class EnterpriseHardeningInstallTests
                 _ => throw new ArgumentException("Unknown writer control.")
             };
             if (selection == "existing") await File.WriteAllBytesAsync(path, original);
-            if (selection == "linked") Directory.CreateSymbolicLink(Path.Combine(root, "linked"), producer);
+            if (selection == "linked") Directory.CreateSymbolicLink(path: Path.Combine(root, "linked"), pathToTarget: producer);
             await Assert.That(async () => await PublishAsync(path, "replacement"u8.ToArray(), [producer]))
                 .Throws<IOException>();
             await Assert.That(await File.ReadAllBytesAsync(retained)).IsEquivalentTo(original);

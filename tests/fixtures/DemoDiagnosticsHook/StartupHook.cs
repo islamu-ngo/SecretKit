@@ -21,10 +21,10 @@ public static class StartupHook
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = activity =>
             {
-                foreach (var tag in activity.TagObjects) Record("activity", tag.Value?.ToString());
-                foreach (var item in activity.Baggage) Record("baggage", item.Value);
+                foreach (var tag in activity.TagObjects) Record(surface: "activity", value: tag.Value?.ToString());
+                foreach (var item in activity.Baggage) Record(surface: "baggage", item.Value);
                 foreach (var item in activity.Events)
-                    foreach (var tag in item.Tags) Record("activity-event", tag.Value?.ToString());
+                    foreach (var tag in item.Tags) Record(surface: "activity-event", value: tag.Value?.ToString());
             }
         };
         ActivitySource.AddActivityListener(activities);
@@ -35,15 +35,15 @@ public static class StartupHook
         };
         metrics.SetMeasurementEventCallback<int>((_, _, tags, _) =>
         {
-            foreach (var tag in tags) Record("metric", tag.Value?.ToString());
+            foreach (var tag in tags) Record(surface: "metric", value: tag.Value?.ToString());
         });
         metrics.SetMeasurementEventCallback<long>((_, _, tags, _) =>
         {
-            foreach (var tag in tags) Record("metric", tag.Value?.ToString());
+            foreach (var tag in tags) Record(surface: "metric", value: tag.Value?.ToString());
         });
         metrics.SetMeasurementEventCallback<double>((_, _, tags, _) =>
         {
-            foreach (var tag in tags) Record("metric", tag.Value?.ToString());
+            foreach (var tag in tags) Record(surface: "metric", value: tag.Value?.ToString());
         });
         metrics.Start();
         Observers.Add(metrics);
@@ -60,7 +60,7 @@ public static class StartupHook
         using (var meter = new Meter("SecretKit.Demo.TestObserver"))
             meter.CreateCounter<int>("probe").Add(1, new KeyValuePair<string, object?>("probe", "metric-probe"));
         Trace.WriteLine("trace-probe");
-        Record("ready", "observer-ready");
+        Record(surface: "ready", value: "observer-ready");
     }
 
     private static void Record(string surface, string? value)
@@ -77,7 +77,7 @@ public static class StartupHook
 
     private sealed class CaptureTrace : TraceListener
     {
-        public override void Write(string? message) => Record("trace", message);
-        public override void WriteLine(string? message) => Record("trace", message);
+        public override void Write(string? message) => Record(surface: "trace", value: message);
+        public override void WriteLine(string? message) => Record(surface: "trace", value: message);
     }
 }

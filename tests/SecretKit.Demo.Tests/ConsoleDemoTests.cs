@@ -100,7 +100,7 @@ public sealed class ConsoleDemoTests
         {
             using var body = JsonDocument.Parse(request.Body);
             committed = body.RootElement.GetProperty("secretValue").GetString();
-            return new(200, "", Drop: true);
+            return new(200, "") { Drop = true };
         });
         DemoResult result = await new DemoProcess().ConsoleAsync(Input(server.Origin, "create"), "create");
         using JsonDocument report = JsonDocument.Parse(result.Output);
@@ -138,7 +138,7 @@ public sealed class ConsoleDemoTests
         {
             using var body = JsonDocument.Parse(request.Body);
             committed = body.RootElement.GetProperty("secretValue").GetString();
-            return new(200, "", Hold: true);
+            return new(200, "") { Hold = true };
         });
         DemoResult result = await new DemoProcess().ConsoleAsync(Input(server.Origin, "create"), "create");
         using JsonDocument report = JsonDocument.Parse(result.Output);

@@ -70,7 +70,7 @@ public sealed class AdmissionTests
         string pattern = schema.RootElement.GetProperty("properties").GetProperty("sources")
             .GetProperty("items").GetProperty("properties").GetProperty("file").GetProperty("pattern").GetString()!;
 
-        await Assert.That(Regex.IsMatch(path, pattern, RegexOptions.CultureInvariant,
+        await Assert.That(Regex.IsMatch(input: path, pattern, RegexOptions.CultureInvariant,
             TimeSpan.FromSeconds(1))).IsEqualTo(admitted);
     }
 
@@ -101,7 +101,7 @@ public sealed class AdmissionTests
         using JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root,
             "docs", "internal", "releases", "admission", "admission.schema.json")));
         using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(InventoryPath(provider)));
-        ValidateSchema(document.RootElement, schema.RootElement, schema.RootElement);
+        ValidateSchema(value: document.RootElement, schema: schema.RootElement, root: schema.RootElement);
     }
 
     [Test]
@@ -159,7 +159,7 @@ public sealed class AdmissionTests
         using JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(RepositoryRoot(),
             "docs", "internal", "releases", "admission", "admission.schema.json")));
         using JsonDocument changed = JsonDocument.Parse(document.ToJsonString());
-        await Assert.That(() => ValidateSchema(changed.RootElement, schema.RootElement, schema.RootElement))
+        await Assert.That(() => ValidateSchema(value: changed.RootElement, schema: schema.RootElement, root: schema.RootElement))
             .Throws<InvalidDataException>();
     }
 
@@ -242,9 +242,9 @@ public sealed class AdmissionTests
         JsonElement fileSchema = schema.RootElement.GetProperty("properties").GetProperty("sources")
             .GetProperty("items").GetProperty("properties").GetProperty("file");
         if (valid)
-            ValidateSchema(value.RootElement, fileSchema, schema.RootElement);
+            ValidateSchema(value: value.RootElement, schema: fileSchema, root: schema.RootElement);
         else
-            await Assert.That(() => ValidateSchema(value.RootElement, fileSchema, schema.RootElement))
+            await Assert.That(() => ValidateSchema(value: value.RootElement, schema: fileSchema, root: schema.RootElement))
                 .Throws<InvalidDataException>();
     }
 
@@ -260,7 +260,7 @@ public sealed class AdmissionTests
             string[] path = reference.GetString()!.Split('/');
             if (path.Length != 3 || path[0] != "#" || path[1] != "$defs")
                 throw new InvalidDataException("Unsupported admission schema reference.");
-            ValidateSchema(value, root.GetProperty("$defs").GetProperty(path[2]), root);
+            ValidateSchema(value, schema: root.GetProperty("$defs").GetProperty(path[2]), root);
             return;
         }
         void Require(bool condition)
@@ -268,9 +268,9 @@ public sealed class AdmissionTests
             if (!condition) throw new InvalidDataException("Admission schema mismatch.");
         }
         if (schema.TryGetProperty("const", out JsonElement constant))
-            Require(JsonElement.DeepEquals(value, constant));
+            Require(JsonElement.DeepEquals(element1: value, element2: constant));
         if (schema.TryGetProperty("enum", out JsonElement choices))
-            Require(choices.EnumerateArray().Any(choice => JsonElement.DeepEquals(value, choice)));
+            Require(choices.EnumerateArray().Any(choice => JsonElement.DeepEquals(element1: value, element2: choice)));
         if (schema.TryGetProperty("type", out JsonElement type))
             Require(type.GetString() switch
             {
@@ -290,7 +290,7 @@ public sealed class AdmissionTests
                 foreach (JsonProperty property in properties)
                 {
                     if (expected.TryGetProperty(property.Name, out JsonElement child))
-                        ValidateSchema(property.Value, child, root);
+                        ValidateSchema(property.Value, schema: child, root);
                     else Require(!schema.TryGetProperty("additionalProperties", out JsonElement additional) ||
                         additional.ValueKind != JsonValueKind.False);
                 }
@@ -302,9 +302,9 @@ public sealed class AdmissionTests
             if (schema.TryGetProperty("maxItems", out JsonElement maximum)) Require(items.Length <= maximum.GetInt32());
             if (schema.TryGetProperty("uniqueItems", out JsonElement unique) && unique.GetBoolean())
                 for (int index = 0; index < items.Length; index++)
-                    Require(!items.Take(index).Any(previous => JsonElement.DeepEquals(previous, items[index])));
+                    Require(!items.Take(index).Any(previous => JsonElement.DeepEquals(element1: previous, element2: items[index])));
             if (schema.TryGetProperty("items", out JsonElement itemSchema))
-                foreach (JsonElement item in items) ValidateSchema(item, itemSchema, root);
+                foreach (JsonElement item in items) ValidateSchema(value: item, schema: itemSchema, root);
         }
         if (value.ValueKind == JsonValueKind.String)
         {
@@ -316,12 +316,12 @@ public sealed class AdmissionTests
         }
     }
 
-    private static AdmissionInventory Example() => new(1, "current-admission", "Infisical",
-        "complete-live", [new("src/SecretKit.Infisical/Secrets/InfisicalSecretClient.cs", new string('a', 64)),
-            .. Admission.InfisicalContractInputs.Select(p => new FileDigest(p, new string('a', 64)))],
-        [new("read", "SecretKit.Infisical.InfisicalSecretClient.ReadAsync", ["selected-version"],
-            "implemented-subset", "Selected-authority owned material, not metadata-only visibility.",
-            ["read-effect", "denied-read"], ["owned-environment", "runtime-identity", "observer-identity"])],
+    private static AdmissionInventory Example() => new(1, Kind: "current-admission", Provider: "Infisical",
+        Policy: "complete-live", [new(File: "src/SecretKit.Infisical/Secrets/InfisicalSecretClient.cs", Sha256: new string('a', 64)),
+            .. Admission.InfisicalContractInputs.Select(p => new FileDigest(File: p, Sha256: new string('a', 64)))],
+        [new(Id: "read", Member: "SecretKit.Infisical.InfisicalSecretClient.ReadAsync", ["selected-version"],
+            Contract: "implemented-subset", Effect: "Selected-authority owned material, not metadata-only visibility.",
+            RequiredCases: ["read-effect", "denied-read"], Prerequisites: ["owned-environment", "runtime-identity", "observer-identity"])],
         ["Removed third-party connection/sync catalog; no callable compatibility aliases."]);
 
     [Test]
@@ -368,7 +368,7 @@ public sealed class AdmissionTests
             "duplicate" => inventory with { Operations = [inventory.Operations[0], inventory.Operations[0]] },
             "variant" => inventory with { Operations = [inventory.Operations[0] with { Variants = ["same", "same"] }] },
             "depth" => inventory with { Policy = "offline-only" },
-            "source" => inventory with { Sources = [new("../historical.json", new string('a', 64))] },
+            "source" => inventory with { Sources = [new(File: "../historical.json", Sha256: new string('a', 64))] },
             "missing-effect" => inventory with { Operations = [inventory.Operations[0] with { Effect = "" }] },
             _ => throw new InvalidOperationException()
         };
@@ -408,9 +408,13 @@ public sealed class AdmissionTests
             root = root.Parent;
         if (root is null)
             throw new InvalidOperationException("Repository root unavailable.");
-        string evidence = Path.Combine(root.FullName, "dev", "active", "provider-engineering", "evidence");
-        Directory.CreateDirectory(evidence);
-        await File.WriteAllBytesAsync(Path.Combine(evidence, "compiled-remote-members.json"),
+        // Derived, build-dependent audit dump. Keep it out of task evidence and
+        // tracked docs: artifacts/ is gitignored and is the repo's existing home
+        // for generated output (see .gitignore). Generation stays a test side
+        // effect only for audit convenience; nothing reads this file back.
+        string artifacts = Path.Combine(root.FullName, "artifacts");
+        Directory.CreateDirectory(artifacts);
+        await File.WriteAllBytesAsync(Path.Combine(artifacts, "compiled-remote-members.json"),
             JsonSerializer.SerializeToUtf8Bytes(inventory, Manifest.JsonOptions));
     }
 }
@@ -422,8 +426,8 @@ internal static class AdmissionSourceCoverage
     {
         FileDigest[] inventory = sources.ToArray();
         string[] files = sourceRoots.SelectMany(HandwrittenFiles)
-            .Select(file => Path.GetRelativePath(root, file).Replace('\\', '/')).Concat(additionalFiles ?? []).ToArray();
-        Manifest.ExactSet(inventory.Select(source => source.File), files, "admission-source-coverage");
+            .Select(file => Path.GetRelativePath(relativeTo: root, path: file).Replace(oldChar: '\\', newChar: '/')).Concat(additionalFiles ?? []).ToArray();
+        Manifest.ExactSet(actual: inventory.Select(source => source.File), expected: files, "admission-source-coverage");
         foreach (FileDigest source in inventory)
             if (source.Sha256 != Manifest.Hash(File.ReadAllBytes(Path.Combine(root, source.File))))
                 throw new InvalidDataException("Admission source digest mismatch.");
@@ -431,7 +435,7 @@ internal static class AdmissionSourceCoverage
 
     private static IEnumerable<string> HandwrittenFiles(string directory)
     {
-        foreach (string file in Directory.EnumerateFiles(directory, "*.cs"))
+        foreach (string file in Directory.EnumerateFiles(path: directory, searchPattern: "*.cs"))
             yield return file;
         foreach (string child in Directory.EnumerateDirectories(directory))
         {

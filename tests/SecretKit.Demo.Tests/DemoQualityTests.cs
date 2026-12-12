@@ -12,15 +12,15 @@ public sealed class DemoQualityTests
     [Arguments("aot")]
     public async Task SelectedConsoleProfileRecordsPublishAndRunObservations(string profile)
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         string version = Environment.GetEnvironmentVariable("SECRETKIT_DEMO_CANDIDATE_VERSION") ??
             throw new InvalidOperationException("Select exact demo version.");
         LocalPackageCandidate candidate = LocalPackageCandidate.Select(
-            Environment.GetEnvironmentVariable("SECRETKIT_DEMO_CANDIDATE_DIRECTORY") ??
+            directory: Environment.GetEnvironmentVariable("SECRETKIT_DEMO_CANDIDATE_DIRECTORY") ??
                 throw new InvalidOperationException("Select exact demo originals."), version);
         string run = Path.Combine(root, "artifacts/runtime-adoption-hardening/quality",
             profile + "-" + Guid.NewGuid().ToString("N"));
-        ConsumerInstallation installation = candidate.PrepareConsumer(run, "minimal");
+        ConsumerInstallation installation = candidate.PrepareConsumer(output: run, mode: "minimal");
         string app = Path.Combine(run, "app");
         string shared = Path.Combine(run, "Infisical.Demos");
         Directory.CreateDirectory(app);
@@ -40,7 +40,7 @@ public sealed class DemoQualityTests
             "tests/PackageQualification/Infisical.Demos/DemoOutput.cs"
         ];
         foreach (string source in sources)
-            File.Copy(Path.Combine(root, source), Path.Combine(
+            File.Copy(sourceFileName: Path.Combine(root, source), destFileName: Path.Combine(
                 source.Contains("Infisical.Demos/", StringComparison.Ordinal) ? shared : app, Path.GetFileName(source)));
         var sourceBindings = sources.Select(path => new
         {
@@ -67,8 +67,8 @@ public sealed class DemoQualityTests
             commands.Add(new { arguments = lockedRestore, result = locked });
             if (locked.ExitCode != 0)
                 throw new InvalidOperationException("Isolated locked profile restore failed: " + locked.Output + locked.Error);
-            candidate.VerifyRestored(Path.Combine(installation.Intermediate, "project.assets.json"),
-                installation.Packages, "minimal");
+            candidate.VerifyRestored(assetsPath: Path.Combine(installation.Intermediate, "project.assets.json"),
+                cache: installation.Packages, mode: "minimal");
             string[] publish = ["publish", project, "-c", "Release", "--no-restore",
                 "--self-contained", "true", "-o", Path.Combine(run, "published"), .. properties];
             published = await CaptureAsync(app, publish);
@@ -118,7 +118,7 @@ public sealed class DemoQualityTests
             generatedProfileLockSha256 = Hash(Path.Combine(app, "packages.lock.json"))
         };
         string report = Path.Combine(run, "compatibility.json");
-        await File.WriteAllTextAsync(report, JsonSerializer.Serialize(record));
+        await File.WriteAllTextAsync(path: report, contents: JsonSerializer.Serialize(record));
         using var saved = JsonDocument.Parse(await File.ReadAllTextAsync(report));
         JsonElement result = saved.RootElement;
         await Assert.That(result.GetProperty("observational").GetBoolean()).IsTrue();
@@ -135,14 +135,14 @@ public sealed class DemoQualityTests
     [Test]
     public async Task FixedWorkloadMeasuresRealCollectionsExportsLeasesAndRetirement()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         string selected = Environment.GetEnvironmentVariable("SECRETKIT_DEMO_CANDIDATE_DIRECTORY") ??
             throw new InvalidOperationException("Select exact demo originals.");
         string version = Environment.GetEnvironmentVariable("SECRETKIT_DEMO_CANDIDATE_VERSION") ??
             throw new InvalidOperationException("Select exact demo version.");
-        LocalPackageCandidate candidate = LocalPackageCandidate.Select(selected, version);
+        LocalPackageCandidate candidate = LocalPackageCandidate.Select(directory: selected, version);
         string run = Path.Combine(root, "artifacts/runtime-adoption-hardening/quality", Guid.NewGuid().ToString("N"));
-        ConsumerInstallation installation = candidate.PrepareConsumer(run, "configuration");
+        ConsumerInstallation installation = candidate.PrepareConsumer(output: run, mode: "configuration");
         string app = Path.Combine(run, "app");
         Directory.CreateDirectory(app);
         string[] sources =
@@ -151,9 +151,9 @@ public sealed class DemoQualityTests
             "samples/RuntimeConfiguration/IRuntimeIntegrationClient.cs"
         ];
         foreach (string source in sources)
-            File.Copy(Path.Combine(root, source), Path.Combine(app, Path.GetFileName(source)));
+            File.Copy(sourceFileName: Path.Combine(root, source), destFileName: Path.Combine(app, Path.GetFileName(source)));
         string project = Path.Combine(app, "Measurements.csproj");
-        await File.WriteAllTextAsync(project, $"""
+        await File.WriteAllTextAsync(path: project, contents: $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
                 <OutputType>Exe</OutputType>
@@ -173,14 +173,14 @@ public sealed class DemoQualityTests
               </ItemGroup>
             </Project>
             """);
-        await File.WriteAllTextAsync(Path.Combine(app, "Program.cs"),
-            "Console.WriteLine(await SecretKit.Samples.Infisical.Measurements.RunAsync());\n");
+        await File.WriteAllTextAsync(path: Path.Combine(app, "Program.cs"),
+            contents: "Console.WriteLine(await SecretKit.Samples.Infisical.Measurements.RunAsync());\n");
         await CommandAsync(app, ["restore", project, "--configfile", installation.Configuration,
             .. installation.Properties]);
         await CommandAsync(app, ["restore", project, "--locked-mode", "--configfile", installation.Configuration,
             .. installation.Properties]);
-        candidate.VerifyRestored(Path.Combine(installation.Intermediate, "project.assets.json"),
-            installation.Packages, "configuration");
+        candidate.VerifyRestored(assetsPath: Path.Combine(installation.Intermediate, "project.assets.json"),
+            cache: installation.Packages, mode: "configuration");
         await CommandAsync(app, ["build", project, "-c", "Release", "--no-restore", .. installation.Properties]);
         string output = await CommandAsync(app, [Path.Combine(installation.Binary, "Release/net10.0/Measurements.dll")]);
         using JsonDocument measured = JsonDocument.Parse(output);
@@ -226,7 +226,7 @@ public sealed class DemoQualityTests
             }).ToArray(),
             sources = sources.Select(path => new { path, sha256 = Hash(Path.Combine(app, Path.GetFileName(path))) }).ToArray()
         };
-        await File.WriteAllTextAsync(Path.Combine(run, "measurements.json"), JsonSerializer.Serialize(record));
+        await File.WriteAllTextAsync(path: Path.Combine(run, "measurements.json"), contents: JsonSerializer.Serialize(record));
         Console.WriteLine("P6 measurement record: " + Path.Combine(run, "measurements.json"));
     }
 
@@ -272,7 +272,7 @@ public sealed class DemoQualityTests
             await process.WaitForExitAsync(deadline.Token);
             string text = await output;
             string diagnostics = await error;
-            return new(process.ExitCode, text, diagnostics);
+            return new(process.ExitCode, Output: text, Error: diagnostics);
         }
         finally
         {

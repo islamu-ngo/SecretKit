@@ -38,8 +38,8 @@ public sealed class WorkflowDocumentTests
         JsonElement jsonTree = Parse(json);
         using var expected = JsonDocument.Parse(json);
 
-        await Assert.That(JsonElement.DeepEquals(yamlTree, expected.RootElement)).IsTrue();
-        await Assert.That(JsonElement.DeepEquals(yamlTree, jsonTree)).IsTrue();
+        await Assert.That(JsonElement.DeepEquals(element1: yamlTree, element2: expected.RootElement)).IsTrue();
+        await Assert.That(JsonElement.DeepEquals(element1: yamlTree, element2: jsonTree)).IsTrue();
     }
 
     [Test]

@@ -29,8 +29,8 @@ public sealed class PackageCandidate
     public string Version { get; }
 
     public static PackageCandidate FromEnvironment(string root) => Select(root,
-        Environment.GetEnvironmentVariable("SECRETKIT_CANDIDATE_VERSION"),
-        Environment.GetEnvironmentVariable("SECRETKIT_CANDIDATE_DIRECTORY"));
+        version: Environment.GetEnvironmentVariable("SECRETKIT_CANDIDATE_VERSION"),
+        directory: Environment.GetEnvironmentVariable("SECRETKIT_CANDIDATE_DIRECTORY"));
 
     public static PackageCandidate Select(string root, string? version = null, string? directory = null)
     {
@@ -39,10 +39,10 @@ public sealed class PackageCandidate
             if (version is not null) RequireVersion(version);
             directory ??= Path.Combine(root, "artifacts", "packages");
             RequirePath(directory);
-            string source = Path.GetFullPath(directory, root);
+            string source = Path.GetFullPath(path: directory, basePath: root);
             if (!System.IO.Directory.Exists(source)) throw Failure();
             // Ordinary pack also emits symbols; only the original installation archives form this family.
-            string[] paths = System.IO.Directory.EnumerateFiles(source, "*.nupkg").Take(PackageIds.Length + 1).ToArray();
+            string[] paths = System.IO.Directory.EnumerateFiles(path: source, searchPattern: "*.nupkg").Take(PackageIds.Length + 1).ToArray();
             if (paths.Length != PackageIds.Length) throw Failure();
             var hashes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
             foreach (string path in paths)
@@ -73,7 +73,7 @@ public sealed class PackageCandidate
                 hashes.Add(id, SHA256.HashData(original));
             }
             if (version is null || PackageIds.Any(id => !hashes.ContainsKey(id))) throw Failure();
-            return new PackageCandidate(source, version, hashes);
+            return new PackageCandidate(directory: source, version, hashes);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or XmlException)
         {
@@ -104,14 +104,21 @@ public sealed class PackageCandidate
                     new XElement("package", new XAttribute("pattern", "SecretKit.*"))),
                 new XElement("packageSource", new XAttribute("key", "nuget.org"),
                     new XElement("package", new XAttribute("pattern", "*")))))).Save(configuration);
-        return new ConsumerInstallation(configuration, packages, intermediate, binary,
-        [
-            $"-p:SecretKitCandidateVersion={Version}",
-            $"-p:RestorePackagesPath={packages}",
-            $"-p:BaseIntermediateOutputPath={intermediate}",
-            $"-p:MSBuildProjectExtensionsPath={intermediate}",
-            $"-p:BaseOutputPath={binary}"
-        ]);
+        return new ConsumerInstallation
+        {
+            Configuration = configuration,
+            Packages = packages,
+            Intermediate = intermediate,
+            Binary = binary,
+            Properties =
+            [
+                $"-p:SecretKitCandidateVersion={Version}",
+                $"-p:RestorePackagesPath={packages}",
+                $"-p:BaseIntermediateOutputPath={intermediate}",
+                $"-p:MSBuildProjectExtensionsPath={intermediate}",
+                $"-p:BaseOutputPath={binary}"
+            ]
+        };
     }
 
     public void VerifyRestored(string assetsPath, string packagesPath) =>
@@ -154,8 +161,8 @@ public sealed class PackageCandidate
     private static void RequireVersion(string version)
     {
         // NuGet-normalized three-part SemVer, without metadata or MSBuild delimiters.
-        if (version.Length is 0 or > 100 || !Regex.IsMatch(version,
-            @"\A(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?\z",
+        if (version.Length is 0 or > 100 || !Regex.IsMatch(input: version,
+            pattern: @"\A(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?\z",
             RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)) throw Failure();
         int separator = version.IndexOf('-');
         if (separator >= 0 && version[(separator + 1)..].Split('.').Any(identifier =>
@@ -172,5 +179,11 @@ public sealed class PackageCandidate
         new("Candidate package verification failed; protected diagnostics withheld.");
 }
 
-public sealed record ConsumerInstallation(string Configuration, string Packages, string Intermediate,
-    string Binary, string[] Properties);
+public sealed record ConsumerInstallation
+{
+    public required string Configuration { get; init; }
+    public required string Packages { get; init; }
+    public required string Intermediate { get; init; }
+    public required string Binary { get; init; }
+    public required string[] Properties { get; init; }
+}

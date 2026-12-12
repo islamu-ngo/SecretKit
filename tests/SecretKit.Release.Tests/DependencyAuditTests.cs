@@ -23,7 +23,7 @@ public sealed class DependencyAuditTests
             string intermediate = Path.Combine(directory, "isolated-obj");
             string reports = Path.Combine(directory, "graphs");
             Directory.CreateDirectory(intermediate);
-            File.WriteAllText(project, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+            File.WriteAllText(path: project, contents: "<Project Sdk=\"Microsoft.NET.Sdk\" />");
             string assetsPath = Path.Combine(intermediate, "project.assets.json");
             var libraries = new Dictionary<string, object>
             {
@@ -52,7 +52,7 @@ public sealed class DependencyAuditTests
             });
             File.WriteAllBytes(assetsPath, bytes);
             using var assets = JsonDocument.Parse(bytes);
-            Environment.SetEnvironmentVariable("SECRETKIT_DEPENDENCY_AUDIT_GRAPHS", reports);
+            Environment.SetEnvironmentVariable(variable: "SECRETKIT_DEPENDENCY_AUDIT_GRAPHS", value: reports);
             foreach (string missing in new[] { "SecretKit.Extensions.Hosting/0.2.0", "SecretKit.Extensions.Hosting.Infisical/0.2.0" })
             {
                 JsonNode incomplete = JsonNode.Parse(bytes)!;
@@ -74,7 +74,7 @@ public sealed class DependencyAuditTests
             await Assert.That(graph.Files.Single(file => file.File == assetsPath).Sha256).IsEqualTo(Manifest.Hash(bytes));
             if (substitute)
             {
-                File.AppendAllText(project, "<!-- substituted -->");
+                File.AppendAllText(path: project, contents: "<!-- substituted -->");
                 await Assert.That(() => DependencyAudit.RecordInstalledGraph(assetsPath, assets.RootElement))
                     .Throws<ReleaseException>();
             }
@@ -83,7 +83,7 @@ public sealed class DependencyAuditTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("SECRETKIT_DEPENDENCY_AUDIT_GRAPHS", previous);
+            Environment.SetEnvironmentVariable(variable: "SECRETKIT_DEPENDENCY_AUDIT_GRAPHS", value: previous);
             Directory.Delete(directory, recursive: true);
         }
     }
@@ -107,17 +107,17 @@ public sealed class DependencyAuditTests
             foreach (string name in new[] { "first.json", "second.json" })
             {
                 string assets = Path.Combine(directory, name + ".assets");
-                File.WriteAllText(assets, "{}");
+                File.WriteAllText(path: assets, contents: "{}");
                 byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new InstalledAuditGraph(
-                    Path.Combine(directory, "consumer.csproj"), assets, Path.Combine(directory, "packages"),
-                    "0.2.0", "minimal", [new(assets, Manifest.Hash(File.ReadAllBytes(assets)))]), Manifest.JsonOptions);
+                    Project: Path.Combine(directory, "consumer.csproj"), assets, Packages: Path.Combine(directory, "packages"),
+                    Version: "0.2.0", Mode: "minimal", [new(File: assets, Sha256: Manifest.Hash(File.ReadAllBytes(assets)))]), Manifest.JsonOptions);
                 File.WriteAllBytes(Path.Combine(graphs, name), bytes);
                 File.WriteAllBytes(Path.Combine(installations, name),
-                    JsonSerializer.SerializeToUtf8Bytes(new FileDigest(name, Manifest.Hash(bytes)), Manifest.JsonOptions));
+                    JsonSerializer.SerializeToUtf8Bytes(new FileDigest(File: name, Sha256: Manifest.Hash(bytes)), Manifest.JsonOptions));
             }
             string cohort = new('a', 64);
-            DependencyAudit.SealInstalledGraphs(directory, cohort, "linux-x64");
-            await Assert.That(DependencyAudit.ValidateInstalledInventory(directory, cohort, "linux-x64").Length).IsEqualTo(2);
+            DependencyAudit.SealInstalledGraphs(observations: directory, cohortSha256: cohort, platform: "linux-x64");
+            await Assert.That(DependencyAudit.ValidateInstalledInventory(observations: directory, cohortSha256: cohort, platform: "linux-x64").Length).IsEqualTo(2);
             switch (defect)
             {
                 case "graph": File.Delete(Path.Combine(graphs, "first.json")); break;
@@ -126,10 +126,10 @@ public sealed class DependencyAuditTests
                     File.Delete(Path.Combine(graphs, "first.json"));
                     File.Delete(Path.Combine(installations, "first.json"));
                     break;
-                case "content": File.AppendAllText(Path.Combine(graphs, "first.json"), " "); break;
-                case "extra-graph": File.WriteAllText(Path.Combine(graphs, "extra.json"), "{}"); break;
+                case "content": File.AppendAllText(path: Path.Combine(graphs, "first.json"), contents: " "); break;
+                case "extra-graph": File.WriteAllText(path: Path.Combine(graphs, "extra.json"), contents: "{}"); break;
             }
-            await Assert.That(() => DependencyAudit.ValidateInstalledInventory(directory, cohort, "linux-x64"))
+            await Assert.That(() => DependencyAudit.ValidateInstalledInventory(observations: directory, cohortSha256: cohort, platform: "linux-x64"))
                 .Throws<ReleaseException>();
         }
         finally { Directory.Delete(directory, recursive: true); }
@@ -146,16 +146,16 @@ public sealed class DependencyAuditTests
         try
         {
             string assets = Path.Combine(directory, "project.assets.json");
-            File.WriteAllText(assets, "{}");
+            File.WriteAllText(path: assets, contents: "{}");
             byte[] graph = JsonSerializer.SerializeToUtf8Bytes(new InstalledAuditGraph(
-                Path.Combine(directory, "consumer.csproj"), assets, Path.Combine(directory, "packages"),
-                "0.2.0", "minimal", [new(assets, Manifest.Hash(File.ReadAllBytes(assets)))]), Manifest.JsonOptions);
+                Project: Path.Combine(directory, "consumer.csproj"), assets, Packages: Path.Combine(directory, "packages"),
+                Version: "0.2.0", Mode: "minimal", [new(File: assets, Sha256: Manifest.Hash(File.ReadAllBytes(assets)))]), Manifest.JsonOptions);
             File.WriteAllBytes(Path.Combine(graphs, "graph.json"), graph);
             File.WriteAllBytes(Path.Combine(receipts, "graph.json"),
-                JsonSerializer.SerializeToUtf8Bytes(new FileDigest("graph.json", Manifest.Hash(graph)), Manifest.JsonOptions));
+                JsonSerializer.SerializeToUtf8Bytes(new FileDigest(File: "graph.json", Sha256: Manifest.Hash(graph)), Manifest.JsonOptions));
             File.Delete(assets);
 
-            await Assert.That(() => DependencyAudit.SealInstalledGraphs(directory, new string('a', 64), "linux-x64"))
+            await Assert.That(() => DependencyAudit.SealInstalledGraphs(observations: directory, cohortSha256: new string('a', 64), platform: "linux-x64"))
                 .Throws<ReleaseException>();
             await Assert.That(File.Exists(Path.Combine(directory, "installed-graphs.json"))).IsFalse();
         }
@@ -181,7 +181,7 @@ public sealed class DependencyAuditTests
     public async Task NativeExitZeroDoesNotClearDirectOrTransitiveAdvisories(bool transitive)
     {
         var fixture = new Fixture();
-        fixture.Vulnerable("first.csproj", "First.Package", transitive);
+        fixture.Vulnerable(project: "first.csproj", package: "First.Package", transitive);
         var result = fixture.Evaluate();
         await Assert.That(result.Cleared).IsFalse();
         await Assert.That(result.Findings.Length).IsEqualTo(1);
@@ -207,7 +207,7 @@ public sealed class DependencyAuditTests
     public async Task IncompleteOrUntrustedReportNeverClears(string defect)
     {
         var fixture = new Fixture();
-        fixture.Vulnerable("first.csproj", "First.Package");
+        fixture.Vulnerable(project: "first.csproj", package: "First.Package");
         JsonArray projects = fixture.Report["projects"]!.AsArray();
         JsonObject first = projects[0]!.AsObject();
         JsonObject framework = first["frameworks"]![0]!.AsObject();
@@ -263,7 +263,7 @@ public sealed class DependencyAuditTests
     public async Task ExceptionsMustBeOwnedCurrentAndExact(string defect)
     {
         var fixture = new Fixture();
-        if (defect != "unused") fixture.Vulnerable("first.csproj", "First.Package");
+        if (defect != "unused") fixture.Vulnerable(project: "first.csproj", package: "First.Package");
         JsonObject exception = fixture.Exception();
         switch (defect)
         {
@@ -286,8 +286,8 @@ public sealed class DependencyAuditTests
     public async Task ExactRiskRecordNeverWaivesVulnerableReportOrSharedAdvisory()
     {
         var fixture = new Fixture();
-        fixture.Vulnerable("first.csproj", "First.Package");
-        fixture.Vulnerable("second.csproj", "Second.Package", true);
+        fixture.Vulnerable(project: "first.csproj", package: "First.Package");
+        fixture.Vulnerable(project: "second.csproj", package: "Second.Package", transitive: true);
         fixture.Exception();
         var result = fixture.Evaluate();
         await Assert.That(result.Cleared).IsFalse();
@@ -303,7 +303,7 @@ public sealed class DependencyAuditTests
     public async Task ExactRiskRecordCannotTurnNativeFailureIntoClearance(string stage)
     {
         var fixture = new Fixture();
-        fixture.Vulnerable("first.csproj", "First.Package");
+        fixture.Vulnerable(project: "first.csproj", package: "First.Package");
         fixture.Exception();
         var result = fixture.Evaluate(restoreExit: stage == "restore" ? 1 : 0,
             graphExit: stage == "graph" ? 1 : 0, reportExit: stage == "report" ? 1 : 0);
@@ -372,8 +372,8 @@ public sealed class DependencyAuditTests
             return value;
         }
         internal DependencyAuditDecision Evaluate(byte[]? report = null, int restoreExit = 0, int graphExit = 0, int reportExit = 0) =>
-            DependencyAudit.Evaluate(report ?? Bytes(Report), Bytes(Graph), Bytes(Registry),
-                ["first.csproj", "second.csproj"], [Source], restoreExit, graphExit, reportExit, Now);
+            DependencyAudit.Evaluate(report: report ?? Bytes(Report), graph: Bytes(Graph), registry: Bytes(Registry),
+                projects: ["first.csproj", "second.csproj"], auditSources: [Source], restoreExit, graphExit, reportExit, Now);
         private static byte[] Bytes(JsonNode node) => Encoding.UTF8.GetBytes(node.ToJsonString());
     }
 }

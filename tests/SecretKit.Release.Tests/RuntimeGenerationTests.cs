@@ -27,7 +27,7 @@ public sealed class RuntimeGenerationTests
             {"projectId":"11111111-1111-4111-8111-111111111111","environment":"dev"
             """ + (supplied ? ""","skipMultilineEncoding":false}""" : "}");
 
-        object value = Deserialize("UpdateSecretV4Input", json, context);
+        object value = Deserialize(name: "UpdateSecretV4Input", json, context);
 
         await Assert.That(value.GetType().GetProperty("HasSkipMultilineEncoding",
             BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(value)).IsEqualTo(supplied);
@@ -46,7 +46,7 @@ public sealed class RuntimeGenerationTests
             {"projectId":"11111111-1111-4111-8111-111111111111","environment":"dev",
             """ + "\"" + field + "\":null}";
 
-        await Assert.That(() => Deserialize("UpdateSecretV4Input", json, context)).Throws<JsonException>();
+        await Assert.That(() => Deserialize(name: "UpdateSecretV4Input", json, context)).Throws<JsonException>();
     }
 
     [Test]
@@ -56,11 +56,11 @@ public sealed class RuntimeGenerationTests
         options.Converters.Add(new RejectStringConverter());
         var context = RuntimeContext(options);
 
-        object acknowledgement = Deserialize("RevokeIdentityAccessTokenResult",
-            """{"message":"synthetic-response-canary"}""", context);
+        object acknowledgement = Deserialize(name: "RevokeIdentityAccessTokenResult",
+            json: """{"message":"synthetic-response-canary"}""", context);
 
         await Assert.That(acknowledgement).IsNotNull();
-        await Assert.That(() => Deserialize("RevokeIdentityAccessTokenResult", """{"message":null}""", context))
+        await Assert.That(() => Deserialize(name: "RevokeIdentityAccessTokenResult", json: """{"message":null}""", context))
             .Throws<JsonException>();
     }
 
@@ -72,9 +72,9 @@ public sealed class RuntimeGenerationTests
         const string required = """
             {"projectId":"11111111-1111-4111-8111-111111111111","environment":"dev"}
             """;
-        object absent = Deserialize("UpdateSecretV4Input", required, context);
-        object clearing = Deserialize("UpdateSecretV4Input",
-            required.TrimEnd()[..^1] + ""","secretReminderNote":null}""", context);
+        object absent = Deserialize(name: "UpdateSecretV4Input", json: required, context);
+        object clearing = Deserialize(name: "UpdateSecretV4Input",
+            json: required.TrimEnd()[..^1] + ""","secretReminderNote":null}""", context);
         using var absentJson = JsonDocument.Parse(JsonSerializer.Serialize(absent, context.GetTypeInfo(absent.GetType())!));
         using var clearingJson = JsonDocument.Parse(JsonSerializer.Serialize(clearing, context.GetTypeInfo(clearing.GetType())!));
 
@@ -94,7 +94,7 @@ public sealed class RuntimeGenerationTests
         string item = clear ? """{"secretKey":"key","secretReminderNote":null}""" : """{"secretKey":"key"}""";
         string json = """{"projectId":"11111111-1111-4111-8111-111111111111","environment":"dev","secrets":[""" +
             item + "]}";
-        object input = Deserialize("UpdateManySecretsV4Input", json, context);
+        object input = Deserialize(name: "UpdateManySecretsV4Input", json, context);
         using var encoded = JsonDocument.Parse(JsonSerializer.Serialize(input, context.GetTypeInfo(input.GetType())!));
         JsonElement result = encoded.RootElement.GetProperty("secrets")[0];
 
@@ -108,7 +108,7 @@ public sealed class RuntimeGenerationTests
     {
         using var custody = MaterialScope(out var options);
         var context = RuntimeContext(options);
-        object input = Deserialize("UpdateSecretV4Input", """
+        object input = Deserialize(name: "UpdateSecretV4Input", json: """
             {"projectId":"11111111-1111-4111-8111-111111111111","environment":"dev",
              "secretReminderNote":"synthetic","secretReminderRepeatDays":0}
             """, context);
@@ -157,7 +157,7 @@ public sealed class RuntimeGenerationTests
                 foreach (var parameter in parameters.Where(p => p.GetProperty("in").GetString() == "path"))
                 {
                     string field = parameter.GetProperty("name").GetString()!;
-                    route = route.Replace("{" + field + "}", EncodedCoordinate + field, StringComparison.Ordinal);
+                    route = route.Replace(oldValue: "{" + field + "}", newValue: EncodedCoordinate + field, StringComparison.Ordinal);
                     arguments.Add(Coordinate + field);
                 }
                 var query = new List<string>();
@@ -188,7 +188,7 @@ public sealed class RuntimeGenerationTests
         using var custody = MaterialScope(out var options);
         var context = UnionContext(options);
 
-        object union = Deserialize(DynamicProvider, OpenRouter, context);
+        object union = Deserialize(name: DynamicProvider, json: OpenRouter, context);
         object provider = union.GetType().GetProperty("Variant30", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(union)!;
         object inputs = provider.GetType().GetProperty("Inputs")!.GetValue(provider)!;
@@ -211,7 +211,7 @@ public sealed class RuntimeGenerationTests
         using var custody = MaterialScope(out var options);
         var context = UnionContext(options);
 
-        await Assert.That(() => Deserialize(DynamicProvider, json, context)).Throws<JsonException>();
+        await Assert.That(() => Deserialize(name: DynamicProvider, json, context)).Throws<JsonException>();
     }
 
     [Test]
@@ -224,12 +224,12 @@ public sealed class RuntimeGenerationTests
             """;
 
         using var document = JsonDocument.Parse(json);
-        var value = Deserialize("WireOpenValue", json, context);
+        var value = Deserialize(name: "WireOpenValue", json, context);
         var structured = (JsonElement)value.GetType().GetProperty("Value", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(value)!;
 
-        await Assert.That(JsonElement.DeepEquals(structured, document.RootElement)).IsTrue();
-        await Assert.That(() => Deserialize("WireOpenValue", """{"nested":{"x":1,"x":2}}""", context))
+        await Assert.That(JsonElement.DeepEquals(element1: structured, element2: document.RootElement)).IsTrue();
+        await Assert.That(() => Deserialize(name: "WireOpenValue", json: """{"nested":{"x":1,"x":2}}""", context))
             .Throws<JsonException>();
     }
 

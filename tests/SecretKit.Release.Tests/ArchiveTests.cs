@@ -29,19 +29,19 @@ public sealed class ArchiveTests
 
         if (root is null) throw new InvalidOperationException("Candidate repository missing.");
         string directory = Path.GetFullPath(
-            Environment.GetEnvironmentVariable("SECRETKIT_CANDIDATE_DIRECTORY") ??
-            Path.Combine("artifacts", "packages"), root.FullName);
+            path: Environment.GetEnvironmentVariable("SECRETKIT_CANDIDATE_DIRECTORY") ??
+            Path.Combine("artifacts", "packages"), basePath: root.FullName);
         string? version = Environment.GetEnvironmentVariable("SECRETKIT_CANDIDATE_VERSION");
         // Native pack includes symbols beside the originals. Never choose another
         // directory, a latest version, or a subset of an ambiguous original family.
-        string[] paths = Directory.EnumerateFiles(directory, "*.nupkg").Take(ids.Length + 1).ToArray();
+        string[] paths = Directory.EnumerateFiles(path: directory, searchPattern: "*.nupkg").Take(ids.Length + 1).ToArray();
         await Assert.That(paths.Length).IsEqualTo(ids.Length);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         string? source = null;
         byte[] notices = await File.ReadAllBytesAsync(Path.Combine(root.FullName, "THIRD-PARTY-NOTICES.md"));
         foreach (string path in paths)
         {
-            byte[] original = Manifest.ReadFile(directory, Path.GetFileName(path), PackageArchive.MaximumBytes);
+            byte[] original = Manifest.ReadFile(directory, name: Path.GetFileName(path), PackageArchive.MaximumBytes);
             ArchiveContent archive = PackageArchive.Read(original);
             await Assert.That(archive.HasSignature).IsFalse();
             await Assert.That(archive.Original.SequenceEqual(original)).IsTrue();
@@ -65,8 +65,8 @@ public sealed class ArchiveTests
             string declaredVersion = metadata.Elements(ns + "version").Single().Value;
             await Assert.That(ids.Contains(id, StringComparer.Ordinal) && seen.Add(id)).IsTrue();
             await Assert.That(manifests[0]).IsEqualTo(id + ".nuspec");
-            await Assert.That(Regex.IsMatch(declaredVersion,
-                @"\A(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[a-z][a-z0-9-]*(\.(0|[1-9][0-9]{0,8}|[a-z][a-z0-9-]*))*)?\z",
+            await Assert.That(Regex.IsMatch(input: declaredVersion,
+                pattern: @"\A(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[a-z][a-z0-9-]*(\.(0|[1-9][0-9]{0,8}|[a-z][a-z0-9-]*))*)?\z",
                 RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)).IsTrue();
             version ??= declaredVersion;
             await Assert.That(declaredVersion).IsEqualTo(version);
@@ -88,7 +88,7 @@ public sealed class ArchiveTests
             await Assert.That(archive.Files["README.md"].Length > 0).IsTrue();
             await Assert.That(archive.Files["THIRD-PARTY-NOTICES.md"].SequenceEqual(notices)).IsTrue();
             await Assert.That(archive.Files.ContainsKey($"lib/net10.0/{id}.dll")).IsTrue();
-            SbomManifest.Verify(archive, id, declaredVersion);
+            SbomManifest.Verify(archive, id, version: declaredVersion);
         }
 
         await Assert.That(seen.SetEquals(ids)).IsTrue();
@@ -261,7 +261,7 @@ public sealed class ArchiveTests
     }
 
     public static byte[] Zip(params (string Name, string Content)[] entries) =>
-        ZipAt(new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero), entries);
+        ZipAt(new DateTimeOffset(year: 2020, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero), entries);
 
     public static byte[] ZipWithSbom(string id, string version, (string Name, string Content)[] entries,
         params (string Name, string Version)[] dependencies)
@@ -269,7 +269,7 @@ public sealed class ArchiveTests
         byte[] json = CreateSpdxJson(id, version, entries, dependencies);
         string digest = Manifest.Hash(json);
         return ZipAt(
-            new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(year: 2020, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero),
             [
                 .. entries.Select(e => (e.Name, Encoding.UTF8.GetBytes(e.Content))),
                 (SbomManifest.ManifestPath, json),

@@ -46,7 +46,7 @@ public sealed class DemoDiagnosticsTests
                 })
         };
         await Assert.That(result.ExitCode).IsEqualTo(status == 200 ? 0 : 4);
-        await AssertCaptureAsync(capture, result.Output + result.Error + http, canary, provider.Origin);
+        await AssertCaptureAsync(path: capture, output: result.Output + result.Error + http, canary, provider.Origin);
     }
 
     [Test]
@@ -66,7 +66,7 @@ public sealed class DemoDiagnosticsTests
             _ => await driver.WebAsync(() => input + "\n", ["serve"])
         };
         await Assert.That(result.ExitCode).IsEqualTo(2);
-        await AssertCaptureAsync(capture, result.Output + result.Error, canary);
+        await AssertCaptureAsync(path: capture, output: result.Output + result.Error, canary);
     }
 
     private static async Task AssertCaptureAsync(string path, string output, string canary, Uri? origin = null)
@@ -91,7 +91,7 @@ public sealed class DemoDiagnosticsTests
 
     private static string CapturePath()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         string directory = Path.Combine(root, "artifacts/runtime-adoption-hardening/diagnostic-captures");
         Directory.CreateDirectory(directory);
         return Path.Combine(directory, Guid.NewGuid().ToString("N") + ".jsonl");

@@ -7,35 +7,88 @@ namespace SecretKit.Release.Tests;
 
 public sealed class NativeObservationReportTests
 {
-    private static readonly DateTimeOffset Started = new(2026, 10, 12, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Started = new(year: 2026, month: 10, day: 12, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
     private static readonly DateTimeOffset Completed = Started.AddMinutes(1);
 
     private static (NativeRunRequest Request, NativeReportContext Context, NativeRunResult Result,
         InstallationObservation Installation) Fixture()
     {
-        var selected = new NativeProviderScope("owned", "AzureKeyVault", "owned-deployment", "selected-api",
-            "runtime", "observer", "setup", "denied", "administrative");
-        var definition = new NativeCaseDefinition(new("AzureKeyVault", "read", "selected", "owned", "selected-contract"),
+        var selected = new NativeProviderScope
+        {
+            Label = "owned",
+            Provider = "AzureKeyVault",
+            Deployment = "owned-deployment",
+            ApiVersion = "selected-api",
+            RuntimeIdentity = "runtime",
+            ObserverIdentity = "observer",
+            SetupIdentity = "setup",
+            DeniedIdentity = "denied",
+            AdministrativeIdentity = "administrative"
+        };
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = "AzureKeyVault",
+            Operation = "read",
+            Variant = "selected",
+            Scope = "owned",
+            Case = "selected-contract"
+        },
             "Client.ReadAsync(Input,CancellationToken)");
-        var scope = new ReleaseScope("0.1.0-preview.1", new('a', 40), PackageCandidate.PackageIds,
-            [new("AzureKeyVault", "read", "selected", "owned", "complete")],
+        var scope = new ReleaseScope(Version: "0.1.0-preview.1", SourceCommit: new('a', 40), PackageCandidate.PackageIds,
+            [new(Provider: "AzureKeyVault", Operation: "read", Variant: "selected", Scope: "owned", Depth: "complete")],
             ["linux-x64-net10.0", "windows-x64-net10.0"],
-            [new("azure-key-vault.json", new('b', 64)), new("infisical.json", new('c', 64))],
+            [new(File: "azure-key-vault.json", Sha256: new('b', 64)), new(File: "infisical.json", Sha256: new('c', 64))],
             "complete-live", [new(selected.Label, selected.Provider, selected.Deployment, selected.ApiVersion,
                 selected.RuntimeIdentity, selected.ObserverIdentity, selected.SetupIdentity, selected.DeniedIdentity,
                 selected.AdministrativeIdentity)]);
-        var request = new NativeRunRequest("development-observation", "AzureKeyVault", "native-operations",
-            "linux-x64-net10.0", scope.Version, scope.SourceCommit,
-            Manifest.Hash(JsonSerializer.SerializeToUtf8Bytes(scope, Manifest.JsonOptions)),
-            0, 0, 0, [selected], [definition], [new("AzureKeyVault", "owned", "backend-observer")]);
+        var request = new NativeRunRequest
+        {
+            Purpose = "development-observation",
+            Provider = "AzureKeyVault",
+            Kind = "native-operations",
+            Platform = "linux-x64-net10.0",
+            Version = scope.Version,
+            SourceCommit = scope.SourceCommit,
+            ScopeSha256 = Manifest.Hash(JsonSerializer.SerializeToUtf8Bytes(scope, Manifest.JsonOptions)),
+            RunId = 0,
+            RunAttempt = 0,
+            JobId = 0,
+            Scopes = [selected],
+            Expected = [definition],
+            Prerequisites = [new(Provider: "AzureKeyVault", Scope: "owned", Prerequisite: "backend-observer")]
+        };
         PackageRecord[] packages = PackageCandidate.PackageIds.Select(id =>
-            new PackageRecord(id, $"{id}.{scope.Version}.nupkg", new('d', 64))).ToArray();
+            new PackageRecord(id, File: $"{id}.{scope.Version}.nupkg", Sha256: new('d', 64))).ToArray();
         var context = new NativeReportContext(scope, packages, []);
-        var result = new NativeRunResult(request.Purpose, request.Provider, request.Kind, request.Platform, request.Version,
-            request.SourceCommit, request.ScopeSha256, request.RunId, request.RunAttempt, request.JobId, Started, Completed,
-            [new("AzureKeyVault", "read", "selected", "owned", "selected-contract", true, true, "observed")],
-            [new("AzureKeyVault", "owned", "backend-observer", true)], new("linux", "x64", "net10.0"));
-        return (request, context, result, new("linux", "x64", "net10.0", 0, 0, true, "candidate-only"));
+        var result = new NativeRunResult
+        {
+            Purpose = request.Purpose,
+            Provider = request.Provider,
+            Kind = request.Kind,
+            Platform = request.Platform,
+            Version = request.Version,
+            SourceCommit = request.SourceCommit,
+            ScopeSha256 = request.ScopeSha256,
+            RunId = request.RunId,
+            RunAttempt = request.RunAttempt,
+            JobId = request.JobId,
+            StartedAt = Started,
+            CompletedAt = Completed,
+            Cases = [new()
+            {
+                Provider = "AzureKeyVault",
+                Operation = "read",
+                Variant = "selected",
+                Scope = "owned",
+                Case = "selected-contract",
+                Passed = true,
+                EffectObserved = true,
+                ReasonCode = "observed"
+            }],
+            Prerequisites = [new(Provider: "AzureKeyVault", Scope: "owned", Prerequisite: "backend-observer", Confirmed: true)],
+            Installation = new(OperatingSystem: "linux", Architecture: "x64", Framework: "net10.0")
+        };
+        return (request, context, result, new(OperatingSystem: "linux", Architecture: "x64", Framework: "net10.0", ProcessExitCode: 0, ProjectReferences: 0, IsolatedCache: true, "candidate-only"));
     }
 
     [Test]
@@ -184,6 +237,22 @@ public sealed class NativeObservationReportTests
     }
 
     [Test]
+    [Arguments("provider")]
+    [Arguments("operation")]
+    [Arguments("variant")]
+    [Arguments("scope")]
+    [Arguments("case")]
+    public async Task NativeRequestRejectsAnIncompleteCaseKey(string field)
+    {
+        var wire = JsonSerializer.SerializeToNode(Fixture().Request, NativeRunProtocol.JsonOptions)!;
+        var key = wire["expected"]![0]!["key"]!.AsObject();
+        await Assert.That(key.Remove(field)).IsTrue();
+
+        var request = NativeRunProtocol.Parse<NativeRunRequest>(JsonSerializer.SerializeToUtf8Bytes(wire));
+        await Assert.That(() => request.Validate()).Throws<InvalidOperationException>();
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task NativeChildWireRequiresExplicitCleanupStatus(bool incomplete)
@@ -261,10 +330,10 @@ public sealed class NativeObservationReportTests
         var f = Fixture();
         var collector = new NativePrerequisiteObservations();
         await Assert.That(collector.Results(f.Request.Prerequisites).Single().Confirmed).IsFalse();
-        collector.Confirm("AzureKeyVault", "owned", "backend-observer", NativeObservation.Matched);
+        collector.Confirm(provider: "AzureKeyVault", scope: "owned", prerequisite: "backend-observer", NativeObservation.Matched);
         await Assert.That(collector.Results(f.Request.Prerequisites).Single().Confirmed).IsTrue();
-        collector.Confirm("AzureKeyVault", "owned", "backend-observer", NativeObservation.Unavailable);
-        collector.Confirm("AzureKeyVault", "owned", "backend-observer", NativeObservation.Matched);
+        collector.Confirm(provider: "AzureKeyVault", scope: "owned", prerequisite: "backend-observer", NativeObservation.Unavailable);
+        collector.Confirm(provider: "AzureKeyVault", scope: "owned", prerequisite: "backend-observer", NativeObservation.Matched);
         await Assert.That(collector.Results(f.Request.Prerequisites).Single().Confirmed).IsFalse();
     }
 
@@ -458,7 +527,7 @@ public sealed class NativeObservationReportTests
     [Test]
     public async Task DirectProcessExecutionUsesRealExitAndCancellation()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         await Assert.That(await NativeConsumerLauncher.ProcessAsync(root, ["--version"], null, CancellationToken.None)).IsEqualTo(0);
         await Assert.That(await NativeConsumerLauncher.ProcessAsync(root, ["secretkit-nonexistent-command"], null, CancellationToken.None))
             .IsNotEqualTo(0);
@@ -473,7 +542,7 @@ public sealed class NativeObservationReportTests
     [Arguments(true)]
     public async Task InstalledNativeEntryPointReportsMissingOwnedInputWithoutRemoteCalls(bool release)
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         PackageCandidate candidate = PackageCandidate.FromEnvironment(root);
         var f = Fixture();
         NativeRunRequest request = f.Request with
@@ -492,7 +561,7 @@ public sealed class NativeObservationReportTests
         await Assert.That(await NativeConsumerLauncher.ProcessAsync(root,
             ["restore", project, "--configfile", installation.Configuration, .. installation.Properties],
             null, deadline.Token)).IsEqualTo(0);
-        candidate.VerifyRestored(Path.Combine(installation.Intermediate, "project.assets.json"), installation.Packages);
+        candidate.VerifyRestored(assetsPath: Path.Combine(installation.Intermediate, "project.assets.json"), packagesPath: installation.Packages);
         await Assert.That(await NativeConsumerLauncher.ProcessAsync(root,
             ["build", project, "--no-restore", "-c", "Release", .. installation.Properties],
             null, deadline.Token)).IsEqualTo(0);
@@ -525,13 +594,19 @@ public sealed class NativeObservationReportTests
         var operation = inventory.Operations.Single(row =>
             row.Id == "a.management.VaultAdministration.GetNotificationFullUrlAsync");
         string scope = request.Scopes.Single().Label;
-        var definition = new NativeCaseDefinition(new(request.Provider, operation.Id, "selector.exact", scope,
-            "selected-contract"), operation.Member);
+        var definition = new NativeCaseDefinition(new()
+        {
+            Provider = request.Provider,
+            Operation = operation.Id,
+            Variant = "selector.exact",
+            Scope = scope,
+            Case = "selected-contract"
+        }, operation.Member);
         var selected = request with
         {
             Expected = [definition],
             Prerequisites = operation.Prerequisites
-                .Select(name => new NativePrerequisiteKey(request.Provider, scope, name)).ToArray()
+                .Select(name => new NativePrerequisiteKey(request.Provider, scope, Prerequisite: name)).ToArray()
         };
         var settings = JsonSerializer.SerializeToElement(new
         {
@@ -551,11 +626,20 @@ public sealed class NativeObservationReportTests
                 "native", selected.Provider, destination], stdin, token);
         await Assert.That(exit).IsEqualTo(1);
         var result = NativeRunProtocol.Parse<NativeRunResult>(await File.ReadAllBytesAsync(destination, token));
-        var expected = new NativeCaseResult(selected.Provider, operation.Id, definition.Key.Variant,
-            scope, definition.Key.Case, false, false, "missing-prerequisite");
+        var expected = new NativeCaseResult
+        {
+            Provider = selected.Provider,
+            Operation = operation.Id,
+            Variant = definition.Key.Variant,
+            Scope = scope,
+            Case = definition.Key.Case,
+            Passed = false,
+            EffectObserved = false,
+            ReasonCode = "missing-prerequisite"
+        };
         await Assert.That(result.Cases.Single()).IsEqualTo(expected);
         await Assert.That(result.Prerequisites).IsEquivalentTo(selected.Prerequisites.Select(p =>
-            new NativePrerequisiteResult(p.Provider, p.Scope, p.Prerequisite, false)).ToArray());
+            new NativePrerequisiteResult(p.Provider, p.Scope, p.Prerequisite, Confirmed: false)).ToArray());
 
         static object Role(string name) => new { token = $"offline-{name}", expiresAt = "2099-01-01T00:00:00Z" };
     }
@@ -566,13 +650,13 @@ public sealed class NativeObservationReportTests
     public async Task ProducerInputsKeepOriginalRunAndSelectedRoles(string provider)
     {
         var f = Fixture();
-        ReleaseManifest manifest = new(2, "SecretKit", f.Context.Scope.Version, f.Context.Scope.SourceCommit,
-            Manifest.Repository, 17, "publisher", "owner", "SecretKit.", "nuget-release", new('e', 64),
-            new("scope.json", f.Request.ScopeSha256), f.Context.Packages, []);
+        ReleaseManifest manifest = new(2, Family: "SecretKit", f.Context.Scope.Version, f.Context.Scope.SourceCommit,
+            Manifest.Repository, 17, Publisher: "publisher", Owner: "owner", Prefix: "SecretKit.", Environment: "nuget-release", NoticesSha256: new('e', 64),
+            new(File: "scope.json", Sha256: f.Request.ScopeSha256), f.Context.Packages, []);
         var inputs = new CandidateInputs(1, "candidate-inputs-not-approved", 3, manifest);
 
         NativeHostInputs result = NativeConsumerLauncher.ProducerInputs(inputs, f.Context.Scope,
-            provider, "native-operations", "linux-x64-net10.0", 29);
+            provider, kind: "native-operations", platform: "linux-x64-net10.0", 29);
 
         await Assert.That(result.Provider).IsEqualTo(provider);
         await Assert.That(result.Purpose).IsEqualTo("release-observation");
@@ -592,15 +676,15 @@ public sealed class NativeObservationReportTests
     public async Task ProducerInputsRejectSubstitutedBinding(string changed)
     {
         var f = Fixture();
-        ReleaseManifest manifest = new(2, "SecretKit", f.Context.Scope.Version, f.Context.Scope.SourceCommit,
-            Manifest.Repository, 17, "publisher", "owner", "SecretKit.", "nuget-release", new('e', 64),
-            new("scope.json", f.Request.ScopeSha256), f.Context.Packages, []);
+        ReleaseManifest manifest = new(2, Family: "SecretKit", f.Context.Scope.Version, f.Context.Scope.SourceCommit,
+            Manifest.Repository, 17, Publisher: "publisher", Owner: "owner", Prefix: "SecretKit.", Environment: "nuget-release", NoticesSha256: new('e', 64),
+            new(File: "scope.json", Sha256: f.Request.ScopeSha256), f.Context.Packages, []);
         if (changed == "source") manifest = manifest with { SourceCommit = new('f', 40) };
         if (changed == "version") manifest = manifest with { Version = "different" };
         var inputs = new CandidateInputs(1, "candidate-inputs-not-approved", changed == "attempt" ? 0 : 3, manifest);
 
-        await Assert.That(() => NativeConsumerLauncher.ProducerInputs(inputs, f.Context.Scope, "AzureKeyVault",
-            "native-operations", "linux-x64-net10.0", changed == "job" ? 0 : 29)).Throws<InvalidOperationException>();
+        await Assert.That(() => NativeConsumerLauncher.ProducerInputs(inputs, f.Context.Scope, provider: "AzureKeyVault",
+            kind: "native-operations", platform: "linux-x64-net10.0", changed == "job" ? 0 : 29)).Throws<InvalidOperationException>();
     }
 
     [Test]
@@ -608,19 +692,26 @@ public sealed class NativeObservationReportTests
     [Arguments("Infisical", "infisical.json")]
     public async Task CompleteCurrentAdmissionFitsBoundedPrivateProtocol(string provider, string file)
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         AdmissionInventory inventory = Manifest.Parse<AdmissionInventory>(Manifest.ReadFile(
-            Path.Combine(root, "docs/internal/releases/admission"), file, 4 * 1024 * 1024));
+            directory: Path.Combine(root, "docs/internal/releases/admission"), name: file, 4 * 1024 * 1024));
         var f = Fixture();
         NativeCaseDefinition[] expected = inventory.Operations.SelectMany(o => o.Variants.SelectMany(v =>
-            o.RequiredCases.Select(c => new NativeCaseDefinition(new(provider, o.Id, v, "owned", c), o.Member)))).ToArray();
+            o.RequiredCases.Select(c => new NativeCaseDefinition(new()
+            {
+                Provider = provider,
+                Operation = o.Id,
+                Variant = v,
+                Scope = "owned",
+                Case = c
+            }, o.Member)))).ToArray();
         NativeRunRequest request = f.Request with
         {
             Provider = provider,
             Scopes = [f.Request.Scopes[0] with { Provider = provider }],
             Expected = expected,
             Prerequisites = inventory.Operations.SelectMany(o => o.Prerequisites).Distinct()
-                .Select(p => new NativePrerequisiteKey(provider, "owned", p)).ToArray()
+                .Select(p => new NativePrerequisiteKey(provider, Scope: "owned", Prerequisite: p)).ToArray()
         };
         request.Validate();
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new NativeRunEnvelope(request,

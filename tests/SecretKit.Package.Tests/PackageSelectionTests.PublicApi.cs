@@ -15,7 +15,7 @@ public sealed partial class PackageSelectionTests
     [Test]
     public async Task AllNinePackageBuildsResolveTheAnalyzerAndBothApiBaselinesWithTheExpectedAotPolicy()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         await Assert.That(PackageCandidate.PackageIds.Length).IsEqualTo(9);
         foreach (string package in PackageCandidate.PackageIds)
         {
@@ -57,7 +57,7 @@ public sealed partial class PackageSelectionTests
     [Test]
     public async Task RealPublicApiAnalyzerBuildRejectsAnUndeclaredPublicType()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         DirectoryInfo fixture = Directory.CreateTempSubdirectory("secretkit-api-");
         try
         {
@@ -80,7 +80,7 @@ public sealed partial class PackageSelectionTests
 
             async Task<(int ExitCode, string Output)> BuildProbe(string visibility)
             {
-                await File.WriteAllTextAsync(source, $$"""
+                await File.WriteAllTextAsync(path: source, contents: $$"""
                     namespace SecretKit;
                     /// <summary>Controlled API inventory probe.</summary>
                     {{visibility}} static class ApiInventoryProbe { }
@@ -105,7 +105,7 @@ public sealed partial class PackageSelectionTests
     [Test]
     public async Task RealPublicApiAnalyzerRejectsStaleAndChangedMembers()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         const string package = "SecretKit.Core";
         const string owner = "SecretKit.ApiSignatureProbe";
         using JsonDocument evaluation = await EvaluatePackageBuild(root, package);
@@ -122,8 +122,8 @@ public sealed partial class PackageSelectionTests
                     new XElement("AdditionalFiles", new XAttribute("Include", ShippedApi + ";" + UnshippedApi)))).Save(project);
 
             // A shipped removal marker explicitly describes an absent API; the unmarked stale row below does not.
-            await File.WriteAllTextAsync(Path.Combine(fixture.FullName, ShippedApi), $"#nullable enable\nstatic {owner}.Retired() -> void\n");
-            await File.WriteAllTextAsync(Path.Combine(fixture.FullName, UnshippedApi), $"""
+            await File.WriteAllTextAsync(path: Path.Combine(fixture.FullName, ShippedApi), contents: $"#nullable enable\nstatic {owner}.Retired() -> void\n");
+            await File.WriteAllTextAsync(path: Path.Combine(fixture.FullName, UnshippedApi), contents: $"""
                 #nullable enable
                 {owner}
                 *REMOVED*static {owner}.Retired() -> void
@@ -132,24 +132,24 @@ public sealed partial class PackageSelectionTests
                 static {owner}.Default(int count = 1) -> int
                 """);
 
-            var control = await BuildSignatureProbe(root, project, source, """
+            var control = await BuildSignatureProbe(root, project, path: source, members: """
                 public static void Stale() { }
                 public static string Nullability() => "";
                 public static int Default(int count = 1) => count;
                 """);
             await Assert.That(control.ExitCode).IsEqualTo(0).Because(control.Output);
 
-            var drift = await BuildSignatureProbe(root, project, source, """
+            var drift = await BuildSignatureProbe(root, project, path: source, members: """
                 public static string? Nullability() => null;
                 public static int Default(int count = 2) => count;
                 public static void Added() { }
                 """);
             await Assert.That(drift.ExitCode != 0).IsTrue().Because(drift.Output);
             foreach (string member in new[] { "Stale", "Nullability", "Default" })
-                await Assert.That(ReportsApiDiagnostic(drift.Output, "RS0017", owner, member)).IsTrue().Because(drift.Output);
+                await Assert.That(ReportsApiDiagnostic(drift.Output, rule: "RS0017", owner, member)).IsTrue().Because(drift.Output);
             foreach (string member in new[] { "Nullability", "Default", "Added" })
-                await Assert.That(ReportsApiDiagnostic(drift.Output, "RS0016", owner, member)).IsTrue().Because(drift.Output);
-            await Assert.That(ReportsApiDiagnostic(drift.Output, "RS0017", owner, "Retired")).IsFalse();
+                await Assert.That(ReportsApiDiagnostic(drift.Output, rule: "RS0016", owner, member)).IsTrue().Because(drift.Output);
+            await Assert.That(ReportsApiDiagnostic(drift.Output, rule: "RS0017", owner, member: "Retired")).IsFalse();
         }
         finally
         {
@@ -160,7 +160,7 @@ public sealed partial class PackageSelectionTests
     private static async Task<(int ExitCode, string Output)> BuildSignatureProbe(
         string root, string project, string path, string members)
     {
-        await File.WriteAllTextAsync(path, $$"""
+        await File.WriteAllTextAsync(path, contents: $$"""
             namespace SecretKit;
             public static class ApiSignatureProbe
             {
@@ -190,7 +190,7 @@ public sealed partial class PackageSelectionTests
     private static string ResolvedPublicApiAnalyzer(JsonElement items) =>
         items.GetProperty("Analyzer").EnumerateArray().Select(FullPath).Single(path =>
             Path.GetFileName(path) == PublicApiAnalyzerPackage + ".dll" &&
-            path.Replace('\\', '/').Contains($"/{PublicApiAnalyzerPackage}/{PublicApiAnalyzerVersion}/",
+            path.Replace(oldChar: '\\', newChar: '/').Contains($"/{PublicApiAnalyzerPackage}/{PublicApiAnalyzerVersion}/",
                 StringComparison.OrdinalIgnoreCase));
 
     private static string FullPath(JsonElement item) => item.GetProperty("FullPath").GetString()!;

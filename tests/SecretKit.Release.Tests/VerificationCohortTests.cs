@@ -19,15 +19,15 @@ public sealed class VerificationCohortTests
             string cohort = Path.Combine(root, "cohort");
             Directory.CreateDirectory(cohort);
             string original = Path.Combine(cohort, "producer.json");
-            File.WriteAllText(original, "original");
+            File.WriteAllText(path: original, contents: "original");
             string? selected = explicitPath ? Path.Combine(root, "missing", "parent", "observations") : null;
 
-            string created = VerificationCohort.CreateObservationDirectory(root, cohort, selected);
+            string created = VerificationCohort.CreateObservationDirectory(source: root, cohort, selected);
 
             await Assert.That(Directory.Exists(created)).IsTrue();
             if (selected is not null) await Assert.That(created).IsEqualTo(selected);
             await Assert.That(File.ReadAllText(original)).IsEqualTo("original");
-            await Assert.That(() => VerificationCohort.CreateObservationDirectory(root, cohort, created))
+            await Assert.That(() => VerificationCohort.CreateObservationDirectory(source: root, cohort, selected: created))
                 .Throws<ReleaseException>();
         }
         finally { Directory.Delete(root, recursive: true); }
@@ -41,7 +41,7 @@ public sealed class VerificationCohortTests
         try
         {
             string alias = Path.Combine(root, "other", "..", "cohort", "consumer");
-            await Assert.That(() => VerificationCohort.CreateObservationDirectory(root, Path.Combine(root, "cohort"), alias))
+            await Assert.That(() => VerificationCohort.CreateObservationDirectory(source: root, cohort: Path.Combine(root, "cohort"), selected: alias))
                 .Throws<ReleaseException>();
         }
         finally { Directory.Delete(root, recursive: true); }
@@ -79,7 +79,7 @@ public sealed class VerificationCohortTests
         switch (fault)
         {
             case "missing-mode": File.Delete(fixture.PathFor("full")); break;
-            case "extra-mode": File.WriteAllText(fixture.PathFor("unexpected"), "{}"); break;
+            case "extra-mode": File.WriteAllText(path: fixture.PathFor("unexpected"), contents: "{}"); break;
             case "duplicate-scenario":
                 report["scenarios"]!.AsArray().Add(report["scenarios"]![0]!.DeepClone()); break;
             case "missing-scenario": report["scenarios"]!.AsArray().RemoveAt(0); break;
@@ -98,7 +98,7 @@ public sealed class VerificationCohortTests
             default: throw new InvalidOperationException("Unknown fixture fault.");
         }
         if (fault is not ("missing-mode" or "extra-mode"))
-            File.WriteAllText(fixture.PathFor("full"), report.ToJsonString());
+            File.WriteAllText(path: fixture.PathFor("full"), contents: report.ToJsonString());
 
         await Assert.That(() => fixture.Check()).Throws<ReleaseException>();
     }
@@ -117,7 +117,7 @@ public sealed class VerificationCohortTests
         string extension = folder.EndsWith("symbols", StringComparison.Ordinal) ? "snupkg" : "nupkg";
         string path = Path.Combine(fixture.Root, folder, $"SecretKit.Core.0.2.0-integration.9.{extension}");
         if (fault == "missing") File.Delete(path);
-        else File.WriteAllText(path, "substituted-original");
+        else File.WriteAllText(path, contents: "substituted-original");
 
         if (fault == "missing")
             await Assert.That(() => VerificationCohort.ReadArtifacts(fixture.Root)).Throws<FileNotFoundException>();
@@ -130,7 +130,7 @@ public sealed class VerificationCohortTests
     {
         using var fixture = new Artifacts();
         string file = "local/SecretKit.Core.0.2.0-integration.9.nupkg";
-        File.WriteAllText(Path.Combine(fixture.Root, file), "another-build");
+        File.WriteAllText(path: Path.Combine(fixture.Root, file), contents: "another-build");
         VerificationCohortRecord record = fixture.Record with
         {
             Files = fixture.Record.Files.Select(item => item.File == file
@@ -147,7 +147,7 @@ public sealed class VerificationCohortTests
         byte[] baseline = Lock("0.1.0-preview.1");
         byte[] selected = Lock("0.2.0-integration.9");
 
-        DemoInputs.ValidateLockChange(baseline, selected, "console", "0.2.0-integration.9", null);
+        DemoInputs.ValidateLockChange(baseline, staged: selected, app: "console", version: "0.2.0-integration.9", null);
     }
 
     [Test]
@@ -158,7 +158,7 @@ public sealed class VerificationCohortTests
         selected["dependencies"]!["net10.0"]!["Refit"]!["resolved"] = "99.0.0";
 
         await Assert.That(() => DemoInputs.ValidateLockChange(baseline,
-            Encoding.UTF8.GetBytes(selected.ToJsonString()), "console", "0.2.0-integration.9", null))
+            staged: Encoding.UTF8.GetBytes(selected.ToJsonString()), app: "console", version: "0.2.0-integration.9", null))
             .Throws<ReleaseException>();
     }
 
@@ -209,10 +209,10 @@ public sealed class VerificationCohortTests
                     _ => ["S02", "S03", "S05", "S06", "S10", "S11", "S12", "S13"]
                 };
                 _modes.Add(mode, ids);
-                var observed = new HardeningInstalledObservation(1, "enterprise-hardening",
-                    "controlled-installed-offline", false, mode, CohortHash, platform, "10.0.10",
+                var observed = new HardeningInstalledObservation(1, Profile: "enterprise-hardening",
+                    Kind: "controlled-installed-offline", NativeQualified: false, mode, CohortSha256: CohortHash, platform, Runtime: "10.0.10",
                     record.Sdk, record.Run, record.Attempt,
-                    ids.Select(id => new HardeningInstalledScenario(id, "passed", "controlled-subset")).ToArray());
+                    ids.Select(id => new HardeningInstalledScenario(id, Status: "passed", Subset: "controlled-subset")).ToArray());
                 File.WriteAllBytes(PathFor(mode), JsonSerializer.SerializeToUtf8Bytes(observed, Manifest.JsonOptions));
             }
             var packages = Manifest.PackageIds.Select(id =>
@@ -220,29 +220,29 @@ public sealed class VerificationCohortTests
                 string file = $"{id}.{record.Version}.nupkg";
                 return new PackageRecord(id, file, record.Files.Single(item => item.File == "family/" + file).Sha256);
             }).ToArray();
-            var installation = new PlatformObservation(1, "installed-platform-observation", record.Version,
-                record.SourceCommit, platform.Split('-')[0], "x64", "net10.0", "10.0.10", record.Sdk,
-                0, 0, true, "candidate-only", packages, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+            var installation = new PlatformObservation(1, Purpose: "installed-platform-observation", record.Version,
+                record.SourceCommit, OperatingSystem: platform.Split('-')[0], Architecture: "x64", Framework: "net10.0", RuntimeVersion: "10.0.10", SdkVersion: record.Sdk,
+                ProcessExitCode: 0, ProjectReferences: 0, IsolatedCache: true, "candidate-only", packages, StartedAt: DateTimeOffset.UnixEpoch, CompletedAt: DateTimeOffset.UnixEpoch);
             File.WriteAllBytes(Path.Combine(_directory, "platform.json"),
                 JsonSerializer.SerializeToUtf8Bytes(installation, Manifest.JsonOptions));
         }
 
         internal string PathFor(string mode) => Path.Combine(_directory, "hardening", mode + ".json");
         internal JsonNode Read(string mode) => JsonNode.Parse(File.ReadAllBytes(PathFor(mode)))!;
-        internal void Check() => VerificationCohort.CheckObservations(_artifacts.Record, CohortHash, _platform, _directory, _modes);
+        internal void Check() => VerificationCohort.CheckObservations(_artifacts.Record, cohortSha256: CohortHash, platform: _platform, observations: _directory, _modes);
         internal void ChangePlatform(string property, JsonNode value)
         {
             string path = Path.Combine(_directory, "platform.json");
             JsonNode record = JsonNode.Parse(File.ReadAllBytes(path))!;
             record[property] = value;
-            File.WriteAllText(path, record.ToJsonString());
+            File.WriteAllText(path, contents: record.ToJsonString());
         }
         internal void ChangePlatformPackage()
         {
             string path = Path.Combine(_directory, "platform.json");
             JsonNode record = JsonNode.Parse(File.ReadAllBytes(path))!;
             record["packages"]![0]!["sha256"] = new string('b', 64);
-            File.WriteAllText(path, record.ToJsonString());
+            File.WriteAllText(path, contents: record.ToJsonString());
         }
         public void Dispose() => _artifacts.Dispose();
     }
@@ -260,12 +260,12 @@ public sealed class VerificationCohortTests
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 // The byte-binding reader is independent of archive semantics.
                 // Same-named selected originals have the same exact bytes.
-                File.WriteAllText(path, Path.GetFileName(file));
+                File.WriteAllText(path, contents: Path.GetFileName(file));
             }
-            Record = new(1, "local-verification-not-native-qualified", "0.2.0-integration.9",
-                "10.0.404", new string('a', 40), 1, 1,
+            Record = new(1, Kind: "local-verification-not-native-qualified", Version: "0.2.0-integration.9",
+                Sdk: "10.0.404", SourceCommit: new string('a', 40), 1, 1,
                 VerificationCohort.ExpectedFiles("0.2.0-integration.9").Select(file =>
-                    new FileDigest(file, Manifest.Hash(File.ReadAllBytes(Path.Combine(Root, file))))).ToArray());
+                    new FileDigest(file, Sha256: Manifest.Hash(File.ReadAllBytes(Path.Combine(Root, file))))).ToArray());
             Write(Record);
         }
 

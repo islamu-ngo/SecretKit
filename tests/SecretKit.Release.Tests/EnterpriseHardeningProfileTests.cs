@@ -24,8 +24,8 @@ public sealed class EnterpriseHardeningProfileTests
         using var schema = JsonDocument.Parse(File.ReadAllBytes(schemaPath));
         int maximum = schema.RootElement.GetProperty("$defs").GetProperty("binding")
             .GetProperty("properties").GetProperty("archives").GetProperty("maxItems").GetInt32();
-        var originals = Manifest.PackageIds.Select(id => new EnterpriseHardeningArchive(id, "0.2.0-test.1",
-            Manifest.Hash(System.Text.Encoding.UTF8.GetBytes(id)))).ToArray();
+        var originals = Manifest.PackageIds.Select(id => new EnterpriseHardeningArchive(PackageId: id, Version: "0.2.0-test.1",
+            Sha256: Manifest.Hash(System.Text.Encoding.UTF8.GetBytes(id)))).ToArray();
         var expected = fixture.Expected with
         {
             Kind = "platform-observation",
@@ -36,14 +36,14 @@ public sealed class EnterpriseHardeningProfileTests
         wire["binding"]!["archives"] = JsonSerializer.SerializeToNode(originals, EnterpriseHardeningProfile.JsonOptions);
         fixture.Write(wire);
 
-        var admitted = EnterpriseHardeningProfile.Admit(fixture.Directory, "observation.json", expected);
+        var admitted = EnterpriseHardeningProfile.Admit(fixture.Directory, file: "observation.json", expected);
         await Assert.That(admitted.Status).IsEqualTo("bindings-matched");
         await Assert.That(admitted.NativeQualified).IsFalse();
         await Assert.That(maximum).IsEqualTo(originals.Length);
 
         wire["binding"]!["archives"]!.AsArray().RemoveAt(originals.Length - 1);
         fixture.Write(wire);
-        await Assert.That(() => EnterpriseHardeningProfile.Admit(fixture.Directory, "observation.json", expected))
+        await Assert.That(() => EnterpriseHardeningProfile.Admit(fixture.Directory, file: "observation.json", expected))
             .Throws<ReleaseException>();
     }
 
@@ -118,7 +118,7 @@ public sealed class EnterpriseHardeningProfileTests
         if (defect == "duplicate-property") json = "{\"schemaVersion\":1," + json[1..];
         if (defect == "oversize") json += new string(' ', EnterpriseHardeningProfile.MaximumBytes);
         if (defect == "depth") json = "{\"x\":" + new string('[', 17) + "0" + new string(']', 17) + "}";
-        File.WriteAllText(Path.Combine(fixture.Directory, "observation.json"), json);
+        File.WriteAllText(path: Path.Combine(fixture.Directory, "observation.json"), contents: json);
         await Assert.That(() => fixture.Admit()).Throws<ReleaseException>();
     }
 
@@ -128,7 +128,7 @@ public sealed class EnterpriseHardeningProfileTests
     public async Task DigestConsistentNativeDeclarationRetainsUnavailableGate(string provider, string gate)
     {
         using var fixture = new Fixture(native: true);
-        var result = EnterpriseHardeningProfile.Admit(fixture.Directory, "observation.json",
+        var result = EnterpriseHardeningProfile.Admit(fixture.Directory, file: "observation.json",
             fixture.Expected with { Provider = provider });
         await Assert.That(result.Status).IsEqualTo("unavailable");
         await Assert.That(result.Gate).IsEqualTo(gate);
@@ -154,7 +154,7 @@ public sealed class EnterpriseHardeningProfileTests
     public async Task ObservationPathsStayInsideSelectedDirectory(string name)
     {
         using var fixture = new Fixture();
-        await Assert.That(() => EnterpriseHardeningProfile.Admit(fixture.Directory, name, fixture.Expected))
+        await Assert.That(() => EnterpriseHardeningProfile.Admit(fixture.Directory, file: name, fixture.Expected))
             .Throws<ReleaseException>();
     }
 
@@ -162,9 +162,9 @@ public sealed class EnterpriseHardeningProfileTests
     public async Task LinkedObservationCannotSubstituteOutsideBytes()
     {
         using var fixture = new Fixture();
-        File.CreateSymbolicLink(Path.Combine(fixture.Directory, "link.json"),
-            Path.Combine(fixture.Directory, "observation.json"));
-        await Assert.That(() => EnterpriseHardeningProfile.Admit(fixture.Directory, "link.json", fixture.Expected))
+        File.CreateSymbolicLink(path: Path.Combine(fixture.Directory, "link.json"),
+            pathToTarget: Path.Combine(fixture.Directory, "observation.json"));
+        await Assert.That(() => EnterpriseHardeningProfile.Admit(fixture.Directory, file: "link.json", fixture.Expected))
             .Throws<ReleaseException>();
     }
 
@@ -189,7 +189,7 @@ public sealed class EnterpriseHardeningProfileTests
             case "duplicate-case": modes["full"]!.AsArray().Add("S25"); break;
             case "null-subset": modes["minimal"] = null; break;
         }
-        File.WriteAllText(path, declaration.ToJsonString());
+        File.WriteAllText(path, contents: declaration.ToJsonString());
 
         await Assert.That(() => EnterpriseHardeningProfile.ReadDeclaration(directory)).Throws<ReleaseException>();
     }
@@ -201,7 +201,7 @@ public sealed class EnterpriseHardeningProfileTests
     {
         using var fixture = new SourceFixture();
         fixture.WriteObservation(fixture.Select());
-        if (substitute) File.AppendAllText(Path.Combine(fixture.Source, "changed.cs"), "// changed");
+        if (substitute) File.AppendAllText(path: Path.Combine(fixture.Source, "changed.cs"), contents: "// changed");
 
         int exit = await Program.Main(["enterprise-hardening-check", fixture.Source,
             Path.Combine(fixture.Root, "selection.json"), Path.Combine(fixture.Root, "observation.json")]);
@@ -216,7 +216,7 @@ public sealed class EnterpriseHardeningProfileTests
         EnterpriseHardeningExpectation selected = fixture.Select();
         fixture.WriteObservation(selected);
 
-        var result = EnterpriseHardeningProfile.Admit(fixture.Root, "observation.json", selected);
+        var result = EnterpriseHardeningProfile.Admit(directory: fixture.Root, file: "observation.json", selected);
         await Assert.That(result.Status).IsEqualTo("bindings-matched");
         await Assert.That(selected.Binding.EvidenceSha256).IsEqualTo(Manifest.Hash("observed-source-test"u8.ToArray()));
         await Assert.That(selected.Binding.Archives).IsNull();
@@ -233,18 +233,18 @@ public sealed class EnterpriseHardeningProfileTests
         fixture.WriteObservation(fixture.Select());
         switch (changed)
         {
-            case "source": File.WriteAllText(Path.Combine(fixture.Source, "source.cs"), "// changed source"); break;
-            case "profile": File.AppendAllText(fixture.Profile, "\n"); break;
+            case "source": File.WriteAllText(path: Path.Combine(fixture.Source, "source.cs"), contents: "// changed source"); break;
+            case "profile": File.AppendAllText(path: fixture.Profile, contents: "\n"); break;
             case "evidence":
                 byte[] bytes = "new-observation"u8.ToArray();
                 File.WriteAllBytes(Path.Combine(fixture.Root, "evidence.json"), bytes);
-                fixture.Selection = fixture.Selection with { Proofs = new(new("evidence.json", Manifest.Hash(bytes))) };
+                fixture.Selection = fixture.Selection with { Proofs = new(new(File: "evidence.json", Sha256: Manifest.Hash(bytes))) };
                 fixture.WriteSelection();
                 break;
         }
 
         var current = fixture.Select();
-        await Assert.That(() => EnterpriseHardeningProfile.Admit(fixture.Root, "observation.json", current))
+        await Assert.That(() => EnterpriseHardeningProfile.Admit(directory: fixture.Root, file: "observation.json", current))
             .Throws<ReleaseException>();
     }
 
@@ -262,9 +262,9 @@ public sealed class EnterpriseHardeningProfileTests
         using var fixture = new SourceFixture();
         var selected = JsonSerializer.SerializeToNode(fixture.Selection, EnterpriseHardeningProfile.JsonOptions)!;
         selected["proofs"]![char.ToLowerInvariant(field[0]) + field[1..]] =
-            JsonSerializer.SerializeToNode(new FileDigest("evidence.json", Manifest.Hash("substitution"u8.ToArray())),
+            JsonSerializer.SerializeToNode(new FileDigest(File: "evidence.json", Sha256: Manifest.Hash("substitution"u8.ToArray())),
                 EnterpriseHardeningProfile.JsonOptions);
-        File.WriteAllText(Path.Combine(fixture.Root, "selection.json"), selected.ToJsonString());
+        File.WriteAllText(path: Path.Combine(fixture.Root, "selection.json"), contents: selected.ToJsonString());
         await Assert.That(() => fixture.Select()).Throws<ReleaseException>();
     }
 
@@ -289,7 +289,7 @@ public sealed class EnterpriseHardeningProfileTests
         }
         string json = wire.ToJsonString();
         if (defect == "duplicate") json = "{\"schemaVersion\":1," + json[1..];
-        File.WriteAllText(fixture.Profile, json);
+        File.WriteAllText(path: fixture.Profile, contents: json);
         await Assert.That(() => EnterpriseHardeningProfile.ReadDeclaration(Path.GetDirectoryName(fixture.Profile)!))
             .Throws<ReleaseException>();
     }
@@ -308,22 +308,22 @@ public sealed class EnterpriseHardeningProfileTests
             while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "SecretKit.slnx")))
                 repository = repository.Parent;
             if (repository is null) throw new InvalidOperationException("test-repository");
-            File.Copy(Path.Combine(repository.FullName, "docs/internal/compatibility/enterprise-hardening-profile.json"), Profile);
+            File.Copy(sourceFileName: Path.Combine(repository.FullName, "docs/internal/compatibility/enterprise-hardening-profile.json"), destFileName: Profile);
             byte[] evidence = "observed-source-test"u8.ToArray();
             File.WriteAllBytes(Path.Combine(Root, "evidence.json"), evidence);
-            Selection = new(1, "enterprise-hardening", "source-offline", ["S24"], "infisical-runtime",
-                Manifest.Hash("selected-revision"u8.ToArray())[..40], "selected-run", "10.0.404", "10.0.10", "linux-x64",
-                new(new("evidence.json", Manifest.Hash(evidence))));
+            Selection = new(1, Profile: "enterprise-hardening", Kind: "source-offline", ["S24"], PackageProfile: "infisical-runtime",
+                SourceRevision: Manifest.Hash("selected-revision"u8.ToArray())[..40], RunId: "selected-run", Sdk: "10.0.404", Runtime: "10.0.10", Platform: "linux-x64",
+                new(new(File: "evidence.json", Sha256: Manifest.Hash(evidence))));
             WriteSelection();
         }
 
         internal void WriteSelection() => File.WriteAllBytes(Path.Combine(Root, "selection.json"),
             JsonSerializer.SerializeToUtf8Bytes(Selection, EnterpriseHardeningProfile.JsonOptions));
-        internal EnterpriseHardeningExpectation Select() => EnterpriseHardeningProfile.Select(Source, null, Root, "selection.json");
+        internal EnterpriseHardeningExpectation Select() => EnterpriseHardeningProfile.Select(Source, null, selectionDirectory: Root, selectionFile: "selection.json");
         internal void WriteObservation(EnterpriseHardeningExpectation expected) =>
             File.WriteAllBytes(Path.Combine(Root, "observation.json"), JsonSerializer.SerializeToUtf8Bytes(
-                new EnterpriseHardeningObservation(1, "enterprise-hardening", expected.Kind,
-                    expected.ScenarioIds, "passed", false, expected.Binding), EnterpriseHardeningProfile.JsonOptions));
+                new EnterpriseHardeningObservation(1, Profile: "enterprise-hardening", expected.Kind,
+                    expected.ScenarioIds, "passed", NativeQualified: false, expected.Binding), EnterpriseHardeningProfile.JsonOptions));
         public void Dispose() => Directory.Delete(Root, recursive: true);
     }
 
@@ -337,10 +337,10 @@ public sealed class EnterpriseHardeningProfileTests
         {
             System.IO.Directory.CreateDirectory(Directory);
             string Hash(string label) => Manifest.Hash(System.Text.Encoding.UTF8.GetBytes(label));
-            var binding = new EnterpriseHardeningBinding(Hash("profile"), Hash("source")[..40], Hash("content"),
-                "selected-run", "10.0.404", "10.0.10", "linux-x64", Hash("independent-evidence"))
+            var binding = new EnterpriseHardeningBinding(ProfileSha256: Hash("profile"), SourceRevision: Hash("source")[..40], SourceContentSha256: Hash("content"),
+                RunId: "selected-run", Sdk: "10.0.404", Runtime: "10.0.10", Platform: "linux-x64", EvidenceSha256: Hash("independent-evidence"))
             {
-                Archives = [new("SecretKit.Core", "0.2.0-test.1", Hash("original-archive"))],
+                Archives = [new(PackageId: "SecretKit.Core", Version: "0.2.0-test.1", Sha256: Hash("original-archive"))],
                 CohortSha256 = Hash("cohort"),
                 TransportSha256 = Hash("network"),
                 DeploymentSha256 = native ? Hash("deployment") : null,
@@ -351,14 +351,14 @@ public sealed class EnterpriseHardeningProfileTests
             };
             Expected = new(native ? "native-observation" : "controlled-installed-offline", ["S24"],
                 native ? "Infisical" : null, binding);
-            Wire = JsonSerializer.SerializeToNode(new EnterpriseHardeningObservation(1, "enterprise-hardening",
-                Expected.Kind, ["S24"], "passed", false, binding), EnterpriseHardeningProfile.JsonOptions)!.AsObject();
+            Wire = JsonSerializer.SerializeToNode(new EnterpriseHardeningObservation(1, Profile: "enterprise-hardening",
+                Expected.Kind, ["S24"], "passed", NativeQualified: false, binding), EnterpriseHardeningProfile.JsonOptions)!.AsObject();
             Write(Wire);
         }
 
-        internal void Write(JsonObject wire) => File.WriteAllText(Path.Combine(Directory, "observation.json"), wire.ToJsonString());
+        internal void Write(JsonObject wire) => File.WriteAllText(path: Path.Combine(Directory, "observation.json"), contents: wire.ToJsonString());
         internal EnterpriseHardeningAdmission Admit() =>
-            EnterpriseHardeningProfile.Admit(Directory, "observation.json", Expected);
+            EnterpriseHardeningProfile.Admit(Directory, file: "observation.json", Expected);
         public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
     }
 }

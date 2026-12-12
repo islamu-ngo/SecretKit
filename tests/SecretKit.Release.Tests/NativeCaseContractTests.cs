@@ -6,11 +6,18 @@ namespace SecretKit.Release.Tests;
 public sealed class NativeCaseContractTests
 {
     private static NativeCaseDefinition Definition(string variant = "selected") =>
-        new(new("provider", "operation", variant, "scope", "selected-contract"), "Client.ReadAsync(Input,CancellationToken)");
+        new(new()
+        {
+            Provider = "provider",
+            Operation = "operation",
+            Variant = variant,
+            Scope = "scope",
+            Case = "selected-contract"
+        }, "Client.ReadAsync(Input,CancellationToken)");
 
     private static ValueTask Observe(NativeCaseProbe probe, CancellationToken _)
     {
-        probe.Contract(true, NativeFailure.ContractMismatch);
+        probe.Contract(matched: true, NativeFailure.ContractMismatch);
         probe.Effect(NativeObservation.Matched);
         return ValueTask.CompletedTask;
     }
@@ -54,7 +61,7 @@ public sealed class NativeCaseContractTests
         var registry = new NativeCaseRegistry();
         registry.Add(new(Definition(), (probe, _) =>
         {
-            if (contract) probe.Contract(true, NativeFailure.ContractMismatch);
+            if (contract) probe.Contract(matched: true, NativeFailure.ContractMismatch);
             if (effect) probe.Effect(NativeObservation.Matched);
             return ValueTask.CompletedTask;
         }));
@@ -72,7 +79,7 @@ public sealed class NativeCaseContractTests
         var registry = new NativeCaseRegistry();
         registry.Add(new(Definition(), (probe, _) =>
         {
-            probe.Contract(true, NativeFailure.ContractMismatch);
+            probe.Contract(matched: true, NativeFailure.ContractMismatch);
             try { probe.Effect((NativeObservation)observation); }
             catch (NativeCaseFailureException) { }
             probe.Effect(NativeObservation.Matched);
@@ -93,7 +100,7 @@ public sealed class NativeCaseContractTests
         var registry = new NativeCaseRegistry();
         registry.Add(new(Definition(), (probe, _) =>
         {
-            probe.Contract(false, (NativeFailure)failure);
+            probe.Contract(matched: false, (NativeFailure)failure);
             throw new InvalidOperationException("must-not-reach");
         }));
         NativeCaseResult result = (await NativeCaseRunner.RunAsync(registry, [Definition()], CancellationToken.None))[0];
@@ -115,7 +122,7 @@ public sealed class NativeCaseContractTests
             {
                 cleaned = true;
                 if (markWithoutThrowing) probe.MarkCleanupIncomplete();
-                else probe.Contract(false, NativeFailure.CleanupIncomplete);
+                else probe.Contract(matched: false, NativeFailure.CleanupIncomplete);
             }
         }));
         NativeCaseResult result = (await NativeCaseRunner.RunAsync(registry, [Definition()], CancellationToken.None))[0];
@@ -201,8 +208,22 @@ public sealed class NativeCaseContractTests
     [Test]
     public async Task IdentityEscapesEveryComponentWithoutDelimiterCollisions()
     {
-        var key = new NativeCaseKey("p|q", "read/one", "a%b", "scope space", "case#");
+        var key = new NativeCaseKey
+        {
+            Provider = "p|q",
+            Operation = "read/one",
+            Variant = "a%b",
+            Scope = "scope space",
+            Case = "case#"
+        };
         await Assert.That(key.Identity).IsEqualTo("p%7Cq|read%2Fone|a%25b|scope%20space|case%23");
-        await Assert.That(key.Identity == new NativeCaseKey("p", "q|read/one", "a%b", "scope space", "case#").Identity).IsFalse();
+        await Assert.That(key.Identity == new NativeCaseKey
+        {
+            Provider = "p",
+            Operation = "q|read/one",
+            Variant = "a%b",
+            Scope = "scope space",
+            Case = "case#"
+        }.Identity).IsFalse();
     }
 }

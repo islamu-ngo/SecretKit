@@ -6,22 +6,22 @@ namespace SecretKit.Demo.Tests;
 internal sealed class DemoProcess(string? diagnosticCapture = null,
     (string Directory, string Version)? candidateSelection = null, string? stagedLockDirectory = null)
 {
-    private readonly string _root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+    private readonly string _root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
 
     internal Task<DemoResult> ConsoleAsync(string input, params string[] arguments) =>
-        ExecuteAsync("Console", input, arguments);
+        ExecuteAsync(kind: "Console", input, arguments);
 
     internal Task<DemoResult> WorkerAsync(string input, string[] arguments,
         Func<string, StreamWriter, Task>? onEvent = null) =>
-        ExecuteAsync("Worker", input, arguments, onEvent);
+        ExecuteAsync(kind: "Worker", input, arguments, onEvent);
 
     internal Task<DemoResult> WorkerAsync(Func<string> input, string[] arguments,
         Func<string, StreamWriter, Task>? onEvent = null) =>
-        ExecuteAsync("Worker", "", arguments, onEvent, input);
+        ExecuteAsync(kind: "Worker", input: "", arguments, onEvent, input);
 
     internal Task<DemoResult> WebAsync(Func<string> input, string[] arguments,
         Func<string, StreamWriter, Task>? onEvent = null) =>
-        ExecuteAsync("Web", "", arguments, onEvent, input);
+        ExecuteAsync(kind: "Web", input: "", arguments, onEvent, input);
 
     private async Task<DemoResult> ExecuteAsync(string kind, string input, string[] arguments,
         Func<string, StreamWriter, Task>? onEvent = null, Func<string>? inputFactory = null)
@@ -47,15 +47,15 @@ internal sealed class DemoProcess(string? diagnosticCapture = null,
             await CheckBundleAsync();
             using var manifest = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(bundle, "demo-inputs.json")));
             if (manifest.RootElement.GetProperty("version").GetString() != version ||
-                !SamePath(selected, Path.Combine(bundle, "originals")))
+                !SamePath(left: selected, right: Path.Combine(bundle, "originals")))
                 throw new InvalidOperationException("Conflicting demo bundle selectors.");
             manifestHash = Hash(Path.Combine(bundle, "demo-inputs.json"));
             qualificationHash = Hash(Path.Combine(bundle, "qualification/local-qualification.json"));
         }
-        LocalPackageCandidate candidate = LocalPackageCandidate.Select(selected, version);
+        LocalPackageCandidate candidate = LocalPackageCandidate.Select(directory: selected, version);
         string run = Path.Combine(_root, "artifacts/runtime-adoption-hardening/demo-tests", Guid.NewGuid().ToString("N"));
         string mode = kind switch { "Worker" => "hosting", "Web" => "configuration", _ => "minimal" };
-        ConsumerInstallation installation = candidate.PrepareConsumer(run, mode);
+        ConsumerInstallation installation = candidate.PrepareConsumer(output: run, mode);
         string app = Path.Combine(run, "app");
         Directory.CreateDirectory(app);
         string source = Path.Combine(_root, $"tests/PackageQualification/Infisical.{kind}Demo");
@@ -75,7 +75,7 @@ internal sealed class DemoProcess(string? diagnosticCapture = null,
         foreach (string name in appFiles)
         {
             string file = Path.Combine(source, name);
-            File.Copy(file, Path.Combine(app, Path.GetFileName(file)));
+            File.Copy(sourceFileName: file, destFileName: Path.Combine(app, Path.GetFileName(file)));
             inputs.Add((file, Path.Combine(app, name), Hash(file)));
         }
         string shared = Path.Combine(run, "Infisical.Demos");
@@ -86,29 +86,29 @@ internal sealed class DemoProcess(string? diagnosticCapture = null,
         foreach (string name in sharedFiles)
         {
             string file = Path.Combine(_root, "tests/PackageQualification/Infisical.Demos", name);
-            File.Copy(file, Path.Combine(shared, name));
+            File.Copy(sourceFileName: file, destFileName: Path.Combine(shared, name));
             inputs.Add((file, Path.Combine(shared, name), Hash(file)));
         }
         string sourceLockHash = Hash(Path.Combine(source, "packages.lock.json"));
         string selectedLock = bundle is null ? Path.Combine(source, "packages.lock.json") :
             Path.Combine(bundle, "locks", kind.ToLowerInvariant(), "packages.lock.json");
         string lockHash = Hash(selectedLock);
-        File.Copy(selectedLock, Path.Combine(app, "packages.lock.json"), overwrite: true);
+        File.Copy(sourceFileName: selectedLock, destFileName: Path.Combine(app, "packages.lock.json"), overwrite: true);
         inputs.RemoveAll(pair => pair.Copy == Path.Combine(app, "packages.lock.json"));
         inputs.Add((selectedLock, Path.Combine(app, "packages.lock.json"), lockHash));
         VerifyInputs();
         string project = Path.Combine(app, $"Infisical.{kind}Demo.csproj");
-        DemoResult restored = await RunAsync(app, "", ["restore", project, "--locked-mode", "--configfile",
+        DemoResult restored = await RunAsync(cwd: app, input: "", ["restore", project, "--locked-mode", "--configfile",
             installation.Configuration, .. installation.Properties], version);
         RequireSuccess(restored);
         VerifyInstallation();
         if (kind == "Worker") VerifyWorkerGraph(Path.Combine(installation.Intermediate, "project.assets.json"));
-        DemoResult built = await RunAsync(app, "", ["build", project, "--configuration", "Release",
+        DemoResult built = await RunAsync(cwd: app, input: "", ["build", project, "--configuration", "Release",
             "--no-restore", .. installation.Properties], version);
         RequireSuccess(built);
-        RequireSuccess(await RunAsync(app, "", ["format", project, "--verify-no-changes",
+        RequireSuccess(await RunAsync(cwd: app, input: "", ["format", project, "--verify-no-changes",
             "--no-restore", "--verbosity", "quiet"], version));
-        DemoResult result = await RunAsync(app, inputFactory?.Invoke() ?? input,
+        DemoResult result = await RunAsync(cwd: app, input: inputFactory?.Invoke() ?? input,
             [Path.Combine(installation.Binary, $"Release/net10.0/Infisical.{kind}Demo.dll"), .. arguments],
             version, onEvent, diagnosticCapture is null ? null :
                 (Path.Combine(_root, "tests/fixtures/DemoDiagnosticsHook/bin/Release/net10.0/DemoDiagnosticsHook.dll"),
@@ -116,7 +116,7 @@ internal sealed class DemoProcess(string? diagnosticCapture = null,
         VerifyInstallation();
         VerifyInputs();
         if (bundle is not null) await CheckBundleAsync();
-        DemoResult sdk = await RunAsync(app, "", ["--version"], version);
+        DemoResult sdk = await RunAsync(cwd: app, input: "", ["--version"], version);
         RequireSuccess(sdk);
         string evidence = Path.Combine(run, "installation.json");
         var record = new
@@ -141,18 +141,18 @@ internal sealed class DemoProcess(string? diagnosticCapture = null,
                     File.ReadAllBytes(candidate.ArchivePath(id))))
             }).ToArray()
         };
-        await File.WriteAllTextAsync(evidence, System.Text.Json.JsonSerializer.Serialize(record));
+        await File.WriteAllTextAsync(path: evidence, contents: System.Text.Json.JsonSerializer.Serialize(record));
         if (Environment.GetEnvironmentVariable("SECRETKIT_DEMO_INSTALL_REPORTS") is { } reports)
         {
             Directory.CreateDirectory(reports);
-            File.Copy(evidence, Path.Combine(reports, kind.ToLowerInvariant() + "-" + Path.GetFileName(run) + ".json"),
+            File.Copy(sourceFileName: evidence, destFileName: Path.Combine(reports, kind.ToLowerInvariant() + "-" + Path.GetFileName(run) + ".json"),
                 overwrite: false);
         }
         return result;
 
         async Task CheckBundleAsync()
         {
-            DemoResult check = await RunAsync(_root, "", [
+            DemoResult check = await RunAsync(cwd: _root, input: "", [
                 Path.Combine(_root, "tools/SecretKit.Release/bin/Release/net10.0/SecretKit.Release.dll"),
                 "local-demo-check", _root, bundle!, .. bundleContext!], version);
             if (check.ExitCode != 0)
@@ -177,8 +177,8 @@ internal sealed class DemoProcess(string? diagnosticCapture = null,
         void VerifyInstallation()
         {
             string assets = Path.Combine(installation.Intermediate, "project.assets.json");
-            if (kind == "Web") VerifyWebGraph(candidate, assets, installation.Packages);
-            else candidate.VerifyRestored(assets, installation.Packages, mode);
+            if (kind == "Web") VerifyWebGraph(candidate, assetsPath: assets, cache: installation.Packages);
+            else candidate.VerifyRestored(assetsPath: assets, cache: installation.Packages, mode);
         }
     }
 
@@ -201,7 +201,7 @@ internal sealed class DemoProcess(string? diagnosticCapture = null,
         using var assets = System.Text.Json.JsonDocument.Parse(File.ReadAllText(assetsPath));
         var document = assets.RootElement;
         string[] folders = document.GetProperty("packageFolders").EnumerateObject().Select(p => p.Name).ToArray();
-        if (folders.Length != 1 || !SamePath(folders[0], cache))
+        if (folders.Length != 1 || !SamePath(left: folders[0], right: cache))
             throw new InvalidOperationException("Unexpected web package cache.");
         var expected = new HashSet<string>(StringComparer.Ordinal)
         {
@@ -348,7 +348,7 @@ internal sealed class DemoProcess(string? diagnosticCapture = null,
             await process.StandardInput.FlushAsync(deadline.Token);
             if (onEvent is null) process.StandardInput.Close();
             await exited.Task.WaitAsync(deadline.Token);
-            return new(process.ExitCode, await output, await error);
+            return new(process.ExitCode, Output: await output, Error: await error);
         }
         finally
         {
@@ -369,7 +369,7 @@ internal sealed class DemoProcess(string? diagnosticCapture = null,
         {
             if (text.Length + count > 1024 * 1024)
                 throw new InvalidOperationException("Demo process output exceeded its budget.");
-            text.Append(buffer, 0, count);
+            text.Append(buffer, startIndex: 0, charCount: count);
             if (onLine is not null)
                 for (int i = 0; i < count; i++)
                 {

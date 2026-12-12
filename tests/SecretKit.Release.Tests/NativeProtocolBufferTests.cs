@@ -29,7 +29,7 @@ public sealed class NativeProtocolBufferTests
         byte[] input = new byte[limit + 1];
         input[limit - 1] = 23;
         input[limit] = 42;
-        using var exact = new MemoryStream(input, 0, limit, writable: false);
+        using var exact = new MemoryStream(input, index: 0, count: limit, writable: false);
         byte[] result = await NativeRunProtocol.ReadBoundedAsync(exact, default);
         await Assert.That(result.Length).IsEqualTo(limit);
         await Assert.That(result[^1]).IsEqualTo((byte)23);

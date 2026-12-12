@@ -45,17 +45,41 @@ internal static class NativeProgram
                     error is NativeCaseFailureException { Message: "missing-input" } ? "missing-input" :
                     error is NativeCaseFailureException { Message: "missing-prerequisite" } ? "missing-prerequisite" :
                     error is InvalidOperationException { Message: "native-missing-input" } ? "missing-input" : "unexpected-failure";
-                cases = request.Expected.Select(d => new NativeCaseResult(d.Key.Provider, d.Key.Operation,
-                    d.Key.Variant, d.Key.Scope, d.Key.Case, false, false, reason)).ToArray();
+                cases = request.Expected.Select(d => new NativeCaseResult
+                {
+                    Provider = d.Key.Provider,
+                    Operation = d.Key.Operation,
+                    Variant = d.Key.Variant,
+                    Scope = d.Key.Scope,
+                    Case = d.Key.Case,
+                    Passed = false,
+                    EffectObserved = false,
+                    ReasonCode = reason
+                }).ToArray();
             }
 
             string os = OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsWindows() ? "windows" : "unsupported";
             var installation = new NativeInstallationResult(os,
                 RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
                 $"net{Environment.Version.Major}.0");
-            var result = new NativeRunResult(request.Purpose, provider, request.Kind, request.Platform, request.Version,
-                request.SourceCommit, request.ScopeSha256, request.RunId, request.RunAttempt, request.JobId,
-                started, DateTimeOffset.UtcNow, cases, prerequisites, installation);
+            var result = new NativeRunResult
+            {
+                Purpose = request.Purpose,
+                Provider = provider,
+                Kind = request.Kind,
+                Platform = request.Platform,
+                Version = request.Version,
+                SourceCommit = request.SourceCommit,
+                ScopeSha256 = request.ScopeSha256,
+                RunId = request.RunId,
+                RunAttempt = request.RunAttempt,
+                JobId = request.JobId,
+                StartedAt = started,
+                CompletedAt = DateTimeOffset.UtcNow,
+                Cases = cases,
+                Prerequisites = prerequisites,
+                Installation = installation
+            };
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(result, NativeRunProtocol.JsonOptions);
             if (bytes.Length > NativeRunProtocol.ResultBytes) throw new InvalidOperationException("native-output-size");
             await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);

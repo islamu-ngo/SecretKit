@@ -27,13 +27,13 @@ public sealed class LocalQualificationTests
         if (admitted)
         {
             LocalDebuggingEvidence evidence = LocalQualification.VerifyDebugging(
-                fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core");
+                fixture.Source, packagePath: fixture.Package, symbolsPath: fixture.Symbols, id: "SecretKit.Core");
             await Assert.That(evidence.Documents.Count(d => d.Kind == "generated")).IsEqualTo(1);
         }
         else
         {
             await Assert.That(() => LocalQualification.VerifyDebugging(
-                fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core")).Throws<ReleaseException>();
+                fixture.Source, packagePath: fixture.Package, symbolsPath: fixture.Symbols, id: "SecretKit.Core")).Throws<ReleaseException>();
         }
     }
 
@@ -46,7 +46,7 @@ public sealed class LocalQualificationTests
         ReleaseException? failure = null;
         try
         {
-            _ = LocalQualification.VerifyDebugging(fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core");
+            _ = LocalQualification.VerifyDebugging(fixture.Source, packagePath: fixture.Package, symbolsPath: fixture.Symbols, id: "SecretKit.Core");
         }
         catch (ReleaseException error)
         {
@@ -61,7 +61,7 @@ public sealed class LocalQualificationTests
         using var fixture = new DebuggingFixture();
         fixture.Write(embeddedGenerated: true, oversizedEmbedded: true);
         await Assert.That(() => LocalQualification.VerifyDebugging(
-            fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core")).Throws<ReleaseException>();
+            fixture.Source, packagePath: fixture.Package, symbolsPath: fixture.Symbols, id: "SecretKit.Core")).Throws<ReleaseException>();
     }
 
     [Test]
@@ -70,7 +70,7 @@ public sealed class LocalQualificationTests
         using var fixture = new DebuggingFixture();
         fixture.Write(embeddedGenerated: true);
         LocalDebuggingEvidence evidence = LocalQualification.VerifyDebugging(
-            fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core");
+            fixture.Source, packagePath: fixture.Package, symbolsPath: fixture.Symbols, id: "SecretKit.Core");
         await Assert.That(evidence.Documents.Any(d => d.Kind == "generated" &&
             d.File.EndsWith("/Generated.g.cs", StringComparison.Ordinal))).IsTrue();
     }
@@ -81,7 +81,7 @@ public sealed class LocalQualificationTests
         using var fixture = new DebuggingFixture();
         fixture.Write(compilerAttribute: true);
         LocalDebuggingEvidence evidence = LocalQualification.VerifyDebugging(
-            fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core");
+            fixture.Source, packagePath: fixture.Package, symbolsPath: fixture.Symbols, id: "SecretKit.Core");
         await Assert.That(evidence.Documents.Any(d => d.Kind == "generated" &&
             d.File.EndsWith(".NETCoreApp,Version=v10.0.AssemblyAttributes.cs", StringComparison.Ordinal))).IsTrue();
     }
@@ -92,7 +92,7 @@ public sealed class LocalQualificationTests
         using var fixture = new DebuggingFixture();
         fixture.Write(unmappedOrdinary: true);
         await Assert.That(() => LocalQualification.VerifyDebugging(
-            fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core")).Throws<ReleaseException>();
+            fixture.Source, packagePath: fixture.Package, symbolsPath: fixture.Symbols, id: "SecretKit.Core")).Throws<ReleaseException>();
     }
 
     [Test]
@@ -102,13 +102,13 @@ public sealed class LocalQualificationTests
         const string relative = "dev/active/test-task/Private.g.cs";
         string local = Path.Combine(fixture.Source, relative);
         Directory.CreateDirectory(Path.GetDirectoryName(local)!);
-        File.Copy(fixture.Input, local);
+        File.Copy(sourceFileName: fixture.Input, destFileName: local);
         fixture.Write(embeddedGenerated: true, generatedName: "/_/" + relative);
 
         string? reason = null;
         try
         {
-            _ = LocalQualification.VerifyDebugging(fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core");
+            _ = LocalQualification.VerifyDebugging(fixture.Source, packagePath: fixture.Package, symbolsPath: fixture.Symbols, id: "SecretKit.Core");
         }
         catch (ReleaseException error)
         {
@@ -131,10 +131,10 @@ public sealed class LocalQualificationTests
     {
         using var fixture = new DebuggingFixture();
         // First prove that the same independently assembled fixture is admissible.
-        _ = LocalQualification.VerifyDebugging(fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core");
+        _ = LocalQualification.VerifyDebugging(fixture.Source, packagePath: fixture.Package, symbolsPath: fixture.Symbols, id: "SecretKit.Core");
         switch (fault)
         {
-            case "source": File.AppendAllText(fixture.Input, "// changed"); break;
+            case "source": File.AppendAllText(path: fixture.Input, contents: "// changed"); break;
             case "pdb": fixture.Write(pdbText: "unrelated debug document"); break;
             case "pdb-format": fixture.Write(invalidPdb: true); break;
             case "pdb-id": fixture.Write(mismatchId: true); break;
@@ -142,11 +142,11 @@ public sealed class LocalQualificationTests
             case "mapping": fixture.Write(mappingCommit: new string('b', 40)); break;
             case "missing-mapping": fixture.Write(omitMapping: true); break;
             case "symbols-version": fixture.Write(symbolVersion: "0.2.0"); break;
-            case "archive": File.AppendAllText(fixture.Package, "tampered"); break;
+            case "archive": File.AppendAllText(path: fixture.Package, contents: "tampered"); break;
             default: throw new InvalidOperationException();
         }
         await Assert.That(() => LocalQualification.VerifyDebugging(
-            fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core")).Throws<ReleaseException>();
+            fixture.Source, packagePath: fixture.Package, symbolsPath: fixture.Symbols, id: "SecretKit.Core")).Throws<ReleaseException>();
     }
 
     [Test]
@@ -155,7 +155,7 @@ public sealed class LocalQualificationTests
         using var fixture = new DebuggingFixture();
         // There is deliberately no Git repository or remote network in this fixture.
         LocalDebuggingEvidence evidence = LocalQualification.VerifyDebugging(
-            fixture.Source, fixture.Package, fixture.Symbols, "SecretKit.Core");
+            fixture.Source, packagePath: fixture.Package, symbolsPath: fixture.Symbols, id: "SecretKit.Core");
         await Assert.That(evidence.RemoteSource).IsEqualTo("unverified");
         await Assert.That(evidence.Documents.Single().File).IsEqualTo("src/input.cs");
         await Assert.That(evidence.Documents.Single().Sha256)
@@ -172,21 +172,21 @@ public sealed class LocalQualificationTests
         Directory.CreateDirectory(first);
         string package = Path.Combine(first, Path.GetFileName(fixture.Package));
         string symbols = Path.Combine(first, Path.GetFileName(fixture.Symbols));
-        File.Copy(fixture.Package, package);
-        File.Copy(fixture.Symbols, symbols);
+        File.Copy(sourceFileName: fixture.Package, destFileName: package);
+        File.Copy(sourceFileName: fixture.Symbols, destFileName: symbols);
         fixture.Write(timestampYear: 2025);
         LocalRebuildEvidence evidence = LocalQualification.CompareRebuild(
-            fixture.Source, package, symbols, fixture.Package, fixture.Symbols, "SecretKit.Core");
+            fixture.Source, firstPackage: package, firstSymbols: symbols, secondPackage: fixture.Package, secondSymbols: fixture.Symbols, id: "SecretKit.Core");
         await Assert.That(evidence.ArchiveBytesEqual).IsFalse();
         await Assert.That(evidence.First.AssemblySha256).IsEqualTo(evidence.Second.AssemblySha256);
         await Assert.That(evidence.First.PdbSha256).IsEqualTo(evidence.Second.PdbSha256);
         await Assert.That(evidence.First.Documents.SequenceEqual(evidence.Second.Documents)).IsTrue();
         fixture.Write(assemblyName: "changed");
         await Assert.That(() => LocalQualification.CompareRebuild(
-            fixture.Source, package, symbols, fixture.Package, fixture.Symbols, "SecretKit.Core"))
+            fixture.Source, firstPackage: package, firstSymbols: symbols, secondPackage: fixture.Package, secondSymbols: fixture.Symbols, id: "SecretKit.Core"))
             .Throws<ReleaseException>();
         await Assert.That(() => LocalQualification.CompareRebuild(
-            fixture.Source, package, symbols, package, symbols, "SecretKit.Core")).Throws<ReleaseException>();
+            fixture.Source, firstPackage: package, firstSymbols: symbols, secondPackage: package, secondSymbols: symbols, id: "SecretKit.Core")).Throws<ReleaseException>();
     }
 
     internal sealed class DebuggingFixture : IDisposable
@@ -201,7 +201,7 @@ public sealed class LocalQualificationTests
         internal DebuggingFixture()
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Input)!);
-            File.WriteAllText(Input, Text);
+            File.WriteAllText(path: Input, contents: Text);
             Write();
         }
 
@@ -213,9 +213,9 @@ public sealed class LocalQualificationTests
         {
             var metadata = new MetadataBuilder();
             metadata.AddModule(0, metadata.GetOrAddString("SecretKit.Core.dll"),
-                metadata.GetOrAddGuid(new Guid("11111111-1111-1111-1111-111111111111")), default, default);
-            metadata.AddAssembly(metadata.GetOrAddString(assemblyName), new Version(1, 0),
-                default, default, 0, System.Reflection.AssemblyHashAlgorithm.None);
+                mvid: metadata.GetOrAddGuid(new Guid("11111111-1111-1111-1111-111111111111")), encId: default, encBaseId: default);
+            metadata.AddAssembly(metadata.GetOrAddString(assemblyName), new Version(major: 1, minor: 0),
+                culture: default, publicKey: default, 0, System.Reflection.AssemblyHashAlgorithm.None);
             var debugMetadata = new MetadataBuilder();
             debugMetadata.AddDocument(debugMetadata.GetOrAddDocumentName("/_/src/input.cs"),
                 debugMetadata.GetOrAddGuid(new Guid("8829d00f-11b8-4213-878b-770e8597ac16")),
@@ -226,7 +226,7 @@ public sealed class LocalQualificationTests
                 const string relative = "src/SecretKit.Core/obj/Release/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.cs";
                 string path = Path.Combine(Source, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllText(path, Text);
+                File.WriteAllText(path, contents: Text);
                 debugMetadata.AddDocument(debugMetadata.GetOrAddDocumentName("/_/" + relative),
                     debugMetadata.GetOrAddGuid(new Guid("8829d00f-11b8-4213-878b-770e8597ac16")),
                     debugMetadata.GetOrAddBlob(SHA256.HashData(Encoding.UTF8.GetBytes(Text))),
@@ -248,7 +248,7 @@ public sealed class LocalQualificationTests
             }
             if (unmappedOrdinary)
             {
-                File.WriteAllText(Path.Combine(Source, "src/other.cs"), Text);
+                File.WriteAllText(path: Path.Combine(Source, "src/other.cs"), contents: Text);
                 byte[] changed = Encoding.UTF8.GetBytes("internal sealed class DifferentCompiledInput { }");
                 DocumentHandle other = debugMetadata.AddDocument(
                     debugMetadata.GetOrAddDocumentName("/_/src/other.cs"),
@@ -290,8 +290,8 @@ public sealed class LocalQualificationTests
                 deterministicIdProvider: _ => new BlobContentId(Guid.Empty, 0));
             var peBlob = new BlobBuilder();
             peBuilder.Serialize(peBlob);
-            WriteZip(Package, TestBundle.Version, [("lib/net10.0/SecretKit.Core.dll", peBlob.ToArray())]);
-            WriteZip(Symbols, symbolVersion,
+            WriteZip(path: Package, TestBundle.Version, [("lib/net10.0/SecretKit.Core.dll", peBlob.ToArray())]);
+            WriteZip(path: Symbols, version: symbolVersion,
                 [("lib/net10.0/SecretKit.Core.pdb", invalidPdb ? new byte[32] : pdbBlob.ToArray())]);
 
             void WriteZip(string path, string version, (string Name, byte[] Bytes)[] entries)
@@ -306,7 +306,7 @@ public sealed class LocalQualificationTests
                         """))))
                     {
                         ZipArchiveEntry item = archive.CreateEntry(entry.Item1);
-                        item.LastWriteTime = new DateTimeOffset(timestampYear, 1, 1, 0, 0, 0, TimeSpan.Zero);
+                        item.LastWriteTime = new DateTimeOffset(year: timestampYear, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
                         using Stream stream = item.Open();
                         stream.Write(entry.Item2);
                     }
@@ -328,7 +328,7 @@ public sealed class LocalQualificationTests
             .IsEqualTo(0);
         await Assert.That(Directory.GetFiles(fixture.Output).Select(p => Path.GetFileName(p)!).ToArray())
             .IsEquivalentTo(["local-qualification.json"]);
-        LocalQualificationRecord record = LocalQualification.Check(fixture.Source, fixture.Packages, fixture.Output);
+        LocalQualificationRecord record = LocalQualification.Check(fixture.Source, originals: fixture.Packages, directory: fixture.Output);
         await Assert.That(record.Source.Kind).IsEqualTo("source-content-v1");
         await Assert.That(Manifest.IsHash(record.Source.Sha256)).IsTrue();
         await Assert.That(record.Source.Files.Any(f => f.File == "empty")).IsTrue();
@@ -364,7 +364,7 @@ public sealed class LocalQualificationTests
         using var fixture = new LocalFixture();
         using var bundle = new TestBundle();
         Directory.CreateDirectory(fixture.Output);
-        File.Copy(Path.Combine(bundle.Root, "manifest.json"), fixture.RecordPath);
+        File.Copy(sourceFileName: Path.Combine(bundle.Root, "manifest.json"), destFileName: fixture.RecordPath);
         await Assert.That(await Program.Main(["local-check", fixture.Source, fixture.Packages, fixture.Output]))
             .IsEqualTo(1);
     }
@@ -391,8 +391,8 @@ public sealed class LocalQualificationTests
     {
         using var fixture = new LocalFixture();
         if (fault == "duplicate-field")
-            File.WriteAllText(fixture.ProfilePath, File.ReadAllText(fixture.ProfilePath)
-                .Replace("\"schemaVersion\": 1", "\"schemaVersion\": 1, \"schemaVersion\": 1", StringComparison.Ordinal));
+            File.WriteAllText(path: fixture.ProfilePath, contents: File.ReadAllText(fixture.ProfilePath)
+                .Replace(oldValue: "\"schemaVersion\": 1", newValue: "\"schemaVersion\": 1, \"schemaVersion\": 1", StringComparison.Ordinal));
         else
             fixture.ChangeProfile(p =>
             {
@@ -446,8 +446,8 @@ public sealed class LocalQualificationTests
         switch (fault)
         {
             case "missing": File.Delete(file); break;
-            case "extra": File.Copy(file, Path.Combine(fixture.Packages, "extra.nupkg")); break;
-            case "mixed-version": fixture.WritePackage("SecretKit.Core", "0.2.0"); break;
+            case "extra": File.Copy(sourceFileName: file, destFileName: Path.Combine(fixture.Packages, "extra.nupkg")); break;
+            case "mixed-version": fixture.WritePackage(id: "SecretKit.Core", version: "0.2.0"); break;
             case "wrong-source":
             case "bad-notices":
             case "missing-sbom":
@@ -456,29 +456,29 @@ public sealed class LocalQualificationTests
                     .Where(p => p.Key is not SbomManifest.ManifestPath and not SbomManifest.DigestPath)
                     .Select(p => (p.Key, System.Text.Encoding.UTF8.GetString(p.Value))).ToArray();
                 files = files.Select(p => fault == "wrong-source"
-                    ? (p.Key, p.Item2.Replace(TestBundle.Commit, new string('b', 40), StringComparison.Ordinal))
+                    ? (p.Key, p.Item2.Replace(oldValue: TestBundle.Commit, newValue: new string('b', 40), StringComparison.Ordinal))
                     : (p.Key, fault == "bad-notices" && p.Key == "THIRD-PARTY-NOTICES.md" ? "wrong" : p.Item2)).ToArray();
                 File.WriteAllBytes(file, fault == "missing-sbom"
                     ? ArchiveTests.Zip(files)
-                    : ArchiveTests.ZipWithSbom("SecretKit.Core", TestBundle.Version, files));
+                    : ArchiveTests.ZipWithSbom(id: "SecretKit.Core", TestBundle.Version, files));
                 break;
             case "dependency":
-                fixture.WritePackage("SecretKit.Infisical", dependency:
+                fixture.WritePackage(id: "SecretKit.Infisical", dependency:
                     """<dependency id="SecretKit.AzureKeyVault" version="[0.1.0-preview.1]" />""");
                 break;
             case "internal-version":
-                fixture.WritePackage("SecretKit.Infisical", internalVersion: "0.2.0");
+                fixture.WritePackage(id: "SecretKit.Infisical", internalVersion: "0.2.0");
                 break;
             case "traversal-archive": File.WriteAllBytes(file, ArchiveTests.Zip(("../bad", "bad"))); break;
             case "symlink-file":
                 string original = Path.Combine(fixture.Root, "original.nupkg");
-                File.Move(file, original);
-                File.CreateSymbolicLink(file, original);
+                File.Move(sourceFileName: file, destFileName: original);
+                File.CreateSymbolicLink(path: file, pathToTarget: original);
                 break;
             case "symlink-directory":
                 string moved = fixture.Packages + "-original";
-                Directory.Move(fixture.Packages, moved);
-                Directory.CreateSymbolicLink(fixture.Packages, moved);
+                Directory.Move(sourceDirName: fixture.Packages, destDirName: moved);
+                Directory.CreateSymbolicLink(path: fixture.Packages, pathToTarget: moved);
                 break;
             default: throw new InvalidOperationException();
         }
@@ -518,24 +518,24 @@ public sealed class LocalQualificationTests
         switch (fault)
         {
             case "mutated-original":
-                File.AppendAllText(Path.Combine(fixture.Packages, $"SecretKit.Core.{TestBundle.Version}.nupkg"), " ");
+                File.AppendAllText(path: Path.Combine(fixture.Packages, $"SecretKit.Core.{TestBundle.Version}.nupkg"), contents: " ");
                 break;
-            case "source-change": File.AppendAllText(Path.Combine(fixture.Source, "input.cs"), "changed"); break;
-            case "source-add": File.WriteAllText(Path.Combine(fixture.Source, "added.cs"), "added"); break;
+            case "source-change": File.AppendAllText(path: Path.Combine(fixture.Source, "input.cs"), contents: "changed"); break;
+            case "source-add": File.WriteAllText(path: Path.Combine(fixture.Source, "added.cs"), contents: "added"); break;
             case "source-delete": File.Delete(Path.Combine(fixture.Source, "input.cs")); break;
-            case "empty-source-change": File.WriteAllText(Path.Combine(fixture.Source, "empty"), "changed"); break;
-            case "source-link": File.CreateSymbolicLink(Path.Combine(fixture.Source, "linked"), fixture.ProfilePath); break;
+            case "empty-source-change": File.WriteAllText(path: Path.Combine(fixture.Source, "empty"), contents: "changed"); break;
+            case "source-link": File.CreateSymbolicLink(path: Path.Combine(fixture.Source, "linked"), pathToTarget: fixture.ProfilePath); break;
             case "source-directory-link":
-                Directory.CreateSymbolicLink(Path.Combine(fixture.Source, "linked"), fixture.Packages);
+                Directory.CreateSymbolicLink(path: Path.Combine(fixture.Source, "linked"), pathToTarget: fixture.Packages);
                 break;
             case "record-duplicate":
-                File.WriteAllText(fixture.RecordPath, File.ReadAllText(fixture.RecordPath)
-                    .Replace("\"schemaVersion\": 1", "\"schemaVersion\": 1, \"schemaVersion\": 1", StringComparison.Ordinal));
+                File.WriteAllText(path: fixture.RecordPath, contents: File.ReadAllText(fixture.RecordPath)
+                    .Replace(oldValue: "\"schemaVersion\": 1", newValue: "\"schemaVersion\": 1, \"schemaVersion\": 1", StringComparison.Ordinal));
                 break;
             case "record-link":
                 string record = fixture.RecordPath + ".original";
-                File.Move(fixture.RecordPath, record);
-                File.CreateSymbolicLink(fixture.RecordPath, record);
+                File.Move(sourceFileName: fixture.RecordPath, destFileName: record);
+                File.CreateSymbolicLink(path: fixture.RecordPath, pathToTarget: record);
                 break;
             default:
                 fixture.ChangeRecord(p =>
@@ -586,7 +586,7 @@ public sealed class LocalQualificationTests
             .IsEqualTo(1);
         await Assert.That(Directory.Exists(destination)).IsFalse();
         string link = Path.Combine(fixture.Root, "link");
-        Directory.CreateSymbolicLink(link, fixture.Source);
+        Directory.CreateSymbolicLink(path: link, pathToTarget: fixture.Source);
         await Assert.That(await Program.Main(["local-prepare", fixture.Source, fixture.Packages,
             Path.Combine(link, "artifacts-record")])).IsEqualTo(1);
         await Assert.That(Directory.Exists(Path.Combine(fixture.Source, "artifacts-record"))).IsFalse();
@@ -602,7 +602,7 @@ public sealed class LocalQualificationTests
         {
             string path = Path.Combine(fixture.Source, directory);
             Directory.CreateDirectory(path);
-            File.WriteAllText(Path.Combine(path, "output"), "excluded");
+            File.WriteAllText(path: Path.Combine(path, "output"), contents: "excluded");
         }
         await Assert.That(await Program.Main(["local-check", fixture.Source, fixture.Packages, fixture.Output]))
             .IsEqualTo(0);
@@ -618,10 +618,10 @@ public sealed class LocalQualificationTests
         await Assert.That(await Program.Main(["local-prepare", fixture.Source, fixture.Packages, fixture.Output]))
             .IsEqualTo(0);
         string path = Path.Combine(fixture.Source, name);
-        File.WriteAllText(path, "SYNTHETIC_VALUE=first");
+        File.WriteAllText(path, contents: "SYNTHETIC_VALUE=first");
         await Assert.That(await Program.Main(["local-check", fixture.Source, fixture.Packages, fixture.Output]))
             .IsEqualTo(0);
-        File.WriteAllText(path, "SYNTHETIC_VALUE=second");
+        File.WriteAllText(path, contents: "SYNTHETIC_VALUE=second");
         await Assert.That(await Program.Main(["local-check", fixture.Source, fixture.Packages, fixture.Output]))
             .IsEqualTo(0);
     }
@@ -634,10 +634,10 @@ public sealed class LocalQualificationTests
         using var fixture = new LocalFixture();
         string path = Path.Combine(fixture.Source, name);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, "SYNTHETIC_VALUE=first");
+        File.WriteAllText(path, contents: "SYNTHETIC_VALUE=first");
         await Assert.That(await Program.Main(["local-prepare", fixture.Source, fixture.Packages, fixture.Output]))
             .IsEqualTo(0);
-        File.WriteAllText(path, "SYNTHETIC_VALUE=second");
+        File.WriteAllText(path, contents: "SYNTHETIC_VALUE=second");
         await Assert.That(await Program.Main(["local-check", fixture.Source, fixture.Packages, fixture.Output]))
             .IsEqualTo(1);
     }
@@ -646,7 +646,7 @@ public sealed class LocalQualificationTests
     public async Task ExcludedEnvironmentFileCannotHideASymbolicLink()
     {
         using var fixture = new LocalFixture();
-        File.CreateSymbolicLink(Path.Combine(fixture.Source, ".env"), Path.Combine(fixture.Source, "input.cs"));
+        File.CreateSymbolicLink(path: Path.Combine(fixture.Source, ".env"), pathToTarget: Path.Combine(fixture.Source, "input.cs"));
         await Assert.That(await Program.Main(["local-prepare", fixture.Source, fixture.Packages, fixture.Output]))
             .IsEqualTo(1);
     }
@@ -672,11 +672,11 @@ public sealed class LocalQualificationTests
             DirectoryInfo? checkout = new(AppContext.BaseDirectory);
             while (checkout is not null && !File.Exists(Path.Combine(checkout.FullName, "SecretKit.slnx")))
                 checkout = checkout.Parent;
-            File.Copy(Path.Combine(checkout!.FullName, "docs/internal/local/infisical-runtime.json"), ProfilePath);
+            File.Copy(sourceFileName: Path.Combine(checkout!.FullName, "docs/internal/local/infisical-runtime.json"), destFileName: ProfilePath);
             ChangeProfile(p => p["version"] = TestBundle.Version);
-            File.WriteAllText(Path.Combine(Source, "input.cs"), "controlled source");
-            File.WriteAllText(Path.Combine(Source, "empty"), "");
-            File.WriteAllText(Path.Combine(Source, "THIRD-PARTY-NOTICES.md"), "controlled notices");
+            File.WriteAllText(path: Path.Combine(Source, "input.cs"), contents: "controlled source");
+            File.WriteAllText(path: Path.Combine(Source, "empty"), contents: "");
+            File.WriteAllText(path: Path.Combine(Source, "THIRD-PARTY-NOTICES.md"), contents: "controlled notices");
             foreach (string id in Ids) WritePackage(id);
         }
 
@@ -740,7 +740,7 @@ public sealed class LocalQualificationTests
         {
             JsonObject json = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
             change(json);
-            File.WriteAllText(path, json.ToJsonString(Manifest.JsonOptions));
+            File.WriteAllText(path, contents: json.ToJsonString(Manifest.JsonOptions));
         }
 
         public void Dispose() => Directory.Delete(Root, recursive: true);

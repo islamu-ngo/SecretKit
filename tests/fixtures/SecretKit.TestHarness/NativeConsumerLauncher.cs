@@ -11,9 +11,19 @@ using SecretKit.Release;
 
 namespace SecretKit.TestFixtures;
 
-public sealed record NativeHostInputs(string Purpose, string Provider, string Kind, string Platform,
-    string SourceCommit, long RunId, int RunAttempt, long JobId, NativeProviderScope[] Scopes,
-    string[] Operations);
+public sealed record NativeHostInputs
+{
+    public required string Purpose { get; init; }
+    public required string Provider { get; init; }
+    public required string Kind { get; init; }
+    public required string Platform { get; init; }
+    public required string SourceCommit { get; init; }
+    public required long RunId { get; init; }
+    public required int RunAttempt { get; init; }
+    public required long JobId { get; init; }
+    public required NativeProviderScope[] Scopes { get; init; }
+    public required string[] Operations { get; init; }
+}
 
 public static class NativeConsumerLauncher
 {
@@ -29,8 +39,8 @@ public static class NativeConsumerLauncher
             string directory = Path.GetDirectoryName(inputPath)!;
             CandidateInputs candidateInputs = Candidate.ReadInputs(directory);
             ReleaseScope scope = Manifest.Parse<ReleaseScope>(Manifest.ReadDigest(directory, candidateInputs.Manifest.Scope));
-            inputs = ProducerInputs(candidateInputs, scope, provider, RequiredValue("SECRETKIT_NATIVE_KIND"),
-                RequiredValue("SECRETKIT_NATIVE_PLATFORM"),
+            inputs = ProducerInputs(candidateInputs, scope, provider, kind: RequiredValue("SECRETKIT_NATIVE_KIND"),
+                platform: RequiredValue("SECRETKIT_NATIVE_PLATFORM"),
                 long.Parse(RequiredValue("SECRETKIT_REPORT_JOB_ID"), CultureInfo.InvariantCulture));
         }
         else
@@ -50,11 +60,11 @@ public static class NativeConsumerLauncher
         int restore = await ProcessAsync(root, ["restore", project, "--configfile", installation.Configuration,
             .. installation.Properties], null, buildDeadline.Token);
         NativeObservationReport.Require(restore == 0, "native-consumer-restore");
-        candidate.VerifyRestored(Path.Combine(installation.Intermediate, "project.assets.json"), installation.Packages);
+        candidate.VerifyRestored(assetsPath: Path.Combine(installation.Intermediate, "project.assets.json"), packagesPath: installation.Packages);
         int build = await ProcessAsync(root, ["build", project, "--no-restore", "--configuration", "Release",
             .. installation.Properties], null, buildDeadline.Token);
         NativeObservationReport.Require(build == 0, "native-consumer-build");
-        candidate.VerifyRestored(Path.Combine(installation.Intermediate, "project.assets.json"), installation.Packages);
+        candidate.VerifyRestored(assetsPath: Path.Combine(installation.Intermediate, "project.assets.json"), packagesPath: installation.Packages);
         VerifyOriginals(candidate, inputs.SourceCommit, context.Packages);
 
         DateTimeOffset started = DateTimeOffset.UtcNow;
@@ -86,9 +96,9 @@ public static class NativeConsumerLauncher
         DateTimeOffset completed = DateTimeOffset.UtcNow;
         string os = measured?.Installation.OperatingSystem ??
             (OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsWindows() ? "windows" : "unsupported");
-        var observedInstallation = new InstallationObservation(os,
-            measured?.Installation.Architecture ?? RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
-            measured?.Installation.Framework ?? $"net{Environment.Version.Major}.0", exit, 0, true, "candidate-only");
+        var observedInstallation = new InstallationObservation(OperatingSystem: os,
+            Architecture: measured?.Installation.Architecture ?? RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+            Framework: measured?.Installation.Framework ?? $"net{Environment.Version.Major}.0", ProcessExitCode: exit, ProjectReferences: 0, IsolatedCache: true, "candidate-only");
         MachineReport report = NativeObservationReport.Create(request, context, measured, observedInstallation,
             started, completed, exit, failure);
         await NativeObservationReport.WriteAsync(reportPath, report, CancellationToken.None);
@@ -122,11 +132,31 @@ public static class NativeConsumerLauncher
             kind is "native-operations" or "live-conformance" &&
             platform is "linux-x64-net10.0" or "windows-x64-net10.0" &&
             provider is "Infisical" or "AzureKeyVault", "native-producer-input");
-        NativeProviderScope[] scopes = scope.ProviderScopes.Select(s => new NativeProviderScope(
-            s.Label, s.Provider, s.Deployment, s.ApiVersion, s.RuntimeIdentity, s.ObserverIdentity,
-            s.SetupIdentity, s.DeniedIdentity, s.AdministrativeIdentity)).ToArray();
-        return new("release-observation", provider, kind, platform, scope.SourceCommit,
-            inputs.Manifest.SourceRunId, inputs.RunAttempt, jobId, scopes, []);
+        NativeProviderScope[] scopes = scope.ProviderScopes.Select(s => new NativeProviderScope
+        {
+            Label = s.Label,
+            Provider = s.Provider,
+            Deployment = s.Deployment,
+            ApiVersion = s.ApiVersion,
+            RuntimeIdentity = s.RuntimeIdentity,
+            ObserverIdentity = s.ObserverIdentity,
+            SetupIdentity = s.SetupIdentity,
+            DeniedIdentity = s.DeniedIdentity,
+            AdministrativeIdentity = s.AdministrativeIdentity
+        }).ToArray();
+        return new()
+        {
+            Purpose = "release-observation",
+            Provider = provider,
+            Kind = kind,
+            Platform = platform,
+            SourceCommit = scope.SourceCommit,
+            RunId = inputs.Manifest.SourceRunId,
+            RunAttempt = inputs.RunAttempt,
+            JobId = jobId,
+            Scopes = scopes,
+            Operations = []
+        };
     }
 
     public static (NativeRunRequest Request, NativeReportContext Context) Prepare(string root,
@@ -143,14 +173,14 @@ public static class NativeConsumerLauncher
         var digests = new List<FileDigest>();
         foreach (string file in new[] { "infisical.json", "azure-key-vault.json" })
         {
-            byte[] bytes = Manifest.ReadFile(Path.Combine(root, "docs/internal/releases/admission"), file, 4 * 1024 * 1024);
+            byte[] bytes = Manifest.ReadFile(directory: Path.Combine(root, "docs/internal/releases/admission"), name: file, 4 * 1024 * 1024);
             AdmissionInventory inventory = Manifest.Parse<AdmissionInventory>(bytes);
             Admission.Validate(inventory, inventory.Operations.Select(o => o.Member).ToArray());
             foreach (FileDigest source in inventory.Sources)
-                NativeObservationReport.Require(Manifest.Hash(Manifest.ReadFile(Path.Combine(root, Path.GetDirectoryName(source.File)!),
-                    Path.GetFileName(source.File), 4 * 1024 * 1024)) == source.Sha256, "native-admission-source");
+                NativeObservationReport.Require(Manifest.Hash(Manifest.ReadFile(directory: Path.Combine(root, Path.GetDirectoryName(source.File)!),
+                    name: Path.GetFileName(source.File), 4 * 1024 * 1024)) == source.Sha256, "native-admission-source");
             inventories.Add(inventory);
-            digests.Add(new(file, Manifest.Hash(bytes)));
+            digests.Add(new(file, Sha256: Manifest.Hash(bytes)));
         }
         AdmissionInventory selected = inventories.Single(i => i.Provider == inputs.Provider);
         NativeObservationReport.Require(inputs.Operations.All(id => selected.Operations.Any(o => o.Id == id)),
@@ -161,25 +191,38 @@ public static class NativeConsumerLauncher
         NativeOperation[] scopeOperations = inputs.Scopes.SelectMany(s => inventories.Single(i => i.Provider == s.Provider)
             .Operations.Where(o => inputs.Purpose == "release-observation" || s.Provider != inputs.Provider ||
                 inputs.Operations.Length == 0 || inputs.Operations.Contains(o.Id, StringComparer.Ordinal))
-            .SelectMany(o => o.Variants.Select(v => new NativeOperation(s.Provider, o.Id, v, s.Label, "complete")))).ToArray();
+            .SelectMany(o => o.Variants.Select(v => new NativeOperation(s.Provider, Operation: o.Id, Variant: v, Scope: s.Label, Depth: "complete")))).ToArray();
         ProviderScope[] scopes = inputs.Scopes.Select(s => new ProviderScope(s.Label, s.Provider, s.Deployment, s.ApiVersion,
             s.RuntimeIdentity, s.ObserverIdentity, s.SetupIdentity, s.DeniedIdentity, s.AdministrativeIdentity)).ToArray();
         var scope = new ReleaseScope(candidate.Version, inputs.SourceCommit, PackageCandidate.PackageIds,
             scopeOperations, GateSemantics.Platforms.ToArray(), digests.ToArray(), "complete-live", scopes);
         NativeCaseDefinition[] expected = selectedScopes.SelectMany(s => operations.SelectMany(o =>
             o.Variants.SelectMany(v => o.RequiredCases.Select(c =>
-                new NativeCaseDefinition(new(inputs.Provider, o.Id, v, s.Label, c), o.Member))))).ToArray();
+                new NativeCaseDefinition(new() { Provider = inputs.Provider, Operation = o.Id, Variant = v, Scope = s.Label, Case = c }, o.Member))))).ToArray();
         NativePrerequisiteKey[] prerequisites = selectedScopes.SelectMany(s => operations.SelectMany(o =>
-            o.Prerequisites).Distinct().Select(p => new NativePrerequisiteKey(inputs.Provider, s.Label, p))).ToArray();
-        var request = new NativeRunRequest(inputs.Purpose, inputs.Provider, inputs.Kind, inputs.Platform,
-            candidate.Version, inputs.SourceCommit, Manifest.Hash(JsonSerializer.SerializeToUtf8Bytes(scope, Manifest.JsonOptions)),
-            inputs.RunId, inputs.RunAttempt, inputs.JobId, selectedScopes, expected, prerequisites);
+            o.Prerequisites).Distinct().Select(p => new NativePrerequisiteKey(inputs.Provider, Scope: s.Label, Prerequisite: p))).ToArray();
+        var request = new NativeRunRequest
+        {
+            Purpose = inputs.Purpose,
+            Provider = inputs.Provider,
+            Kind = inputs.Kind,
+            Platform = inputs.Platform,
+            Version = candidate.Version,
+            SourceCommit = inputs.SourceCommit,
+            ScopeSha256 = Manifest.Hash(JsonSerializer.SerializeToUtf8Bytes(scope, Manifest.JsonOptions)),
+            RunId = inputs.RunId,
+            RunAttempt = inputs.RunAttempt,
+            JobId = inputs.JobId,
+            Scopes = selectedScopes,
+            Expected = expected,
+            Prerequisites = prerequisites
+        };
         request.Validate();
         PackageRecord[] packages = PackageCandidate.PackageIds.Select(id =>
         {
             string file = $"{id}.{candidate.Version}.nupkg";
             using FileStream original = File.OpenRead(candidate.ArchivePath(id));
-            return new PackageRecord(id, file, Convert.ToHexStringLower(SHA256.HashData(original)));
+            return new PackageRecord(id, file, Sha256: Convert.ToHexStringLower(SHA256.HashData(original)));
         }).ToArray();
         VerifyOriginals(candidate, inputs.SourceCommit, packages);
         return (request, new(scope, packages, operations.Where(o => o.Contract == "contract-gap").Select(o => o.Id).ToArray()));

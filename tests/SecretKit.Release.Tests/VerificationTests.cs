@@ -54,7 +54,7 @@ public sealed class VerificationTests
     public async Task PublicInstallRejectsMissingExplicitSelectorsBeforeChildren()
     {
         using var fixture = new Repository();
-        await Assert.That(() => Verification.RunAsync(fixture.Root, "public-install",
+        await Assert.That(() => Verification.RunAsync(source: fixture.Root, lane: "public-install",
             new Dictionary<string, string>())).Throws<ReleaseException>();
         await Assert.That(Directory.Exists(Path.Combine(fixture.Root, "artifacts"))).IsFalse();
     }
@@ -541,7 +541,7 @@ public sealed class VerificationTests
             "/*/*/InfisicalAuthenticationIssuanceTests/DirectIssuanceRecoveryAndReleaseHttpBoundariesEnforceSingleUse" => 1,
             "/*/*/InfisicalAuthenticationIssuanceCalibrationTests/PrivateSourceRejectsRebindingOrReplayBeforeProviderDispatch" => 6,
             "/*/*/InfisicalAuthenticationFamilyTests/RevocationRequiresExactlyOneIssuedInventoryRow" => 2,
-            "/*/*/InfisicalAuthenticationFamilyTests/UniversalLoginAdmitsCoordinatesBeforeFixtureSetup" => 11,
+            "/*/*/InfisicalAuthenticationFamilyTests/UniversalLoginAdmitsCoordinatesBeforeFixtureSetup" => 12,
             "/*/*/InfisicalIdentityAuthenticationFamilyTests/CloudAttachInterruptionRequiresConstructibleRequest" => 11,
             "/*/*/InfisicalIdentityAuthenticationFamilyTests/SpiffeAttachInterruptionRequiresConstructibleRequest" => 14,
             "/*/*/InfisicalSpiffeRefreshGateTests/RejectedSpiffeRecoveryRetainsPrimaryDiagnosisAndOwnedResources" => 4,
@@ -679,7 +679,7 @@ public sealed class VerificationTests
     public async Task MissingHostsFailWithoutPreventingIndependentHostResults()
     {
         using var fixture = new Repository();
-        fixture.CopyHost("SecretKit.ProviderContract.Tests", "SecretKit.Core.Tests");
+        fixture.CopyHost(name: "SecretKit.ProviderContract.Tests", original: "SecretKit.Core.Tests");
 
         (int exit, string output) = await fixture.Run("ordinary");
 
@@ -708,8 +708,8 @@ public sealed class VerificationTests
     public async Task SafeConformanceSelectionsRejectRealZeroDiscoveryAndContinue()
     {
         using var fixture = new Repository();
-        fixture.CopyHost("SecretKit.Infisical.Conformance.Tests", "SecretKit.Core.Tests");
-        fixture.CopyHost("SecretKit.AzureKeyVault.Conformance.Tests", "SecretKit.Core.Tests");
+        fixture.CopyHost(name: "SecretKit.Infisical.Conformance.Tests", original: "SecretKit.Core.Tests");
+        fixture.CopyHost(name: "SecretKit.AzureKeyVault.Conformance.Tests", original: "SecretKit.Core.Tests");
 
         // This negative control starts a fresh test host for each manifest selector.
         // The deadline bounds the entire lane, not an individual zero-discovery result.
@@ -760,15 +760,15 @@ public sealed class VerificationTests
         internal Repository()
         {
             Directory.CreateDirectory(Root);
-            File.Copy(Path.Combine(Source, "SecretKit.slnx"), Path.Combine(Root, "SecretKit.slnx"));
-            File.Copy(Path.Combine(Source, "SecretKit.Conformance.slnx"), Path.Combine(Root, "SecretKit.Conformance.slnx"));
+            File.Copy(sourceFileName: Path.Combine(Source, "SecretKit.slnx"), destFileName: Path.Combine(Root, "SecretKit.slnx"));
+            File.Copy(sourceFileName: Path.Combine(Source, "SecretKit.Conformance.slnx"), destFileName: Path.Combine(Root, "SecretKit.Conformance.slnx"));
             foreach (string solution in new[] { "SecretKit.slnx", "SecretKit.Conformance.slnx" })
                 foreach (XElement project in XDocument.Load(Path.Combine(Source, solution)).Descendants("Project"))
                 {
                     string relative = project.Attribute("Path")!.Value;
                     string destination = Path.Combine(Root, relative);
                     Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                    File.Copy(Path.Combine(Source, relative), destination, overwrite: true);
+                    File.Copy(sourceFileName: Path.Combine(Source, relative), destFileName: destination, overwrite: true);
                 }
         }
 
@@ -776,8 +776,8 @@ public sealed class VerificationTests
         {
             string path = $"tests/{name}/{name}.csproj";
             Directory.CreateDirectory(Path.Combine(Root, "tests", name));
-            File.WriteAllText(Path.Combine(Root, path),
-                "<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
+            File.WriteAllText(path: Path.Combine(Root, path),
+                contents: "<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>");
             XDocument solution = XDocument.Load(Path.Combine(Root, "SecretKit.slnx"));
             solution.Root!.Add(new XElement("Project", new XAttribute("Path", path)));
             solution.Save(Path.Combine(Root, "SecretKit.slnx"));
@@ -789,13 +789,13 @@ public sealed class VerificationTests
             string destination = Path.Combine(Root, "tests", name, "bin", "Release", "net10.0");
             Directory.CreateDirectory(destination);
             foreach (string file in Directory.GetFiles(source))
-                File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
+                File.Copy(sourceFileName: file, destFileName: Path.Combine(destination, Path.GetFileName(file)));
             foreach (string extension in new[] { ".dll", ".deps.json", ".runtimeconfig.json" })
-                File.Copy(Path.Combine(source, original + extension), Path.Combine(destination, name + extension));
+                File.Copy(sourceFileName: Path.Combine(source, original + extension), destFileName: Path.Combine(destination, name + extension));
             string intermediate = Path.Combine(Root, "tests", name, "obj");
             Directory.CreateDirectory(intermediate);
-            File.Copy(Path.Combine(Source, "tests", original, "obj", "project.assets.json"),
-                Path.Combine(intermediate, "project.assets.json"));
+            File.Copy(sourceFileName: Path.Combine(Source, "tests", original, "obj", "project.assets.json"),
+                destFileName: Path.Combine(intermediate, "project.assets.json"));
         }
 
         internal Task<(int Exit, string Output)> Run(params string[] arguments) =>
@@ -812,8 +812,8 @@ public sealed class VerificationTests
                 UseShellExecute = false
             };
             foreach (string argument in new[] { "exec", "--runtimeconfig",
-                Path.ChangeExtension(assembly, ".runtimeconfig.json"), "--depsfile",
-                Path.ChangeExtension(assembly, ".deps.json"), typeof(Program).Assembly.Location,
+                Path.ChangeExtension(path: assembly, extension: ".runtimeconfig.json"), "--depsfile",
+                Path.ChangeExtension(path: assembly, extension: ".deps.json"), typeof(Program).Assembly.Location,
                 "verification" }.Concat(arguments))
                 start.ArgumentList.Add(argument);
             foreach (string key in start.Environment.Keys.Where(key =>

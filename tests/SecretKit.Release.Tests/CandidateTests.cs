@@ -9,15 +9,15 @@ public sealed class CandidateTests
     public async Task SerializedInputsAssembleContentWithoutPostUploadAuthority()
     {
         using var fixture = new ProducerFixture();
-        fixture.Bundle.WriteRun("in_progress", null);
+        fixture.Bundle.WriteRun(status: "in_progress", null);
         File.Delete(Path.Combine(fixture.Bundle.OracleRoot, "artifact-metadata.json"));
-        Candidate.Assemble(fixture.Bundle.Root, fixture.Bundle.OracleRoot, fixture.PreparationDirectory,
+        Candidate.Assemble(inputsDirectory: fixture.Bundle.Root, independentDirectory: fixture.Bundle.OracleRoot, fixture.PreparationDirectory,
             fixture.Output, fixture.Now);
         Manifest.CheckCandidate(fixture.Output, new IndependentEvidence(fixture.Bundle.OracleRoot));
         ReleaseManifest manifest = Manifest.Parse<ReleaseManifest>(
             File.ReadAllBytes(Path.Combine(fixture.Output, "manifest.json")));
         await Assert.That(manifest.Packages).IsEquivalentTo(fixture.Bundle.Data.Packages);
-        await Assert.That(Directory.GetFiles(fixture.Output, "*.nupkg").Length).IsEqualTo(9);
+        await Assert.That(Directory.GetFiles(path: fixture.Output, searchPattern: "*.nupkg").Length).IsEqualTo(9);
         await Assert.That(File.Exists(Path.Combine(fixture.Output, "artifact-metadata.json"))).IsFalse();
         await Assert.That(File.Exists(Path.Combine(fixture.Output, "evidence-index.json"))).IsFalse();
         await Assert.That(File.Exists(Path.Combine(fixture.Output, "candidate-inputs.json"))).IsFalse();
@@ -80,7 +80,7 @@ public sealed class CandidateTests
                 });
                 break;
         }
-        await Assert.That(() => Candidate.Assemble(fixture.Bundle.Root, fixture.Bundle.OracleRoot,
+        await Assert.That(() => Candidate.Assemble(inputsDirectory: fixture.Bundle.Root, independentDirectory: fixture.Bundle.OracleRoot,
             fixture.PreparationDirectory, fixture.Output, fixture.Now)).Throws<ReleaseException>();
     }
 
@@ -90,14 +90,14 @@ public sealed class CandidateTests
     public async Task ArchiveReportsMeasureOriginalBytesAndSource(string kind)
     {
         using var fixture = new ProducerFixture();
-        MachineReport report = Candidate.Measure(fixture.Bundle.Root, kind, "none", 900, fixture.Observations);
+        MachineReport report = Candidate.Measure(directory: fixture.Bundle.Root, kind, platform: "none", 900, fixture.Observations);
         int discovered = kind == "provenance" ? fixture.Bundle.Data.Packages.Length + 1 : 1;
         await Assert.That(report.Discovered).IsEqualTo(discovered);
         await Assert.That(report.Checks.All(c => c.Passed && c.ReasonCode == "observed")).IsTrue();
         await Assert.That(report.NativeCases.Length).IsEqualTo(0);
         await Assert.That(report.Installation).IsNull();
-        File.AppendAllText(Path.Combine(fixture.Bundle.Root, fixture.Bundle.Data.Packages[0].File), "changed");
-        await Assert.That(() => Candidate.Measure(fixture.Bundle.Root, kind, "none", 900,
+        File.AppendAllText(path: Path.Combine(fixture.Bundle.Root, fixture.Bundle.Data.Packages[0].File), contents: "changed");
+        await Assert.That(() => Candidate.Measure(directory: fixture.Bundle.Root, kind, platform: "none", 900,
             fixture.Observations)).Throws<ReleaseException>();
     }
 
@@ -105,20 +105,20 @@ public sealed class CandidateTests
     public async Task InstalledReportUsesTheMeasuredProcessAndOriginalHashes()
     {
         using var fixture = new ProducerFixture();
-        var observed = new PlatformObservation(1, "installed-platform-observation", TestBundle.Version,
-            TestBundle.Commit, "linux", "x64", "net10.0", "10.0.0", "10.0.404",
-            0, 0, true, "candidate-only", fixture.Bundle.Data.Packages, TestBundle.RunStart,
-            TestBundle.RunStart.AddMinutes(1));
+        var observed = new PlatformObservation(1, Purpose: "installed-platform-observation", TestBundle.Version,
+            SourceCommit: TestBundle.Commit, OperatingSystem: "linux", Architecture: "x64", Framework: "net10.0", RuntimeVersion: "10.0.0", SdkVersion: "10.0.404",
+            ProcessExitCode: 0, ProjectReferences: 0, IsolatedCache: true, "candidate-only", fixture.Bundle.Data.Packages, StartedAt: TestBundle.RunStart,
+            CompletedAt: TestBundle.RunStart.AddMinutes(1));
         fixture.WriteObservation("installation.json", observed);
-        MachineReport report = Candidate.Measure(fixture.Bundle.Root, "compatibility-install",
-            "linux-x64-net10.0", 900, fixture.Observations);
+        MachineReport report = Candidate.Measure(directory: fixture.Bundle.Root, kind: "compatibility-install",
+            platform: "linux-x64-net10.0", 900, fixture.Observations);
         await Assert.That(report.StartedAt).IsEqualTo(observed.StartedAt);
         await Assert.That(report.Installation!.PackageSource).IsEqualTo("candidate-only");
-        await Assert.That(() => Candidate.Measure(fixture.Bundle.Root, "compatibility-install",
-            "windows-x64-net10.0", 900, fixture.Observations)).Throws<ReleaseException>();
+        await Assert.That(() => Candidate.Measure(directory: fixture.Bundle.Root, kind: "compatibility-install",
+            platform: "windows-x64-net10.0", 900, fixture.Observations)).Throws<ReleaseException>();
         fixture.WriteObservation("installation.json", observed with { ProcessExitCode = 1 });
-        await Assert.That(() => Candidate.Measure(fixture.Bundle.Root, "compatibility-install",
-            "linux-x64-net10.0", 900, fixture.Observations)).Throws<ReleaseException>();
+        await Assert.That(() => Candidate.Measure(directory: fixture.Bundle.Root, kind: "compatibility-install",
+            platform: "linux-x64-net10.0", 900, fixture.Observations)).Throws<ReleaseException>();
     }
 
     [Test]
@@ -224,16 +224,16 @@ public sealed class CandidateTests
         }
         if (fault == "none")
         {
-            MachineReport report = Candidate.Measure(fixture.Bundle.Root, "native-operations",
-                "linux-x64-net10.0", 900, fixture.Observations);
+            MachineReport report = Candidate.Measure(directory: fixture.Bundle.Root, kind: "native-operations",
+                platform: "linux-x64-net10.0", 900, fixture.Observations);
             await Assert.That(report.Discovered).IsEqualTo(report.NativeCases.Length);
             await Assert.That(report.NativeCases.Select(c => c.Provider).Distinct().Count()).IsEqualTo(2);
             await Assert.That(report.Installation).IsEqualTo(raw.Installation);
         }
         else
         {
-            Action measure = () => Candidate.Measure(fixture.Bundle.Root, "native-operations",
-                "linux-x64-net10.0", 900, fixture.Observations);
+            Action measure = () => Candidate.Measure(directory: fixture.Bundle.Root, kind: "native-operations",
+                platform: "linux-x64-net10.0", 900, fixture.Observations);
             string? expectedReason = fault switch
             {
                 "missing-check" => "candidate-check-coverage",
@@ -261,7 +261,7 @@ public sealed class CandidateTests
         ReleaseScope scope = Manifest.Parse<ReleaseScope>(
             File.ReadAllBytes(Path.Combine(fixture.Bundle.Root, "scope.json")));
         JsonNode proposal = JsonSerializer.SerializeToNode(
-            new CandidateProposal(1, TestBundle.Version, "publisher", "owner", scope.ProviderScopes),
+            new CandidateProposal(1, TestBundle.Version, Publisher: "publisher", Owner: "owner", scope.ProviderScopes),
             Manifest.JsonOptions)!;
         string path = Path.Combine(proposalDirectory, "candidate.json");
         void Save() => File.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(proposal, Manifest.JsonOptions));
@@ -285,8 +285,8 @@ public sealed class CandidateTests
     [Arguments("pull_request")]
     [Arguments("workflow_dispatch")]
     public async Task ManualOrPullRequestContextCannotProduce(string eventName) =>
-        await Assert.That(() => Candidate.ValidateProducerContext(Manifest.RepositoryName, eventName,
-            "refs/heads/main", "true", $"{Manifest.RepositoryName}/.github/workflows/verify.yml@refs/heads/main"))
+        await Assert.That(() => Candidate.ValidateProducerContext(repository: Manifest.RepositoryName, eventName,
+            reference: "refs/heads/main", protectedRef: "true", workflowRef: $"{Manifest.RepositoryName}/.github/workflows/verify.yml@refs/heads/main"))
             .Throws<ReleaseException>();
 
     [Test]
@@ -297,7 +297,7 @@ public sealed class CandidateTests
         Directory.CreateDirectory(Path.Combine(proposalDirectory, "admission"));
         ReleaseScope scope = Manifest.Parse<ReleaseScope>(File.ReadAllBytes(Path.Combine(fixture.Bundle.Root, "scope.json")));
         File.WriteAllBytes(Path.Combine(proposalDirectory, "candidate.json"),
-            JsonSerializer.SerializeToUtf8Bytes(new CandidateProposal(1, TestBundle.Version, "publisher", "owner",
+            JsonSerializer.SerializeToUtf8Bytes(new CandidateProposal(1, TestBundle.Version, Publisher: "publisher", Owner: "owner",
                 scope.ProviderScopes), Manifest.JsonOptions));
         AdmissionInventory inventory = Manifest.Parse<AdmissionInventory>(
             File.ReadAllBytes(Path.Combine(fixture.Bundle.Root, "infisical.json")));
@@ -306,7 +306,7 @@ public sealed class CandidateTests
             {
                 Operations = inventory.Operations.Select(o => o with { Contract = "contract-gap" }).ToArray()
             }, Manifest.JsonOptions));
-        await Assert.That(() => Candidate.Prepare(fixture.Observations, fixture.Bundle.Root, fixture.Output,
+        await Assert.That(() => Candidate.Prepare(source: fixture.Observations, packages: fixture.Bundle.Root, fixture.Output,
             TestBundle.Commit, 12, 1)).Throws<ReleaseException>();
         await Assert.That(Directory.Exists(fixture.Output)).IsFalse();
     }
@@ -327,7 +327,7 @@ public sealed class CandidateTests
         Directory.CreateDirectory(Path.Combine(proposalDirectory, "admission"));
         ReleaseScope scope = Manifest.Parse<ReleaseScope>(File.ReadAllBytes(Path.Combine(fixture.Bundle.Root, "scope.json")));
         File.WriteAllBytes(Path.Combine(proposalDirectory, "candidate.json"),
-            JsonSerializer.SerializeToUtf8Bytes(new CandidateProposal(1, TestBundle.Version, "publisher", "owner",
+            JsonSerializer.SerializeToUtf8Bytes(new CandidateProposal(1, TestBundle.Version, Publisher: "publisher", Owner: "owner",
                 scope.ProviderScopes), Manifest.JsonOptions));
         foreach (string file in new[] { "infisical.json", "azure-key-vault.json" })
         {
@@ -343,23 +343,23 @@ public sealed class CandidateTests
             File.WriteAllBytes(Path.Combine(proposalDirectory, "admission", file),
                 JsonSerializer.SerializeToUtf8Bytes(inventory with
                 {
-                    Sources = inventory.Sources.Select(source => new FileDigest(source.File, Manifest.Hash(sourceBytes))).ToArray()
+                    Sources = inventory.Sources.Select(source => new FileDigest(source.File, Sha256: Manifest.Hash(sourceBytes))).ToArray()
                 }, Manifest.JsonOptions));
         }
-        File.Copy(Path.Combine(fixture.Bundle.Root, "THIRD-PARTY-NOTICES.md"),
-            Path.Combine(fixture.Observations, "THIRD-PARTY-NOTICES.md"));
-        File.WriteAllText(Path.Combine(fixture.Bundle.Root, "outside-originals.snupkg"), "not copied");
-        Candidate.Prepare(fixture.Observations, fixture.Bundle.Root, fixture.Output, TestBundle.Commit, 12, 1);
+        File.Copy(sourceFileName: Path.Combine(fixture.Bundle.Root, "THIRD-PARTY-NOTICES.md"),
+            destFileName: Path.Combine(fixture.Observations, "THIRD-PARTY-NOTICES.md"));
+        File.WriteAllText(path: Path.Combine(fixture.Bundle.Root, "outside-originals.snupkg"), contents: "not copied");
+        Candidate.Prepare(source: fixture.Observations, packages: fixture.Bundle.Root, fixture.Output, TestBundle.Commit, 12, 1);
         CandidateInputs inputs = Candidate.ReadInputs(fixture.Output);
         await Assert.That(inputs.Manifest.Packages).IsEquivalentTo(fixture.Bundle.Data.Packages);
         await Assert.That(inputs.Manifest.Gates.Length).IsEqualTo(0);
-        await Assert.That(Directory.GetFiles(fixture.Output, "*.snupkg").Length).IsEqualTo(0);
+        await Assert.That(Directory.GetFiles(path: fixture.Output, searchPattern: "*.snupkg").Length).IsEqualTo(0);
         await Assert.That(File.Exists(Path.Combine(fixture.Output, "manifest.json"))).IsFalse();
         Directory.Delete(fixture.Output, recursive: true);
         string changed = Path.Combine(fixture.Observations, changedInput);
         await Assert.That(File.Exists(changed)).IsTrue();
-        File.AppendAllText(changed, "changed");
-        var failure = await Assert.That(() => Candidate.Prepare(fixture.Observations, fixture.Bundle.Root, fixture.Output,
+        File.AppendAllText(path: changed, contents: "changed");
+        var failure = await Assert.That(() => Candidate.Prepare(source: fixture.Observations, packages: fixture.Bundle.Root, fixture.Output,
             TestBundle.Commit, 12, 1)).Throws<ReleaseException>();
         await Assert.That(failure!.Message).IsEqualTo("candidate-admission-source");
         await Assert.That(Directory.Exists(fixture.Output)).IsFalse();
@@ -380,13 +380,13 @@ public sealed class CandidateTests
             Directory.CreateDirectory(Observations);
             Bundle.Write("candidate-inputs.json", new CandidateInputs(1, "candidate-inputs-not-approved", 1,
                 Bundle.Data with { Gates = [] }));
-            File.Copy(Path.Combine(Bundle.OracleRoot, "THIRD-PARTY-NOTICES.md"),
-                Path.Combine(Bundle.Root, "THIRD-PARTY-NOTICES.md"));
+            File.Copy(sourceFileName: Path.Combine(Bundle.OracleRoot, "THIRD-PARTY-NOTICES.md"),
+                destFileName: Path.Combine(Bundle.Root, "THIRD-PARTY-NOTICES.md"));
             ReportOrigin origin = Bundle.Index.Reports.First(r => r.Kind == "native-operations");
             MachineReport report = Manifest.Parse<MachineReport>(
                 File.ReadAllBytes(Path.Combine(Bundle.OracleRoot, origin.Report.File)));
-            Preparation = new(1, TestBundle.Commit, 12, 1, Bundle.Data.Scope.Sha256, "setup-owner", "reviewer",
-                TestBundle.RunStart.AddMinutes(6), Now.AddDays(120), report.Prerequisites, Bundle.Index.Attestations);
+            Preparation = new(1, TestBundle.Commit, 12, 1, ScopeSha256: Bundle.Data.Scope.Sha256, Issuer: "setup-owner", Reviewer: "reviewer",
+                ObservedAt: TestBundle.RunStart.AddMinutes(6), RetainUntil: Now.AddDays(120), report.Prerequisites, Bundle.Index.Attestations);
             SavePreparation(Preparation);
             foreach (ReportOrigin item in Bundle.Index.Reports)
                 EditOracle($"{item.ArtifactId}-artifact.json", n => n["expires_at"] = Now.AddDays(120));

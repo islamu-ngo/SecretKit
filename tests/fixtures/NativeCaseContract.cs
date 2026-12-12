@@ -2,8 +2,14 @@ using System.Text.Json.Serialization;
 
 namespace SecretKit.TestFixtures;
 
-public readonly record struct NativeCaseKey(string Provider, string Operation, string Variant, string Scope, string Case)
+public readonly record struct NativeCaseKey
 {
+    public string Provider { get; init; }
+    public string Operation { get; init; }
+    public string Variant { get; init; }
+    public string Scope { get; init; }
+    public string Case { get; init; }
+
     public string Identity => string.Join("|", new[] { Provider, Operation, Variant, Scope, Case }.Select(Uri.EscapeDataString));
 }
 
@@ -135,8 +141,18 @@ public sealed class NativeCaseProbe
         {
             string code = failure ?? executionFailure ?? (!contract ? "missing-contract" : !effect ? "missing-effect" : "observed");
             if (code == "observed" && cleanupIncomplete) code = "cleanup-incomplete";
-            return new(key.Provider, key.Operation, key.Variant, key.Scope, key.Case,
-                code == "observed", effect, code, cleanupIncomplete);
+            return new()
+            {
+                Provider = key.Provider,
+                Operation = key.Operation,
+                Variant = key.Variant,
+                Scope = key.Scope,
+                Case = key.Case,
+                Passed = code == "observed",
+                EffectObserved = effect,
+                ReasonCode = code,
+                CleanupIncomplete = cleanupIncomplete
+            };
         }
     }
 
@@ -157,8 +173,18 @@ public sealed class NativeCaseProbe
 
 public sealed class NativeCaseFailureException(string reasonCode) : Exception(reasonCode);
 
-public sealed record NativeCaseResult(string Provider, string Operation, string Variant, string Scope,
-    string Case, bool Passed, bool EffectObserved, string ReasonCode, [property: JsonRequired] bool CleanupIncomplete = false);
+public sealed record NativeCaseResult
+{
+    public required string Provider { get; init; }
+    public required string Operation { get; init; }
+    public required string Variant { get; init; }
+    public required string Scope { get; init; }
+    public required string Case { get; init; }
+    public required bool Passed { get; init; }
+    public required bool EffectObserved { get; init; }
+    public required string ReasonCode { get; init; }
+    [JsonRequired] public bool CleanupIncomplete { get; init; }
+}
 
 public static class NativeCaseRunner
 {

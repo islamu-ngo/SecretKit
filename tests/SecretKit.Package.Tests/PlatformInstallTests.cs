@@ -23,18 +23,18 @@ public sealed class PlatformInstallTests
             string producer = cohort ? Path.Combine(root, "cohort") : candidate.Directory;
             Directory.CreateDirectory(producer);
             string destination = Path.Combine(producer, "consumer-observation.json");
-            Environment.SetEnvironmentVariable("SECRETKIT_PLATFORM_OBSERVATION", destination);
-            Environment.SetEnvironmentVariable("SECRETKIT_VERIFICATION_COHORT_DIRECTORY", cohort ? producer : null);
+            Environment.SetEnvironmentVariable(variable: "SECRETKIT_PLATFORM_OBSERVATION", value: destination);
+            Environment.SetEnvironmentVariable(variable: "SECRETKIT_VERIFICATION_COHORT_DIRECTORY", value: cohort ? producer : null);
 
             await Assert.That(async () => await ObserveAsync(candidate, new string('a', 40),
-                DateTimeOffset.UtcNow, 0, 0, "10.0.404")).Throws<IOException>();
+                DateTimeOffset.UtcNow, processExitCode: 0, projectReferences: 0, "10.0.404")).Throws<IOException>();
 
             await Assert.That(File.Exists(destination)).IsFalse();
         }
         finally
         {
-            Environment.SetEnvironmentVariable("SECRETKIT_PLATFORM_OBSERVATION", previous);
-            Environment.SetEnvironmentVariable("SECRETKIT_VERIFICATION_COHORT_DIRECTORY", previousCohort);
+            Environment.SetEnvironmentVariable(variable: "SECRETKIT_PLATFORM_OBSERVATION", value: previous);
+            Environment.SetEnvironmentVariable(variable: "SECRETKIT_VERIFICATION_COHORT_DIRECTORY", value: previousCohort);
             Directory.Delete(root, recursive: true);
         }
     }
@@ -52,19 +52,19 @@ public sealed class PlatformInstallTests
         {
             PackageCandidate candidate = CreateCandidate(root);
             string original = Path.Combine(root, "original.json");
-            await File.WriteAllTextAsync(original, "original-evidence");
+            await File.WriteAllTextAsync(path: original, contents: "original-evidence");
             string destination = link ? Path.Combine(root, "linked.json") : original;
-            if (link) File.CreateSymbolicLink(destination, original);
-            Environment.SetEnvironmentVariable("SECRETKIT_PLATFORM_OBSERVATION", destination);
+            if (link) File.CreateSymbolicLink(path: destination, pathToTarget: original);
+            Environment.SetEnvironmentVariable(variable: "SECRETKIT_PLATFORM_OBSERVATION", value: destination);
 
             await Assert.That(async () => await ObserveAsync(candidate, new string('a', 40),
-                DateTimeOffset.UtcNow, 0, 0, "10.0.404")).Throws<IOException>();
+                DateTimeOffset.UtcNow, processExitCode: 0, projectReferences: 0, "10.0.404")).Throws<IOException>();
 
             await Assert.That(await File.ReadAllTextAsync(original)).IsEqualTo("original-evidence");
         }
         finally
         {
-            Environment.SetEnvironmentVariable("SECRETKIT_PLATFORM_OBSERVATION", previous);
+            Environment.SetEnvironmentVariable(variable: "SECRETKIT_PLATFORM_OBSERVATION", value: previous);
             Directory.Delete(root, recursive: true);
         }
     }
@@ -80,7 +80,7 @@ public sealed class PlatformInstallTests
             using var writer = new StreamWriter(archive.CreateEntry(id + ".nuspec").Open());
             writer.Write($"<package><metadata><id>{id}</id><version>0.1.0</version></metadata></package>");
         }
-        return PackageCandidate.Select(root, "0.1.0", originals);
+        return PackageCandidate.Select(root, version: "0.1.0", directory: originals);
     }
 
     [Test]
@@ -94,12 +94,12 @@ public sealed class PlatformInstallTests
         {
             PackageCandidate candidate = CreateCandidate(root);
             string destination = Path.Combine(root, "observation.json");
-            Environment.SetEnvironmentVariable("SECRETKIT_PLATFORM_OBSERVATION", destination);
-            Task<bool>[] writes = Enumerable.Range(0, 2).Select(async _ =>
+            Environment.SetEnvironmentVariable(variable: "SECRETKIT_PLATFORM_OBSERVATION", value: destination);
+            Task<bool>[] writes = Enumerable.Range(start: 0, count: 2).Select(async _ =>
             {
                 try
                 {
-                    await ObserveAsync(candidate, new string('a', 40), DateTimeOffset.UtcNow, 0, 0, "10.0.404");
+                    await ObserveAsync(candidate, new string('a', 40), DateTimeOffset.UtcNow, processExitCode: 0, projectReferences: 0, "10.0.404");
                     return true;
                 }
                 catch (IOException) { return false; }
@@ -113,7 +113,7 @@ public sealed class PlatformInstallTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("SECRETKIT_PLATFORM_OBSERVATION", previous);
+            Environment.SetEnvironmentVariable(variable: "SECRETKIT_PLATFORM_OBSERVATION", value: previous);
             Directory.Delete(root, recursive: true);
         }
     }
@@ -142,7 +142,7 @@ public sealed class PlatformInstallTests
             Environment.GetEnvironmentVariable("SECRETKIT_VERIFICATION_COHORT_DIRECTORY") }
             .OfType<string>())
         {
-            string relative = Path.GetRelativePath(Path.GetFullPath(producer), destination);
+            string relative = Path.GetRelativePath(relativeTo: Path.GetFullPath(producer), path: destination);
             if (!relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
                 relative != ".." && !Path.IsPathRooted(relative))
                 throw new IOException("Platform observation must be separate from producer inputs.");
@@ -193,7 +193,7 @@ public sealed class PlatformInstallTests
             // the holder of this exclusive claim may publish this destination.
             string claim = destination + ".publish";
             var publication = new FileStream(claim, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            try { File.Move(temporary, destination, overwrite: false); }
+            try { File.Move(sourceFileName: temporary, destFileName: destination, overwrite: false); }
             finally
             {
                 publication.Dispose();

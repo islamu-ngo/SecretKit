@@ -8,14 +8,14 @@ public sealed class ManifestTests
     public async Task SupplementalDebuggingCannotExtendHistoricalQualificationSchema()
     {
         using var fixture = new LocalQualificationTests.LocalFixture();
-        LocalQualification.Prepare(fixture.Source, fixture.Packages, fixture.Output);
+        LocalQualification.Prepare(fixture.Source, originals: fixture.Packages, fixture.Output);
         fixture.ChangeRecord(record => record["integrationQuality"] = new System.Text.Json.Nodes.JsonArray("IQ-S19", "IQ-S20"));
-        await Assert.That(() => LocalQualification.Check(fixture.Source, fixture.Packages, fixture.Output))
+        await Assert.That(() => LocalQualification.Check(fixture.Source, originals: fixture.Packages, directory: fixture.Output))
             .Throws<ReleaseException>();
         LocalProfile profile = LocalQualification.ReadProfile(fixture.Source);
         await Assert.That(profile.Operations.Select(o => o.Id).ToArray()).IsEquivalentTo(
             ["read", "inspect", "create", "update-value", "universal-login", "get-token", "renew-token", "read-native"]);
-        await Assert.That(profile.Scenarios).IsEquivalentTo(Enumerable.Range(1, 16)
+        await Assert.That(profile.Scenarios).IsEquivalentTo(Enumerable.Range(start: 1, count: 16)
             .Select(i => $"S{i:D2}").ToArray());
     }
 
@@ -200,7 +200,7 @@ public sealed class ManifestTests
     public async Task EvidenceBytesAndArtifactsMustMatchTheirApprovedHashes()
     {
         using var bundle = new TestBundle();
-        File.AppendAllText(Path.Combine(bundle.Root, "live-conformance.json"), " ");
+        File.AppendAllText(path: Path.Combine(bundle.Root, "live-conformance.json"), contents: " ");
         await Assert.That(bundle.Verify).Throws<ReleaseException>();
         await Assert.That(() => Manifest.Verify(bundle.Root, bundle.Approval with { ManifestSha256 = new string('e', 64) },
             new IndependentEvidence(bundle.OracleRoot)))
@@ -213,7 +213,7 @@ public sealed class ManifestTests
         await Assert.That(() => Manifest.Parse<FileDigest>(Encoding.UTF8.GetBytes(
             """{"file":"a","file":"b","sha256":"x"}"""))).Throws<ReleaseException>();
         using var bundle = new TestBundle();
-        await Assert.That(() => Manifest.ReadFile(bundle.Root, "../manifest.json", 10000)).Throws<ReleaseException>();
+        await Assert.That(() => Manifest.ReadFile(directory: bundle.Root, name: "../manifest.json", 10000)).Throws<ReleaseException>();
     }
 
     [Test]

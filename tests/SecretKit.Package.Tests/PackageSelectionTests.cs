@@ -11,7 +11,7 @@ public sealed partial class PackageSelectionTests
     [Test]
     public async Task SelectedPackagesContainTheirOwnReadmeLicenseNoticesAndDocumentation()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         var candidate = PackageCandidate.FromEnvironment(root);
         byte[] rootNotices = await File.ReadAllBytesAsync(Path.Combine(root, "THIRD-PARTY-NOTICES.md"));
         foreach (string package in PackageCandidate.PackageIds)
@@ -47,13 +47,13 @@ public sealed partial class PackageSelectionTests
     [Test]
     public async Task SelectedPackagesEmbedValidSpdxSbomWithoutLeakingBuildTooling()
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         var candidate = PackageCandidate.FromEnvironment(root);
         foreach (string package in PackageCandidate.PackageIds)
         {
             byte[] packageBytes = await File.ReadAllBytesAsync(candidate.ArchivePath(package));
             ArchiveContent archive = PackageArchive.Read(packageBytes);
-            SbomManifest.Verify(archive, package, candidate.Version);
+            SbomManifest.Verify(archive, id: package, candidate.Version);
         }
     }
 
@@ -61,9 +61,9 @@ public sealed partial class PackageSelectionTests
     public async Task ExplicitNonDefaultCandidateIgnoresStaleDefaultDirectory()
     {
         using var fixture = new CandidateFixture();
-        fixture.Family(fixture.DefaultDirectory, "0.1.0-preview.1");
-        fixture.Family(fixture.SelectedDirectory, "0.1.0-preview.2");
-        var candidate = PackageCandidate.Select(fixture.Root, "0.1.0-preview.2", fixture.SelectedDirectory);
+        fixture.Family(directory: fixture.DefaultDirectory, version: "0.1.0-preview.1");
+        fixture.Family(directory: fixture.SelectedDirectory, version: "0.1.0-preview.2");
+        var candidate = PackageCandidate.Select(fixture.Root, version: "0.1.0-preview.2", directory: fixture.SelectedDirectory);
         await Assert.That(candidate.Version).IsEqualTo("0.1.0-preview.2");
         await Assert.That(candidate.Directory).IsEqualTo(fixture.SelectedDirectory);
     }
@@ -72,7 +72,7 @@ public sealed partial class PackageSelectionTests
     public async Task AbsentVersionDerivesOnlyCompleteSelectedFamily()
     {
         using var fixture = new CandidateFixture();
-        fixture.Family(fixture.SelectedDirectory, "0.1.0-preview.2");
+        fixture.Family(directory: fixture.SelectedDirectory, version: "0.1.0-preview.2");
         await Assert.That(PackageCandidate.Select(fixture.Root, directory: fixture.SelectedDirectory).Version)
             .IsEqualTo("0.1.0-preview.2");
     }
@@ -86,18 +86,18 @@ public sealed partial class PackageSelectionTests
     public async Task InvalidFamilyFailsClosed(string defect)
     {
         using var fixture = new CandidateFixture();
-        fixture.Family(fixture.SelectedDirectory, "0.1.0-preview.2");
+        fixture.Family(directory: fixture.SelectedDirectory, version: "0.1.0-preview.2");
         string core = Path.Combine(fixture.SelectedDirectory, "SecretKit.Core.0.1.0-preview.2.nupkg");
         if (defect == "missing") File.Delete(core);
         if (defect == "mixed")
         {
             File.Delete(core);
-            fixture.Archive(fixture.SelectedDirectory, "SecretKit.Core", "0.1.0-preview.1");
+            fixture.Archive(directory: fixture.SelectedDirectory, id: "SecretKit.Core", version: "0.1.0-preview.1");
         }
-        if (defect == "ambiguous") fixture.Family(fixture.SelectedDirectory, "0.1.0-preview.3");
-        if (defect == "mismatch") fixture.Archive(fixture.SelectedDirectory, "SecretKit.Core", "0.1.0-preview.2",
+        if (defect == "ambiguous") fixture.Family(directory: fixture.SelectedDirectory, version: "0.1.0-preview.3");
+        if (defect == "mismatch") fixture.Archive(directory: fixture.SelectedDirectory, id: "SecretKit.Core", version: "0.1.0-preview.2",
             metadataVersion: "0.1.0-preview.3");
-        if (defect == "duplicate") File.Copy(core, Path.Combine(fixture.SelectedDirectory, "duplicate.nupkg"));
+        if (defect == "duplicate") File.Copy(sourceFileName: core, destFileName: Path.Combine(fixture.SelectedDirectory, "duplicate.nupkg"));
         await Assert.That(() => PackageCandidate.Select(fixture.Root, directory: fixture.SelectedDirectory))
             .Throws<InvalidOperationException>();
     }
@@ -110,8 +110,8 @@ public sealed partial class PackageSelectionTests
     public async Task InvalidVersionFailsClosed(string version)
     {
         using var fixture = new CandidateFixture();
-        fixture.Family(fixture.SelectedDirectory, "0.1.0-preview.2");
-        await Assert.That(() => PackageCandidate.Select(fixture.Root, version, fixture.SelectedDirectory))
+        fixture.Family(directory: fixture.SelectedDirectory, version: "0.1.0-preview.2");
+        await Assert.That(() => PackageCandidate.Select(fixture.Root, version, directory: fixture.SelectedDirectory))
             .Throws<InvalidOperationException>();
     }
 
@@ -119,7 +119,7 @@ public sealed partial class PackageSelectionTests
     public async Task MissingDirectoryFailsWithoutDefaultFallback()
     {
         using var fixture = new CandidateFixture();
-        fixture.Family(fixture.DefaultDirectory, "0.1.0-preview.1");
+        fixture.Family(directory: fixture.DefaultDirectory, version: "0.1.0-preview.1");
         await Assert.That(() => PackageCandidate.Select(fixture.Root, directory: Path.Combine(fixture.Root, "absent")))
             .Throws<InvalidOperationException>();
     }
@@ -131,7 +131,7 @@ public sealed partial class PackageSelectionTests
     public async Task InvalidDirectoryInputFailsClosed(string directory)
     {
         using var fixture = new CandidateFixture();
-        fixture.Family(fixture.DefaultDirectory, "0.1.0-preview.1");
+        fixture.Family(directory: fixture.DefaultDirectory, version: "0.1.0-preview.1");
         await Assert.That(() => PackageCandidate.Select(fixture.Root, directory: directory))
             .Throws<InvalidOperationException>();
     }
@@ -140,8 +140,8 @@ public sealed partial class PackageSelectionTests
     public async Task OversizedInputsFailClosed()
     {
         using var fixture = new CandidateFixture();
-        fixture.Family(fixture.SelectedDirectory, "0.1.0-preview.2");
-        await Assert.That(() => PackageCandidate.Select(fixture.Root, new string('1', 101), fixture.SelectedDirectory))
+        fixture.Family(directory: fixture.SelectedDirectory, version: "0.1.0-preview.2");
+        await Assert.That(() => PackageCandidate.Select(fixture.Root, version: new string('1', 101), directory: fixture.SelectedDirectory))
             .Throws<InvalidOperationException>();
         await Assert.That(() => PackageCandidate.Select(fixture.Root, directory: new string('a', 4097)))
             .Throws<InvalidOperationException>();
@@ -151,8 +151,8 @@ public sealed partial class PackageSelectionTests
     public async Task ConsumerArgumentsBindVersionSourceAndFreshIsolatedPaths()
     {
         using var fixture = new CandidateFixture();
-        fixture.Family(fixture.SelectedDirectory, "0.1.0-preview.2");
-        var candidate = PackageCandidate.Select(fixture.Root, "0.1.0-preview.2", fixture.SelectedDirectory);
+        fixture.Family(directory: fixture.SelectedDirectory, version: "0.1.0-preview.2");
+        var candidate = PackageCandidate.Select(fixture.Root, version: "0.1.0-preview.2", directory: fixture.SelectedDirectory);
         string first = Path.Combine(fixture.Root, "first-consumer");
         string second = Path.Combine(fixture.Root, "second-consumer");
         var installations = new[] { candidate.PrepareConsumer(first), candidate.PrepareConsumer(second) };
@@ -186,8 +186,8 @@ public sealed partial class PackageSelectionTests
     public async Task OriginalRestoredArchiveBytesMustMatchSelectedFamily(string change)
     {
         using var fixture = new CandidateFixture();
-        fixture.Family(fixture.SelectedDirectory, "0.1.0-preview.2");
-        var candidate = PackageCandidate.Select(fixture.Root, "0.1.0-preview.2", fixture.SelectedDirectory);
+        fixture.Family(directory: fixture.SelectedDirectory, version: "0.1.0-preview.2");
+        var candidate = PackageCandidate.Select(fixture.Root, version: "0.1.0-preview.2", directory: fixture.SelectedDirectory);
         string cache = Path.Combine(fixture.Root, "stale-cache");
         var libraries = new Dictionary<string, object>();
         foreach (string id in PackageCandidate.PackageIds)
@@ -195,12 +195,12 @@ public sealed partial class PackageSelectionTests
             string relative = $"{id.ToLowerInvariant()}/0.1.0-preview.2";
             string destination = Path.Combine(cache, relative);
             Directory.CreateDirectory(destination);
-            File.Copy(Path.Combine(fixture.SelectedDirectory, $"{id}.0.1.0-preview.2.nupkg"),
-                Path.Combine(destination, $"{id.ToLowerInvariant()}.0.1.0-preview.2.nupkg"));
+            File.Copy(sourceFileName: Path.Combine(fixture.SelectedDirectory, $"{id}.0.1.0-preview.2.nupkg"),
+                destFileName: Path.Combine(destination, $"{id.ToLowerInvariant()}.0.1.0-preview.2.nupkg"));
             libraries.Add($"{id}/0.1.0-preview.2", new { type = "package", path = relative });
         }
         string assets = Path.Combine(fixture.Root, "project.assets.json");
-        File.WriteAllText(assets, JsonSerializer.Serialize(new
+        File.WriteAllText(path: assets, contents: JsonSerializer.Serialize(new
         {
             libraries,
             packageFolders = new Dictionary<string, object> { [cache] = new { } }
@@ -212,16 +212,16 @@ public sealed partial class PackageSelectionTests
             {
                 using ZipArchive archive = ZipFile.Open(restored, ZipArchiveMode.Update);
                 foreach (ZipArchiveEntry entry in archive.Entries)
-                    entry.LastWriteTime = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+                    entry.LastWriteTime = new DateTimeOffset(year: 2020, month: 1, day: 1, hour: 0, minute: 0, second: 0, TimeSpan.Zero);
             }
             else
             {
-                fixture.Archive(fixture.Root, "SecretKit.Core", "0.1.0-preview.2", marker: "stale-different-bytes");
-                File.Copy(Path.Combine(fixture.Root, "SecretKit.Core.0.1.0-preview.2.nupkg"), restored, true);
+                fixture.Archive(directory: fixture.Root, id: "SecretKit.Core", version: "0.1.0-preview.2", marker: "stale-different-bytes");
+                File.Copy(sourceFileName: Path.Combine(fixture.Root, "SecretKit.Core.0.1.0-preview.2.nupkg"), destFileName: restored, overwrite: true);
             }
-            await Assert.That(() => candidate.VerifyRestored(assets, cache)).Throws<InvalidOperationException>();
+            await Assert.That(() => candidate.VerifyRestored(assetsPath: assets, packagesPath: cache)).Throws<InvalidOperationException>();
         }
-        else candidate.VerifyRestored(assets, cache);
+        else candidate.VerifyRestored(assetsPath: assets, packagesPath: cache);
     }
 
     [Test]
@@ -234,8 +234,8 @@ public sealed partial class PackageSelectionTests
     public async Task IncompleteOrSubstitutedAssetsFailClosed(string defect)
     {
         using var fixture = new CandidateFixture();
-        fixture.Family(fixture.SelectedDirectory, "0.1.0-preview.2");
-        var candidate = PackageCandidate.Select(fixture.Root, "0.1.0-preview.2", fixture.SelectedDirectory);
+        fixture.Family(directory: fixture.SelectedDirectory, version: "0.1.0-preview.2");
+        var candidate = PackageCandidate.Select(fixture.Root, version: "0.1.0-preview.2", directory: fixture.SelectedDirectory);
         string cache = Path.Combine(fixture.Root, "cache");
         var libraries = new Dictionary<string, object>();
         foreach (string id in PackageCandidate.PackageIds)
@@ -244,7 +244,7 @@ public sealed partial class PackageSelectionTests
             string destination = Path.Combine(cache, relative);
             Directory.CreateDirectory(destination);
             string original = Path.Combine(destination, $"{id.ToLowerInvariant()}.0.1.0-preview.2.nupkg");
-            File.Copy(candidate.ArchivePath(id), original);
+            File.Copy(sourceFileName: candidate.ArchivePath(id), destFileName: original);
             bool changed = id == "SecretKit.Core";
             if (changed && defect == "missing") continue;
             if (changed && defect == "archive") File.Delete(original);
@@ -256,7 +256,7 @@ public sealed partial class PackageSelectionTests
                 });
         }
         string assets = Path.Combine(fixture.Root, "project.assets.json");
-        File.WriteAllText(assets, JsonSerializer.Serialize(new
+        File.WriteAllText(path: assets, contents: JsonSerializer.Serialize(new
         {
             libraries,
             packageFolders = new Dictionary<string, object>
@@ -264,7 +264,7 @@ public sealed partial class PackageSelectionTests
                 [defect == "cache" ? fixture.SelectedDirectory : cache] = new { }
             }
         }));
-        await Assert.That(() => candidate.VerifyRestored(assets, cache)).Throws<InvalidOperationException>();
+        await Assert.That(() => candidate.VerifyRestored(assetsPath: assets, packagesPath: cache)).Throws<InvalidOperationException>();
     }
 
     private sealed class CandidateFixture : IDisposable

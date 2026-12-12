@@ -15,27 +15,27 @@ public sealed class IntegrationQualityTests
     [Arguments("full")]
     public async Task SelectedOriginalsExerciseSeparateIntegrationQualityScenarios(string mode)
     {
-        string root = Path.GetFullPath("../../../../../", AppContext.BaseDirectory);
+        string root = Path.GetFullPath(path: "../../../../../", basePath: AppContext.BaseDirectory);
         string originals = Environment.GetEnvironmentVariable("SECRETKIT_INTEGRATION_QUALITY_ORIGINALS") ??
             throw new InvalidOperationException("integration-quality-originals-missing");
         string version = Environment.GetEnvironmentVariable("SECRETKIT_INTEGRATION_QUALITY_VERSION") ??
             throw new InvalidOperationException("integration-quality-version-missing");
         string qualification = Environment.GetEnvironmentVariable("SECRETKIT_LOCAL_QUALIFICATION_DIRECTORY") ??
             throw new InvalidOperationException("integration-quality-qualification-missing");
-        LocalQualificationRecord qualified = LocalQualification.Check(root, originals, qualification);
+        LocalQualificationRecord qualified = LocalQualification.Check(source: root, originals, directory: qualification);
         await Assert.That(qualified.Version).IsEqualTo(version);
         string qualificationHash = Convert.ToHexStringLower(SHA256.HashData(
             File.ReadAllBytes(Path.Combine(qualification, LocalQualification.RecordFile))));
-        LocalPackageCandidate candidate = LocalPackageCandidate.Select(originals, version);
-        var hashes = LocalPackageCandidate.PackageIds.ToDictionary(id => id,
-            id => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(candidate.ArchivePath(id)))));
+        LocalPackageCandidate candidate = LocalPackageCandidate.Select(directory: originals, version);
+        var hashes = LocalPackageCandidate.PackageIds.ToDictionary(keySelector: id => id,
+            elementSelector: id => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(candidate.ArchivePath(id)))));
         string output = Path.Combine(root, "artifacts/integration-quality", Guid.NewGuid().ToString("N"));
         ConsumerInstallation installation = candidate.PrepareConsumer(output, mode);
         string project = Path.Combine(root, "tests/fixtures/SecretKit.InfisicalConsumer/SecretKit.InfisicalConsumer.csproj");
         await PackageInstallTests.Run(root, ["restore", project, "--configfile", installation.Configuration,
             .. installation.Properties]);
         string assets = Path.Combine(installation.Intermediate, "project.assets.json");
-        candidate.VerifyRestored(assets, installation.Packages, mode);
+        candidate.VerifyRestored(assetsPath: assets, cache: installation.Packages, mode);
         await PackageInstallTests.Run(root, ["build", project, "--configuration", "Release", "--no-restore",
             "-p:UseSharedCompilation=false",
             .. installation.Properties]);
@@ -59,17 +59,17 @@ public sealed class IntegrationQualityTests
             .IsEquivalentTo(Expected(mode));
         await Assert.That(observations.All(s => s.GetProperty("status").GetString() == "passed" &&
             !string.IsNullOrWhiteSpace(s.GetProperty("subset").GetString()))).IsTrue();
-        candidate.VerifyRestored(assets, installation.Packages, mode);
+        candidate.VerifyRestored(assetsPath: assets, cache: installation.Packages, mode);
         foreach (string id in LocalPackageCandidate.PackageIds)
             await Assert.That(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(candidate.ArchivePath(id)))))
                 .IsEqualTo(hashes[id]);
-        _ = LocalQualification.Check(root, originals, qualification);
+        _ = LocalQualification.Check(source: root, originals, directory: qualification);
         await Assert.That(Convert.ToHexStringLower(SHA256.HashData(
             File.ReadAllBytes(Path.Combine(qualification, LocalQualification.RecordFile)))))
             .IsEqualTo(qualificationHash);
         // This supplemental record never replaces local S01-S16/native S01-S21.
         // It contains only scenarios the installed fixture actually reported.
-        await File.WriteAllTextAsync(Path.Combine(output, "integration-quality.json"), JsonSerializer.Serialize(new
+        await File.WriteAllTextAsync(path: Path.Combine(output, "integration-quality.json"), contents: JsonSerializer.Serialize(new
         {
             schemaVersion = 1,
             profile = "integration-quality",
@@ -83,16 +83,16 @@ public sealed class IntegrationQualityTests
             sourceCommit = qualified.SourceCommit,
             platform,
             originals = hashes,
-            denominator = Enumerable.Range(1, 20).Select(ScenarioId).ToArray(),
+            denominator = Enumerable.Range(start: 1, count: 20).Select(ScenarioId).ToArray(),
             scenarios = observations,
-            unobservedScenarios = Enumerable.Range(1, 20).Select(ScenarioId).Except(Expected(mode)).ToArray(),
+            unobservedScenarios = Enumerable.Range(start: 1, count: 20).Select(ScenarioId).Except(Expected(mode)).ToArray(),
             unverifiedGates = new[] { "native-provider", "publication", "trimming", "aot", "other-platforms" }
         }));
     }
 
-    internal static string[] Expected(string mode) => Enumerable.Range(1, 10)
-        .Concat(mode is "configuration" or "full" ? Enumerable.Range(11, 6) : [])
-        .Concat(mode is "hosting" or "full" ? Enumerable.Range(17, 2) : [])
+    internal static string[] Expected(string mode) => Enumerable.Range(start: 1, count: 10)
+        .Concat(mode is "configuration" or "full" ? Enumerable.Range(start: 11, count: 6) : [])
+        .Concat(mode is "hosting" or "full" ? Enumerable.Range(start: 17, count: 2) : [])
         .Select(ScenarioId).ToArray();
 
     private static string ScenarioId(int id) => "IQ-S" + id.ToString("D2", CultureInfo.InvariantCulture);
