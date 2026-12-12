@@ -1,5 +1,9 @@
 <Project>
+  <PropertyGroup>
+    <SecretKitAnalyzeSources>true</SecretKitAnalyzeSources>
+  </PropertyGroup>
   <Import Project="../Directory.Build.props" />
+  <Import Project="../eng/SecurityAnalyzers.props" />
   <PropertyGroup>
     <AnalysisLevel>10.0-recommended</AnalysisLevel>
     <IsPackable>true</IsPackable>
@@ -11,6 +15,7 @@
     <SbomGenerationEnablePackageMetadataParsing>true</SbomGenerationEnablePackageMetadataParsing>
   </PropertyGroup>
   <ItemGroup>
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)../eng/CodeMetricsConfig.txt" />
     <PackageReference Include="Microsoft.Sbom.Targets" PrivateAssets="All" />
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="All" />
   </ItemGroup>
