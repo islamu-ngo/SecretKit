@@ -97,7 +97,7 @@ jobs:
           printf "sha256=%s\n" "$digest" >> "$GITHUB_OUTPUT"
 
       - id: runner_upload
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'release-runner-${{ github.run_id }}-${{ github.run_attempt }}'
           path: runner.tar
@@ -286,7 +286,7 @@ jobs:
 
       - id: observed_journal
         if: '${{ always() && (steps.initialize.outcome == ''success'' || steps.reconcile.outcome == ''success'' || steps.reconcile.outcome == ''failure'') }}'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'journal-${{ github.run_id }}-${{ github.run_attempt }}-observed'
           path: journal/
@@ -501,7 +501,7 @@ jobs:
 
       - id: before
         if: '${{ steps.prepare.outputs.ready == ''true'' }}'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'publication-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}-before'
           path: journal/
@@ -542,7 +542,7 @@ jobs:
 
       - id: after
         if: '${{ always() && steps.dispatch.outcome != ''skipped'' && steps.prepare.outputs.ready == ''true'' }}'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: 'journal-${{ github.run_id }}-${{ github.run_attempt }}-after'
           path: journal/
